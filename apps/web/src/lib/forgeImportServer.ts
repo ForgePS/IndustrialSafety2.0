@@ -4,19 +4,29 @@ import { createServiceRoleClient } from '@repo/supabase/server'
 
 import { writeForgeAudit } from '@/lib/forgeAudit'
 import type { EffectivePermission } from '@/lib/forgeEffectiveAccess'
+import { getEffectiveTenantAccess } from '@/lib/forgeEffectiveAccess'
 import { fetchAllRows, inChunks } from '@/lib/forgeFetchAll'
 import type { AdapterContext, ImportOptions, StagedRow } from '@/lib/forgeImportAdapters'
 import { IMPORT_ADAPTERS, targetTable } from '@/lib/forgeImportAdapters'
+import { importRights, runProblem } from '@/lib/forgeImportAccess'
 import type { DuplicateMode, ImportSettings, ImportStatus, ImportType } from '@/lib/forgeImportRules'
-import { DEFAULT_IMPORT_SETTINGS, IMPORT_TYPES, inFileDuplicates, mapImportRow, mappingProblems, parseCsv, plannedOperation } from '@/lib/forgeImportRules'
+import { DEFAULT_IMPORT_SETTINGS, IMPORT_TYPE_PERMISSION, IMPORT_TYPES, inFileDuplicates, mapImportRow, mappingProblems, parseCsv, plannedOperation } from '@/lib/forgeImportRules'
+import type { ImportFileFormat, ScanResult } from '@/lib/forgeImportScan'
+import { detectImportFormat, scanImportFile } from '@/lib/forgeImportScan'
+import { readXlsx, XlsxError } from '@/lib/forgeXlsx'
 import type { StorageBucket } from '@/lib/platform/storage'
 import { storage } from '@/lib/platform/storage'
 
 /**
  * Port slice 23: Import Center server side. Jobs, rows and the journal change only through the database workflow
  * functions (rpc forge_import_*), which keep the state machine and refuse a second result for a row; this file reads
- * them, keeps the uploaded file in the private 'forge-imports' bucket (<org>/<uuid>.csv) and runs the adapters
+ * them, keeps the uploaded file in the private 'forge-imports' bucket (<org>/<uuid>.csv or .xlsx) and runs the adapters
  * (src/lib/forgeImportAdapters.ts) a batch at a time. Callers check permissions first.
+ *
+ * Slice 23c: CSV or Excel (.xlsx, one sheet, read by src/lib/forgeXlsx.ts) and a malware scan of every file before it
+ * is stored (src/lib/forgeImportScan.ts). An infected or suspicious file is never stored: its job is created
+ * 'quarantined' as evidence. A job can be left to the scheduled worker (/api/imports/cron), which runs its batches
+ * as the person who started it (runBackgroundImports).
  */
 
 const db = () => createServiceRoleClient() as any
@@ -30,7 +40,7 @@ export const IMPORT_MAX_BYTES = 10 * 1024 * 1024
 export const IMPORT_BATCH_SIZE = 50
 
 export const JOB_COLUMNS =
-  'id, organization_id, job_number, import_type, status, file_name, storage_path, file_sha256, file_bytes, headers, mapping, options, profile_id, total_rows, valid_rows, invalid_rows, duplicate_rows, to_create, to_update, to_skip, created_count, updated_count, skipped_count, failed_count, rolled_back_count, rollback_refused_count, needs_approval, approved_by, approved_at, approval_note, started_at, completed_at, rollback_requested_by, rollback_reason, rolled_back_at, canceled_reason, error_summary, created_by, created_at, updated_at'
+  'id, organization_id, job_number, import_type, status, file_name, storage_path, file_sha256, file_bytes, headers, mapping, options, profile_id, total_rows, valid_rows, invalid_rows, duplicate_rows, to_create, to_update, to_skip, created_count, updated_count, skipped_count, failed_count, rolled_back_count, rollback_refused_count, needs_approval, approved_by, approved_at, approval_note, started_at, completed_at, rollback_requested_by, rollback_reason, rolled_back_at, canceled_reason, error_summary, created_by, created_at, updated_at, file_format, sheet_name, scan_verdict, scan_engine, scan_detail, scanned_at, scan_override_by, scan_override_at, scan_override_note, run_by, run_in_background, background_heartbeat_at'
 
 export type ImportJob = {
   id: string
@@ -73,6 +83,18 @@ export type ImportJob = {
   created_by: string | null
   created_at: string
   updated_at: string
+  file_format: ImportFileFormat
+  sheet_name: string | null
+  scan_verdict: 'clean' | 'infected' | 'suspicious' | 'failed' | 'overridden'
+  scan_engine: string | null
+  scan_detail: string | null
+  scanned_at: string | null
+  scan_override_by: string | null
+  scan_override_at: string | null
+  scan_override_note: string | null
+  run_by: string | null
+  run_in_background: boolean
+  background_heartbeat_at: string | null
 }
 
 const isUuid = (value: unknown) => typeof value === 'string' && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(value)
@@ -223,14 +245,55 @@ export const sha256 = (bytes: Uint8Array) => createHash('sha256').update(bytes).
 /** The file's text; a UTF-8 byte order mark is dropped by the CSV parser. */
 export const decodeCsv = (bytes: Uint8Array) => new TextDecoder('utf-8').decode(bytes)
 
-/** Upload a file and start a job for it. */
+export const XLSX_CONTENT_TYPE = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
+
+const cleanHeader = (header: string) => header.replace(/^﻿/, '').trim()
+
+/**
+ * A file's table: the header row and the data rows (blank rows dropped, as the CSV parser does). For a workbook, the
+ * named sheet or else the first visible one; `maxRows` stops reading a workbook early.
+ */
+export const readImportTable = (bytes: Uint8Array, format: ImportFileFormat, { sheet, maxRows }: { sheet?: string | null; maxRows?: number } = {}) => {
+  if (format === 'csv') {
+    const table = parseCsv(decodeCsv(bytes))
+
+    return { headers: (table[0] || []).map(cleanHeader), rows: table.slice(1), sheetName: null as string | null, sheets: [] as string[] }
+  }
+
+  const workbook = readXlsx(bytes, { sheet: sheet || null, maxRows })
+  const table = workbook.rows.filter(row => row.some(cell => cell.trim() !== ''))
+
+  return {
+    headers: (table[0] || []).map(cleanHeader),
+    rows: table.slice(1),
+    sheetName: workbook.sheetName as string | null,
+    sheets: workbook.sheets.filter(item => !item.hidden).map(item => item.name)
+  }
+}
+
+export type StartedImport = { id?: string; error?: string; quarantined?: boolean; scan?: ScanResult; format?: ImportFileFormat; sheetName?: string | null }
+
+const sheetNames = (bytes: Uint8Array) => {
+  try {
+    return readImportTable(bytes, 'xlsx', { maxRows: 1 }).sheets
+  } catch {
+    return []
+  }
+}
+
+/**
+ * Upload a file and start a job for it. The file is scanned first: infected or suspicious, it is not stored and the
+ * job is created quarantined (evidence only, no file); otherwise it is read (the CSV, or the chosen sheet of a
+ * workbook), stored, and the job created with the scan result ('failed' waits for a manager's review).
+ */
 export const startImport = async ({
   organizationId,
   userId,
   type,
   fileName,
   bytes,
-  profileId
+  profileId,
+  sheet = null
 }: {
   organizationId: string
   userId: string
@@ -238,28 +301,65 @@ export const startImport = async ({
   fileName: string
   bytes: Uint8Array
   profileId: string | null
-}): Promise<{ id?: string; error?: string }> => {
-  const table = parseCsv(decodeCsv(bytes))
+  sheet?: string | null
+}): Promise<StartedImport> => {
+  const detected = detectImportFormat(bytes, fileName)
 
-  if (!table.length) return { error: 'The file is empty.' }
-  const headers = table[0].map(header => header.replace(/^﻿/, '').trim())
+  if ('problem' in detected) return { error: detected.problem }
+  const format = detected.format
+  const scan = await scanImportFile(bytes, format)
 
-  if (!headers.some(Boolean)) return { error: 'The first row must be the column headings.' }
-  if (new Set(headers.filter(Boolean).map(header => header.toLowerCase())).size !== headers.filter(Boolean).length) return { error: 'Two columns have the same heading. Rename one and upload the file again.' }
-  if (table.length < 2) return { error: 'The file has no rows to import.' }
+  const base = {
+    import_type: type,
+    file_name: fileName,
+    file_sha256: sha256(bytes),
+    file_bytes: bytes.byteLength,
+    file_format: format,
+    profile_id: profileId || '',
+    scan_verdict: scan.verdict,
+    scan_engine: scan.engine,
+    scan_detail: scan.detail || ''
+  }
+
+  if (scan.verdict === 'infected' || scan.verdict === 'suspicious') {
+    const created = await importRpc<string>('forge_import_create_job', { p_organization_id: organizationId, p_actor_user_id: userId, p_data: { ...base, headers: [], sheet_name: '' } })
+
+    if (created.error) return { error: created.error }
+
+    return { id: created.data as string, quarantined: true, scan, format }
+  }
+
   const settings = await loadImportSettings(organizationId)
+  let table: ReturnType<typeof readImportTable>
 
-  if (table.length - 1 > settings.max_rows) return { error: `The file has ${table.length - 1} rows; the most an import can take is ${settings.max_rows}.` }
+  try {
+    // Two rows past the largest file (the header and one more), so a workbook that is too large is reported, not cut short.
+    table = readImportTable(bytes, format, { sheet, maxRows: settings.max_rows + 2 })
+  } catch (error) {
+    if (!(error instanceof XlsxError)) throw error
+    const names = sheet && /no sheet named/.test(error.message) ? sheetNames(bytes) : []
 
-  const storagePath = `${organizationId}/${randomUUID()}.csv`
-  const { error: uploadError } = await storage().upload(BUCKET, storagePath, bytes, 'text/csv')
+    return { error: `${error.message}${names.length ? ` Its sheets: ${names.join(', ')}.` : ''}` }
+  }
+
+  const { headers, rows } = table
+  const named = headers.filter(Boolean)
+
+  if (!headers.length && !rows.length) return { error: format === 'xlsx' ? `The sheet "${table.sheetName}" is empty.` : 'The file is empty.' }
+  if (!named.length) return { error: 'The first row must be the column headings.' }
+  if (new Set(named.map(header => header.toLowerCase())).size !== named.length) return { error: 'Two columns have the same heading. Rename one and upload the file again.' }
+  if (!rows.length) return { error: 'The file has no rows to import.' }
+  if (rows.length > settings.max_rows) return { error: `The file has ${format === 'xlsx' ? 'more than ' + settings.max_rows : rows.length} rows; the most an import can take is ${settings.max_rows}.` }
+
+  const storagePath = `${organizationId}/${randomUUID()}.${format}`
+  const { error: uploadError } = await storage().upload(BUCKET, storagePath, bytes, format === 'xlsx' ? XLSX_CONTENT_TYPE : 'text/csv')
 
   if (uploadError) return { error: 'Unable to upload the file.' }
 
   const created = await importRpc<string>('forge_import_create_job', {
     p_organization_id: organizationId,
     p_actor_user_id: userId,
-    p_data: { import_type: type, file_name: fileName, storage_path: storagePath, file_sha256: sha256(bytes), file_bytes: bytes.byteLength, headers, profile_id: profileId || '' }
+    p_data: { ...base, storage_path: storagePath, headers, sheet_name: table.sheetName || '' }
   })
 
   if (created.error) {
@@ -268,17 +368,24 @@ export const startImport = async ({
     return { error: created.error }
   }
 
-  return { id: created.data as string }
+  return { id: created.data as string, quarantined: false, scan, format, sheetName: table.sheetName }
 }
 
+/** Read the stored file again (the job's format and sheet). A quarantined job has no file. */
 const readTable = async (job: ImportJob) => {
+  if (job.status === 'quarantined' || job.scan_verdict === 'infected' || job.scan_verdict === 'suspicious') throw new Error('This file is quarantined.')
   if (!job.storage_path) throw new Error('The file for this import is missing.')
   const { bytes, error } = await storage().download(BUCKET, job.storage_path)
 
   if (error || !bytes) throw new Error('The file for this import could not be read.')
-  const table = parseCsv(decodeCsv(bytes))
 
-  return { headers: (table[0] || []).map(header => header.replace(/^﻿/, '').trim()), rows: table.slice(1) }
+  try {
+    const { headers, rows } = readImportTable(bytes, job.file_format || 'csv', { sheet: job.sheet_name })
+
+    return { headers, rows }
+  } catch (error) {
+    throw new Error(error instanceof XlsxError ? error.message : 'The file for this import could not be read.')
+  }
 }
 
 // ---------------------------------------------------------------------------
@@ -393,8 +500,8 @@ export const runImportBatch = async (who: Who, job: ImportJob) => {
     if (started.error) return { error: started.error }
   } else if (job.status !== 'running') return { error: 'This import is not running.' }
 
-  const { headers } = await readTable(job)
-  const ctx = contextFor(who, job, headers, job.options)
+  // The headers were kept on the job at upload; the rows to apply are staged, so the file isn't read again.
+  const ctx = contextFor(who, job, job.headers, job.options)
   const adapter = IMPORT_ADAPTERS[job.import_type]
   const rows = await pendingRows(job.id, ['pending'], true)
   let applied = 0
@@ -468,8 +575,7 @@ export const retryFailedRows = async (who: Pick<Who, 'organizationId' | 'userId'
 /** Reverse the next batch of applied rows, newest first; finish when none is left. */
 export const rollbackImportBatch = async (who: Who, job: ImportJob) => {
   if (job.status !== 'rolling_back') return { error: 'This import is not being rolled back.' }
-  const { headers } = await readTable(job).catch(() => ({ headers: job.headers }))
-  const ctx = contextFor(who, job, headers, job.options)
+  const ctx = contextFor(who, job, job.headers, job.options)
   const adapter = IMPORT_ADAPTERS[job.import_type]
   const rows = await pendingRows(job.id, ['created', 'updated'], false)
 
@@ -523,5 +629,137 @@ export const importFileSample = async (job: ImportJob): Promise<Record<string, s
     return Object.fromEntries(headers.map((header, index) => [header, (rows[0]?.[index] ?? '').trim().slice(0, 80)]))
   } catch {
     return {}
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Background runs (port slice 23c): the scheduled worker, /api/imports/cron
+// ---------------------------------------------------------------------------
+
+/** Hand a running import (or its rollback) to the scheduled worker, or take it back. */
+export const setImportBackground = (who: Pick<Who, 'organizationId' | 'userId'>, jobId: string, on: boolean) =>
+  importRpc('forge_import_set_background', { p_organization_id: who.organizationId, p_actor_user_id: who.userId, p_job_id: jobId, p_on: on })
+
+/** A pass holds its job this long at most (the lease), so two passes never apply the same rows at once. */
+export const BACKGROUND_LEASE_SECONDS = 120
+
+export type BackgroundResult = { jobId: string; jobNumber: string; status: string; passes: number; done: boolean; stopped?: string; skipped?: string }
+
+/**
+ * Why the person the worker acts for may no longer continue this job, or null. A run continues as the person who
+ * started it (imports.run and the type's permission, company-wide); a rollback as the person who asked for it
+ * (imports.manage and the type's permission). Someone no longer active in the company can't continue either.
+ */
+const backgroundProblem = async (job: ImportJob, actorId: string | null) => {
+  if (!actorId) return { problem: 'nobody is recorded as running it' }
+  const { data: member } = await db().from('organization_memberships').select('user_id').eq('organization_id', job.organization_id).eq('user_id', actorId).eq('is_active', true).maybeSingle()
+
+  if (!member) return { problem: 'the person who started it is no longer active in the company' }
+  const access = await getEffectiveTenantAccess({ organizationId: job.organization_id, userId: actorId })
+  const rights = importRights(access)
+
+  if (job.status === 'rolling_back') {
+    if (!rights.manage) return { problem: 'the person who asked for the rollback no longer has imports.manage' }
+    if (!rights.create[job.import_type]) return { problem: `the person who asked for the rollback no longer has ${IMPORT_TYPE_PERMISSION[job.import_type]}` }
+  } else {
+    const issue = runProblem(rights, job.import_type, job.options?.duplicate_mode)
+
+    if (issue) return { problem: `the person who started it can no longer run it (${issue.replace(/\.$/, '')})` }
+  }
+
+  return { who: { organizationId: job.organization_id, userId: actorId, access } as Who }
+}
+
+const stopBackground = (job: ImportJob, reason: string) => importRpc('forge_import_stop_background', { p_organization_id: job.organization_id, p_job_id: job.id, p_reason: reason })
+
+/**
+ * Run every job left to the background, a batch at a time, until each is finished or the time budget runs out
+ * (the next call picks up where this one stopped). Each pass leases the job first (forge_import_claim_background) and
+ * gives the lease back when it ends.
+ * A job whose person lost the right to continue it, or whose batch fails, is handed back with the reason in its journal.
+ */
+export const runBackgroundImports = async ({ budgetMs = 40_000, organizationId, jobIds }: { budgetMs?: number; organizationId?: string; jobIds?: string[] } = {}) => {
+  const deadline = Date.now() + budgetMs
+  let query = db().from('forge_import_jobs').select(JOB_COLUMNS).eq('run_in_background', true).in('status', ['running', 'rolling_back'])
+
+  if (organizationId) query = query.eq('organization_id', organizationId)
+  if (jobIds?.length) query = query.in('id', jobIds)
+  const { data, error } = await query.order('background_heartbeat_at', { ascending: true, nullsFirst: true }).limit(100)
+
+  if (error) throw new Error('Unable to load background imports: ' + error.message)
+  const results: BackgroundResult[] = []
+
+  for (const queued of (data || []) as ImportJob[]) {
+    const result: BackgroundResult = { jobId: queued.id, jobNumber: queued.job_number, status: queued.status, passes: 0, done: false }
+
+    results.push(result)
+
+    if (Date.now() >= deadline) {
+      result.skipped = 'out of time; the next run continues it'
+      continue
+    }
+
+    const claimed = await importRpc<boolean>('forge_import_claim_background', { p_organization_id: queued.organization_id, p_job_id: queued.id, p_lease_seconds: BACKGROUND_LEASE_SECONDS })
+
+    if (claimed.error || !claimed.data) {
+      result.skipped = claimed.error || 'another run is working on it'
+      continue
+    }
+
+    try {
+      await continueInBackground(queued, result, deadline)
+    } finally {
+      await importRpc('forge_import_release_background', { p_organization_id: queued.organization_id, p_job_id: queued.id })
+    }
+  }
+
+  return { jobs: results.length, finished: results.filter(item => item.done).length, stopped: results.filter(item => item.stopped).length, results }
+}
+
+/** One leased pass over a job: check the person, then batches until done, out of time, or a failure. */
+const continueInBackground = async (queued: ImportJob, result: BackgroundResult, deadline: number) => {
+  const rollback = queued.status === 'rolling_back'
+  const actor = await backgroundProblem(queued, rollback ? queued.rollback_requested_by : queued.run_by || queued.created_by)
+
+  if (actor.problem || !actor.who) {
+    await stopBackground(queued, actor.problem || 'nobody can continue it')
+    result.stopped = actor.problem
+
+    return
+  }
+
+  while (Date.now() < deadline) {
+      const job = await loadImportJob(queued.organization_id, queued.id)
+
+      // Taken back by someone in the browser, or finished: leave it.
+      if (!job || !job.run_in_background || !['running', 'rolling_back'].includes(job.status)) {
+        result.status = job?.status || result.status
+        result.done = Boolean(job && !['running', 'rolling_back'].includes(job.status))
+        break
+      }
+
+      let step: { error?: string; done?: boolean; status?: string }
+
+      try {
+        step = job.status === 'rolling_back' ? await rollbackImportBatch(actor.who, job) : await runImportBatch(actor.who, job)
+      } catch (failure) {
+        step = { error: plain(failure) }
+      }
+
+      result.passes += 1
+
+      if (step.error) {
+        await stopBackground(job, `the batch failed: ${step.error}`)
+        result.stopped = step.error
+        break
+      }
+
+      if (step.done) {
+        result.done = true
+        result.status = step.status || result.status
+        break
+      }
+
+      await importRpc('forge_import_heartbeat', { p_organization_id: job.organization_id, p_job_id: job.id })
   }
 }

@@ -27,6 +27,7 @@ export type ForgeResourceType =
   | 'fleet_vehicle'
   | 'machine'
   | 'chemical'
+  | 'warehouse_rack'
 
 export type ForgeResourceScopeMode =
   | 'ORGANIZATION'
@@ -83,7 +84,8 @@ export const FORGE_RESOURCE_TYPES: ForgeResourceType[] = [
   'workers_comp_case',
   'fleet_vehicle',
   'machine',
-  'chemical'
+  'chemical',
+  'warehouse_rack'
 ]
 
 const RESOURCE_DESCRIPTORS: Record<ForgeResourceType, ForgeResourceDescriptor> = {
@@ -319,6 +321,19 @@ const RESOURCE_DESCRIPTORS: Record<ForgeResourceType, ForgeResourceDescriptor> =
     scopeMode: 'ORGANIZATION',
     numberColumn: 'chemical_number',
     titleColumn: 'product_name',
+    statusColumn: 'status'
+  },
+
+  // Port slice 24: rack damage CAPAs link back to the rack, scoped by its location.
+  warehouse_rack: {
+    resourceType: 'warehouse_rack',
+    table: 'forge_warehouse_racks',
+    featureKey: 'warehouse_safety',
+    defaultViewPermission: 'warehouse.view',
+    defaultManagePermission: 'warehouse.manage',
+    scopeMode: 'LOCATION',
+    numberColumn: 'rack_number',
+    titleColumn: 'label',
     statusColumn: 'status'
   }
 }

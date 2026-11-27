@@ -6,11 +6,23 @@ import { Button } from '@repo/ui/components/ui/button'
 import { Card, CardContent, CardHeader, CardTitle } from '@repo/ui/components/ui/card'
 
 import { formatWhen, ImportStatusBadge, ImportTabs, RowStatusBadge } from '@/components/imports/ImportBits'
-import { ImportApproval, ImportRetryButton, ImportRollback, ImportRunButton } from '@/components/imports/ImportJobControls'
+import { ImportApproval, ImportBackgroundToggle, ImportRetryButton, ImportRollback, ImportRunButton, ImportScanReview, ImportStartInBackground } from '@/components/imports/ImportJobControls'
 import ImportMappingForm from '@/components/imports/ImportMappingForm'
 import { vehicleColumns } from '@/lib/forgeImportAdapters'
 import { importRights, runnableTypes, runProblem } from '@/lib/forgeImportAccess'
-import { fieldsFor, importActionProblem, importRowLabel, IMPORT_TYPE_LABELS, mapImportHeaders, OPERATION_LABELS, rollbackOpen, ROW_STATUS_LABELS, rowsLabel } from '@/lib/forgeImportRules'
+import {
+  fieldsFor,
+  importActionProblem,
+  importRowLabel,
+  IMPORT_TYPE_LABELS,
+  mapImportHeaders,
+  OPERATION_LABELS,
+  rollbackOpen,
+  ROW_STATUS_LABELS,
+  rowsLabel,
+  SCAN_VERDICT_LABELS,
+  scanPassed
+} from '@/lib/forgeImportRules'
 import {
   activeLocations,
   importFileSample,
@@ -41,6 +53,8 @@ const Stat = ({ label, value, name, tone }: { label: string; value: number; name
 /**
  * Port slice 23: one import: column mapping, the checked preview (problems, warnings, matches and the planned
  * operation per row), approval, the run with progress, the results (retry, errors CSV), rollback and the journal.
+ * Slice 23c: the malware scan result (a scan that couldn't finish waits for a manager's review; an infected or
+ * suspicious file is quarantined, with no mapping, run or file), the sheet read from a workbook, and background runs.
  */
 const ImportJobPage = async ({ params, searchParams }: { params: Promise<{ id: string }>; searchParams: Promise<{ rows?: string }> }) => {
   const context = await requireTenantPermission('imports.view')
@@ -56,7 +70,9 @@ const ImportJobPage = async ({ params, searchParams }: { params: Promise<{ id: s
   const filter = ROW_FILTERS.includes(filterParam || '') ? (filterParam as string) : 'all'
   const type = job.import_type
   const started = STARTED.includes(job.status)
-  const checked = job.status !== 'uploaded'
+  const quarantined = job.status === 'quarantined'
+  const passed = scanPassed(job.scan_verdict) && !quarantined
+  const checked = job.status !== 'uploaded' && !quarantined
 
   const [settings, rows, journal, earlier, locations, profile] = await Promise.all([
     loadImportSettings(organizationId),
@@ -67,8 +83,8 @@ const ImportJobPage = async ({ params, searchParams }: { params: Promise<{ id: s
     loadImportProfile(organizationId, job.profile_id)
   ])
 
-  const sample = ['uploaded', 'validated', 'awaiting_approval'].includes(job.status) ? await importFileSample(job) : {}
-  const names = await userNames([job.created_by, job.approved_by, job.rollback_requested_by, ...journal.map(entry => entry.actor_user_id)])
+  const sample = passed && ['uploaded', 'validated', 'awaiting_approval'].includes(job.status) ? await importFileSample(job) : {}
+  const names = await userNames([job.created_by, job.approved_by, job.rollback_requested_by, job.scan_override_by, job.run_by, ...journal.map(entry => entry.actor_user_id)])
 
   const runIssue = runProblem(rights, type, job.options?.duplicate_mode)
   const canRun = !runIssue
@@ -89,6 +105,8 @@ const ImportJobPage = async ({ params, searchParams }: { params: Promise<{ id: s
   const rollbackTotal = job.created_count + job.updated_count
   const mayRollBack = rights.manage && rights.create[type]
   const errorsCount = job.invalid_rows + job.failed_count + job.rollback_refused_count
+  const mayReviewScan = job.scan_verdict === 'failed' && !quarantined && rights.manage && job.created_by !== userId
+  const background = job.run_in_background && ['running', 'rolling_back'].includes(job.status)
 
   return (
     <div className='flex flex-col gap-6' data-import-page={job.job_number}>
@@ -107,10 +125,52 @@ const ImportJobPage = async ({ params, searchParams }: { params: Promise<{ id: s
             Uploaded by {names.get(job.created_by || '') || 'Unknown user'} on {formatWhen(job.created_at)}
             {job.approved_by ? ` · Approved by ${names.get(job.approved_by) || 'Unknown user'} on ${formatWhen(job.approved_at)}` : ''}
           </p>
+          <p className='text-textSecondary mt-1 text-sm' data-import-file-format={job.file_format}>
+            {job.file_format === 'xlsx' ? 'Excel workbook' : 'CSV file'}
+            {job.file_format === 'xlsx' && job.sheet_name ? (
+              <>
+                {' · Sheet '}
+                <span className='text-textPrimary font-medium' data-import-sheet>
+                  {job.sheet_name}
+                </span>
+              </>
+            ) : null}
+            {job.run_by ? ` · Run by ${names.get(job.run_by) || 'Unknown user'}` : ''}
+          </p>
         </div>
         <ImportStatusBadge status={job.status} />
       </div>
       <ImportTabs active='history' canRun={runnableTypes(rights).length > 0} canManage={rights.manage} />
+
+      {quarantined ? (
+        <div className='border-error text-error rounded-md border p-4 text-sm' data-import-quarantined>
+          <p className='font-semibold'>Quarantined: this file failed its malware scan.</p>
+          <p className='mt-1'>
+            {job.scan_detail ? job.scan_detail + '.' : 'The scanner flagged it.'} The file was not kept and nothing can be imported from it; this record stays as evidence. Check where the file came from, then upload a
+            clean copy.
+          </p>
+        </div>
+      ) : null}
+      {job.scan_verdict === 'failed' && !quarantined ? (
+        <div className='border-warning rounded-md border p-4 text-sm' data-import-scan-waiting>
+          <p className='text-warning font-semibold'>Waiting for a scan review.</p>
+          <p className='mt-1'>
+            The malware scan couldn&apos;t finish ({job.scan_detail || 'no verdict'}), so the file stays closed until someone with imports.manage, other than the uploader, reviews it.
+          </p>
+          {mayReviewScan ? (
+            <div className='mt-3'>
+              <ImportScanReview jobId={job.id} />
+            </div>
+          ) : (
+            <p className='text-textSecondary mt-2 text-xs'>{job.created_by === userId ? 'You uploaded it, so someone else reviews it.' : 'Ask an Import Center manager to review it.'}</p>
+          )}
+          {canRun && job.status === 'uploaded' ? (
+            <div className='mt-3'>
+              <ImportApproval jobId={job.id} canSubmit={false} canDecide={false} decideProblem={null} canCancel />
+            </div>
+          ) : null}
+        </div>
+      ) : null}
 
       {earlier.length ? (
         <p className='border-warning text-warning rounded-md border p-3 text-sm' data-same-file>
@@ -124,7 +184,7 @@ const ImportJobPage = async ({ params, searchParams }: { params: Promise<{ id: s
       ) : null}
       {runIssue && rights.run ? <p className='text-textSecondary text-sm'>{runIssue}</p> : null}
 
-      {!started && job.status !== 'canceled' ? (
+      {!started && passed && job.status !== 'canceled' ? (
         <Card data-import-step='mapping'>
           <CardHeader>
             <CardTitle>1. Match the columns</CardTitle>
@@ -276,7 +336,10 @@ const ImportJobPage = async ({ params, searchParams }: { params: Promise<{ id: s
             />
             {canRun && ((job.status === 'validated' && !job.needs_approval) || job.status === 'approved') ? (
               job.to_create + job.to_update > 0 ? (
-                <ImportRunButton jobId={job.id} total={job.to_create + job.to_update} label={`Import ${rowsLabel(job.to_create + job.to_update)}`} resume={false} />
+                <div className='flex flex-wrap items-start gap-2'>
+                  <ImportRunButton jobId={job.id} total={job.to_create + job.to_update} label={`Import ${rowsLabel(job.to_create + job.to_update)}`} resume={false} />
+                  <ImportStartInBackground jobId={job.id} />
+                </div>
               ) : (
                 <p className='text-textSecondary text-sm'>There is nothing to import: every row has problems or is skipped.</p>
               )
@@ -290,8 +353,15 @@ const ImportJobPage = async ({ params, searchParams }: { params: Promise<{ id: s
           <CardHeader>
             <CardTitle>Running</CardTitle>
           </CardHeader>
-          <CardContent>
-            <ImportRunButton jobId={job.id} total={rows.filter(row => row.status === 'pending').length} label='Continue the import' resume />
+          <CardContent className='flex flex-col gap-4'>
+            <ImportBackgroundToggle jobId={job.id} on={background} heartbeat={job.background_heartbeat_at} />
+            {background ? (
+              <p className='text-sm' data-import-background-progress>
+                {rowsLabel(rows.filter(row => row.status === 'pending').length)} left to apply.
+              </p>
+            ) : (
+              <ImportRunButton jobId={job.id} total={rows.filter(row => row.status === 'pending').length} label='Continue the import' resume />
+            )}
           </CardContent>
         </Card>
       ) : null}
@@ -317,7 +387,8 @@ const ImportJobPage = async ({ params, searchParams }: { params: Promise<{ id: s
             <p className='text-textSecondary text-sm'>
               Removes the records this import created and puts back what it updated, newest first. A record something else now depends on, or that was changed since, is kept and the row says why.
             </p>
-            <ImportRollback jobId={job.id} total={rollbackTotal} inProgress={job.status === 'rolling_back'} />
+            {job.status === 'rolling_back' ? <ImportBackgroundToggle jobId={job.id} on={background} heartbeat={job.background_heartbeat_at} /> : null}
+            {background ? null : <ImportRollback jobId={job.id} total={rollbackTotal} inProgress={job.status === 'rolling_back'} />}
           </CardContent>
         </Card>
       ) : null}
@@ -326,6 +397,29 @@ const ImportJobPage = async ({ params, searchParams }: { params: Promise<{ id: s
           Rolled back by {names.get(job.rollback_requested_by || '') || 'Unknown user'}: {job.rollback_reason}
         </p>
       ) : null}
+
+      <Card data-import-scan={job.scan_verdict}>
+        <CardHeader>
+          <CardTitle>Malware scan</CardTitle>
+        </CardHeader>
+        <CardContent className='flex flex-col gap-1 text-sm'>
+          <p>
+            <span className='font-medium' data-import-scan-verdict>
+              {SCAN_VERDICT_LABELS[job.scan_verdict] || job.scan_verdict}
+            </span>
+            {job.scan_detail ? <span className='text-textSecondary'> · {job.scan_detail}</span> : null}
+          </p>
+          <p className='text-textSecondary text-xs' data-import-scan-engine>
+            Scanned by {job.scan_engine || 'unknown engine'}
+            {job.scanned_at ? ` on ${formatWhen(job.scanned_at)}` : ''}
+          </p>
+          {job.scan_override_by ? (
+            <p className='text-xs' data-import-scan-override>
+              Released by {names.get(job.scan_override_by) || 'Unknown user'} on {formatWhen(job.scan_override_at)}: {job.scan_override_note}
+            </p>
+          ) : null}
+        </CardContent>
+      </Card>
 
       <Card data-import-journal>
         <CardHeader>

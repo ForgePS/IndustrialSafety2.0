@@ -12,7 +12,10 @@
  */
 
 export const SCAN_TARGET_TYPES = ['asset', 'location', 'form', 'vehicle'] as const
-export type ScanTargetType = (typeof SCAN_TARGET_TYPES)[number]
+
+/** Port slice 24: rack and dock-door QR codes, made from the warehouse pages (not offered in the generic QR form). */
+export const WAREHOUSE_SCAN_TARGET_TYPES = ['warehouse_rack', 'warehouse_dock'] as const
+export type ScanTargetType = (typeof SCAN_TARGET_TYPES)[number] | (typeof WAREHOUSE_SCAN_TARGET_TYPES)[number]
 
 export const SCAN_ACCESS_MODES = ['signed_in', 'employee_number', 'public_report'] as const
 export type ScanAccessMode = (typeof SCAN_ACCESS_MODES)[number]
@@ -177,6 +180,9 @@ export type ScanActionId =
   | 'machine_pre_use'
   | 'machine_defect'
   | 'chemical_sds'
+  | 'warehouse_rack_damage'
+  | 'warehouse_rack_inspect'
+  | 'warehouse_dock_check'
 
 export type ScanAction = {
   id: ScanActionId
@@ -227,6 +233,9 @@ export type ScanMenuInput = {
 
   /** Published templates for config.formTemplateIds (and the target form), in display order. */
   forms?: { id: string; title: string }[]
+
+  /** Port slice 24: the rack's status (removed racks offer nothing) or the dock door's status. */
+  warehouseStatus?: string | null
 }
 
 const has = (viewer: ScanViewer, ...keys: string[]) => viewer.kind === 'user' && keys.some(key => viewer.permissions.includes(key))
@@ -294,9 +303,35 @@ const buildVehicleScanActions = (input: ScanMenuInput): ScanAction[] => {
   return actions
 }
 
+/**
+ * Port slice 24: a rack QR offers damage reporting (employees by number, or signed-in members with a warehouse
+ * permission) and, for signed-in inspectors, the rack inspection; a dock-door QR offers the dock check to signed-in
+ * inspectors. The scan pages check the location again.
+ */
+const buildWarehouseScanActions = (input: ScanMenuInput): ScanAction[] => {
+  if (input.warehouseStatus === 'removed') return []
+
+  if (input.targetType === 'warehouse_rack') {
+    return [
+      {
+        id: 'warehouse_rack_damage',
+        label: 'Report rack damage',
+        description: 'A bent upright, a dislodged beam, missing locks or anchors. Red damage takes the rack out of service.',
+        href: `/scan/${input.token}/warehouse/damage`
+      },
+      { id: 'warehouse_rack_inspect', label: 'Inspect this rack', description: 'The internal or expert rack inspection checklist.', href: `/scan/${input.token}/warehouse/inspect` }
+    ]
+  }
+
+  if (input.warehouseStatus === 'out_of_service') return []
+
+  return [{ id: 'warehouse_dock_check', label: 'Dock check', description: 'Check the trailer is restrained and safe before loading or unloading.', href: `/scan/${input.token}/warehouse/dock` }]
+}
+
 /** Every action this QR offers, before the viewer filter. */
 export const buildScanActions = (input: ScanMenuInput): ScanAction[] => {
   if (input.targetType === 'vehicle') return buildVehicleScanActions(input)
+  if (input.targetType === 'warehouse_rack' || input.targetType === 'warehouse_dock') return buildWarehouseScanActions(input)
 
   const { config, targetType } = input
   const isAsset = targetType === 'asset'
@@ -444,6 +479,12 @@ export const canUseScanAction = (action: ScanAction, viewer: ScanViewer, accessM
     case 'machine_pre_use':
     case 'machine_defect':
       return viewer.kind === 'employee' || has(viewer, 'machines.inspect', 'machines.manage')
+    case 'warehouse_rack_damage':
+      return viewer.kind === 'employee' || has(viewer, 'warehouse.report', 'warehouse.inspect', 'warehouse.manage')
+    case 'warehouse_rack_inspect':
+      return has(viewer, 'warehouse.inspect', 'warehouse.manage')
+    case 'warehouse_dock_check':
+      return has(viewer, 'warehouse.inspect')
     case 'out_of_service':
       return viewer.kind === 'employee' || has(viewer, 'qr_management.service_status', 'assets_equipment.edit')
     case 'return_to_service':

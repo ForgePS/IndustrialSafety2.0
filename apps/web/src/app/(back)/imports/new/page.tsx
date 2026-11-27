@@ -25,7 +25,7 @@ const NewImportPage = async ({ searchParams }: { searchParams: Promise<{ type?: 
     <div className='flex flex-col gap-6'>
       <div>
         <h1 className='text-textPrimary text-3xl font-bold'>New import</h1>
-        <p className='text-textSecondary mt-2'>Upload a CSV. Next you match its columns, check every row, and then run it.</p>
+        <p className='text-textSecondary mt-2'>Upload a CSV or an Excel workbook (.xlsx). Next you match its columns, check every row, and then run it.</p>
       </div>
       <ImportTabs active='new' canRun canManage={rights.manage} />
       <Card>

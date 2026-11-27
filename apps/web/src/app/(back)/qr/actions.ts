@@ -118,6 +118,23 @@ const validateTarget = async ({
   targetId: string | null
   current?: { target_type: string; target_id: string } | null
 }): Promise<{ target: ValidatedTarget } | { error: string }> => {
+  // Port slice 24: rack and dock-door QRs are made on the warehouse pages; here they keep their target (name, status and access may change).
+  if (targetType === 'warehouse_rack' || targetType === 'warehouse_dock') {
+    if (!targetId || current?.target_type !== targetType || current?.target_id !== targetId) return { error: 'Make rack and dock-door QR codes from the rack or dock page.' }
+
+    const { data: row } = await supabase
+      .from(targetType === 'warehouse_rack' ? 'forge_warehouse_racks' : 'forge_warehouse_docks')
+      .select(targetType === 'warehouse_rack' ? 'id, rack_number, label, location_id' : 'id, door_number, location_id')
+      .eq('organization_id', organizationId)
+      .eq('id', targetId)
+      .maybeSingle()
+
+    if (!row) return { error: 'The rack or dock door was not found.' }
+    if (!(await locationWithinScope({ organizationId, userId, scope, locationId: row.location_id }))) return { error: 'This QR code is outside your QR Management scope.' }
+
+    return { target: { type: targetType, id: row.id, label: targetType === 'warehouse_rack' ? row.rack_number + ' · ' + row.label : 'Dock door ' + row.door_number } }
+  }
+
   if (!(SCAN_TARGET_TYPES as readonly string[]).includes(targetType)) return { error: 'Choose what this QR code points to.' }
 
   if (!targetId) {

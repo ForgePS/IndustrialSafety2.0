@@ -2,7 +2,7 @@
 
 1.0 had a universal import platform (`legacy/forge-platform`: `packages/imports`, `apps/platform-api/src/modules/imports`, `apps/worker-service/src/adapters`, migrations 0022–0027). A file went through upload, malware scan, mapping, validation, preview, approval, queued batch execution and rollback. Every row had a journal entry, duplicate candidates, errors, retries and a rollback classification. Authorized adapters covered personnel, fleet vehicles, departments, sites, positions, employment types and training records.
 
-2.0 keeps that model: the job, its rows and the state machine live in the database, and the adapters run in the app. It adds chemicals and chemical containers, which brings in 1.0's sanitation chemical list (the data migration left over from slice 22).
+2.0 keeps that model: the job, its rows and the state machine live in the database, and the adapters run in the app. It adds chemicals and chemical containers, which brings in 1.0's sanitation chemical list (the data migration left over from slice 22). Slice 23c adds Excel workbooks, the malware scan of every upload and background runs.
 
 Menu: **System Tools** → Import Center (`/imports`).
 
@@ -23,17 +23,53 @@ Menu: **System Tools** → Import Center (`/imports`).
 
 ### Steps
 
-1. **Upload** (`/imports/new`): choose the type and a CSV (up to 10 MB, private bucket `forge-imports`), optionally a saved mapping. A template CSV is offered for each type. The file's SHA-256 is kept; a file already imported for the same type gets a warning on the preview.
+1. **Upload** (`/imports/new`): choose the type and a CSV or Excel workbook (.xlsx; up to 10 MB, private bucket `forge-imports`), optionally a saved mapping and, for a workbook, the sheet. A template CSV is offered for each type. Every file is scanned for malware before it is kept (see below). The file's SHA-256 is kept; a file already imported for the same type gets a warning on the preview.
 2. **Map**: each column to a field, recognised from the field's key, label and aliases (including 1.0 column names). Required fields are flagged; a field takes one column. A mapping can be saved per type.
 3. **Preview**: every row is cleaned (dates in ISO or US form, numbers, emails, lists as `a; b` or 1.0 JSON arrays, enum aliases such as "Gallons" → gal) and checked. Rows show problems (not imported), warnings, a match with an existing record or an earlier row of the file, and the planned operation: create, update or skip. Duplicates are skipped or updated (option); an update writes only the cells the row gives and never clears a value.
 4. **Approval**: an import that would create or update at least the threshold of rows (100) needs approval by someone other than the uploader. Sent back needs a note and returns it to validation.
-5. **Run**: rows are applied in batches of 50. Each row takes its result once (`forge_import_record_row` refuses a second), so an interrupted run resumes where it stopped. A failing row is recorded with its error and the run continues. Failed rows can be retried (5 attempts), and the errors download as CSV.
+5. **Run**: rows are applied in batches of 50. Each row takes its result once (`forge_import_record_row` refuses a second), so an interrupted run resumes where it stopped. A failing row is recorded with its error and the run continues. Failed rows can be retried (5 attempts), and the errors download as CSV. A run (or a rollback) can be left to run in the background instead of keeping the page open (see below).
 6. **Rollback** (`imports.manage`), within the rollback window (30 days), with a reason. Rows are reversed newest first:
    - a created record is removed unless something now depends on it (for example a person with training records, a location with people, a chemical with containers, an uploaded SDS or exposures, a vehicle with inspections);
    - an updated record is restored only if it still matches what the import wrote.
 
    A row that can't be reversed is kept, with the reason, and the job ends **partly rolled back**. An import whose records a later import changed can't be rolled back until that one is.
 7. **History**: every job, its counts, who ran and approved it, and its journal (upload, validation, approval, run, retries, rollback), which can't be changed.
+
+### File formats (23c)
+
+| Format | How it is read |
+|---|---|
+| CSV | UTF-8 text, RFC 4180 (quoted fields, doubled quotes, CRLF or LF, a leading BOM). Blank lines are dropped. |
+| Excel (.xlsx) | One sheet: the one named on upload (`Sheet`, as on its tab), else the first visible sheet. The first row is the headings, the rest are rows exactly as a CSV's. Shared and inline strings, numbers (without float noise), TRUE/FALSE, cached formula results (formulas are never evaluated) and date-formatted cells as YYYY-MM-DD (1900 and 1904 date systems). |
+
+- The job keeps the format and the sheet read (`file_format`, `sheet_name`); the job page shows them, and every later read of the stored file (the mapping sample, validation) uses that sheet. Workbooks are stored as `<org>/<uuid>.xlsx` with the spreadsheet content type, CSVs as `<org>/<uuid>.csv`.
+- A sheet name that isn't in the workbook is refused with the sheets it has. A workbook that is too large is refused rather than cut short (the reader stops two rows past the largest file).
+- Refused: old Excel (.xls), macro-enabled and binary workbooks (.xlsm, .xltm, .xlsb), password-protected workbooks, a file named .xlsx that isn't one, and anything that is neither CSV text nor a workbook.
+- The reader (`src/lib/forgeXlsx.ts`) has no dependency; it refuses ZIP64, encrypted entries, unsafe paths, too many parts and zip-bomb ratios.
+- The templates stay CSV; they open in Excel and can be saved as either.
+
+### Malware scan (23c)
+
+Port of 1.0 `packages/imports/src/security` (`malware.ts`, `gate.ts`). Every upload is scanned before it is stored (`src/lib/forgeImportScan.ts`), and the job keeps the result (`scan_verdict`, `scan_engine`, `scan_detail`, `scanned_at`):
+
+- **Built-in checks** (always, engine `forge-builtin-1`): the EICAR anti-virus test signature anywhere in the file or in any unpacked part of a workbook → infected; a program (Windows, Linux or macOS executable) or binary content in a CSV → suspicious; a workbook with macros, embedded objects, ActiveX controls or links to other workbooks → suspicious; an unsafe workbook container → suspicious.
+- **ClamAV** (when `FORGE_CLAMAV_HOST` is set): the file is streamed to clamd (INSTREAM). FOUND → infected. A timeout, refused connection or unexpected reply → **failed** (fail closed). The worse of the two verdicts wins; the engine is `forge-builtin-1+clamav`.
+
+| Verdict | What happens |
+|---|---|
+| Clean | The job goes on as before. |
+| Infected / suspicious | The file is **not stored**. The job is still created, **Quarantined**, as evidence (file name, size, SHA-256, the scan result), with an audit entry (`import.quarantined`). A quarantined job can't be mapped, validated, run, canceled or released, and has no file to download. |
+| Failed | The file is stored but closed: the job page says **Waiting for a scan review**. Someone with `imports.manage` other than the uploader releases it with a note (`forge_import_scan_override`, audit `import.scan_override`); the verdict becomes **Released after review** and the import goes on. |
+
+The job page shows the verdict, the engine and when it was scanned (and who released it, with the note). Jobs from before 23c are marked clean by `legacy-upload-check`.
+
+### Background runs (23c)
+
+A running import, or a rollback in progress, can be left to the scheduled worker:
+
+- **Run in the background** next to the run button starts the import and hands it over at once; on a running import or a rollback, the **Run in the background** checkbox hands it over or takes it back. While it is in the background the page doesn't run batches (it shows what is left and the worker's last pass).
+- `/api/imports/cron` (every few minutes, job `imports` in the frequent cadence of `scripts/run-forge-crons.mjs`) takes each such job (a lease, so two calls never apply the same rows), acts as the person who started the run (`run_by`, recorded on start) or asked for the rollback, and applies batches until the job is finished or about 40 seconds have passed; the next call carries on. Each pass marks a heartbeat. Finishing is the same as in the browser (status, counts, audit entry); background is turned off when the job leaves running or rolling back.
+- Before each pass the worker checks that person again: still active in the company, `imports.run` and the type's permission for a run, `imports.manage` and the type's permission for a rollback. If not, or if a batch fails, it turns background off and writes the reason to the journal ("Background run stopped: ..."); the job stays running for someone to continue.
 
 ### Settings (`/imports/settings`)
 
@@ -45,6 +81,15 @@ Menu: **System Tools** → Import Center (`/imports`).
 
 Saved mappings can be removed here.
 
+Environment (server):
+
+| Variable | Default | Meaning |
+|---|---|---|
+| `FORGE_CLAMAV_HOST` | unset | clamd host; unset = built-in checks only |
+| `FORGE_CLAMAV_PORT` | 3310 | clamd port |
+| `FORGE_CLAMAV_TIMEOUT_MS` | 30000 | no reply in this time → scan failed (waits for review) |
+| `FORGE_CRON_SECRET` | | bearer secret for `/api/imports/cron` |
+
 ## Permissions
 
 | Permission | Lets you |
@@ -52,7 +97,7 @@ Saved mappings can be removed here.
 | `imports.view` | See imports, rows, results and history |
 | `imports.run` | Upload, map, validate and run imports, for types whose records you may also change |
 | `imports.approve` | Approve large imports uploaded by someone else |
-| `imports.manage` | Roll back, manage saved mappings and change settings |
+| `imports.manage` | Roll back, manage saved mappings, change settings, and release a file whose scan didn't finish (not one you uploaded) |
 
 All are company-wide. Running a type also needs that module's own write permission (for example `chemicals.manage`). Defaults: safety manager view, run and approve; company admin, company administrator and owner all four.
 
@@ -66,17 +111,27 @@ All are company-wide. Running a type also needs that module's own write permissi
 
 `20261130120000_s23b_import_rollback.sql`: `forge_import_dependents`, `forge_import_rolling_back_target`, and `forge_chemical_remove_imported` / `forge_chemical_container_remove_imported`, which remove an imported chemical or container only while its import is rolling back and nothing depends on it.
 
-App: `src/lib/forgeImportRules.ts` (fields and aliases, mapping, row checks, match keys, state machine mirror), `forgeImportAccess.ts`, `forgeImportServer.ts`, `forgeImportAdapters.ts`; pages under `src/app/(back)/imports/`, components under `src/components/imports/`.
+`20261201100000_s23c_import_security.sql`:
+- **Jobs** gain `file_format` (csv, xlsx), `sheet_name`, `scan_verdict` (clean, infected, suspicious, failed, overridden), `scan_engine`, `scan_detail`, `scanned_at`, `scan_override_by` / `_at` / `_note`, `run_by`, `run_in_background`, `background_heartbeat_at`; status **quarantined**.
+- `forge_import_create_job` requires `scan_verdict` and `scan_engine` (and takes `file_format`, `sheet_name`, `scan_detail`); infected or suspicious → quarantined with no storage path. Journal entry `scanned`.
+- `forge_import_scan_override` (only a failed scan, not by the uploader, note required), `forge_import_set_background` (on only while running or rolling back), `forge_import_heartbeat`.
+- **Triggers:** no validating, approving or running a job whose scan isn't clean or released; no staging rows for one; a quarantined job stays quarantined; background is cleared when a job leaves running or rolling back; `run_by` is the actor of the start.
+
+`20261201110000_s23d_import_followups.sql`: `background_lease_until`, `forge_import_claim_background` (lease a job for one worker pass), `forge_import_release_background`, `forge_import_stop_background` (hand back with the reason in the journal).
+
+App: `src/lib/forgeImportRules.ts` (fields and aliases, mapping, row checks, match keys, state machine mirror), `forgeImportAccess.ts`, `forgeImportServer.ts` (23c: `readImportTable`, the scan in `startImport`, `runBackgroundImports`), `forgeImportAdapters.ts`, `forgeXlsx.ts`, `forgeImportScan.ts`; pages under `src/app/(back)/imports/`, components under `src/components/imports/`; the worker at `src/app/api/imports/cron/route.ts`.
 
 ## Tests
 
-- **Unit:** `node --experimental-strip-types --test apps/web/tests/port-s23-import-rules.test.cjs` (10)
-- **Database:** `node apps/web/tests/port-s23-imports-db.cjs` (needs Docker): state machine, approval by someone else, once-only row results, retry limit, rollback window and the later-import block, rollback helpers, guards, no direct access, permissions, menu and bucket.
-- **Playwright:** `port-s23-imports.spec.cjs` (3): a personnel CSV with a bad row and a duplicate through preview, run and rollback; a chemicals CSV with 1.0 columns restricted to the listed location; approval above the threshold refused for the uploader, and a view-only user can't run.
+- **Unit:** `node --experimental-strip-types --test apps/web/tests/port-s23-import-rules.test.cjs` (10) and `apps/web/tests/port-s23c-xlsx-scan.test.cjs` (7: workbook reading, dates, unsafe containers, format detection, the built-in scan, ClamAV replies and an unreachable ClamAV failing closed).
+- **Database:** `node apps/web/tests/port-s23-imports-db.cjs` (needs Docker): state machine, approval by someone else, once-only row results, retry limit, rollback window and the later-import block, rollback helpers, guards, no direct access, permissions, menu and bucket; 23c: a job needs a scan result; infected and suspicious land quarantined with no file and nothing moves them (stage, cancel, start, release, background; the triggers refuse it even inside the workflow); a failed scan blocks staging until someone other than the uploader releases it with a note; background only while running, `run_by` on start, the worker's lease and hand-back, cleared on finish.
+- **Cron:** `node apps/web/tests/port-s23c-imports-cron.cjs` (dev server running, `FORGE_CRON_SECRET`): a wrong secret is refused; a job left in the background is finished as the person who started it; a job whose runner can't run imports is stopped with a journal entry; a rollback left in the background is finished.
+- **Playwright:** `port-s23-imports.spec.cjs` (3): a personnel CSV with a bad row and a duplicate through preview, run and rollback; a chemicals CSV with 1.0 columns restricted to the listed location; approval above the threshold refused for the uploader, and a view-only user can't run. `port-s23c-imports.spec.cjs` (7): locations, training records, fleet vehicles and chemical containers through preview, run and rollback; an .xlsx workbook built in the test with two sheets, the chosen sheet read and its date cell landing as the hire date (and a missing sheet refused); a file carrying the EICAR test string quarantined (assembled at run time and posted from memory, never written to disk); the background toggle and the cron finishing the run.
 - **Clean-up:** each run removes only its own tagged records, as `supabase_admin` in replica mode, children first.
 
 ## Remaining
 
-- Excel (.xlsx) files; CSV only for now.
-- Large files run in batches from the browser; 1.0's background worker and malware scan of uploads aren't ported.
-- Locations, training records, vehicles and containers have database and adapter coverage but no browser test.
+- The sheet of a workbook is typed on upload; the form doesn't list the workbook's sheets (a wrong name is refused with the list).
+- ClamAV is covered by unit tests (replies, a fake clamd over a socket, an unreachable scanner) and the database contract, not end to end against a real clamd through the app (the dev server can't take new environment variables).
+- A background job whose person lost the rights stays running until someone with the rights continues it in the browser. Leaving it to the background again doesn't help: the worker always acts as the person who started the run (`run_by`), so it is stopped again; there is no "take over the run" yet.
+- ClamAV runs once, at upload; files kept before a scanner was configured are not rescanned.

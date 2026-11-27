@@ -5,6 +5,9 @@ import type { ScanQr, ScanTarget } from '@/lib/forgeScanContext'
 import type { ScanViewer } from '@/lib/forgeScanRules'
 import { scanPath } from '@/lib/forgeScanRules'
 
+/** Port slice 24: rack and dock-door statuses. */
+const WAREHOUSE_STATUS_LABELS: Record<string, string> = { in_service: 'In service', restricted: 'Restricted: amber damage', out_of_service: 'Out of service', removed: 'Removed' }
+
 const STATUS_LABELS: Record<string, string> = {
   active: 'In service',
   out_of_service: 'Out of service',
@@ -36,9 +39,10 @@ const ScanPageShell = ({
   back?: boolean
   children: React.ReactNode
 }) => {
-  const hasStatus = target.type === 'asset' || target.type === 'vehicle'
+  const warehouse = target.type === 'warehouse_rack' || target.type === 'warehouse_dock'
+  const hasStatus = target.type === 'asset' || target.type === 'vehicle' || warehouse
   const outOfService = hasStatus && target.status === 'out_of_service'
-  const statusLabels: Record<string, string> = target.type === 'vehicle' ? VEHICLE_STATUS_LABELS : STATUS_LABELS
+  const statusLabels: Record<string, string> = target.type === 'vehicle' ? VEHICLE_STATUS_LABELS : warehouse ? WAREHOUSE_STATUS_LABELS : STATUS_LABELS
 
   return (
     <main className='bg-background min-h-screen px-4 py-6' data-scan-page={qr.qrNumber}>
@@ -53,7 +57,9 @@ const ScanPageShell = ({
               ? [target.type === 'vehicle' ? 'Vehicle ' + target.number : target.number, target.locationName].filter(Boolean).join(' · ')
               : target.type === 'location'
                 ? 'Location'
-                : 'Form'}
+                : warehouse
+                  ? [target.type === 'warehouse_rack' ? 'Rack' : 'Dock door', target.locationName].filter(Boolean).join(' · ')
+                  : 'Form'}
             {' · '}
             {qr.qrNumber}
           </p>

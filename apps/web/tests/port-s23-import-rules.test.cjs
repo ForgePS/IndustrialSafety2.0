@@ -130,7 +130,11 @@ test('the job state machine mirrors the database', () => {
   assert.equal(rules.rollbackOpen({ ...done, status: 'rolled_back' }, rules.DEFAULT_IMPORT_SETTINGS, now), false)
   assert.equal(rules.needsApproval(100), true)
   assert.equal(rules.needsApproval(99), false)
-  assert.equal(rules.IMPORT_STATUSES.length, 12)
+  assert.equal(rules.IMPORT_STATUSES.length, 13)
+  assert.equal(rules.IMPORT_STATUS_LABELS.quarantined, 'Quarantined')
+  assert.equal(rules.SCAN_VERDICT_LABELS.overridden, 'Released after review')
+  assert.equal(rules.scanPassed('overridden'), true)
+  assert.equal(rules.scanPassed('failed'), false)
 })
 
 test('settings, lists and labels', () => {

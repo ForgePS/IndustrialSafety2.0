@@ -26,6 +26,8 @@ import { getScopedTasks } from '@/lib/forgeTasks'
 import { getTrainingOverview } from '@/lib/forgeTraining'
 import { trainingTodayIso } from '@/lib/forgeTrainingLms'
 import { assignmentOverdue } from '@/lib/forgeTrainingManageRules'
+import { companyTimeZone as warehouseTimeZone, listDamage as listRackDamage, listRacks, warehouseRights } from '@/lib/forgeWarehouseAccess'
+import { todayIn as warehouseToday } from '@/lib/forgeWarehouseRules'
 import { getScopedWcCases } from '@/lib/forgeWorkersComp'
 import {
   SAFETY_PERIODS,
@@ -346,6 +348,29 @@ export const getDashboardData = async ({
     if (chemicals !== null) {
       attention.push({ key: 'chemical-requests', label: 'Chemical requests waiting', count: chemicals.requests, href: '/chemicals/list?status=requested', tone: 'warning' })
       attention.push({ key: 'chemical-exposures-over', label: 'Exposures over the limit', count: chemicals.over, href: '/chemicals/exposures?result=over_limit', tone: 'danger' })
+    }
+  }
+
+  // Port slice 24: racks out of service and amber rack damage past its repair date, at the locations the viewer manages
+  // warehouse safety for.
+  if (allowed(access, 'warehouse.manage')) {
+    const warehouse = await quietly('warehouse racks', async () => {
+      const rights = await warehouseRights(organizationId, userId, access)
+      const racks = await listRacks({ organizationId, grant: rights.manage })
+
+      if (!racks.length) return { out: 0, late: 0 }
+      const [damage, timeZone] = await Promise.all([listRackDamage({ organizationId, rackIds: racks.map(rack => rack.id), openOnly: true }), warehouseTimeZone(organizationId)])
+      const today = warehouseToday(timeZone)
+
+      return {
+        out: racks.filter(rack => rack.status === 'out_of_service').length,
+        late: damage.filter(item => item.severity === 'amber' && item.repair_due_on && item.repair_due_on < today).length
+      }
+    })
+
+    if (warehouse !== null) {
+      attention.push({ key: 'warehouse-racks-out', label: 'Racks out of service', count: warehouse.out, href: '/warehouse/racks?status=out_of_service', tone: 'danger' })
+      attention.push({ key: 'warehouse-amber-late', label: 'Rack damage past its repair date', count: warehouse.late, href: '/warehouse/racks?status=restricted', tone: 'warning' })
     }
   }
 

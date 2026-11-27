@@ -50,7 +50,10 @@ const ICONS: Record<ScanActionId, IconType> = {
   crane_shift_inspection: TbClipboardCheck,
   machine_pre_use: TbClipboardCheck,
   machine_defect: TbAlertTriangle,
-  chemical_sds: TbFileText
+  chemical_sds: TbFileText,
+  warehouse_rack_damage: TbAlertTriangle,
+  warehouse_rack_inspect: TbClipboardCheck,
+  warehouse_dock_check: TbClipboardList
 }
 
 /** ?next= key for actions that live on their own scan page. */
@@ -64,7 +67,10 @@ const NEXT_KEYS: Partial<Record<ScanActionId, string>> = {
   dvir_post_trip: 'dvir-post_trip',
   crane_shift_inspection: 'crane-shift',
   machine_pre_use: 'machine-pre-use',
-  machine_defect: 'machine-defect'
+  machine_defect: 'machine-defect',
+  warehouse_rack_damage: 'warehouse-damage',
+  warehouse_rack_inspect: 'warehouse-inspect',
+  warehouse_dock_check: 'warehouse-dock'
 }
 
 const NEXT_LABELS: Record<string, string> = {
@@ -77,8 +83,13 @@ const NEXT_LABELS: Record<string, string> = {
   'dvir-post_trip': 'fill out the post-trip DVIR',
   'crane-shift': 'start the crane shift inspection',
   'machine-pre-use': 'start the machine pre-use inspection',
-  'machine-defect': 'report a machine defect'
+  'machine-defect': 'report a machine defect',
+  'warehouse-damage': 'report rack damage',
+  'warehouse-inspect': 'inspect this rack',
+  'warehouse-dock': 'do the dock check'
 }
+
+const WAREHOUSE_NEXT: Record<string, string> = { 'warehouse-damage': 'warehouse/damage', 'warehouse-inspect': 'warehouse/inspect', 'warehouse-dock': 'warehouse/dock' }
 
 const nextSubPath = (next: string | null) =>
   next === 'report'
@@ -95,7 +106,9 @@ const nextSubPath = (next: string | null) =>
               ? 'machine'
               : next === 'machine-defect'
                 ? 'machine/defect'
-                : ''
+                : next?.startsWith('warehouse-')
+                  ? WAREHOUSE_NEXT[next] || ''
+                  : ''
 
 const actionHref = (token: string, action: ScanAction) => {
   if (action.id === 'report_issue') return `/scan/${token}/report`

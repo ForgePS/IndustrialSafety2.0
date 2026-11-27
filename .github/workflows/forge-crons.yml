@@ -13,8 +13,8 @@ name: Forge scheduled jobs
 
 on:
   schedule:
-    - cron: '*/5 * * * *' # frequent: helpdesk, permits, scheduled reports, Forge AI events
-    - cron: '7 * * * *' # hourly: corrective actions, training, workers' comp, fleet
+    - cron: '*/5 * * * *' # frequent: helpdesk, permits, scheduled reports, Forge AI events, background imports
+    - cron: '7 * * * *' # hourly: corrective actions, training, workers' comp, fleet, warehouse
     - cron: '15 11 * * *' # daily (about 5-6 am US Central): document, forklift, crane reminders; Forge AI cycle
   workflow_dispatch:
     inputs:

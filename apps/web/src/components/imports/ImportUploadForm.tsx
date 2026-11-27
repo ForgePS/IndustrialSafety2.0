@@ -14,12 +14,14 @@ const field = 'bg-background w-full rounded-md border px-3 py-2 text-sm'
 
 type Profile = { id: string; import_type: string; name: string }
 
-/** Port slice 23: choose what to import, a saved mapping (optional) and the CSV file. */
+/** Port slice 23: choose what to import, a saved mapping (optional) and the file (slice 23c: CSV or Excel .xlsx, and for a workbook the sheet). */
 const ImportUploadForm = ({ types, profiles, initialType }: { types: ImportType[]; profiles: Profile[]; initialType?: ImportType }) => {
   const router = useRouter()
   const [type, setType] = useState<ImportType>(initialType && types.includes(initialType) ? initialType : types[0])
   const [profileId, setProfileId] = useState('')
   const [file, setFile] = useState<File | null>(null)
+  const [sheet, setSheet] = useState('')
+  const workbook = Boolean(file && /\.xlsx$/i.test(file.name))
   const [pending, setPending] = useState(false)
   const choices = profiles.filter(profile => profile.import_type === type)
 
@@ -29,13 +31,14 @@ const ImportUploadForm = ({ types, profiles, initialType }: { types: ImportType[
       data-import-upload
       onSubmit={async event => {
         event.preventDefault()
-        if (!file) return void toast('error', 'Choose the CSV file.')
+        if (!file) return void toast('error', 'Choose the CSV or Excel file.')
         setPending(true)
         const body = new FormData()
 
         body.set('type', type)
         body.set('file', file)
         if (profileId) body.set('profileId', profileId)
+        if (workbook && sheet.trim()) body.set('sheet', sheet.trim())
 
         try {
           const response = await fetch('/imports/upload', { method: 'POST', body })
@@ -48,6 +51,7 @@ const ImportUploadForm = ({ types, profiles, initialType }: { types: ImportType[
             return
           }
 
+          if (result.quarantined) toast('error', 'The file failed its malware scan and was quarantined.')
           router.push('/imports/' + result.id)
         } catch {
           toast('error', 'The file could not be uploaded.')
@@ -86,10 +90,26 @@ const ImportUploadForm = ({ types, profiles, initialType }: { types: ImportType[
           </select>
         </label>
         <label className='flex flex-col gap-1 text-sm font-medium md:col-span-2'>
-          CSV file
-          <input type='file' name='file' accept='.csv,text/csv' required className={field} onChange={event => setFile(event.target.files?.[0] || null)} />
-          <span className='text-textSecondary text-xs font-normal'>The first row must be the column headings. Up to 10 MB.</span>
+          CSV or Excel .xlsx file
+          <input
+            type='file'
+            name='file'
+            accept='.csv,text/csv,.xlsx,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
+            required
+            className={field}
+            onChange={event => setFile(event.target.files?.[0] || null)}
+          />
+          <span className='text-textSecondary text-xs font-normal'>
+            The first row must be the column headings. Up to 10 MB. Every file is scanned for malware before it is kept; workbooks with macros, embedded objects or links to other files are refused.
+          </span>
         </label>
+        {workbook ? (
+          <label className='flex flex-col gap-1 text-sm font-medium md:col-span-2'>
+            Sheet (optional)
+            <input name='sheet' className={field} value={sheet} maxLength={120} onChange={event => setSheet(event.target.value)} placeholder='The first visible sheet' />
+            <span className='text-textSecondary text-xs font-normal'>The sheet&apos;s name as shown on its tab, when the workbook has several. Leave blank for the first one.</span>
+          </label>
+        ) : null}
       </fieldset>
       <div className='flex flex-wrap gap-2'>
         <Button type='submit' disabled={pending} data-import-upload-submit>

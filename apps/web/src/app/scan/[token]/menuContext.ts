@@ -118,7 +118,10 @@ export const SCAN_NEXT_PATHS: Record<string, string> = {
   'dvir-post_trip': 'dvir/post_trip',
   'crane-shift': 'crane',
   'machine-pre-use': 'machine',
-  'machine-defect': 'machine/defect'
+  'machine-defect': 'machine/defect',
+  'warehouse-damage': 'warehouse/damage',
+  'warehouse-inspect': 'warehouse/inspect',
+  'warehouse-dock': 'warehouse/dock'
 }
 
 export const scanNextPath = (token: string, next: string | null | undefined) => {

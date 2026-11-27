@@ -60,5 +60,38 @@ export const capaSourceLink = async (organizationId: string, sourceType: string 
     }
   }
 
+  // Port slice 24: rack damage links to its rack, an unsafe dock check to its dock door.
+  if (sourceType === 'warehouse_rack_damage') {
+    const { data } = await db()
+      .from('forge_warehouse_rack_damage')
+      .select('id, rack_id, severity, forge_warehouse_racks!inner(rack_number, label)')
+      .eq('organization_id', organizationId)
+      .eq('id', sourceId)
+      .maybeSingle()
+
+    if (!data) return null
+
+    return {
+      href: `/warehouse/racks/${data.rack_id}#damage-${data.id}`,
+      label: `Rack ${data.forge_warehouse_racks?.rack_number || ''} ${data.forge_warehouse_racks?.label || ''}: ${data.severity} damage`.replace(/\s+/g, ' ').trim()
+    }
+  }
+
+  if (sourceType === 'warehouse_dock_check') {
+    const { data } = await db()
+      .from('forge_warehouse_dock_checks')
+      .select('id, dock_id, check_number, trailer_number, forge_warehouse_docks!inner(door_number)')
+      .eq('organization_id', organizationId)
+      .eq('id', sourceId)
+      .maybeSingle()
+
+    if (!data) return null
+
+    return {
+      href: `/warehouse/docks/${data.dock_id}#check-${data.id}`,
+      label: `Dock check ${data.check_number}: door ${data.forge_warehouse_docks?.door_number || ''}, trailer ${data.trailer_number}`
+    }
+  }
+
   return null
 }

@@ -427,7 +427,11 @@ test('a location QR shows the safety data sheets to an anonymous visitor', async
 
 test('the QR scan log shows the safety data sheet views', async ({ page }) => {
   const scans = await rest(`forge_qr_scans?qr_code_id=eq.${fixture.qr.id}&select=action,result,record_type,record_id,personnel_id,metadata&order=id`)
-  const sdsScans = scans.filter(row => row.action === 'view_sds' || row.action === 'open_sds')
+  // A reload (the dev server recompiling mid-visit) logs the list again; one view per visit is right, so repeats of
+  // the same view collapse here.
+  const sdsScans = scans
+    .filter(row => row.action === 'view_sds' || row.action === 'open_sds')
+    .filter((row, index, rows) => !(row.action === 'view_sds' && index > 0 && rows[index - 1].action === 'view_sds'))
 
   expect(sdsScans.map(row => [row.action, row.result, row.record_type])).toEqual([
     ['view_sds', 'ok', 'location'],

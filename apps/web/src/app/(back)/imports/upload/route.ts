@@ -8,11 +8,14 @@ import { importSession, runProblem } from '@/lib/forgeImportAccess'
 import type { ImportType } from '@/lib/forgeImportRules'
 import { IMPORT_TYPES } from '@/lib/forgeImportRules'
 import { IMPORT_MAX_BYTES, loadImportProfile, startImport } from '@/lib/forgeImportServer'
+import { detectImportFormat } from '@/lib/forgeImportScan'
 
 /**
- * Port slice 23: upload a CSV for import (multipart: file, type, profileId). Up to 10 MB of UTF-8 text; the headers
- * are read, the row count checked against the company's largest file, and the file kept privately in 'forge-imports'
- * at <org>/<uuid>.csv with its sha256. Returns the new job's id.
+ * Port slice 23: upload a file for import (multipart: file, type, profileId, sheet). Slice 23c: a CSV (UTF-8 text) or an
+ * Excel workbook (.xlsx; `sheet` picks the sheet, else the first visible one), up to 10 MB. Every file is scanned for
+ * malware before it is stored (startImport): an infected or suspicious file is not stored and its job is created
+ * quarantined, as evidence; a scan that couldn't finish waits for a manager's review. Returns the new job's id (and
+ * `quarantined` when it was).
  */
 export async function POST(request: Request) {
   if (!sameOrigin(request)) return fail('Invalid request origin.', 403)
@@ -25,35 +28,47 @@ export async function POST(request: Request) {
   const file = form?.get('file')
   const type = String(form?.get('type') || '')
   const profileId = String(form?.get('profileId') || '') || null
+  const sheet = String(form?.get('sheet') || '').trim().slice(0, 120) || null
 
   if (!(IMPORT_TYPES as readonly string[]).includes(type)) return fail('Choose what to import.', 400)
   const problem = runProblem(who.rights, type as ImportType)
 
   if (problem) return fail(problem, 403)
-  if (!(file instanceof File) || file.size < 1) return fail('Choose the CSV file.', 400)
+  if (!(file instanceof File) || file.size < 1) return fail('Choose the CSV or Excel file.', 400)
   if (file.size > IMPORT_MAX_BYTES) return fail('Files must be 10 MB or smaller.', 400)
 
   const bytes = new Uint8Array(await file.arrayBuffer())
+  const fileName = safeFileName(file.name)
+  const detected = detectImportFormat(bytes, fileName)
 
-  // A spreadsheet saved as .xlsx, or any binary file, is refused: CSV is text.
-  if (bytes.slice(0, 4096).some(byte => byte === 0) || (bytes[0] === 0x50 && bytes[1] === 0x4b)) return fail('Save the spreadsheet as CSV (comma separated) and upload that.', 400)
+  if ('problem' in detected) return fail(detected.problem, 400)
 
   const profile = profileId ? await loadImportProfile(who.organizationId, profileId) : null
 
   if (profileId && (!profile || profile.import_type !== type)) return fail("That saved mapping wasn't found for this import.", 400)
 
-  const started = await startImport({ organizationId: who.organizationId, userId: who.userId, type: type as ImportType, fileName: safeFileName(file.name), bytes, profileId: profile?.id || null })
+  const started = await startImport({ organizationId: who.organizationId, userId: who.userId, type: type as ImportType, fileName, bytes, profileId: profile?.id || null, sheet })
 
   if (started.error) return fail(started.error, 400)
   await writeForgeAudit({
     actorUserId: who.userId,
     organizationId: who.organizationId,
-    action: 'import.uploaded',
+    action: started.quarantined ? 'import.quarantined' : 'import.uploaded',
     entityType: 'import_job',
     entityId: started.id as string,
-    afterValue: { import_type: type, file_name: safeFileName(file.name), size_bytes: file.size }
+    afterValue: {
+      import_type: type,
+      file_name: fileName,
+      size_bytes: file.size,
+      file_format: started.format,
+      sheet_name: started.sheetName || null,
+      scan_verdict: started.scan?.verdict,
+      scan_engine: started.scan?.engine,
+      scan_detail: started.scan?.detail || null
+    },
+    reason: started.quarantined ? `Malware scan: ${started.scan?.detail || started.scan?.verdict}` : undefined
   }).catch(() => {})
   revalidatePath('/imports')
 
-  return NextResponse.json({ id: started.id })
+  return NextResponse.json({ id: started.id, quarantined: Boolean(started.quarantined) })
 }

@@ -17,6 +17,7 @@ import {
   runImportBatch,
   saveImportProfile,
   saveImportSettings,
+  setImportBackground,
   stageImport,
   transitionImport
 } from '@/lib/forgeImportServer'
@@ -24,8 +25,10 @@ import {
 /**
  * Port slice 23: Import Center actions. Each finds the signed-in person's rights again: imports.run plus the
  * company-wide permission for the records the import writes (validate, submit, run, retry, cancel), imports.approve
- * (approve, send back) and imports.manage (rollback, settings, removing saved mappings). The database keeps the state
- * machine and refuses what isn't allowed; its messages are shown as-is.
+ * (approve, send back) and imports.manage (rollback, settings, removing saved mappings, slice 23c: releasing a file whose
+ * malware scan couldn't finish). The database keeps the state machine and refuses what isn't allowed; its messages are
+ * shown as-is. Slice 23c: a running import or rollback can be left to the scheduled worker (background); while it is,
+ * the browser doesn't run batches.
  */
 
 type Result = { error?: string; message?: string; id?: string; done?: boolean; left?: number; applied?: number; status?: string }
@@ -37,6 +40,8 @@ const refresh = (jobId?: string) => {
   revalidatePath('/imports')
   if (jobId) revalidatePath(`/imports/${jobId}`)
 }
+
+const IN_BACKGROUND = 'This import is running in the background. Take it back to run it here.'
 
 const text = (value: unknown, max: number) => (typeof value === 'string' && value.trim() ? value.trim().slice(0, max) : null)
 
@@ -158,6 +163,7 @@ export const runImportStep = async (jobId: string): Promise<Result> => {
   const problem = runProblem(who.rights, job.import_type, job.options?.duplicate_mode)
 
   if (problem) return { error: problem }
+  if (job.run_in_background) return { error: IN_BACKGROUND }
 
   try {
     const result = await runImportBatch(who, job)
@@ -213,6 +219,7 @@ export const rollbackImportStep = async (jobId: string): Promise<Result> => {
   const problem = mayRollBack(who, job.import_type)
 
   if (problem) return { error: problem }
+  if (job.run_in_background) return { error: IN_BACKGROUND }
 
   try {
     const result = await rollbackImportBatch(who, job)
@@ -224,6 +231,78 @@ export const rollbackImportStep = async (jobId: string): Promise<Result> => {
   } catch (error) {
     return { error: error instanceof Error ? error.message : 'The rollback stopped. Continue it to finish.' }
   }
+}
+
+/** Port slice 23c: release a file whose malware scan couldn't finish (imports.manage, not the uploader, with a note). */
+export const reviewImportScan = async (jobId: string, note: string): Promise<Result> => {
+  const found = await jobFor(jobId)
+
+  if ('error' in found) return { error: found.error }
+  const { who, job } = found
+
+  if (!who.rights.manage) return { error: NO_RIGHT }
+  const reason = text(note, 2000)
+
+  if (!reason) return { error: 'Say why the file is safe to import.' }
+  const done = await importRpc('forge_import_scan_override', { p_organization_id: who.organizationId, p_actor_user_id: who.userId, p_job_id: job.id, p_note: reason })
+
+  if (done.error) return { error: done.error }
+  await writeForgeAudit({
+    actorUserId: who.userId,
+    organizationId: who.organizationId,
+    action: 'import.scan_override',
+    entityType: 'import_job',
+    entityId: job.id,
+    beforeValue: { scan_verdict: job.scan_verdict, scan_engine: job.scan_engine, scan_detail: job.scan_detail },
+    afterValue: { scan_verdict: 'overridden' },
+    reason
+  }).catch(() => {})
+  refresh(job.id)
+
+  return { message: 'File released for import.' }
+}
+
+/** Who may hand this job to the background worker (or take it back): the run's or the rollback's own rights. */
+const backgroundProblem = (who: NonNullable<Awaited<ReturnType<typeof importSession>>>, job: { import_type: ImportType; status: string; options?: { duplicate_mode?: string } }) =>
+  job.status === 'rolling_back' ? mayRollBack(who, job.import_type) : runProblem(who.rights, job.import_type, job.options?.duplicate_mode)
+
+/** Port slice 23c: leave a running import (or rollback) to the scheduled worker, or take it back. */
+export const setImportBackgroundRun = async (jobId: string, on: boolean): Promise<Result> => {
+  const found = await jobFor(jobId)
+
+  if ('error' in found) return { error: found.error }
+  const { who, job } = found
+  const problem = backgroundProblem(who, job)
+
+  if (problem) return { error: problem }
+  const done = await setImportBackground(who, job.id, Boolean(on))
+
+  if (done.error) return { error: done.error }
+  refresh(job.id)
+
+  return { message: on ? 'It runs in the background now; you can leave this page.' : 'Taken back: continue it here.' }
+}
+
+/** Port slice 23c: start a ready import and leave it to the scheduled worker straight away. */
+export const startImportInBackground = async (jobId: string): Promise<Result> => {
+  const found = await jobFor(jobId)
+
+  if ('error' in found) return { error: found.error }
+  const { who, job } = found
+  const problem = runProblem(who.rights, job.import_type, job.options?.duplicate_mode)
+
+  if (problem) return { error: problem }
+  if (job.status === 'validated' || job.status === 'approved') {
+    const started = await transitionImport(who, job.id, 'start')
+
+    if (started.error) return { error: started.error }
+  } else if (job.status !== 'running') return { error: 'This import is not ready to run.' }
+  const done = await setImportBackground(who, job.id, true)
+
+  if (done.error) return { error: done.error }
+  refresh(job.id)
+
+  return { message: 'Started in the background; you can leave this page.' }
 }
 
 export const saveImportSettingsForm = async (values: Record<string, unknown>): Promise<Result> => {

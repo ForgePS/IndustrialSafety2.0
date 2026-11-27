@@ -25,12 +25,14 @@ export const FORGE_CRON_JOBS = [
   { name: 'permits', path: '/api/permits/cron', cadence: 'frequent', secret: 'FORGE_CRON_SECRET' },
   { name: 'reporting', path: '/api/reporting/cron', cadence: 'frequent', secret: 'FORGE_CRON_SECRET' },
   { name: 'forge-ai-events', path: '/api/forge-ai/watch/cron?mode=events', cadence: 'frequent', secret: 'FORGE_AI_CRON_SECRET' },
+  { name: 'imports', path: '/api/imports/cron', cadence: 'frequent', secret: 'FORGE_CRON_SECRET' },
 
   // Hourly.
   { name: 'corrective-actions', path: '/api/corrective-actions/cron', cadence: 'hourly', secret: 'FORGE_CRON_SECRET' },
   { name: 'training', path: '/api/training/cron', cadence: 'hourly', secret: 'FORGE_CRON_SECRET' },
   { name: 'workers-comp', path: '/api/workers-comp/cron', cadence: 'hourly', secret: 'FORGE_CRON_SECRET' },
   { name: 'fleet', path: '/api/fleet/cron', cadence: 'hourly', secret: 'FORGE_CRON_SECRET' },
+  { name: 'warehouse', path: '/api/warehouse/cron', cadence: 'hourly', secret: 'FORGE_CRON_SECRET' },
 
   // Daily: expiry and due-date reminders.
   { name: 'documents', path: '/api/documents/cron', cadence: 'daily', secret: 'FORGE_CRON_SECRET' },

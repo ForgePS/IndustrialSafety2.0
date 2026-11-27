@@ -32,7 +32,7 @@ export const ImportTabs = ({ active, canRun, canManage }: { active: string; canR
 const jobTone = (status: string) =>
   status === 'completed' || status === 'rolled_back'
     ? 'tonalSuccess'
-    : status === 'failed' || status === 'canceled'
+    : status === 'failed' || status === 'canceled' || status === 'quarantined'
       ? 'destructive'
       : status === 'completed_with_errors' || status === 'partially_rolled_back' || status === 'awaiting_approval'
         ? 'secondary'

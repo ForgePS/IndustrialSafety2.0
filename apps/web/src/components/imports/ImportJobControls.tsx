@@ -1,12 +1,12 @@
 'use client'
 
-import { useRef, useState, useTransition } from 'react'
+import { useEffect, useRef, useState, useTransition } from 'react'
 
 import { useRouter } from 'next/navigation'
 import { Button } from '@repo/ui/components/ui/button'
 import { toast } from '@repo/ui/utils/toast'
 
-import { beginImportRollback, moveImport, retryImportRows, rollbackImportStep, runImportStep } from '@/app/(back)/imports/actions'
+import { beginImportRollback, moveImport, retryImportRows, reviewImportScan, rollbackImportStep, runImportStep, setImportBackgroundRun, startImportInBackground } from '@/app/(back)/imports/actions'
 
 const field = 'bg-background w-full rounded-md border px-3 py-2 text-sm'
 
@@ -198,6 +198,112 @@ export const ImportRollback = ({ jobId, total, inProgress }: { jobId: string; to
         </Button>
       </div>
       {batches.running || batches.left !== null ? <Progress done={batches.done} total={total} label='Rows reversed or kept:' /> : null}
+    </div>
+  )
+}
+
+/** Port slice 23c: release a file whose malware scan couldn't finish, with a note (imports.manage, not the uploader). */
+export const ImportScanReview = ({ jobId }: { jobId: string }) => {
+  const router = useRouter()
+  const [pending, startTransition] = useTransition()
+  const [note, setNote] = useState('')
+
+  return (
+    <div className='flex flex-col gap-2' data-import-scan-review>
+      <label className='flex flex-col gap-1 text-sm font-medium'>
+        Why is the file safe to import?
+        <textarea name='scan_override_note' rows={2} maxLength={2000} className={field} value={note} onChange={event => setNote(event.target.value)} disabled={pending} />
+      </label>
+      <div>
+        <Button
+          type='button'
+          disabled={pending || !note.trim()}
+          data-import-scan-release
+          onClick={() =>
+            startTransition(async () => {
+              const result = await reviewImportScan(jobId, note)
+
+              if (result.error) return void toast('error', result.error)
+              toast('success', result.message || 'Done.')
+              router.refresh()
+            })
+          }
+        >
+          Release the file for import
+        </Button>
+      </div>
+    </div>
+  )
+}
+
+/** Port slice 23c: start a ready import in the background (the scheduled worker runs it). */
+export const ImportStartInBackground = ({ jobId }: { jobId: string }) => {
+  const router = useRouter()
+  const [pending, startTransition] = useTransition()
+
+  return (
+    <Button
+      type='button'
+      variant='outline'
+      disabled={pending}
+      data-import-run-background
+      onClick={() =>
+        startTransition(async () => {
+          const result = await startImportInBackground(jobId)
+
+          if (result.error) return void toast('error', result.error)
+          toast('success', result.message || 'Done.')
+          router.refresh()
+        })
+      }
+    >
+      Run in the background
+    </Button>
+  )
+}
+
+/** Port slice 23c: hand a running import or rollback to the scheduled worker, or take it back. */
+export const ImportBackgroundToggle = ({ jobId, on: saved, heartbeat }: { jobId: string; on: boolean; heartbeat: string | null }) => {
+  const router = useRouter()
+  const [pending, startTransition] = useTransition()
+  const [on, setOn] = useState(saved)
+
+  // The page's value wins once it has refreshed.
+  useEffect(() => setOn(saved), [saved])
+
+  return (
+    <div className='flex flex-col gap-1' data-import-background={pending ? 'saving' : on ? 'on' : 'off'}>
+      <label className='flex items-center gap-2 text-sm font-medium'>
+        <input
+          type='checkbox'
+          checked={on}
+          disabled={pending}
+          data-import-background-toggle
+          onChange={event => {
+            const next = event.target.checked
+
+            setOn(next)
+            startTransition(async () => {
+              const result = await setImportBackgroundRun(jobId, next)
+
+              if (result.error) {
+                setOn(!next)
+
+                return void toast('error', result.error)
+              }
+
+              toast('success', result.message || 'Done.')
+              router.refresh()
+            })
+          }}
+        />
+        Run in the background
+      </label>
+      <span className='text-textSecondary text-xs'>
+        {on
+          ? `The scheduled worker carries on every few minutes, as the person who started it; you can leave this page.${heartbeat ? ` Last pass: ${new Date(heartbeat).toLocaleString('en-US', { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })}.` : ' Waiting for its first pass.'}`
+          : 'Leave it to the scheduled worker instead of keeping this page open.'}
+      </span>
     </div>
   )
 }

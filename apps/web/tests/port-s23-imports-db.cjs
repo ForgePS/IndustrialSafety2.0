@@ -6,6 +6,9 @@
  * import that changed the same records, refused rows, finish), the rollback helpers of s23b, guards (workflow only,
  * fixed applied rows, append-only journal), no access for signed-in or anonymous users, permissions, grants, menu and
  * the private bucket.
+ * Slice 23c: the scan gate (a job needs a scan result; infected or suspicious -> quarantined with no file, nothing can
+ * move it; failed -> staging refused until someone other than the uploader releases it with a note), background runs
+ * (only while running or rolling back, run_by set on start, cleared on finish, the worker's claim and hand-back).
  * Run: node apps/web/tests/port-s23-imports-db.cjs   (needs Docker for the local database)
  */
 const fs = require('fs')
@@ -106,7 +109,7 @@ const settings = body =>
   on conflict (organization_id) do update set ${Object.keys(body).map(k => `${k} = excluded.${k}`).join(', ')};`)
 
 const createJob = (data = {}, actor = ADMIN, org = ORG) =>
-  rpc('forge_import_create_job', { p_organization_id: org, p_actor_user_id: actor, p_data: { import_type: 'personnel', file_name: `${TAG} people.csv`, headers: ['First', 'Last'], ...data } })
+  rpc('forge_import_create_job', { p_organization_id: org, p_actor_user_id: actor, p_data: { import_type: 'personnel', file_name: `${TAG} people.csv`, headers: ['First', 'Last'], scan_verdict: 'clean', scan_engine: 'forge-builtin-1', ...data } })
 const stage = (jobId, rows, options = { duplicate_mode: 'skip' }, actor = ADMIN) =>
   rpc('forge_import_stage', { p_organization_id: ORG, p_actor_user_id: actor, p_job_id: jobId, p_mapping: { First: 'first_name', Last: 'last_name' }, p_options: options, p_rows: rows })
 const move = (jobId, action, actor = ADMIN, note = null) => rpc('forge_import_transition', { p_organization_id: ORG, p_actor_user_id: actor, p_job_id: jobId, p_action: action, p_note: note })
@@ -142,6 +145,10 @@ async function main() {
     await fails(createJob({ import_type: 'spaceships' }), /Choose what to import/, 'bad type')
     await fails(createJob({ file_name: ' ' }), /Choose the file/, 'no file name')
     await fails(createJob({ storage_path: `${OTHER_ORG}/x.csv` }), /belong to this company/, 'path of another company')
+    await fails(createJob({ scan_verdict: null }), /must be scanned/, 'no scan result')
+    await fails(createJob({ scan_engine: '' }), /must be scanned/, 'no scan engine')
+    await fails(createJob({ scan_verdict: 'overridden' }), /must be scanned/, 'an override is not a scan result')
+    await fails(createJob({ file_format: 'xls' }), /CSV file or an Excel workbook/, 'bad file format')
     const a = await ok(createJob({ storage_path: `${ORG}/${crypto.randomUUID()}.csv`, file_sha256: 'a'.repeat(64), file_bytes: 120 }), 'job a')
     const b = await ok(createJob(), 'job b')
     const [jobA, jobB] = [await job(a), await job(b)]
@@ -151,6 +158,7 @@ async function main() {
     assert.equal(Number(jobB.job_number.slice(9)), Number(jobA.job_number.slice(9)) + 1)
     assert.equal(jobA.status, 'uploaded')
     assert.deepEqual(jobA.headers, ['First', 'Last'])
+    assert.deepEqual([jobA.file_format, jobA.scan_verdict, jobA.scan_engine, Boolean(jobA.scanned_at)], ['csv', 'clean', 'forge-builtin-1', true])
     await fails(createJob({ file_sha256: 'not-a-hash' }), /check constraint/, 'bad sha256')
 
     await fails(stage(a, []), /no rows/, 'empty file')
@@ -297,7 +305,7 @@ async function main() {
     assert.deepEqual([rolled.rolled_back_count, rolled.rollback_refused_count, rolled.created_count, rolled.updated_count], [1, 1, 1, 1])
     const journal = (await ok(rest('forge_import_journal', `job_id=eq.${a}&select=action&order=created_at`), 'journal')).map(entry => entry.action)
 
-    assert.deepEqual(journal.slice(0, 2), ['uploaded', 'validated'])
+    assert.deepEqual(journal.slice(0, 3), ['uploaded', 'scanned', 'validated'])
     assert.ok(['submit', 'reject', 'approve', 'start', 'finish', 'retry', 'rollback_requested', 'rolled_back'].every(action => journal.includes(action)), journal.join(','))
     // Cancel an import that has not run.
     assert.equal(await ok(move(b, 'cancel', ADMIN, 'Wrong type'), 'cancel b'), 'canceled')
@@ -353,6 +361,107 @@ async function main() {
     console.log('ok - guards: workflow only, applied rows fixed, journal append-only')
 
     // -----------------------------------------------------------------------
+    // Scan gate (s23c)
+    // -----------------------------------------------------------------------
+    const flaggedSql = sql => sqlError(`begin; select set_config('forge.import_workflow', 'on', true); ${sql}; commit;`)
+    const override = (jobId, actor, note) => rpc('forge_import_scan_override', { p_organization_id: ORG, p_actor_user_id: actor, p_job_id: jobId, p_note: note })
+    const infected = await ok(
+      createJob({ file_name: `${TAG} infected.csv`, storage_path: `${ORG}/${crypto.randomUUID()}.csv`, scan_verdict: 'infected', scan_detail: 'EICAR test signature' }),
+      'infected job'
+    )
+    const suspicious = await ok(
+      createJob({ file_name: `${TAG} macros.xlsx`, file_format: 'xlsx', sheet_name: 'Sheet1', storage_path: `${ORG}/${crypto.randomUUID()}.xlsx`, scan_verdict: 'suspicious', scan_detail: 'The workbook contains macros' }),
+      'suspicious job'
+    )
+
+    for (const id of [infected, suspicious]) {
+      const quarantined = await job(id)
+
+      assert.equal(quarantined.status, 'quarantined', 'lands quarantined')
+      assert.equal(quarantined.storage_path, null, 'the file is not kept')
+      await fails(stage(id, [row(2)]), /quarantined; it can't be validated/, 'stage a quarantined import')
+      await fails(move(id, 'cancel'), /quarantined|can't be canceled/, 'cancel a quarantined import')
+      await fails(move(id, 'start'), /quarantined|can't be run/, 'start a quarantined import')
+      await fails(override(id, USER, 'Looks fine'), /quarantined file can't be released/, 'release a quarantined file')
+      await fails(rpc('forge_import_set_background', { p_organization_id: ORG, p_actor_user_id: ADMIN, p_job_id: id, p_on: true }), /Only a running import/, 'background for a quarantined import')
+    }
+    assert.equal((await job(suspicious)).file_format, 'xlsx')
+    assert.equal((await job(suspicious)).sheet_name, 'Sheet1')
+    const quarantineLog = await ok(rest('forge_import_journal', `job_id=eq.${infected}&select=action,message,metadata&order=created_at`), 'quarantine journal')
+
+    assert.deepEqual(quarantineLog.map(entry => entry.action), ['uploaded', 'scanned'])
+    assert.match(quarantineLog[1].message, /Quarantined: EICAR test signature/)
+    assert.equal(quarantineLog[1].metadata.verdict, 'infected')
+    // The triggers back the functions up, even inside the workflow (flag set, each in its own transaction).
+    assert.match(flaggedSql(`update public.forge_import_jobs set status = 'canceled' where id = '${infected}'`), /stays quarantined/)
+    assert.match(flaggedSql(`update public.forge_import_jobs set status = 'uploaded' where id = '${suspicious}'`), /stays quarantined/)
+
+    const failedScan = await ok(createJob({ file_name: `${TAG} scanner-down.csv`, storage_path: `${ORG}/${crypto.randomUUID()}.csv`, scan_verdict: 'failed', scan_engine: 'forge-builtin-1+clamav', scan_detail: 'ClamAV unavailable (ECONNREFUSED)' }), 'failed scan job')
+    const waiting = await job(failedScan)
+
+    assert.equal(waiting.status, 'uploaded')
+    assert.ok(waiting.storage_path, 'a failed scan keeps the file for the review')
+    await fails(stage(failedScan, [row(2)]), /hasn't passed its malware scan/, 'stage before the review')
+    assert.match(flaggedSql(`update public.forge_import_jobs set status = 'validated' where id = '${failedScan}'`), /hasn't passed its malware scan/)
+    assert.match(flaggedSql(`update public.forge_import_jobs set scan_verdict = 'infected' where id = '${failedScan}'`), /infected file is quarantined/)
+    await fails(override(failedScan, ADMIN, 'I trust it'), /Someone other than the person who uploaded/, 'the uploader releases it')
+    await fails(override(failedScan, USER, '  '), /Say why/, 'release without a note')
+    await fails(override(a, USER, 'Clean anyway'), /doesn't need a scan review/, 'release a clean file')
+    await ok(override(failedScan, USER, 'Scanned by hand with the desktop scanner'), 'release by someone else')
+    const released = await job(failedScan)
+
+    assert.deepEqual([released.scan_verdict, released.scan_override_by, released.scan_override_note], ['overridden', USER, 'Scanned by hand with the desktop scanner'])
+    assert.ok(released.scan_override_at)
+    await fails(override(failedScan, USER, 'Again'), /doesn't need a scan review/, 'release twice')
+    await ok(stage(failedScan, [row(2)]), 'stage after the review')
+    assert.equal((await job(failedScan)).status, 'validated')
+    const reviewLog = (await ok(rest('forge_import_journal', `job_id=eq.${failedScan}&select=action&order=created_at`), 'review journal')).map(entry => entry.action)
+
+    assert.deepEqual(reviewLog.slice(0, 3), ['uploaded', 'scanned', 'scan_override'])
+    console.log('ok - scan gate: quarantine, review of a failed scan by someone else with a note')
+
+    // -----------------------------------------------------------------------
+    // Background runs (s23c)
+    // -----------------------------------------------------------------------
+    const setBackground = (jobId, on, actor = ADMIN) => rpc('forge_import_set_background', { p_organization_id: ORG, p_actor_user_id: actor, p_job_id: jobId, p_on: on })
+    const claim = jobId => rpc('forge_import_claim_background', { p_organization_id: ORG, p_job_id: jobId, p_lease_seconds: 60 })
+
+    await fails(setBackground(failedScan, true), /Only a running import or rollback/, 'background before the run')
+    await ok(setBackground(failedScan, false), 'turning it off is always allowed')
+    assert.equal(await ok(claim(failedScan), 'claim a job not in the background'), false)
+    assert.equal(await ok(move(failedScan, 'start', USER), 'start as USER'), 'running')
+    const startedJob = await job(failedScan)
+
+    assert.equal(startedJob.run_by, USER, 'run_by is who started it')
+    assert.equal(startedJob.run_in_background, false)
+    await ok(setBackground(failedScan, true, USER), 'leave it to the background')
+    assert.equal((await job(failedScan)).run_in_background, true)
+    await ok(setBackground(failedScan, true, USER), 'again is a no-op')
+    assert.equal(await ok(claim(failedScan), 'first claim'), true)
+    assert.ok((await job(failedScan)).background_heartbeat_at, 'the claim marks the heartbeat')
+    assert.equal(await ok(claim(failedScan), 'second claim while the first pass holds the lease'), false)
+    await ok(rpc('forge_import_release_background', { p_organization_id: ORG, p_job_id: failedScan }), 'release the lease')
+    assert.equal(await ok(claim(failedScan), 'claim after the release'), true)
+    await ok(rpc('forge_import_heartbeat', { p_organization_id: ORG, p_job_id: failedScan }), 'heartbeat')
+    // The worker hands it back with the reason.
+    await ok(rpc('forge_import_stop_background', { p_organization_id: ORG, p_job_id: failedScan, p_reason: 'the person who started it can no longer run it' }), 'stop')
+    assert.equal((await job(failedScan)).run_in_background, false)
+    const stopLog = await ok(rest('forge_import_journal', `job_id=eq.${failedScan}&action=eq.background&select=message,actor_user_id&order=created_at`), 'background journal')
+
+    assert.deepEqual(stopLog.map(entry => entry.message), ['Left to run in the background', 'Background run stopped: the person who started it can no longer run it'])
+    assert.equal(stopLog[1].actor_user_id, null)
+    // Finishing clears the background flag.
+    await ok(setBackground(failedScan, true, USER), 'background again')
+    await ok(record(failedScan, (await rows(failedScan))[0].id, 'failed', { error: 'Test row' }), 'record the row')
+    assert.equal(await ok(move(failedScan, 'finish'), 'finish'), 'failed')
+    const finishedBg = await job(failedScan)
+
+    assert.equal(finishedBg.run_in_background, false, 'cleared on finish')
+    assert.equal(finishedBg.background_lease_until, null, 'the hand-back cleared the lease')
+    assert.equal(finishedBg.run_by, USER, 'run_by kept')
+    console.log('ok - background runs: only while running, run_by on start, claim, hand-back, cleared on finish')
+
+    // -----------------------------------------------------------------------
     // No access for signed-in or anonymous users
     // -----------------------------------------------------------------------
     for (const table of ['forge_import_jobs', 'forge_import_rows', 'forge_import_journal', 'forge_import_profiles', 'forge_import_settings']) {
@@ -366,6 +475,12 @@ async function main() {
       ['forge_import_create_job', { p_organization_id: ORG, p_actor_user_id: USER, p_data: { import_type: 'personnel', file_name: 'x' } }],
       ['forge_import_transition', { p_organization_id: ORG, p_actor_user_id: USER, p_job_id: a, p_action: 'cancel', p_note: null }],
       ['forge_import_dependents', { p_table: 'locations', p_id: LOCATION, p_ignore: [] }],
+      ['forge_import_scan_override', { p_organization_id: ORG, p_actor_user_id: USER, p_job_id: a, p_note: 'x' }],
+      ['forge_import_set_background', { p_organization_id: ORG, p_actor_user_id: USER, p_job_id: a, p_on: true }],
+      ['forge_import_heartbeat', { p_organization_id: ORG, p_job_id: a }],
+      ['forge_import_claim_background', { p_organization_id: ORG, p_job_id: a, p_lease_seconds: 60 }],
+      ['forge_import_release_background', { p_organization_id: ORG, p_job_id: a }],
+      ['forge_import_stop_background', { p_organization_id: ORG, p_job_id: a, p_reason: 'x' }],
       ['forge_chemical_remove_imported', { p_organization_id: ORG, p_actor_user_id: USER, p_chemical_id: chemicalId }]
     ]) {
       await fails(rpc(fn, body, { token: user.access_token }), /permission denied|not find/, `${fn} as a signed-in user`)

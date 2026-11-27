@@ -463,7 +463,8 @@ export const IMPORT_STATUSES = [
   'rolling_back',
   'rolled_back',
   'partially_rolled_back',
-  'canceled'
+  'canceled',
+  'quarantined'
 ] as const
 export type ImportStatus = (typeof IMPORT_STATUSES)[number]
 
@@ -479,8 +480,24 @@ export const IMPORT_STATUS_LABELS: Record<ImportStatus, string> = {
   rolling_back: 'Rolling back',
   rolled_back: 'Rolled back',
   partially_rolled_back: 'Partly rolled back',
-  canceled: 'Canceled'
+  canceled: 'Canceled',
+  quarantined: 'Quarantined'
 }
+
+/** Port slice 23c: the malware scan verdict kept on the job. 'overridden' is a 'failed' scan a manager released. */
+export const SCAN_VERDICTS = ['clean', 'infected', 'suspicious', 'failed', 'overridden'] as const
+export type ScanVerdictLabel = (typeof SCAN_VERDICTS)[number]
+
+export const SCAN_VERDICT_LABELS: Record<ScanVerdictLabel, string> = {
+  clean: 'Clean',
+  infected: 'Infected',
+  suspicious: 'Suspicious',
+  failed: 'Waiting for a scan review',
+  overridden: 'Released after review'
+}
+
+/** A job whose file may be mapped and run (the database refuses the rest). */
+export const scanPassed = (verdict: string | null | undefined) => verdict === 'clean' || verdict === 'overridden'
 
 export type ImportAction = 'validate' | 'submit' | 'approve' | 'reject' | 'start' | 'finish' | 'fail' | 'cancel' | 'rollback'
 

@@ -6,7 +6,7 @@ import { importSession } from '@/lib/forgeImportAccess'
 import type { ImportType } from '@/lib/forgeImportRules'
 import { importTemplateHeaders, IMPORT_TYPES } from '@/lib/forgeImportRules'
 
-/** Port slice 23: an empty CSV template for an import type (the fleet template for vehicles). */
+/** Port slice 23: an empty CSV template for an import type (the fleet template for vehicles). It opens in Excel too; save it as CSV or .xlsx (slice 23c). */
 export async function GET(_request: Request, { params }: { params: Promise<{ type: string }> }) {
   const { type } = await params
 
