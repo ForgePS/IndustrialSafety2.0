@@ -234,17 +234,19 @@ export const truckForAsset = async (organizationId: string, assetId: string) => 
   return data ? toTruck(data) : null
 }
 
-/** Equipment that could be set up as a forklift: not retired and not already a forklift. */
+/** Equipment that could be set up as a forklift: not retired and not already a forklift, crane or machine. */
 export const assetsWithoutProfile = async (organizationId: string, grant: Grant) => {
-  const [assets, profiles] = await Promise.all([
+  const [assets, ...profiles] = await Promise.all([
     fetchAllRows(
       () => inScope(db().from('forge_assets').select('id, asset_number, name, asset_type, location_id').eq('organization_id', organizationId).is('retired_at', null), grant).order('asset_number').order('id'),
       'Unable to load equipment'
     ),
-    fetchAllRows(() => db().from('forge_forklifts').select('asset_id').eq('organization_id', organizationId).order('id'), 'Unable to load forklifts')
+    fetchAllRows(() => db().from('forge_forklifts').select('asset_id').eq('organization_id', organizationId).order('id'), 'Unable to load forklifts'),
+    fetchAllRows(() => db().from('forge_cranes').select('asset_id').eq('organization_id', organizationId).order('id'), 'Unable to load cranes'),
+    fetchAllRows(() => db().from('forge_machines').select('asset_id').eq('organization_id', organizationId).order('id'), 'Unable to load machines')
   ])
 
-  const taken = new Set((profiles as any[]).map(row => row.asset_id))
+  const taken = new Set((profiles as any[][]).flat().map(row => row.asset_id))
 
   return (assets as any[])
     .filter(asset => !taken.has(asset.id))

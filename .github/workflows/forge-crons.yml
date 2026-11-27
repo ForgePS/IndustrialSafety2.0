@@ -1,0 +1,72 @@
+name: Forge scheduled jobs
+
+# Calls the app's /api/.../cron routes (reminders, escalations, scheduled reports, Forge AI watch) on a schedule.
+# The job list and cadences live in apps/web/scripts/run-forge-crons.mjs.
+#
+# Setup (repository or environment settings):
+#   secrets.FORGE_APP_URL          base URL of the deployed app, e.g. https://app.example.com
+#   secrets.FORGE_CRON_SECRET      same value as the app's FORGE_CRON_SECRET
+#   secrets.HELPDESK_CRON_SECRET   same value as the app's HELPDESK_CRON_SECRET
+#   secrets.FORGE_AI_CRON_SECRET   same value as the app's FORGE_AI_CRON_SECRET
+# Without FORGE_APP_URL every run is skipped. GitHub runs schedules only from the default branch, may start them a
+# few minutes late, and pauses them in repositories with no activity for 60 days.
+
+on:
+  schedule:
+    - cron: '*/5 * * * *' # frequent: helpdesk, permits, scheduled reports, Forge AI events
+    - cron: '7 * * * *' # hourly: corrective actions, training, workers' comp, fleet
+    - cron: '15 11 * * *' # daily (about 5-6 am US Central): document, forklift, crane reminders; Forge AI cycle
+  workflow_dispatch:
+    inputs:
+      cadence:
+        description: Which jobs to run
+        type: choice
+        options: [frequent, hourly, daily]
+        default: daily
+      only:
+        description: Or just these jobs (comma-separated names, e.g. cranes,forklifts)
+        required: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: forge-crons-${{ github.event.schedule || inputs.cadence || 'manual' }}
+  cancel-in-progress: false
+
+jobs:
+  run:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      FORGE_APP_URL: ${{ secrets.FORGE_APP_URL }}
+      FORGE_CRON_SECRET: ${{ secrets.FORGE_CRON_SECRET }}
+      HELPDESK_CRON_SECRET: ${{ secrets.HELPDESK_CRON_SECRET }}
+      FORGE_AI_CRON_SECRET: ${{ secrets.FORGE_AI_CRON_SECRET }}
+    steps:
+      - name: Pick the cadence
+        id: pick
+        run: |
+          case "${{ github.event.schedule }}" in
+            '*/5 * * * *') echo "cadence=frequent" >> "$GITHUB_OUTPUT" ;;
+            '7 * * * *') echo "cadence=hourly" >> "$GITHUB_OUTPUT" ;;
+            '15 11 * * *') echo "cadence=daily" >> "$GITHUB_OUTPUT" ;;
+            *) echo "cadence=${{ inputs.cadence || 'daily' }}" >> "$GITHUB_OUTPUT" ;;
+          esac
+          if [ -z "$FORGE_APP_URL" ]; then echo "configured=false" >> "$GITHUB_OUTPUT"; else echo "configured=true" >> "$GITHUB_OUTPUT"; fi
+      - name: Not configured
+        if: steps.pick.outputs.configured != 'true'
+        run: echo "::notice::FORGE_APP_URL is not set, so no jobs were called."
+      - uses: actions/checkout@v7
+        if: steps.pick.outputs.configured == 'true'
+        with:
+          sparse-checkout: apps/web/scripts
+      - uses: actions/setup-node@v7
+        if: steps.pick.outputs.configured == 'true'
+        with:
+          node-version: '22'
+      - name: Call the ${{ steps.pick.outputs.cadence }} jobs
+        if: steps.pick.outputs.configured == 'true'
+        env:
+          ONLY: ${{ inputs.only }}
+        run: node apps/web/scripts/run-forge-crons.mjs --cadence=${{ steps.pick.outputs.cadence }} ${ONLY:+--only=$ONLY}

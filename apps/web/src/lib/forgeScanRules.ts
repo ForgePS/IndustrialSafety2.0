@@ -42,7 +42,9 @@ export const SCAN_EVENT_ACTIONS = [
   'view_loto',
   'fill_form',
   'open_record',
-  'dvir_submit'
+  'dvir_submit',
+  'view_sds',
+  'open_sds'
 ] as const
 export type ScanEventAction = (typeof SCAN_EVENT_ACTIONS)[number]
 
@@ -59,7 +61,9 @@ export const SCAN_EVENT_LABELS: Record<ScanEventAction, string> = {
   view_loto: 'Viewed LOTO',
   fill_form: 'Opened form',
   open_record: 'Opened record',
-  dvir_submit: 'DVIR submitted'
+  dvir_submit: 'DVIR submitted',
+  view_sds: 'Viewed safety data sheets',
+  open_sds: 'Opened a safety data sheet'
 }
 
 export const ISSUE_PRIORITIES = ['low', 'medium', 'high', 'critical'] as const
@@ -169,6 +173,10 @@ export type ScanActionId =
   | 'open_record'
   | 'dvir_pre_trip'
   | 'dvir_post_trip'
+  | 'crane_shift_inspection'
+  | 'machine_pre_use'
+  | 'machine_defect'
+  | 'chemical_sds'
 
 export type ScanAction = {
   id: ScanActionId
@@ -205,8 +213,17 @@ export type ScanMenuInput = {
   vehicleStatus?: string | null
   vehicleDotRegulated?: boolean | null
 
+  /** The asset has a crane profile (port slice 20), so its QR offers the shift (frequent) inspection. */
+  craneProfile?: boolean
+
+  /** The asset has a machine profile (port slice 21), so its QR offers the pre-use machine inspection. */
+  machineProfile?: boolean
+
   /** The asset has at least one approved LOTO procedure. */
   lotoAvailable?: boolean
+
+  /** The location has approved chemicals in use (port slice 22), so its QR lists their safety data sheets. */
+  chemicalSds?: boolean
 
   /** Published templates for config.formTemplateIds (and the target form), in display order. */
   forms?: { id: string; title: string }[]
@@ -306,6 +323,34 @@ export const buildScanActions = (input: ScanMenuInput): ScanAction[] => {
     }
   }
 
+  if (isAsset && input.craneProfile && !retired && !outOfService) {
+    actions.push({
+      id: 'crane_shift_inspection',
+      label: 'Crane shift inspection',
+      description: 'The frequent inspection before the crane is used this shift.',
+      href: `/scan/${input.token}/crane`
+    })
+  }
+
+  if (isAsset && input.machineProfile && !retired && !outOfService) {
+    actions.push({
+      id: 'machine_pre_use',
+      label: 'Machine pre-use inspection',
+      description: 'Check the guards and safety devices before the machine is used.',
+      href: `/scan/${input.token}/machine`
+    })
+  }
+
+  // A defect can be reported on a machine that is already out of service (another fault); not on a retired one.
+  if (isAsset && input.machineProfile && !retired) {
+    actions.push({
+      id: 'machine_defect',
+      label: 'Report a machine defect',
+      description: 'A guard, safety device or control that is damaged, missing or not working.',
+      href: `/scan/${input.token}/machine/defect`
+    })
+  }
+
   if (isAsset && !retired) {
     if (!outOfService && config.markOutOfService) {
       actions.push({ id: 'out_of_service', label: 'Mark out of service', description: 'Tag this equipment out so nobody uses it until it is fixed.' })
@@ -326,6 +371,16 @@ export const buildScanActions = (input: ScanMenuInput): ScanAction[] => {
       label: 'Lockout / Tagout procedure',
       description: 'Open the approved energy control procedure.',
       href: `/q/${input.token}/loto`
+    })
+  }
+
+  // Safety data sheets are right-to-know documents (1910.1200(g)(8)): every viewer of a location QR may open them.
+  if (targetType === 'location' && input.chemicalSds) {
+    actions.push({
+      id: 'chemical_sds',
+      label: 'Safety data sheets',
+      description: 'The safety data sheets for the chemicals used here.',
+      href: `/scan/${input.token}/sds`
     })
   }
 
@@ -376,6 +431,7 @@ export const canUseScanAction = (action: ScanAction, viewer: ScanViewer, accessM
 
   switch (action.id) {
     case 'view_loto':
+    case 'chemical_sds':
       return true
     case 'report_issue':
       return viewer.kind !== 'anonymous' || accessMode === 'public_report'
@@ -383,6 +439,11 @@ export const canUseScanAction = (action: ScanAction, viewer: ScanViewer, accessM
     case 'inspect_weekly':
     case 'inspect_monthly':
       return viewer.kind === 'employee' || has(viewer, 'inspections.create')
+    case 'crane_shift_inspection':
+      return viewer.kind === 'employee' || has(viewer, 'cranes.inspect')
+    case 'machine_pre_use':
+    case 'machine_defect':
+      return viewer.kind === 'employee' || has(viewer, 'machines.inspect', 'machines.manage')
     case 'out_of_service':
       return viewer.kind === 'employee' || has(viewer, 'qr_management.service_status', 'assets_equipment.edit')
     case 'return_to_service':

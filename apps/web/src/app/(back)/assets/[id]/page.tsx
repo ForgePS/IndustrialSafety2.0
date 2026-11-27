@@ -10,7 +10,9 @@ import AssetRecordForm from '../AssetRecordForm'
 import AssetRetireCard from '../AssetRetireCard'
 import type { AssetFormValues } from '../actions'
 import { assetWithinScope, getAssetDetailData } from '@/lib/forgeAssets'
+import { craneForAsset } from '@/lib/forgeCraneAccess'
 import { truckForAsset } from '@/lib/forgeForkliftAccess'
+import { machineForAsset } from '@/lib/forgeMachineAccess'
 import { incidentWithinScope } from '@/lib/forgeIncidents'
 import { getEffectiveForm } from '@/lib/forgeForms'
 import { getEffectiveLookup } from '@/lib/forgeLookups'
@@ -119,6 +121,8 @@ const AssetDetailPage = async ({ params }: { params: Promise<{ id: string }> }) 
   ])
 
   const forklift = permissions.get('forklifts.view') ? await truckForAsset(organizationId, id) : null
+  const crane = permissions.get('cranes.view') ? await craneForAsset(organizationId, id) : null
+  const machine = permissions.get('machines.view') ? await machineForAsset(organizationId, id) : null
 
   const lotoProcedures: any[] = (await within(lotoViewPermission))
     ? await getLotoProceduresForAsset({ organizationId, assetId: id })
@@ -222,6 +226,30 @@ const AssetDetailPage = async ({ params }: { params: Promise<{ id: string }> }) 
               <CardDescription>Pre-shift checks, defects and operators are kept under Forklifts.</CardDescription>
             </div>
             <Button variant='outline' asChild><Link href={'/forklifts/trucks/' + forklift.id}>Open forklift</Link></Button>
+          </CardHeader>
+        </Card>
+      ) : null}
+
+      {crane ? (
+        <Card data-asset-crane>
+          <CardHeader className='flex flex-row flex-wrap items-center justify-between gap-2'>
+            <div>
+              <CardTitle>This is a crane</CardTitle>
+              <CardDescription>Inspections, defects, rigging and lift plans are kept under Cranes &amp; Rigging.</CardDescription>
+            </div>
+            <Button variant='outline' asChild><Link href={'/cranes/' + crane.id}>Open crane</Link></Button>
+          </CardHeader>
+        </Card>
+      ) : null}
+
+      {machine ? (
+        <Card data-asset-machine>
+          <CardHeader className='flex flex-row flex-wrap items-center justify-between gap-2'>
+            <div>
+              <CardTitle>Machine</CardTitle>
+              <CardDescription>Safeguards, inspections, defects and guarding risk assessments are kept under Machine Safety.</CardDescription>
+            </div>
+            <Button variant='outline' asChild><Link href={'/machines/' + machine.id}>Open machine</Link></Button>
           </CardHeader>
         </Card>
       ) : null}

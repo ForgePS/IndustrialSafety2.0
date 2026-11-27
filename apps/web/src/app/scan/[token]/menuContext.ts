@@ -5,6 +5,8 @@ import { loadScanQr, loadScanTarget, resolveScanViewer, scanMenuTargetInput } fr
 import type { ScanAction, ScanActionId, ScanViewer } from '@/lib/forgeScanRules'
 import { buildScanActions } from '@/lib/forgeScanRules'
 
+import { locationHasSds } from './sds/data'
+
 /**
  * Port slice 10: everything the scan menu (/scan/<token>) and its server actions need, loaded fresh
  * from the token. Nothing here comes from the browser except the token itself.
@@ -50,6 +52,22 @@ const hasApprovedLoto = async (qr: ScanQr, target: ScanTarget) => {
   return (count || 0) > 0
 }
 
+const hasCraneProfile = async (qr: ScanQr, target: ScanTarget) => {
+  if (target.type !== 'asset') return false
+
+  const { count } = await db().from('forge_cranes').select('id', { count: 'exact', head: true }).eq('organization_id', qr.organizationId).eq('asset_id', target.id)
+
+  return (count || 0) > 0
+}
+
+const hasMachineProfile = async (qr: ScanQr, target: ScanTarget) => {
+  if (target.type !== 'asset') return false
+
+  const { count } = await db().from('forge_machines').select('id', { count: 'exact', head: true }).eq('organization_id', qr.organizationId).eq('asset_id', target.id)
+
+  return (count || 0) > 0
+}
+
 export const loadScanMenuContext = async (token: string): Promise<ScanMenuContext | null> => {
   const qr = await loadScanQr(token)
 
@@ -59,7 +77,16 @@ export const loadScanMenuContext = async (token: string): Promise<ScanMenuContex
 
   if (!target) return null
 
-  const [viewer, lotoAvailable, forms] = await Promise.all([resolveScanViewer(qr), hasApprovedLoto(qr, target), loadForms(qr)])
+  const [viewer, lotoAvailable, forms, craneProfile, machineProfile, chemicalSds] = await Promise.all([
+    resolveScanViewer(qr),
+    hasApprovedLoto(qr, target),
+    loadForms(qr),
+    hasCraneProfile(qr, target),
+    hasMachineProfile(qr, target),
+
+    // Port slice 22: a location QR lists the safety data sheets of the chemicals in use there.
+    target.type === 'location' ? locationHasSds(qr.organizationId, target.locationId) : Promise.resolve(false)
+  ])
 
   const actions = buildScanActions({
     targetType: qr.targetType,
@@ -69,6 +96,9 @@ export const loadScanMenuContext = async (token: string): Promise<ScanMenuContex
     config: qr.config,
     ...scanMenuTargetInput(target),
     lotoAvailable,
+    craneProfile,
+    machineProfile,
+    chemicalSds,
     forms
   })
 
@@ -85,7 +115,10 @@ export const SCAN_NEXT_PATHS: Record<string, string> = {
   'inspect-monthly': 'inspect/monthly',
   history: 'history',
   'dvir-pre_trip': 'dvir/pre_trip',
-  'dvir-post_trip': 'dvir/post_trip'
+  'dvir-post_trip': 'dvir/post_trip',
+  'crane-shift': 'crane',
+  'machine-pre-use': 'machine',
+  'machine-defect': 'machine/defect'
 }
 
 export const scanNextPath = (token: string, next: string | null | undefined) => {

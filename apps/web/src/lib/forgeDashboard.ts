@@ -1,7 +1,12 @@
 import { createServiceRoleClient } from '@repo/supabase/server'
 
 import { getBodyMapCardData } from '@/lib/forgeBodyMap'
+import { chemicalRights, countChemicalRequests, listExposures } from '@/lib/forgeChemicalAccess'
 import { getScopedCorrectiveActions } from '@/lib/forgeCorrectiveActions'
+import { covers as craneCovers, craneRights, listLiftPlans, listQualifications, loadCraneSettings } from '@/lib/forgeCraneAccess'
+import { crewStandings, matchesCrewStanding } from '@/lib/forgeCraneCrew'
+import { approvableBy } from '@/lib/forgeCraneLifts'
+import { covers as machineCovers, listMachineDefects, listMachines, machineRights } from '@/lib/forgeMachineAccess'
 import { pendingAcknowledgments } from '@/lib/forgeDocumentAccess'
 import { getScopedCompanyDrivers, getScopedDotRecords, getScopedDriverFiles } from '@/lib/forgeDot'
 import { buildDotAttentionCards, dotDueOverdueLabel } from '@/lib/forgeDotRules'
@@ -285,6 +290,63 @@ export const getDashboardData = async ({
     })
 
     if (due !== null) attention.push({ key: 'forklift-operators-due', label: 'Forklift operators due for re-evaluation', count: due, href: '/forklifts/operators?standing=due', tone: 'warning' })
+  }
+
+  // Port slice 20: submitted lift plans at the locations the viewer approves for (not their own critical ones, which
+  // need someone else), and crew qualifications the viewer qualifies that have expired or are due within the window.
+  if (allowed(access, 'cranes.approve')) {
+    const waiting = await quietly('lift plans', async () => {
+      const [rights, settings] = await Promise.all([craneRights(organizationId, userId, access), loadCraneSettings(organizationId)])
+      const plans = await listLiftPlans({ organizationId, rights, status: 'submitted' })
+
+      return plans.filter((plan: any) => craneCovers(rights.approve, plan.location_id) && approvableBy(plan, userId, settings)).length
+    })
+
+    if (waiting !== null) attention.push({ key: 'lift-plans-waiting', label: 'Lift plans waiting for your approval', count: waiting, href: '/cranes/lifts?status=submitted', tone: 'warning' })
+  }
+
+  if (allowed(access, 'cranes.qualify')) {
+    const due = await quietly('crane crew', async () => {
+      const rights = await craneRights(organizationId, userId, access)
+      const rows = (await listQualifications({ organizationId, rights })).filter(row => craneCovers(rights.qualify, row.person.locationId))
+      const { standings } = await crewStandings(organizationId, rows)
+
+      return rows.filter(row => matchesCrewStanding(standings.get(row.id) || 'none', 'due')).length
+    })
+
+    if (due !== null) attention.push({ key: 'crane-crew-due', label: 'Crane crew qualifications expiring', count: due, href: '/cranes/crew?standing=due', tone: 'warning' })
+  }
+
+  // Port slice 21: open critical machine defects (each keeps its machine out of service) at the locations the viewer
+  // manages machines for.
+  if (allowed(access, 'machines.manage')) {
+    const critical = await quietly('machine defects', async () => {
+      const rights = await machineRights(organizationId, userId, access)
+      const machines = (await listMachines({ organizationId, rights })).filter(machine => machineCovers(rights.manage, machine.asset.location_id))
+
+      if (!machines.length) return 0
+      const defects = await listMachineDefects({ organizationId, machineIds: machines.map(machine => machine.id), openOnly: true })
+
+      return defects.filter(defect => defect.critical && defect.status === 'open').length
+    })
+
+    if (critical !== null) attention.push({ key: 'machine-critical-defects', label: 'Critical machine defects open', count: critical, href: '/machines/defects', tone: 'warning' })
+  }
+
+  // Port slice 22: chemical requests waiting for approval, and exposure samples over the limit with no corrective action
+  // at the locations the viewer approves chemicals for.
+  if (allowed(access, 'chemicals.approve')) {
+    const chemicals = await quietly('chemicals', async () => {
+      const rights = await chemicalRights(organizationId, userId, access)
+      const [requests, exposures] = await Promise.all([countChemicalRequests(organizationId), listExposures({ organizationId, grant: rights.approve, overOnly: true })])
+
+      return { requests, over: exposures.filter(exposure => !exposure.capa_id).length }
+    })
+
+    if (chemicals !== null) {
+      attention.push({ key: 'chemical-requests', label: 'Chemical requests waiting', count: chemicals.requests, href: '/chemicals/list?status=requested', tone: 'warning' })
+      attention.push({ key: 'chemical-exposures-over', label: 'Exposures over the limit', count: chemicals.over, href: '/chemicals/exposures?result=over_limit', tone: 'danger' })
+    }
   }
 
   if (oshaScope && incidents) {

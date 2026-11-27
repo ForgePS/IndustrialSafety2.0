@@ -81,6 +81,8 @@ export const scanRecordHref = (recordType: string | null | undefined, recordId: 
       return '/forms/fill/' + recordId
     case 'location':
       return null
+    case 'chemical':
+      return '/chemicals/' + recordId
     default:
       return null
   }
@@ -97,7 +99,8 @@ export const SCAN_RECORD_TYPE_LABELS: Record<string, string> = {
   form_template: 'Form',
   issue_report: 'Issue report',
   qr_issue_report: 'Issue report',
-  asset_status_history: 'Status change'
+  asset_status_history: 'Status change',
+  chemical: 'Chemical'
 }
 
 export type QrScanSummary = {

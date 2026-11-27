@@ -46,7 +46,11 @@ const ICONS: Record<ScanActionId, IconType> = {
   fill_form: TbFileText,
   open_record: TbExternalLink,
   dvir_pre_trip: TbClipboardList,
-  dvir_post_trip: TbClipboardList
+  dvir_post_trip: TbClipboardList,
+  crane_shift_inspection: TbClipboardCheck,
+  machine_pre_use: TbClipboardCheck,
+  machine_defect: TbAlertTriangle,
+  chemical_sds: TbFileText
 }
 
 /** ?next= key for actions that live on their own scan page. */
@@ -57,7 +61,10 @@ const NEXT_KEYS: Partial<Record<ScanActionId, string>> = {
   inspect_monthly: 'inspect-monthly',
   history: 'history',
   dvir_pre_trip: 'dvir-pre_trip',
-  dvir_post_trip: 'dvir-post_trip'
+  dvir_post_trip: 'dvir-post_trip',
+  crane_shift_inspection: 'crane-shift',
+  machine_pre_use: 'machine-pre-use',
+  machine_defect: 'machine-defect'
 }
 
 const NEXT_LABELS: Record<string, string> = {
@@ -67,7 +74,10 @@ const NEXT_LABELS: Record<string, string> = {
   'inspect-monthly': 'start the monthly inspection',
   history: 'see the equipment history',
   'dvir-pre_trip': 'fill out the pre-trip DVIR',
-  'dvir-post_trip': 'fill out the post-trip DVIR'
+  'dvir-post_trip': 'fill out the post-trip DVIR',
+  'crane-shift': 'start the crane shift inspection',
+  'machine-pre-use': 'start the machine pre-use inspection',
+  'machine-defect': 'report a machine defect'
 }
 
 const nextSubPath = (next: string | null) =>
@@ -79,7 +89,13 @@ const nextSubPath = (next: string | null) =>
         ? 'inspect/' + next.slice(8)
         : next === 'dvir-pre_trip' || next === 'dvir-post_trip'
           ? 'dvir/' + next.slice(5)
-          : ''
+          : next === 'crane-shift'
+            ? 'crane'
+            : next === 'machine-pre-use'
+              ? 'machine'
+              : next === 'machine-defect'
+                ? 'machine/defect'
+                : ''
 
 const actionHref = (token: string, action: ScanAction) => {
   if (action.id === 'report_issue') return `/scan/${token}/report`

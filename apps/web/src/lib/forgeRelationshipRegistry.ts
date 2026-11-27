@@ -55,7 +55,7 @@ const RELATIONSHIP_DEFINITIONS: ForgeRelationshipDefinition[] = [
   },
   {
     relationshipType: 'generated_capa',
-    sourceTypes: ['incident', 'inspection_finding', 'observation', 'risk_register', 'jsa', 'loto_procedure', 'loto_application'],
+    sourceTypes: ['incident', 'inspection_finding', 'observation', 'risk_register', 'jsa', 'loto_procedure', 'loto_application', 'machine', 'chemical'],
     targetTypes: ['corrective_action'],
     reciprocalDisplay: true,
     allowDuplicate: false,
@@ -155,7 +155,9 @@ export const getRelationshipDefinition = (
   relationshipType: string
 ): ForgeRelationshipDefinition | null => {
   const key = relationshipType.trim().toLowerCase()
-  return DEFINITION_BY_TYPE.get(key) || null
+
+  
+return DEFINITION_BY_TYPE.get(key) || null
 }
 
 export const isAllowedRelationship = (
@@ -165,11 +167,15 @@ export const isAllowedRelationship = (
 ): boolean => {
   if (!isForgeResourceType(sourceType) || !isForgeResourceType(targetType)) return false
   const definition = getRelationshipDefinition(relationshipType)
+
   if (!definition) return false
+
   if (sourceType === targetType && relationshipType === 'related') {
     // Same-record self-links are never valid; same-type cross-record related is allowed.
   }
-  return (
+
+  
+return (
     definition.sourceTypes.includes(sourceType) &&
     definition.targetTypes.includes(targetType)
   )

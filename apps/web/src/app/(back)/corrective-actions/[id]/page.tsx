@@ -5,6 +5,7 @@ import { Badge } from '@repo/ui/components/ui/badge'
 import { Button } from '@repo/ui/components/ui/button'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@repo/ui/components/ui/card'
 import { createServiceRoleClient } from '@repo/supabase/server'
+
 import CloseoutLinkPanel from '../CloseoutLinkPanel'
 import CorrectiveActionControls from '../CorrectiveActionControls'
 import CorrectiveActionRecordForm from '../CorrectiveActionRecordForm'
@@ -19,6 +20,7 @@ import WorkflowStatusBadge from '@/components/workflow/WorkflowStatusBadge'
 import WorkflowTimeline from '@/components/workflow/WorkflowTimeline'
 import { listAcknowledgements } from '@/lib/forgeAcknowledgements'
 import { listApprovalsForResource } from '@/lib/forgeApprovals'
+import { capaSourceLink } from '@/lib/forgeCapaSourceLink'
 import { ensureCapaWorkflowInstance } from '@/lib/forgeCapaWorkflowSync'
 import { listRecordComments } from '@/lib/forgeComments'
 import { correctiveActionWithinScope, getCorrectiveActionDetail } from '@/lib/forgeCorrectiveActions'
@@ -93,6 +95,7 @@ const CorrectiveActionDetailPage = async ({
     scope: context.permission.scope,
     action: record
   })
+
   if (!mayView) notFound()
 
   const permissions = new Map(
@@ -190,15 +193,19 @@ const CorrectiveActionDetailPage = async ({
   const statusLabels = Object.fromEntries(
     statusLookup.options.map(option => [option.key, option.label])
   )
+
   const severityLabels = Object.fromEntries(
     severityLookup.options.map(option => [option.key, option.label])
   )
+
   const typeLabels = Object.fromEntries(
     typeLookup.options.map(option => [option.key, option.label])
   )
+
   const sourceLabels = Object.fromEntries(
     sourceLookup.options.map(option => [option.key, option.label])
   )
+
   const verificationLabels = Object.fromEntries(
     verificationLookup.options.map(option => [option.key, option.label])
   )
@@ -242,6 +249,7 @@ const CorrectiveActionDetailPage = async ({
     !canEdit
 
   const linkedTask = linkedTaskResult?.data || null
+  const sourceLink = await capaSourceLink(organizationId, record.source_type, record.source_id)
 
   const resourceType = 'corrective_action'
   let workflowInstance = await getWorkflowInstance({
@@ -249,6 +257,7 @@ const CorrectiveActionDetailPage = async ({
     resourceType,
     resourceId: record.id
   })
+
   if (!workflowInstance) {
     workflowInstance = await ensureCapaWorkflowInstance({
       organizationId,
@@ -307,12 +316,15 @@ const CorrectiveActionDetailPage = async ({
   const canManageLinks = context.access.effective.some(
     item => item.permissionKey === 'records.links.manage' && item.allowed
   )
+
   const canComment = context.access.effective.some(
     item => item.permissionKey === 'records.comments.create' && item.allowed
   )
+
   const canUploadEvidence = context.access.effective.some(
     item => item.permissionKey === 'records.evidence.upload' && item.allowed
   )
+
   const canAcknowledge = context.access.effective.some(
     item => item.permissionKey === 'records.acknowledgements.create' && item.allowed
   )
@@ -410,6 +422,11 @@ const CorrectiveActionDetailPage = async ({
             </div>
             {record.source_reference ? (
               <div className='text-textSecondary mt-1 text-xs'>{record.source_reference}</div>
+            ) : null}
+            {sourceLink ? (
+              <Link href={sourceLink.href} className='text-primary mt-1 block text-xs hover:underline' data-capa-source-link>
+                {sourceLink.label}
+              </Link>
             ) : null}
           </CardContent>
         </Card>
