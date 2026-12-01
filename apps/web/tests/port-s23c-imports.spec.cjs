@@ -8,6 +8,9 @@
  * - A file carrying the EICAR anti-virus test string is quarantined: no file kept, no mapping or run, the scan result
  *   and an audit entry. (The string is assembled at run time and posted from memory; it is never written to disk.)
  * - "Run in the background": the toggle hands the run to the scheduled worker and back; /api/imports/cron finishes it.
+ * - Slice 23e: choosing a workbook lists its sheets (POST /imports/sheets) in a select; the sheet chosen there is the
+ *   one read. A run whose starter lost the rights shows "Take over the run"; taking it over records the admin as the
+ *   person it runs as, with a journal entry, and the admin can then finish it.
  *
  * Clean-up removes only this run's tagged records, as supabase_admin in replica mode, children first.
  *
@@ -39,6 +42,7 @@ const DB_CONTAINER = process.env.SUPABASE_DB_CONTAINER || 'supabase_db_forge-ind
 const ORG = '20000000-0000-4000-8000-000000000100'
 const LOCATION = '20000000-0000-4000-8000-000000000300'
 const ADMIN = '20000000-0000-4000-8000-000000000001'
+const USER = '20000000-0000-4000-8000-000000000002'
 const TAG = 'PW-S23c'
 const RUN = Date.now().toString().slice(-6)
 const NAME = `${TAG} ${RUN}`
@@ -89,7 +93,8 @@ const upload = async (page, type, name, buffer, { mimeType = 'text/csv', sheet }
 
   await form.locator('select[name="type"]').selectOption(type)
   await form.locator('input[name="file"]').setInputFiles({ name, mimeType, buffer })
-  if (sheet) await form.locator('input[name="sheet"]').fill(sheet)
+  // A workbook's sheets are listed in a select once /imports/sheets has read them.
+  if (sheet) await form.locator('[data-import-sheet-select]').selectOption(sheet, { timeout: 120000 })
   await form.locator('[data-import-upload-submit]').click()
   await page.waitForURL(url => /^\/imports\/[0-9a-f-]{36}$/.test(url.pathname), { timeout: 240000 })
   await page.waitForLoadState('networkidle')
@@ -479,4 +484,112 @@ test('run in the background: the toggle hands the run to the worker and back; th
 
   expect(departments).toEqual(names.map(name => ({ name, location_id: LOCATION })))
   expect((await jobRow(jobId)).run_in_background).toBe(false)
+})
+
+test('a workbook: the form lists its sheets and the one chosen is read', async ({ page }) => {
+  await login(page)
+  const names = [`${NAME} Sheet Dept A`]
+  const book = workbook([
+    { name: 'Summary', rows: [['Totals', 'Count'], ['All', '3']] },
+    { name: 'Departments', rows: [['Name', 'Location'], ...names.map(name => [name, fixture.location.code || fixture.location.name])] }
+  ])
+
+  await open(page, '/imports/new')
+  const form = page.locator('[data-import-upload]')
+
+  await form.locator('select[name="type"]').selectOption('departments')
+  const [listed] = await Promise.all([
+    page.waitForResponse(response => response.request().method() === 'POST' && new URL(response.url()).pathname === '/imports/sheets', { timeout: 120000 }),
+    form.locator('input[name="file"]').setInputFiles({ name: fileName('sheets', 'xlsx'), mimeType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', buffer: book })
+  ])
+
+  expect(listed.status()).toBe(200)
+  expect((await listed.json()).sheets.map(item => item.name)).toEqual(['Summary', 'Departments'])
+  const select = form.locator('[data-import-sheet-select]')
+
+  await expect(select.locator('option')).toHaveText(['Summary', 'Departments'])
+  // The first visible sheet is chosen until another is picked.
+  await expect(select).toHaveValue('Summary')
+  await expect(form.locator('[data-import-sheet-note]')).toContainText('2 sheets')
+  await select.selectOption('Departments')
+  await form.locator('[data-import-upload-submit]').click()
+  await page.waitForURL(url => /^\/imports\/[0-9a-f-]{36}$/.test(url.pathname), { timeout: 240000 })
+  await page.waitForLoadState('networkidle')
+  const jobId = new URL(page.url()).pathname.split('/').pop()
+
+  await expect(page.locator('[data-import-sheet]')).toHaveText('Departments')
+  await expect(page.locator('select[name="map:Name"]')).toHaveValue('name')
+  await expect(page.locator('select[name="map:Totals"]')).toHaveCount(0)
+  const job = await jobRow(jobId)
+
+  expect([job.file_format, job.sheet_name, job.headers]).toEqual(['xlsx', 'Departments', ['Name', 'Location']])
+  await checkFile(page)
+  await expect(page.locator('[data-import-count="to_create"]')).toContainText('1')
+  await runIt(page)
+  const departments = await rest(`forge_departments?organization_id=eq.${ORG}&name=eq.${encodeURIComponent(names[0])}&select=name,location_id`)
+
+  expect(departments).toEqual([{ name: names[0], location_id: LOCATION }])
+})
+
+test('take over the run: a run whose starter lost the rights is taken over by the admin', async ({ page }) => {
+  const names = [`${NAME} TO Dept A`, `${NAME} TO Dept B`]
+  // Started by the demo user, who can't import departments, as a job left behind by someone who lost the rights.
+  const jobId = await rpc('forge_import_create_job', {
+    p_organization_id: ORG,
+    p_actor_user_id: USER,
+    p_data: { import_type: 'departments', file_name: fileName('takeover'), headers: ['Name', 'Location'], scan_verdict: 'clean', scan_engine: 'forge-builtin-1' }
+  })
+
+  await rpc('forge_import_stage', {
+    p_organization_id: ORG,
+    p_actor_user_id: USER,
+    p_job_id: jobId,
+    p_mapping: { Name: 'name', Location: 'location' },
+    p_options: { duplicate_mode: 'skip' },
+    p_rows: names.map((name, index) => ({
+      row_number: index + 2,
+      raw: { Name: name, Location: LOCATION },
+      mapped: { name, location: LOCATION, location_id: LOCATION },
+      problems: [],
+      warnings: [],
+      operation: 'create'
+    }))
+  })
+  expect(await rpc('forge_import_transition', { p_organization_id: ORG, p_actor_user_id: USER, p_job_id: jobId, p_action: 'start', p_note: null })).toBe('running')
+  expect((await jobRow(jobId)).run_by).toBe(USER)
+
+  await login(page)
+  await open(page, '/imports/' + jobId)
+  const card = page.locator('[data-import-step="take-over"]')
+
+  await expect(card).toBeVisible()
+  await expect(card.locator('[data-import-take-over-reason]')).toContainText("can't continue it as them")
+  const submit = card.locator('[data-import-take-over-submit]')
+
+  // A note is needed.
+  await expect(submit).toBeDisabled()
+  await card.locator('[data-import-take-over-note]').fill(`${TAG} the starter lost access`)
+  await submit.click()
+  await expect.poll(async () => (await jobRow(jobId)).run_by, { timeout: 120000 }).toBe(ADMIN)
+  await expect(page.locator('[data-import-step="take-over"]')).toHaveCount(0, { timeout: 120000 })
+  const journal = await rest(`forge_import_journal?job_id=eq.${jobId}&action=eq.taken_over&select=actor_user_id,message`)
+
+  expect(journal).toHaveLength(1)
+  expect(journal[0].actor_user_id).toBe(ADMIN)
+  expect(journal[0].message).toContain(`${TAG} the starter lost access`)
+  await expect(page.locator('[data-journal-action="taken_over"]')).toBeVisible()
+  const audit = await rest(`forge_creator_audit_log?entity_type=eq.import_job&entity_id=eq.${jobId}&action=eq.import.taken_over&select=actor_user_id`)
+
+  expect(audit.map(item => item.actor_user_id)).toEqual([ADMIN])
+
+  // The admin finishes it here.
+  await page.reload()
+  await page.waitForLoadState('networkidle')
+  await runIt(page)
+  const job = await jobRow(jobId)
+
+  expect([job.status, job.created_count, job.run_by]).toEqual(['completed', 2, ADMIN])
+  const departments = await rest(`forge_departments?organization_id=eq.${ORG}&name=like.${encodeURIComponent(`${NAME} TO Dept*`)}&select=name&order=name`)
+
+  expect(departments.map(item => item.name)).toEqual(names)
 })

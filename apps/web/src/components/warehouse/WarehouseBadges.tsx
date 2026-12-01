@@ -10,6 +10,7 @@ const TABS = [
   { key: 'racks', label: 'Racks', href: '/warehouse/racks' },
   { key: 'docks', label: 'Docks', href: '/warehouse/docks' },
   { key: 'zones', label: 'Zones', href: '/warehouse/zones' },
+  { key: 'collisions', label: 'Collisions', href: '/warehouse/collisions' },
   { key: 'settings', label: 'Settings', href: '/warehouse/settings', manage: true }
 ]
 

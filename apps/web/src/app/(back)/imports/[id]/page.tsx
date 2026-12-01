@@ -6,7 +6,7 @@ import { Button } from '@repo/ui/components/ui/button'
 import { Card, CardContent, CardHeader, CardTitle } from '@repo/ui/components/ui/card'
 
 import { formatWhen, ImportStatusBadge, ImportTabs, RowStatusBadge } from '@/components/imports/ImportBits'
-import { ImportApproval, ImportBackgroundToggle, ImportRetryButton, ImportRollback, ImportRunButton, ImportScanReview, ImportStartInBackground } from '@/components/imports/ImportJobControls'
+import { ImportApproval, ImportBackgroundToggle, ImportRetryButton, ImportRollback, ImportRunButton, ImportScanReview, ImportStartInBackground, ImportTakeOver } from '@/components/imports/ImportJobControls'
 import ImportMappingForm from '@/components/imports/ImportMappingForm'
 import { vehicleColumns } from '@/lib/forgeImportAdapters'
 import { importRights, runnableTypes, runProblem } from '@/lib/forgeImportAccess'
@@ -31,7 +31,9 @@ import {
   loadImportProfile,
   loadImportRows,
   loadImportSettings,
+  importRunsAs,
   sameFileImports,
+  takeOverProblem,
   userNames
 } from '@/lib/forgeImportServer'
 import { requireTenantPermission } from '@/lib/forgeTenantAuth'
@@ -107,6 +109,11 @@ const ImportJobPage = async ({ params, searchParams }: { params: Promise<{ id: s
   const errorsCount = job.invalid_rows + job.failed_count + job.rollback_refused_count
   const mayReviewScan = job.scan_verdict === 'failed' && !quarantined && rights.manage && job.created_by !== userId
   const background = job.run_in_background && ['running', 'rolling_back'].includes(job.status)
+
+  // Slice 23e: a run whose person can no longer continue it can be taken over by someone who can.
+  const takeOver = ['running', 'rolling_back'].includes(job.status) ? await takeOverProblem({ userId }, job) : null
+  const runsAs = ['running', 'rolling_back'].includes(job.status) ? importRunsAs(job) : null
+  const runsAsName = runsAs ? (await userNames([runsAs])).get(runsAs) || 'Unknown user' : null
 
   return (
     <div className='flex flex-col gap-6' data-import-page={job.job_number}>
@@ -344,6 +351,21 @@ const ImportJobPage = async ({ params, searchParams }: { params: Promise<{ id: s
                 <p className='text-textSecondary text-sm'>There is nothing to import: every row has problems or is skipped.</p>
               )
             ) : null}
+          </CardContent>
+        </Card>
+      ) : null}
+
+      {takeOver && 'reason' in takeOver ? (
+        <Card data-import-step='take-over'>
+          <CardHeader>
+            <CardTitle>{job.status === 'rolling_back' ? 'Take over the rollback' : 'Take over the run'}</CardTitle>
+          </CardHeader>
+          <CardContent className='flex flex-col gap-3'>
+            <p className='text-sm' data-import-take-over-reason>
+              It runs as {runsAsName}, but {takeOver.reason.replace(/^the person who (started it|asked for the rollback) /, 'they ')}. The scheduled worker can&apos;t continue it as them. Take it over to have it
+              continue as you; the note goes to the journal.
+            </p>
+            <ImportTakeOver jobId={job.id} />
           </CardContent>
         </Card>
       ) : null}

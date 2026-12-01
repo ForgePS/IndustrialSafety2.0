@@ -33,6 +33,7 @@ export const FORGE_CRON_JOBS = [
   { name: 'workers-comp', path: '/api/workers-comp/cron', cadence: 'hourly', secret: 'FORGE_CRON_SECRET' },
   { name: 'fleet', path: '/api/fleet/cron', cadence: 'hourly', secret: 'FORGE_CRON_SECRET' },
   { name: 'warehouse', path: '/api/warehouse/cron', cadence: 'hourly', secret: 'FORGE_CRON_SECRET' },
+  { name: 'manufacturing', path: '/api/manufacturing/cron', cadence: 'hourly', secret: 'FORGE_CRON_SECRET' },
 
   // Daily: expiry and due-date reminders.
   { name: 'documents', path: '/api/documents/cron', cadence: 'daily', secret: 'FORGE_CRON_SECRET' },

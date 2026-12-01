@@ -33,7 +33,7 @@ const ImportsPage = async ({ searchParams }: { searchParams: Promise<{ type?: st
       <div className='flex flex-wrap items-start justify-between gap-4'>
         <div>
           <h1 className='text-textPrimary text-3xl font-bold'>Import Center</h1>
-          <p className='text-textSecondary mt-2'>Bring people, locations, training records, vehicles and chemicals in from CSV. Check the file first; nothing is saved until you run it.</p>
+          <p className='text-textSecondary mt-2'>Bring people, locations, training records, vehicles, chemicals, storage racks and dock doors in from CSV or Excel. Check the file first; nothing is saved until you run it.</p>
         </div>
         {canRun ? (
           <Button asChild>

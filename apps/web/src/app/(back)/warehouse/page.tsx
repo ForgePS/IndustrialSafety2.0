@@ -217,7 +217,12 @@ const WarehouseOverviewPage = async () => {
 
       <Card data-overview-section='trend'>
         <CardHeader>
-          <CardTitle className='text-lg'>Rack damage reported, last 12 months</CardTitle>
+          <CardTitle className='flex flex-wrap items-baseline justify-between gap-2 text-lg'>
+            Rack damage reported, last 12 months
+            <Link href='/warehouse/collisions' className='text-primary text-sm font-normal hover:underline' data-collisions-link>
+              Collision analytics: by zone, forklift and cause
+            </Link>
+          </CardTitle>
         </CardHeader>
         <CardContent>
           <table className='w-full text-sm' data-damage-trend>

@@ -6,7 +6,7 @@ import { useRouter } from 'next/navigation'
 import { Button } from '@repo/ui/components/ui/button'
 import { toast } from '@repo/ui/utils/toast'
 
-import { beginImportRollback, moveImport, retryImportRows, reviewImportScan, rollbackImportStep, runImportStep, setImportBackgroundRun, startImportInBackground } from '@/app/(back)/imports/actions'
+import { beginImportRollback, moveImport, retryImportRows, reviewImportScan, rollbackImportStep, runImportStep, setImportBackgroundRun, startImportInBackground, takeOverImportRun } from '@/app/(back)/imports/actions'
 
 const field = 'bg-background w-full rounded-md border px-3 py-2 text-sm'
 
@@ -304,6 +304,49 @@ export const ImportBackgroundToggle = ({ jobId, on: saved, heartbeat }: { jobId:
           ? `The scheduled worker carries on every few minutes, as the person who started it; you can leave this page.${heartbeat ? ` Last pass: ${new Date(heartbeat).toLocaleString('en-US', { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })}.` : ' Waiting for its first pass.'}`
           : 'Leave it to the scheduled worker instead of keeping this page open.'}
       </span>
+    </div>
+  )
+}
+
+/** Port slice 23e: take over a running import or rollback whose person can no longer continue it. */
+export const ImportTakeOver = ({ jobId }: { jobId: string }) => {
+  const router = useRouter()
+  const [pending, startTransition] = useTransition()
+  const [note, setNote] = useState('')
+
+  return (
+    <div className='flex flex-col gap-2' data-import-take-over>
+      <label className='flex flex-col gap-1 text-sm font-medium'>
+        Why you are taking it over
+        <textarea
+          className='bg-background w-full rounded-md border px-3 py-2 text-sm'
+          rows={2}
+          maxLength={1000}
+          value={note}
+          disabled={pending}
+          onChange={event => setNote(event.target.value)}
+          data-import-take-over-note
+        />
+      </label>
+      <div>
+        <Button
+          type='button'
+          disabled={pending || note.trim().length < 3}
+          data-import-take-over-submit
+          onClick={() =>
+            startTransition(async () => {
+              const result = await takeOverImportRun(jobId, note)
+
+              if (result.error) return void toast('error', result.error)
+              toast('success', result.message || 'Taken over.')
+              setNote('')
+              router.refresh()
+            })
+          }
+        >
+          {pending ? 'Taking over...' : 'Take over'}
+        </Button>
+      </div>
     </div>
   )
 }

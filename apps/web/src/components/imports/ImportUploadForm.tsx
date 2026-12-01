@@ -14,13 +14,15 @@ const field = 'bg-background w-full rounded-md border px-3 py-2 text-sm'
 
 type Profile = { id: string; import_type: string; name: string }
 
-/** Port slice 23: choose what to import, a saved mapping (optional) and the file (slice 23c: CSV or Excel .xlsx, and for a workbook the sheet). */
+/** Port slice 23: choose what to import, a saved mapping (optional) and the file (slice 23c: CSV or Excel .xlsx; slice 23e: a workbook's sheets are listed to pick from). */
 const ImportUploadForm = ({ types, profiles, initialType }: { types: ImportType[]; profiles: Profile[]; initialType?: ImportType }) => {
   const router = useRouter()
   const [type, setType] = useState<ImportType>(initialType && types.includes(initialType) ? initialType : types[0])
   const [profileId, setProfileId] = useState('')
   const [file, setFile] = useState<File | null>(null)
   const [sheet, setSheet] = useState('')
+  const [sheets, setSheets] = useState<{ name: string; hidden: boolean }[] | null>(null)
+  const [sheetsNote, setSheetsNote] = useState('')
   const workbook = Boolean(file && /\.xlsx$/i.test(file.name))
   const [pending, setPending] = useState(false)
   const choices = profiles.filter(profile => profile.import_type === type)
@@ -97,7 +99,36 @@ const ImportUploadForm = ({ types, profiles, initialType }: { types: ImportType[
             accept='.csv,text/csv,.xlsx,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
             required
             className={field}
-            onChange={event => setFile(event.target.files?.[0] || null)}
+            onChange={async event => {
+              const chosen = event.target.files?.[0] || null
+
+              setFile(chosen)
+              setSheet('')
+              setSheets(null)
+              setSheetsNote('')
+              if (!chosen || !/\.xlsx$/i.test(chosen.name)) return
+              setSheetsNote("Reading the workbook's sheets...")
+              const body = new FormData()
+
+              body.set('file', chosen)
+
+              try {
+                const response = await fetch('/imports/sheets', { method: 'POST', body })
+                const result = await response.json().catch(() => ({}))
+
+                if (!response.ok || !Array.isArray(result.sheets)) {
+                  setSheetsNote(result.error || 'The sheets could not be listed; type the sheet name instead.')
+
+                  return
+                }
+
+                setSheets(result.sheets)
+                setSheet(result.first || '')
+                setSheetsNote('')
+              } catch {
+                setSheetsNote('The sheets could not be listed; type the sheet name instead.')
+              }
+            }}
           />
           <span className='text-textSecondary text-xs font-normal'>
             The first row must be the column headings. Up to 10 MB. Every file is scanned for malware before it is kept; workbooks with macros, embedded objects or links to other files are refused.
@@ -105,9 +136,27 @@ const ImportUploadForm = ({ types, profiles, initialType }: { types: ImportType[
         </label>
         {workbook ? (
           <label className='flex flex-col gap-1 text-sm font-medium md:col-span-2'>
-            Sheet (optional)
-            <input name='sheet' className={field} value={sheet} maxLength={120} onChange={event => setSheet(event.target.value)} placeholder='The first visible sheet' />
-            <span className='text-textSecondary text-xs font-normal'>The sheet&apos;s name as shown on its tab, when the workbook has several. Leave blank for the first one.</span>
+            Sheet
+            {sheets && sheets.length ? (
+              <select name='sheet' className={field} value={sheet} onChange={event => setSheet(event.target.value)} data-import-sheet-select>
+                {sheets.map(item => (
+                  <option key={item.name} value={item.name}>
+                    {item.name}
+                    {item.hidden ? ' (hidden)' : ''}
+                  </option>
+                ))}
+              </select>
+            ) : (
+              <input name='sheet' className={field} value={sheet} maxLength={120} onChange={event => setSheet(event.target.value)} placeholder='The first visible sheet' />
+            )}
+            <span className='text-textSecondary text-xs font-normal' data-import-sheet-note>
+              {sheetsNote ||
+                (sheets && sheets.length > 1
+                  ? `The workbook has ${sheets.length} sheets; the first visible one is chosen.`
+                  : sheets
+                    ? 'The workbook has one sheet.'
+                    : "The sheet's name as shown on its tab, when the workbook has several. Leave blank for the first one.")}
+            </span>
           </label>
         ) : null}
       </fieldset>

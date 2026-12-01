@@ -26,6 +26,9 @@ import { getScopedTasks } from '@/lib/forgeTasks'
 import { getTrainingOverview } from '@/lib/forgeTraining'
 import { trainingTodayIso } from '@/lib/forgeTrainingLms'
 import { assignmentOverdue } from '@/lib/forgeTrainingManageRules'
+import { mfgRights } from '@/lib/forgeManufacturingAccess'
+import { startupMissing, todayIn as mfgToday } from '@/lib/forgeManufacturingRules'
+import { companyTimeZone as mfgTimeZone, listHazards as listMfgHazards, listLines as listMfgLines, listStops as listMfgStops, loadMfgSettings } from '@/lib/forgeManufacturingServer'
 import { companyTimeZone as warehouseTimeZone, listDamage as listRackDamage, listRacks, warehouseRights } from '@/lib/forgeWarehouseAccess'
 import { todayIn as warehouseToday } from '@/lib/forgeWarehouseRules'
 import { getScopedWcCases } from '@/lib/forgeWorkersComp'
@@ -371,6 +374,41 @@ export const getDashboardData = async ({
     if (warehouse !== null) {
       attention.push({ key: 'warehouse-racks-out', label: 'Racks out of service', count: warehouse.out, href: '/warehouse/racks?status=out_of_service', tone: 'danger' })
       attention.push({ key: 'warehouse-amber-late', label: 'Rack damage past its repair date', count: warehouse.late, href: '/warehouse/racks?status=restricted', tone: 'warning' })
+    }
+  }
+
+  // Port slice 25: lines on safety hold, safety stops not yet reviewed, hazard reviews past due and running lines with no
+  // startup check today, at the locations the viewer manages manufacturing safety for.
+  if (allowed(access, 'manufacturing.manage')) {
+    const mfg = await quietly('manufacturing lines', async () => {
+      const rights = await mfgRights(organizationId, userId, access)
+      const lines = await listMfgLines({ organizationId, grant: rights.manage })
+
+      if (!lines.length) return { held: 0, stops: 0, hazards: 0, startup: 0 }
+      const lineIds = lines.map(line => line.id)
+
+      const [stops, hazards, timeZone, settings] = await Promise.all([
+        listMfgStops({ organizationId, lineIds, notReviewed: true }),
+        listMfgHazards({ organizationId, lineIds }),
+        mfgTimeZone(organizationId),
+        loadMfgSettings(organizationId)
+      ])
+
+      const today = mfgToday(timeZone)
+
+      return {
+        held: lines.filter(line => line.status === 'safety_hold').length,
+        stops: stops.length,
+        hazards: hazards.filter(hazard => hazard.status !== 'closed' && hazard.review_due_on && hazard.review_due_on < today).length,
+        startup: lines.filter(line => startupMissing(line, today, settings)).length
+      }
+    })
+
+    if (mfg !== null) {
+      attention.push({ key: 'mfg-lines-held', label: 'Production lines on safety hold', count: mfg.held, href: '/manufacturing/lines?status=safety_hold', tone: 'danger' })
+      attention.push({ key: 'mfg-stops-open', label: 'Safety stops not yet reviewed', count: mfg.stops, href: '/manufacturing#stops', tone: 'warning' })
+      attention.push({ key: 'mfg-hazard-reviews', label: 'Line hazard reviews overdue', count: mfg.hazards, href: '/manufacturing#hazards', tone: 'warning' })
+      attention.push({ key: 'mfg-startup-missing', label: "Lines without today's startup check", count: mfg.startup, href: '/manufacturing/lines?startup=missing', tone: 'warning' })
     }
   }
 

@@ -12,7 +12,7 @@ import { parseCsv, parseDateText } from './forgeFleetImportRules.ts'
 
 export { parseCsv }
 
-export const IMPORT_TYPES = ['personnel', 'locations', 'departments', 'positions', 'training_completions', 'vehicles', 'chemicals', 'chemical_containers'] as const
+export const IMPORT_TYPES = ['personnel', 'locations', 'departments', 'positions', 'training_completions', 'vehicles', 'chemicals', 'chemical_containers', 'warehouse_racks', 'warehouse_docks'] as const
 export type ImportType = (typeof IMPORT_TYPES)[number]
 
 export const IMPORT_TYPE_LABELS: Record<ImportType, string> = {
@@ -23,7 +23,9 @@ export const IMPORT_TYPE_LABELS: Record<ImportType, string> = {
   training_completions: 'Training records',
   vehicles: 'Fleet vehicles',
   chemicals: 'Chemicals (catalog)',
-  chemical_containers: 'Chemical containers (inventory)'
+  chemical_containers: 'Chemical containers (inventory)',
+  warehouse_racks: 'Storage racks (warehouse)',
+  warehouse_docks: 'Dock doors (warehouse)'
 }
 
 /**
@@ -40,7 +42,9 @@ export const IMPORT_TYPE_PERMISSION: Record<ImportType, string> = {
   training_completions: 'training.record_completion',
   vehicles: 'fleet.create',
   chemicals: 'chemicals.manage',
-  chemical_containers: 'chemicals.inventory'
+  chemical_containers: 'chemicals.inventory',
+  warehouse_racks: 'warehouse.manage',
+  warehouse_docks: 'warehouse.manage'
 }
 
 /** Where updating existing records needs another permission than creating them (duplicate mode "update"). */
@@ -58,11 +62,13 @@ export const IMPORT_TARGET_TABLE: Record<ImportType, string> = {
   training_completions: 'forge_training_completions',
   vehicles: 'forge_fleet_vehicles',
   chemicals: 'forge_chemicals',
-  chemical_containers: 'forge_chemical_containers'
+  chemical_containers: 'forge_chemical_containers',
+  warehouse_racks: 'forge_warehouse_racks',
+  warehouse_docks: 'forge_warehouse_docks'
 }
 
 /** Import types that take a default location for rows that name none. */
-export const DEFAULT_LOCATION_TYPES: readonly ImportType[] = ['personnel', 'departments', 'chemical_containers']
+export const DEFAULT_LOCATION_TYPES: readonly ImportType[] = ['personnel', 'departments', 'chemical_containers', 'warehouse_racks', 'warehouse_docks']
 
 export type ImportFieldKind = 'text' | 'long' | 'date' | 'number' | 'bool' | 'email' | 'list' | 'enum'
 
@@ -76,6 +82,9 @@ export type ImportField = {
 
   /** Header spellings that map to this field (compared lower-case with spaces, dashes and underscores removed). */
   aliases?: string[]
+
+  /** For an enum: other spellings of its options (for example the labels a CSV export writes), compared letters and digits only. */
+  optionAliases?: Record<string, string>
   hint?: string
 }
 
@@ -156,6 +165,77 @@ export const IMPORT_FIELDS: Record<Exclude<ImportType, 'vehicles'>, ImportField[
     f('lot_number', 'Lot', 'text', { max: 120, aliases: ['lot', 'lotnumber', 'batch'] }),
     f('expires_on', 'Expires on', 'date', { aliases: ['expirationdate', 'expiration', 'expiry', 'expires'] }),
     f('received_on', 'Received on', 'date', { aliases: ['received', 'receiveddate', 'datereceived'] })
+  ],
+
+  // Port slice 24c. The headers of the rack CSV export (/warehouse/racks/export) map too, so an export can be imported again.
+  warehouse_racks: [
+    f('rack_number', 'Rack number', 'text', { max: 40, aliases: ['racknumber', 'rackno', 'rackid', 'number'], hint: 'RK-0001; it only matches an existing rack (new racks are numbered for you).' }),
+    f('label', 'Label', 'text', { required: true, max: 120, aliases: ['rack', 'rackname', 'name', 'position', 'aislerow', 'where'], hint: 'Where the rack is, for example Aisle 4, Row A.' }),
+    f('location', 'Location', 'text', { aliases: ['site', 'sitecode', 'locationcode', 'facility', 'warehouse'], hint: 'Location name or code.' }),
+    f('zone', 'Zone', 'text', { max: 120, aliases: ['zonename', 'area'], hint: 'A zone already set up at that location.' }),
+    f('rack_type', 'Rack type', 'enum', {
+      options: ['selective', 'drive_in', 'push_back', 'pallet_flow', 'carton_flow', 'cantilever', 'mezzanine', 'other'],
+      aliases: ['type', 'racktype', 'style'],
+      optionAliases: {
+        selectivepalletrack: 'selective',
+        pallet: 'selective',
+        palletrack: 'selective',
+        driveindrivethrough: 'drive_in',
+        drivethrough: 'drive_in',
+        pushback: 'push_back',
+        palletflow: 'pallet_flow',
+        cartonflow: 'carton_flow',
+        racksupportedmezzanine: 'mezzanine'
+      }
+    }),
+    f('manufacturer', 'Manufacturer', 'text', { max: 200, aliases: ['make', 'mfr', 'brand'] }),
+    f('bays', 'Bays', 'number', { aliases: ['baycount', 'numberofbays'] }),
+    f('levels', 'Levels', 'number', { aliases: ['levelcount', 'beamlevels', 'numberoflevels'] }),
+    f('beam_capacity_lb', 'Beam capacity (lb)', 'number', { aliases: ['beamcapacity', 'levelcapacity', 'capacityperlevel', 'beamcapacitylbs'] }),
+    f('bay_capacity_lb', 'Bay capacity (lb)', 'number', { aliases: ['baycapacity', 'capacityperbay', 'baycapacitylbs'] }),
+    f('top_of_storage_in', 'Top of storage (in)', 'number', { aliases: ['topofstorage', 'storageheight', 'height'] }),
+    f('flue_space_in', 'Flue space (in)', 'number', { aliases: ['flue', 'fluespace'] }),
+    f('load_plaque_posted', 'Plaque posted', 'bool', { aliases: ['loadplaque', 'plaque', 'loadplaqueposted', 'capacityplaque'] }),
+    f('anchored', 'Anchored', 'bool', { aliases: ['anchors', 'flooranchored'] }),
+    f('column_protection', 'Column protection', 'bool', { aliases: ['columnprotectors', 'uprightprotection', 'columnguards'] }),
+    f('end_of_aisle_guards', 'End-of-aisle guards', 'bool', { aliases: ['endofaisle', 'endguards', 'endofaisleprotection'] }),
+    f('installed_on', 'Installed on', 'date', { aliases: ['installed', 'installdate', 'installationdate'] }),
+    f('last_internal_on', 'Last internal', 'date', { aliases: ['lastinternalinspection', 'lastinspected', 'lastinspection'], hint: 'Only for new racks; an existing rack moves on with its inspections.' }),
+    f('last_expert_on', 'Last expert', 'date', { aliases: ['lastexpertinspection', 'lastannualinspection'], hint: 'Only for new racks.' }),
+    f('notes', 'Notes', 'long', { aliases: ['comments', 'remarks'] })
+  ],
+  warehouse_docks: [
+    f('door_number', 'Door number', 'text', { required: true, max: 40, aliases: ['door', 'dock', 'docknumber', 'dockdoor', 'doorno', 'name'] }),
+    f('location', 'Location', 'text', { aliases: ['site', 'sitecode', 'locationcode', 'facility', 'warehouse'], hint: 'Location name or code.' }),
+    f('zone', 'Zone', 'text', { max: 120, aliases: ['zonename', 'area'], hint: 'A zone already set up at that location.' }),
+    f('leveler_type', 'Leveler type', 'enum', {
+      options: ['none', 'mechanical', 'hydraulic', 'air_powered', 'edge_of_dock', 'portable_plate'],
+      aliases: ['leveler', 'levelertype', 'dockleveler', 'docktype'],
+      optionAliases: {
+        air: 'air_powered',
+        airbag: 'air_powered',
+        edge: 'edge_of_dock',
+        edgeofdockleveler: 'edge_of_dock',
+        portable: 'portable_plate',
+        dockplate: 'portable_plate',
+        dockboard: 'portable_plate',
+        portabledockplateorboard: 'portable_plate',
+        mechanicalleveler: 'mechanical',
+        hydraulicleveler: 'hydraulic',
+        airpoweredleveler: 'air_powered',
+        noleveler: 'none'
+      }
+    }),
+    f('plate_capacity_lb', 'Plate capacity (lb)', 'number', { aliases: ['capacity', 'ratedcapacity', 'levelercapacity', 'platecapacity'] }),
+    f('restraint', 'Restraint', 'enum', {
+      options: ['vehicle_restraint', 'wheel_chocks', 'both'],
+      aliases: ['trailerrestraint', 'restraints'],
+      optionAliases: { restraint: 'vehicle_restraint', hook: 'vehicle_restraint', chocks: 'wheel_chocks', wheelchock: 'wheel_chocks', chock: 'wheel_chocks', vehiclerestraintandwheelchocks: 'both' }
+    }),
+    f('has_lights', 'Dock lights', 'bool', { aliases: ['lights', 'docklight', 'haslights', 'trailerlight'] }),
+    f('has_signal_light', 'Signal light', 'bool', { aliases: ['signal', 'driversignal', 'communicationlight', 'hassignallight', 'trafficlight'] }),
+    f('status', 'Status', 'enum', { options: ['in_service', 'out_of_service'], aliases: ['doorstatus'], optionAliases: { active: 'in_service', open: 'in_service', closed: 'out_of_service', inactive: 'out_of_service' } }),
+    f('notes', 'Notes', 'long', { aliases: ['comments', 'remarks'] })
   ]
 }
 
@@ -228,12 +308,20 @@ const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/
 const truthy = new Set(['y', 'yes', 'true', '1', 'x'])
 const falsy = new Set(['n', 'no', 'false', '0', ''])
 
-const enumValue = (value: string, options: readonly string[]) => {
+const letters = (value: string) => value.toLowerCase().replace(/[^a-z0-9]/g, '')
+
+const enumValue = (value: string, options: readonly string[], optionAliases: Record<string, string> = {}) => {
   const token = value.trim().toLowerCase().replace(/[\s-]+/g, '_')
   const aliases: Record<string, string> = { pass: 'passed', fail: 'failed', complete: 'passed', completed: 'passed', loa: 'leave', on_leave: 'leave', term: 'terminated', 'fl.oz': 'fl_oz', floz: 'fl_oz', liter: 'l', liters: 'l', litre: 'l', gallon: 'gal', gallons: 'gal', quart: 'qt', quarts: 'qt', pound: 'lb', pounds: 'lb', lbs: 'lb', milliliter: 'ml', milliliters: 'ml', kilogram: 'kg', kilograms: 'kg', gram: 'g', grams: 'g', ounce: 'oz', ounces: 'oz', flammable: 'flammable_cabinet', corrosive: 'corrosive_cabinet', cabinet: 'general_cabinet', room: 'inside_storage_room', storage_room: 'inside_storage_room', shelf_storage: 'shelf', active: 'active', inactive: 'inactive' }
   const resolved = options.includes(token) ? token : aliases[token]
 
-  return resolved && options.includes(resolved) ? resolved : null
+  if (resolved && options.includes(resolved)) return resolved
+
+  // The option, or the field's own spelling of it, letters and digits only ("Drive-in / drive-through", "Wheel chocks").
+  const plain = letters(value)
+  const option = options.find(item => letters(item) === plain) || Object.entries(optionAliases).find(([alias]) => letters(alias) === plain)?.[1]
+
+  return option && options.includes(option) ? option : null
 }
 
 /** A 1.0 JSON array cell ('["Goggles","Gloves"]') or a ; | , separated list. */
@@ -307,7 +395,7 @@ export const mapImportRow = (type: ImportType, headers: string[], cells: string[
       if (EMAIL.test(value)) mapped[key] = value.toLowerCase()
       else problems.push(`${field.label} "${value}" isn't an email address.`)
     } else if (field.kind === 'enum') {
-      const resolved = enumValue(value, field.options ?? [])
+      const resolved = enumValue(value, field.options ?? [], field.optionAliases)
 
       if (resolved) mapped[key] = resolved
       else problems.push(`${field.label} "${value}" isn't one of: ${(field.options ?? []).join(', ')}.`)
@@ -353,6 +441,8 @@ export const mapImportRow = (type: ImportType, headers: string[], cells: string[
 
     if (mapped.sds_url && !mapped.sds_revision_date) warnings.push('The SDS link has no revision date; today is used.')
   }
+
+  if (type === 'warehouse_racks' || type === 'warehouse_docks') problems.push(...warehouseRowProblems(type, mapped))
 
   if (type === 'personnel' && !mapped.employee_number && !mapped.email) {
     warnings.push('No employee number or email, so this person can\'t be matched to an existing record and is always created.')
@@ -401,6 +491,13 @@ export const importMatchKeys = (type: ImportType, row: Record<string, unknown>):
 
     case 'vehicles':
       keys.push(row.vin ? `vin:${norm(row.vin)}` : null, row.unit_number ? `unit:${norm(row.unit_number)}` : null)
+      break
+    case 'warehouse_racks':
+      // The rack number is company-wide; the label is per location.
+      keys.push(row.rack_number ? `rack:${norm(row.rack_number)}` : null, row.label && row.location_id ? `label:${norm(row.label)}@${row.location_id}` : null)
+      break
+    case 'warehouse_docks':
+      keys.push(row.door_number && row.location_id ? `door:${norm(row.door_number)}@${row.location_id}` : null)
       break
   }
 
@@ -620,6 +717,12 @@ export const importRowLabel = (type: ImportType, mapped: Record<string, unknown>
     case 'chemical_containers':
       label = [text(mapped.product_name), text(mapped.location), text(mapped.area)].filter(Boolean).join(' · ')
       break
+    case 'warehouse_racks':
+      label = [text(mapped.rack_number), text(mapped.label), text(mapped.location)].filter(Boolean).join(' · ')
+      break
+    case 'warehouse_docks':
+      label = [text(mapped.door_number) && `Door ${text(mapped.door_number)}`, text(mapped.location)].filter(Boolean).join(' · ')
+      break
     case 'vehicles':
       label = [text(mapped.unit_number) && `Unit ${text(mapped.unit_number)}`, text(mapped.vin), [text(mapped.year), text(mapped.make), text(mapped.model)].filter(Boolean).join(' ')].filter(Boolean).join(' · ')
       break
@@ -663,3 +766,98 @@ export const sameValue = (a: unknown, b: unknown) => {
 
 /** The fields of a record that changed since an import wrote it (rollback refuses to overwrite them). */
 export const changedSince = (current: Record<string, unknown>, after: Record<string, unknown>, keys: string[]) => keys.filter(key => !sameValue(current[key], after[key]))
+
+// ---------------------------------------------------------------------------
+// Warehouse racks and dock doors (port slice 24c)
+// ---------------------------------------------------------------------------
+
+/** The rack fields an import writes (forge_warehouse_rack_save's p_data), less the location and zone. */
+export const RACK_IMPORT_KEYS = [
+  'label',
+  'rack_type',
+  'manufacturer',
+  'bays',
+  'levels',
+  'beam_capacity_lb',
+  'bay_capacity_lb',
+  'top_of_storage_in',
+  'flue_space_in',
+  'load_plaque_posted',
+  'anchored',
+  'column_protection',
+  'end_of_aisle_guards',
+  'installed_on',
+  'last_internal_on',
+  'last_expert_on',
+  'notes'
+] as const
+
+/**
+ * The rack fields an update may change. The last inspection dates only move forward (forge_warehouse_rack_save keeps
+ * the later date), so a rollback could not put them back: an existing rack's dates move on when it is inspected.
+ */
+export const RACK_UPDATE_KEYS: string[] = ['location_id', 'zone_id', ...RACK_IMPORT_KEYS.filter(key => key !== 'last_internal_on' && key !== 'last_expert_on')]
+
+export const DOCK_IMPORT_KEYS = ['door_number', 'leveler_type', 'plate_capacity_lb', 'restraint', 'has_lights', 'has_signal_light', 'status', 'notes'] as const
+
+export const DOCK_UPDATE_KEYS: string[] = ['location_id', 'zone_id', ...DOCK_IMPORT_KEYS]
+
+const RACK_LIMITS: [string, string, number, number, boolean][] = [
+  ['bays', 'Bays', 1, 1000, true],
+  ['levels', 'Levels', 1, 50, true],
+  ['beam_capacity_lb', 'Beam capacity', 1, 100000, false],
+  ['bay_capacity_lb', 'Bay capacity', 1, 500000, false],
+  ['top_of_storage_in', 'Top of storage', 1, 1800, false],
+  ['flue_space_in', 'Flue space', 0, 48, false]
+]
+
+/** A rack or dock row's own problems (the database's ranges and rules), before it is matched with an existing record. */
+export const warehouseRowProblems = (type: 'warehouse_racks' | 'warehouse_docks', mapped: Record<string, unknown>) => {
+  const problems: string[] = []
+  const num = (key: string) => (typeof mapped[key] === 'number' ? (mapped[key] as number) : null)
+
+  if (type === 'warehouse_racks') {
+    for (const [key, label, min, max, whole] of RACK_LIMITS) {
+      const value = num(key)
+
+      if (value === null) continue
+      if (whole && !Number.isInteger(value)) problems.push(`${label} must be a whole number.`)
+      else if (value < min || value > max) problems.push(`${label} must be from ${min} to ${max.toLocaleString('en-US')}.`)
+    }
+  } else {
+    const capacity = num('plate_capacity_lb')
+
+    if (capacity !== null && (capacity <= 0 || capacity > 200000)) problems.push('Plate capacity must be from 1 to 200,000 lb.')
+  }
+
+  return problems
+}
+
+/**
+ * The problems of a rack or dock row once its existing record is known. An update writes only the cells the row gives,
+ * so the record as it will be is the existing one with the row on top. today is the company's calendar day.
+ */
+export const warehouseRecordProblems = (type: 'warehouse_racks' | 'warehouse_docks', mapped: Record<string, unknown>, existing: Record<string, unknown> | null, today: string) => {
+  const problems: string[] = []
+  const value = (key: string) => (mapped[key] !== undefined && mapped[key] !== null && mapped[key] !== '' ? mapped[key] : (existing?.[key] ?? null))
+
+  if (type === 'warehouse_racks') {
+    const beam = value('beam_capacity_lb')
+    const bay = value('bay_capacity_lb')
+
+    if (beam !== null && bay !== null && Number(bay) < Number(beam)) problems.push("The bay capacity can't be less than one beam level's capacity.")
+
+    if (!existing) {
+      for (const [key, label] of [
+        ['last_internal_on', 'Last internal'],
+        ['last_expert_on', 'Last expert']
+      ]) {
+        if (mapped[key] && String(mapped[key]) > today) problems.push(`${label} can't be in the future.`)
+      }
+    }
+  } else if ((value('leveler_type') ?? 'hydraulic') !== 'none' && value('plate_capacity_lb') === null) {
+    problems.push("Give the leveler or dock plate's rated capacity (it is on its label), or the leveler type none.")
+  }
+
+  return problems
+}

@@ -53,7 +53,9 @@ const ICONS: Record<ScanActionId, IconType> = {
   chemical_sds: TbFileText,
   warehouse_rack_damage: TbAlertTriangle,
   warehouse_rack_inspect: TbClipboardCheck,
-  warehouse_dock_check: TbClipboardList
+  warehouse_dock_check: TbClipboardList,
+  mfg_startup_check: TbClipboardCheck,
+  mfg_safety_stop: TbAlertTriangle
 }
 
 /** ?next= key for actions that live on their own scan page. */
@@ -70,7 +72,9 @@ const NEXT_KEYS: Partial<Record<ScanActionId, string>> = {
   machine_defect: 'machine-defect',
   warehouse_rack_damage: 'warehouse-damage',
   warehouse_rack_inspect: 'warehouse-inspect',
-  warehouse_dock_check: 'warehouse-dock'
+  warehouse_dock_check: 'warehouse-dock',
+  mfg_startup_check: 'mfg-startup',
+  mfg_safety_stop: 'mfg-stop'
 }
 
 const NEXT_LABELS: Record<string, string> = {
@@ -86,10 +90,18 @@ const NEXT_LABELS: Record<string, string> = {
   'machine-defect': 'report a machine defect',
   'warehouse-damage': 'report rack damage',
   'warehouse-inspect': 'inspect this rack',
-  'warehouse-dock': 'do the dock check'
+  'warehouse-dock': 'do the dock check',
+  'mfg-startup': 'do the startup check',
+  'mfg-stop': 'report a safety stop'
 }
 
-const WAREHOUSE_NEXT: Record<string, string> = { 'warehouse-damage': 'warehouse/damage', 'warehouse-inspect': 'warehouse/inspect', 'warehouse-dock': 'warehouse/dock' }
+const WAREHOUSE_NEXT: Record<string, string> = {
+  'warehouse-damage': 'warehouse/damage',
+  'warehouse-inspect': 'warehouse/inspect',
+  'warehouse-dock': 'warehouse/dock',
+  'mfg-startup': 'manufacturing/startup',
+  'mfg-stop': 'manufacturing/stop'
+}
 
 const nextSubPath = (next: string | null) =>
   next === 'report'
@@ -106,7 +118,7 @@ const nextSubPath = (next: string | null) =>
               ? 'machine'
               : next === 'machine-defect'
                 ? 'machine/defect'
-                : next?.startsWith('warehouse-')
+                : next?.startsWith('warehouse-') || next?.startsWith('mfg-')
                   ? WAREHOUSE_NEXT[next] || ''
                   : ''
 

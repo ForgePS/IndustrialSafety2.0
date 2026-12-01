@@ -19,6 +19,7 @@ import {
   saveImportSettings,
   setImportBackground,
   stageImport,
+  takeOverImport,
   transitionImport
 } from '@/lib/forgeImportServer'
 
@@ -303,6 +304,26 @@ export const startImportInBackground = async (jobId: string): Promise<Result> =>
   refresh(job.id)
 
   return { message: 'Started in the background; you can leave this page.' }
+}
+
+/**
+ * Port slice 23e: take over a running import or rollback whose person can no longer continue it (left the company or
+ * lost the rights). The new person needs the same rights; a note is required and goes to the journal and the audit log.
+ */
+export const takeOverImportRun = async (jobId: string, note: string): Promise<Result> => {
+  const found = await jobFor(jobId)
+
+  if ('error' in found) return { error: found.error }
+  const { who, job } = found
+  const text = String(note || '').trim()
+
+  if (text.length < 3) return { error: 'Say why you are taking over the run.' }
+  const done = await takeOverImport(who, job, text.slice(0, 1000))
+
+  if (done.error) return { error: done.error }
+  refresh(job.id)
+
+  return { message: job.run_in_background ? 'Taken over: the scheduled worker continues it as you.' : 'Taken over: continue it here or leave it to the background.', status: done.status }
 }
 
 export const saveImportSettingsForm = async (values: Record<string, unknown>): Promise<Result> => {

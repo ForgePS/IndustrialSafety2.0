@@ -6,7 +6,7 @@ import { toast } from '@repo/ui/utils/toast'
 
 import { SeverityBadge } from '@/components/warehouse/WarehouseBadges'
 import type { MeasurementKind, Severity } from '@/lib/forgeWarehouseRules'
-import { COMPONENT_LABELS, damageProblems, effectiveSeverity, MEASUREMENT_KIND_LABELS, numberOrNull, SEVERITY_LABELS } from '@/lib/forgeWarehouseRules'
+import { COMPONENT_LABELS, DAMAGE_CAUSE_LABELS, damageProblems, effectiveSeverity, MEASUREMENT_KIND_LABELS, numberOrNull, SEVERITY_LABELS } from '@/lib/forgeWarehouseRules'
 
 const field = 'bg-background w-full rounded-md border px-3 py-2 text-sm'
 
@@ -20,9 +20,16 @@ export type DamageRow = {
   severity: string
   description: string
   photo_paths: string[]
+
+  /** Slice 24d: what caused it, and the forklift for a forklift impact ('' for none). */
+  cause: string
+  forklift_id: string
 }
 
-export const emptyDamage = (): DamageRow => ({ bay: '', level: '', component: 'upright', measurement_kind: 'none', measurement_mm: '', span_mm: '', severity: '', description: '', photo_paths: [] })
+/** A forklift the in-app forms offer (the QR forms ask only for the cause). */
+export type ForkliftOption = { id: string; name: string }
+
+export const emptyDamage = (): DamageRow => ({ bay: '', level: '', component: 'upright', measurement_kind: 'none', measurement_mm: '', span_mm: '', severity: '', description: '', photo_paths: [], cause: 'unknown', forklift_id: '' })
 
 /** The grade that will be stored, from the chosen grade and the measurement. */
 export const rowSeverity = (row: DamageRow) =>
@@ -55,7 +62,21 @@ export const uploadRackPhoto = async (uploadUrl: string, file: File) => {
  * Port slice 24: one damage entry. The grade follows the measurement (SEMA / RMI limits) and the person may only make
  * it worse; the grade that will be stored shows live.
  */
-const DamageFields = ({ index, row, onChange, onRemove, uploadUrl }: { index: number; row: DamageRow; onChange: (row: DamageRow) => void; onRemove?: () => void; uploadUrl: string | null }) => {
+const DamageFields = ({
+  index,
+  row,
+  onChange,
+  onRemove,
+  uploadUrl,
+  forklifts
+}: {
+  index: number
+  row: DamageRow
+  onChange: (row: DamageRow) => void
+  onRemove?: () => void
+  uploadUrl: string | null
+  forklifts?: ForkliftOption[] | null
+}) => {
   const [uploading, setUploading] = useState(false)
   const set = (key: keyof DamageRow) => (event: { target: { value: string } }) => onChange({ ...row, [key]: event.target.value })
   const severity = rowSeverity(row)
@@ -119,6 +140,37 @@ const DamageFields = ({ index, row, onChange, onRemove, uploadUrl }: { index: nu
             ))}
           </select>
         </label>
+      </div>
+      <div className='grid gap-3 md:grid-cols-4'>
+        <label className='flex flex-col gap-1 text-sm font-medium md:col-span-2'>
+          What caused it
+          <select
+            name={`damage_${index}_cause`}
+            value={row.cause || 'unknown'}
+            onChange={event => onChange({ ...row, cause: event.target.value, forklift_id: event.target.value === 'forklift_impact' ? row.forklift_id : '' })}
+            className={field}
+            data-damage-cause={index}
+          >
+            {Object.entries(DAMAGE_CAUSE_LABELS).map(([value, text]) => (
+              <option key={value} value={value}>
+                {text}
+              </option>
+            ))}
+          </select>
+        </label>
+        {forklifts && row.cause === 'forklift_impact' ? (
+          <label className='flex flex-col gap-1 text-sm font-medium md:col-span-2'>
+            Forklift (if known)
+            <select name={`damage_${index}_forklift_id`} value={row.forklift_id} onChange={set('forklift_id')} className={field} data-damage-forklift={index}>
+              <option value=''>Not known</option>
+              {forklifts.map(item => (
+                <option key={item.id} value={item.id}>
+                  {item.name}
+                </option>
+              ))}
+            </select>
+          </label>
+        ) : null}
       </div>
       <label className='flex flex-col gap-1 text-sm font-medium'>
         What is damaged

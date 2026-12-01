@@ -93,5 +93,45 @@ export const capaSourceLink = async (organizationId: string, sourceType: string 
     }
   }
 
+  // Port slice 25: a safety stop links to its own page, a line hazard and a startup check to their rows on the line page.
+  if (sourceType === 'mfg_safety_stop') {
+    const { data } = await db()
+      .from('forge_mfg_safety_stops')
+      .select('id, stop_number, category, forge_mfg_lines!inner(line_number, name)')
+      .eq('organization_id', organizationId)
+      .eq('id', sourceId)
+      .maybeSingle()
+
+    if (!data) return null
+
+    return { href: `/manufacturing/stops/${data.id}`, label: `Safety stop ${data.stop_number} on ${data.forge_mfg_lines?.line_number || ''} ${data.forge_mfg_lines?.name || ''}`.replace(/\s+/g, ' ').trim() }
+  }
+
+  if (sourceType === 'mfg_hazard') {
+    const { data } = await db()
+      .from('forge_mfg_hazards')
+      .select('id, line_id, hazard_number, forge_mfg_lines!inner(line_number, name)')
+      .eq('organization_id', organizationId)
+      .eq('id', sourceId)
+      .maybeSingle()
+
+    if (!data) return null
+
+    return { href: `/manufacturing/lines/${data.line_id}#hazard-${data.id}`, label: `Line hazard ${data.hazard_number}: ${data.forge_mfg_lines?.line_number || ''} ${data.forge_mfg_lines?.name || ''}`.replace(/\s+/g, ' ').trim() }
+  }
+
+  if (sourceType === 'mfg_startup_check') {
+    const { data } = await db()
+      .from('forge_mfg_startup_checks')
+      .select('id, line_id, check_number, check_date, forge_mfg_lines!inner(line_number, name)')
+      .eq('organization_id', organizationId)
+      .eq('id', sourceId)
+      .maybeSingle()
+
+    if (!data) return null
+
+    return { href: `/manufacturing/lines/${data.line_id}#check-${data.id}`, label: `Startup check ${data.check_number} (${data.check_date}): ${data.forge_mfg_lines?.line_number || ''} ${data.forge_mfg_lines?.name || ''}`.replace(/\s+/g, ' ').trim() }
+  }
+
   return null
 }

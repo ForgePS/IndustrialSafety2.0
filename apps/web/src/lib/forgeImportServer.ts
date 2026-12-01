@@ -10,7 +10,7 @@ import type { AdapterContext, ImportOptions, StagedRow } from '@/lib/forgeImport
 import { IMPORT_ADAPTERS, targetTable } from '@/lib/forgeImportAdapters'
 import { importRights, runProblem } from '@/lib/forgeImportAccess'
 import type { DuplicateMode, ImportSettings, ImportStatus, ImportType } from '@/lib/forgeImportRules'
-import { DEFAULT_IMPORT_SETTINGS, IMPORT_TYPE_PERMISSION, IMPORT_TYPES, inFileDuplicates, mapImportRow, mappingProblems, parseCsv, plannedOperation } from '@/lib/forgeImportRules'
+import { DEFAULT_IMPORT_SETTINGS, DEFAULT_LOCATION_TYPES, IMPORT_TYPE_PERMISSION, IMPORT_TYPES, inFileDuplicates, mapImportRow, mappingProblems, parseCsv, plannedOperation } from '@/lib/forgeImportRules'
 import type { ImportFileFormat, ScanResult } from '@/lib/forgeImportScan'
 import { detectImportFormat, scanImportFile } from '@/lib/forgeImportScan'
 import { readXlsx, XlsxError } from '@/lib/forgeXlsx'
@@ -410,7 +410,7 @@ export const cleanOptions = (type: ImportType, input: Record<string, unknown> | 
 
   return {
     duplicate_mode: mode,
-    ...(location && ['personnel', 'departments', 'chemical_containers'].includes(type) ? { default_location_id: location } : {}),
+    ...(location && DEFAULT_LOCATION_TYPES.includes(type) ? { default_location_id: location } : {}),
     ...(type === 'training_completions' && input?.approve_records === true ? { approve_records: true } : {})
   }
 }
@@ -762,4 +762,53 @@ const continueInBackground = async (queued: ImportJob, result: BackgroundResult,
 
       await importRpc('forge_import_heartbeat', { p_organization_id: job.organization_id, p_job_id: job.id })
   }
+}
+
+// ---------------------------------------------------------------------------
+// Taking over a run (port slice 23e)
+// ---------------------------------------------------------------------------
+
+/** The person a running job acts as: who asked for the rollback, or who started the run. */
+export const importRunsAs = (job: ImportJob) => (job.status === 'rolling_back' ? job.rollback_requested_by : job.run_by || job.created_by)
+
+/**
+ * Whether `who` may take over this job, and why not. Only a running import or rollback can be taken over, only when
+ * the person it runs as can no longer continue it (left the company or lost the rights), and only by someone who
+ * could continue it themselves.
+ */
+export const takeOverProblem = async (who: Pick<Who, 'userId'>, job: ImportJob): Promise<{ problem: string } | { reason: string }> => {
+  if (!['running', 'rolling_back'].includes(job.status)) return { problem: 'Only a running import or rollback can be taken over.' }
+  const current = importRunsAs(job)
+
+  if (current === who.userId) return { problem: 'You already are the person it runs as.' }
+  const recorded = await backgroundProblem(job, current)
+
+  if (!recorded.problem) return { problem: 'The person it runs as can still continue it.' }
+  const mine = await backgroundProblem(job, who.userId)
+
+  if (mine.problem) return { problem: `You can't continue it: ${mine.problem.replace(/^the person who (started it|asked for the rollback) /, 'you ')}.` }
+
+  return { reason: recorded.problem }
+}
+
+/** Record `who` as the person the job runs as from now on (the worker and the browser both continue as them). */
+export const takeOverImport = async (who: Pick<Who, 'organizationId' | 'userId'>, job: ImportJob, note: string) => {
+  const check = await takeOverProblem(who, job)
+
+  if ('problem' in check) return { error: check.problem }
+  const done = await importRpc<string>('forge_import_take_over', { p_organization_id: who.organizationId, p_actor_user_id: who.userId, p_job_id: job.id, p_note: note })
+
+  if (done.error) return { error: done.error }
+  await writeForgeAudit({
+    actorUserId: who.userId,
+    organizationId: who.organizationId,
+    action: 'import.taken_over',
+    entityType: 'import_job',
+    entityId: job.id,
+    beforeValue: { runs_as: importRunsAs(job), status: job.status },
+    afterValue: { runs_as: who.userId, status: job.status, previous_problem: check.reason },
+    reason: note
+  }).catch(() => {})
+
+  return { status: done.data as string }
 }

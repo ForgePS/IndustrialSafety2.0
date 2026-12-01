@@ -4,7 +4,7 @@ import { notFound } from 'next/navigation'
 
 import RackInspectionForm from '@/components/warehouse/RackInspectionForm'
 import { RackStatusBadge } from '@/components/warehouse/WarehouseBadges'
-import { companyTimeZone, loadRack, rightsAt } from '@/lib/forgeWarehouseAccess'
+import { companyForklifts, companyTimeZone, loadRack, rightsAt } from '@/lib/forgeWarehouseAccess'
 import { todayIn } from '@/lib/forgeWarehouseRules'
 import { warehousePage } from '@/lib/forgeWarehouseServer'
 
@@ -37,7 +37,13 @@ const InspectRackPage = async ({ params }: { params: Promise<{ id: string }> }) 
           Grade each piece of damage by the SEMA / RMI limits: green is recorded and rechecked, amber is repaired within the set window, red means offload and isolate now.
         </p>
       </div>
-      <RackInspectionForm rackId={rack.id} today={today} uploadUrl={`/warehouse/racks/${rack.id}/photos`} doneHref={'/warehouse/racks/' + rack.id} />
+      <RackInspectionForm
+        rackId={rack.id}
+        today={today}
+        uploadUrl={`/warehouse/racks/${rack.id}/photos`}
+        doneHref={'/warehouse/racks/' + rack.id}
+        forklifts={await companyForklifts(page.organizationId, rack.location_id)}
+      />
     </div>
   )
 }

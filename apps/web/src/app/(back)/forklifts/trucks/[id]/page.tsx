@@ -16,6 +16,8 @@ import { companyTimeZone, forkliftRights, latestStatusChanges, listChecks, listD
 import { DEFECT_STATUS_LABELS, DESIGNATIONS, formatDate, nameplateWarning, TRUCK_CLASS_INFO, truckSummary } from '@/lib/forgeForkliftRules'
 import type { TruckClass } from '@/lib/forgeForkliftRules'
 import { requireTenantPermission } from '@/lib/forgeTenantAuth'
+import { forkliftRackDamage, viewGrant, warehouseRights } from '@/lib/forgeWarehouseAccess'
+import { formatDate as warehouseDate, SEVERITY_SHORT } from '@/lib/forgeWarehouseRules'
 
 export const metadata: Metadata = { title: 'Forklift' }
 
@@ -52,6 +54,8 @@ const TruckPage = async ({ params }: { params: Promise<{ id: string }> }) => {
       .maybeSingle()
   ])
 
+  // Slice 24d: rack damage this truck caused, for people who can see those racks in Warehouse Safety.
+  const rackDamage = await forkliftRackDamage(organizationId, truck.id, viewGrant(await warehouseRights(organizationId, context.user.id, context.access)))
   const users = await userNameMap([...activity.map(row => row.actor_user_id), ...defects.map(row => row.resolved_by)])
   const open = defects.filter(defect => defect.status === 'open').sort((a, b) => Number(b.critical) - Number(a.critical))
   const closed = defects.filter(defect => defect.status !== 'open').slice(0, 10)
@@ -228,6 +232,28 @@ const TruckPage = async ({ params }: { params: Promise<{ id: string }> }) => {
       </Card>
 
       <IncidentLinksPanel organizationId={organizationId} forkliftId={truck.id} canManage={here.manage} />
+
+      {rackDamage.length ? (
+        <Card data-truck-rack-damage>
+          <CardHeader>
+            <CardTitle>Rack damage caused ({rackDamage.length})</CardTitle>
+          </CardHeader>
+          <CardContent>
+            <ul className='flex flex-col gap-1 text-sm'>
+              {rackDamage.slice(0, 20).map(({ damage, rack }) => (
+                <li key={damage.id} className='flex flex-wrap items-baseline justify-between gap-2' data-truck-rack-damage-item={damage.severity}>
+                  <Link href={`/warehouse/racks/${rack.id}#damage-${damage.id}`} className='text-primary hover:underline'>
+                    {rack.rack_number} {rack.label}
+                  </Link>
+                  <span className='text-textSecondary text-xs'>
+                    {SEVERITY_SHORT[damage.severity]} · {warehouseDate(damage.reported_on)}
+                  </span>
+                </li>
+              ))}
+            </ul>
+          </CardContent>
+        </Card>
+      ) : null}
 
       <Card>
         <CardHeader>

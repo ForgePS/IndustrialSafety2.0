@@ -8,7 +8,8 @@
  *     admin and finishes the job (completed, background off, the departments exist, journal 'finish');
  *   - its rollback left to the background -> the cron reverses it (rolled back, the departments are gone);
  *   - "Lost": started by the demo user, who may not run imports -> the cron applies nothing, turns background off and
- *     journals why; the job stays running for someone to take over.
+ *     journals why; the job stays running for someone to take over;
+ *   - slice 23e: the admin takes it over (note required, not the same person, only a running job) and the cron finishes it.
  * Cleans up its own tagged records as supabase_admin in replica mode, children first.
  *
  * Run from apps/web (dev server running): node tests/port-s23c-imports-cron.cjs
@@ -161,6 +162,31 @@ const main = async () => {
     assert.equal(second.status, 200)
     assert.ok(!second.body.results.some(item => item.jobId === lost || item.jobId === left), 'neither job is picked up again')
     ok('a job whose runner lost the rights is stopped with a journal entry')
+
+    // Slice 23e: someone who can run it takes it over; the worker then continues as them.
+    const refuse = async (args, pattern, label) => {
+      await assert.rejects(rpc('forge_import_take_over', { p_organization_id: ORG, p_job_id: lost, ...args }), pattern, label)
+    }
+
+    await refuse({ p_actor_user_id: ADMIN, p_note: '' }, /Say why you are taking over/, 'a note is required')
+    await refuse({ p_actor_user_id: USER, p_note: `${TAG} me` }, /already are the person/, 'not the same person')
+    await refuse({ p_actor_user_id: ADMIN, p_job_id: left, p_note: `${TAG} done` }, /Only a running import/, 'not a finished job')
+    assert.equal(await rpc('forge_import_take_over', { p_organization_id: ORG, p_actor_user_id: ADMIN, p_job_id: lost, p_note: `${TAG} the starter lost access` }), 'running')
+    const taken = await job(lost)
+
+    assert.equal(taken.run_by, ADMIN, 'the run is recorded as the admin now')
+    const takenLog = (await journal(lost)).filter(entry => entry.action === 'taken_over')
+
+    assert.equal(takenLog.length, 1)
+    assert.equal(takenLog[0].actor_user_id, ADMIN)
+    assert.match(takenLog[0].message, /^Run taken over: PW-S23c cron/)
+    await rpc('forge_import_set_background', { p_organization_id: ORG, p_actor_user_id: ADMIN, p_job_id: lost, p_on: true })
+    const resumed = await cron()
+
+    assert.ok(resumed.body.results.find(item => item.jobId === lost)?.done, 'the taken-over job finished: ' + JSON.stringify(resumed.body.results))
+    assert.equal((await job(lost)).status, 'completed')
+    assert.equal((await departments(`${TAG} Lost`)).length, 1, 'its row was applied as the admin')
+    ok('a stopped run can be taken over and the worker continues it as the new person')
 
     // A rollback left to the background is finished too, as the person who asked for it.
     await rpc('forge_import_begin_rollback', { p_organization_id: ORG, p_actor_user_id: ADMIN, p_job_id: left, p_reason: `${TAG} undo` })

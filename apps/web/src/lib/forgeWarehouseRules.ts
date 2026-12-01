@@ -468,3 +468,61 @@ export const numberOrNull = (value: unknown) => {
 
   return Number.isFinite(number) ? number : null
 }
+
+// ---------------------------------------------------------------------------
+// Collisions (port slice 24d)
+// ---------------------------------------------------------------------------
+
+/** What caused rack damage (forge_warehouse_rack_damage.cause). A forklift is named only for a forklift impact. */
+export const DAMAGE_CAUSES = ['forklift_impact', 'other_vehicle', 'product_handling', 'unknown'] as const
+export type DamageCause = (typeof DAMAGE_CAUSES)[number]
+export const DAMAGE_CAUSE_LABELS: Record<DamageCause, string> = {
+  forklift_impact: 'Forklift impact',
+  other_vehicle: 'Another vehicle (pallet jack, tugger, order picker)',
+  product_handling: 'Product handling (loads placed or pulled)',
+  unknown: 'Unknown'
+}
+
+/** Rack damage counted as a repeat impact: this many records on one rack within the window. */
+export const REPEAT_IMPACT_COUNT = 2
+export const REPEAT_IMPACT_DAYS = 90
+
+/**
+ * Racks with repeat impacts: REPEAT_IMPACT_COUNT or more damage records reported within the last REPEAT_IMPACT_DAYS
+ * days (today included), most first, then the latest first.
+ */
+export const repeatImpactRacks = (rows: { rack_id: string; reported_on: string }[], today: string, days = REPEAT_IMPACT_DAYS, minimum = REPEAT_IMPACT_COUNT) => {
+  const from = addDays(today, -(days - 1))
+  const byRack = new Map<string, { rack_id: string; count: number; last_on: string; first_on: string }>()
+
+  for (const row of rows) {
+    const on = row.reported_on.slice(0, 10)
+
+    if (on < from || on > today) continue
+    const entry = byRack.get(row.rack_id) || { rack_id: row.rack_id, count: 0, last_on: on, first_on: on }
+
+    entry.count += 1
+    if (on > entry.last_on) entry.last_on = on
+    if (on < entry.first_on) entry.first_on = on
+    byRack.set(row.rack_id, entry)
+  }
+
+  return [...byRack.values()].filter(entry => entry.count >= minimum).sort((a, b) => b.count - a.count || b.last_on.localeCompare(a.last_on) || a.rack_id.localeCompare(b.rack_id))
+}
+
+/** Counts by a key, most first (ties by key); a null key is counted under ''. */
+export const countBy = <T>(rows: T[], key: (row: T) => string | null | undefined) => {
+  const counts = new Map<string, number>()
+
+  for (const row of rows) counts.set(key(row) ?? '', (counts.get(key(row) ?? '') || 0) + 1)
+
+  return [...counts.entries()].map(([value, count]) => ({ key: value, count })).sort((a, b) => b.count - a.count || a.key.localeCompare(b.key))
+}
+
+/** The share of damage graded red or amber (the impacts that took a rack out of service or restricted it). */
+export const severeShare = (rows: { severity: Severity }[]) => {
+  const red = rows.filter(row => row.severity === 'red').length
+  const amber = rows.filter(row => row.severity === 'amber').length
+
+  return { total: rows.length, red, amber, percent: rows.length ? Math.round(((red + amber) / rows.length) * 100) : 0 }
+}

@@ -65,6 +65,7 @@ Menu: **Compliance Programs** → Warehouse Safety (`/warehouse`).
   - **Offload:** only red or amber. Red damage must be offloaded before it can be repaired.
   - **Repair sign-off:** needs a note saying what was replaced or who confirmed the rack is safe.
   - Once every amber and red item is repaired, the rack goes back in service.
+- **Cause and forklift (24d):** every damage record has a cause: forklift impact, another vehicle, product handling or unknown (the default; older records are unknown). For a forklift impact the in-app report and inspection forms also offer the forklift (any of the company's powered trucks from slice 19 that isn't retired, those at the rack's location first). The QR damage form asks for the cause only, never for a forklift. The rack page shows the cause and links the forklift; the forklift's page lists the rack damage it caused (for people who can see warehouse records).
 - **Corrective action:** opened from amber or red damage (source type "Rack damage", linked once). The record link goes to the rack.
 
 ### Docks
@@ -104,6 +105,11 @@ Menu: **Compliance Programs** → Warehouse Safety (`/warehouse`).
   - list, new and edit;
   - **Door page:** unsafe trailers still at the door, with release and corrective action, recent checks, the QR code and activity;
   - the dock check (`/check`).
+- **Collisions** (`/warehouse/collisions`, 24d; linked from the overview's damage trend): rack damage over the last 12 months at the locations you can see, each record counting as one impact:
+  - tiles: all damage, forklift impacts, the share graded red or amber, and racks with repeat impacts;
+  - impacts by month, with the forklift and red-or-amber counts;
+  - racks with repeat impacts: 2 or more in the last 90 days (`repeatImpactRacks`), with the first and last date;
+  - by zone, by forklift (forklift impacts only, linked to the truck) and by cause.
 - **Zones** (`/warehouse/zones`): grouped by location, with new and edit (live problems) and archive.
 - **Settings** (`/warehouse/settings`): company-wide managers only. It also lists the walkthrough templates.
 - **QR codes:** made from the rack or door page. Their target types are `warehouse_rack` and `warehouse_dock`. They are kept out of the generic QR form, which only allows editing them with the target unchanged.
@@ -120,6 +126,16 @@ Menu: **Compliance Programs** → Warehouse Safety (`/warehouse`).
   - Red damage not offloaded, and amber damage past its repair date, go to `warehouse.manage` holders at the location.
   - An unsafe dock check not released after 2 hours goes to `warehouse.inspect` holders at the location.
 - **Dashboard:** for `warehouse.manage`, "Racks out of service" and "Rack damage past its repair date".
+
+### Imports (24c)
+
+Racks and dock doors can be imported through the Import Center (`/imports`, types "Storage racks (warehouse)" and "Dock doors (warehouse)"; `warehouse.manage` company-wide). Rows save through `forge_warehouse_rack_save` and `forge_warehouse_dock_save`, so the usual checks apply.
+- **Racks** match an existing one by rack number, else by label at the location. Columns follow the rack CSV export's headings. New racks are numbered, and the zone is found by name at the location. Inspection dates count for new racks only.
+- **Doors** match by door number at the location.
+- **Duplicates** are skipped or updated (only the cells given).
+- **Rollback** removes a created rack or door while nothing has been recorded on it (inspections, damage, dock checks, a QR code, record links), keeping its history. An updated one is restored.
+
+See `PORT_S23_IMPORT_CENTER.md`.
 
 ### Settings
 
@@ -183,6 +199,13 @@ All four can be scoped to locations. Default grants by role:
 
 `20261202110000_s24b_warehouse_ui.sql`: the QR target types `warehouse_rack` and `warehouse_dock`, and `forge_guard_qr_target` extended for them (every earlier target is kept).
 
+`20261203110000_s24c_warehouse_imports.sql`: the Import Center types `warehouse_racks` and `warehouse_docks`, the rack and dock tables in `forge_import_dependents`, and `forge_warehouse_rack_remove_imported` / `forge_warehouse_dock_remove_imported` (service role only). These work only while the record's import is rolling back. They refuse a removed rack or archived door, and one with inspections, damage, dock checks, a QR code or record links. Otherwise they delete it with its notice log and add a "removed" activity entry; the activity is kept.
+
+`20261203120000_s24d_warehouse_collisions.sql`:
+- **Damage columns:** `forge_warehouse_rack_damage` gains `cause` (`forklift_impact`, `other_vehicle`, `product_handling`, `unknown`; default unknown) and `forklift_id` (`forge_forklifts`, set null on delete). A forklift is allowed only for a forklift impact.
+- **Damage function:** `forge_warehouse_add_damage` (used by the report and the inspection) takes the cause and forklift. Naming a forklift without a cause means a forklift impact. The activity entry says the cause.
+- **Company guard:** the forklift must be the company's.
+
 **App side:**
 - The registries have the `warehouse_rack` resource type and the generated-CAPA source.
 - `forgeCapaSourceLink` links back to the damage or the dock check.
@@ -190,7 +213,7 @@ All four can be scoped to locations. Default grants by role:
 
 ## Tests
 
-- **Unit:** `node --experimental-strip-types --test apps/web/tests/port-s24-warehouse-rules.test.cjs` (7).
+- **Unit:** `node --experimental-strip-types --test apps/web/tests/port-s24-warehouse-rules.test.cjs` (8; 24d: repeat impacts, counts and the red-or-amber share) and `apps/web/tests/port-s24c-warehouse-imports.test.cjs` (6: rack and dock import fields, export headings, option labels, match keys, row and record problems).
 - **Database:** `node apps/web/tests/port-s24-warehouse-db.cjs` (10 groups; needs Docker). It covers:
   - zones: refusals, the problems, the aisle and sprinkler math, and duplicate names;
   - racks: numbering, set-up refusals, standing problems, zone archive and rack removal refusals;
@@ -202,6 +225,11 @@ All four can be scoped to locations. Default grants by role:
   - guards: workflow only on real rows, recorded damage fixed, inspections and activity append-only, dock check answers fixed, one company;
   - no access for anon or signed-in users;
   - permissions, grants, the menu and the bucket.
+- **Database (24c/24d):** `node apps/web/tests/port-s24c-warehouse-imports-db.cjs` (4 groups; needs Docker). It covers:
+  - the import types and dependents;
+  - remove-imported refused outside a rollback and with inspections, damage, dock checks or a QR code, and removing otherwise with the history kept;
+  - the damage cause and forklift: the default, a forklift implying a forklift impact, a forklift refused for another cause or from another company, the activity entry;
+  - no direct access.
 - **Reminders:** `node apps/web/tests/port-s24-warehouse-cron.cjs` (10 checks; needs the dev server). It covers:
   - internal due soon, internal and expert overdue, red not offloaded, amber late, and an unsafe trailer after 2 hours, each once per recipient, in-app and email;
   - nothing for a quiet rack, amber damage still in time, a fresh unsafe check or a released trailer;
@@ -215,10 +243,21 @@ All four can be scoped to locations. Default grants by role:
   - an unsafe dock check, a corrective action and the release;
   - settings and templates;
   - a view-only employee who can report but not inspect or manage.
+
+  `port-s24c-warehouse.spec.cjs` (8) covers:
+  - an in-app damage report with a photo upload (stored under the rack's folder and served back), a forklift impact and the forklift, shown on the rack and forklift pages;
+  - the printable inspection record;
+  - the rack CSV export downloaded and read;
+  - "Inspect this rack" and "Dock check" from QR codes, with the scan log, and the QR damage form asking for the cause with no forklift list;
+  - the two dashboard items matching the database;
+  - collision analytics: the overview link, repeat impacts, by forklift, by zone, by cause, the totals and the forklift page;
+  - a rack import through the Import Center (export-style headings, a refused row, a skipped duplicate, run, rollback);
+  - a dock import with one door created and one updated, then rolled back and restored.
 - **Clean-up:** tests create their own tagged records and remove only those, as `supabase_admin` in replica mode, children first.
 
 ## Remaining
 
-- 1.0 data migration. 1.0's warehouse records are generic titled rows with no rack, dock or zone data, so there is nothing to map beyond notes. The Import Center could add rack and dock imports that save through `forge_warehouse_rack_save` and `forge_warehouse_dock_save`.
-- Not covered: forklift-to-rack collision analytics and rack load plaque photos. Powered trucks are slice 19.
-- Browser tests don't yet open damage photo upload, the printable inspection record, the rack CSV export, the inspect and dock-check pages reached from a QR code, or the dashboard items; they type-check and their database paths are tested.
+- 1.0 data migration. 1.0's warehouse records are generic titled rows with no rack, dock or zone data, so there is nothing to map beyond notes. Racks and dock doors from other systems can now be imported (24c).
+- Zones aren't imported; a rack or door row names a zone that is already set up.
+- Not covered: rack load plaque photos.
+- Collision analytics count every damage record as one impact. They don't link to the forklift's own incident or near-miss records, and the forklift is not asked for on the QR form.

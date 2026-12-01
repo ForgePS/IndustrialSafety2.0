@@ -28,6 +28,7 @@ export type ForgeResourceType =
   | 'machine'
   | 'chemical'
   | 'warehouse_rack'
+  | 'mfg_line'
 
 export type ForgeResourceScopeMode =
   | 'ORGANIZATION'
@@ -85,7 +86,8 @@ export const FORGE_RESOURCE_TYPES: ForgeResourceType[] = [
   'fleet_vehicle',
   'machine',
   'chemical',
-  'warehouse_rack'
+  'warehouse_rack',
+  'mfg_line'
 ]
 
 const RESOURCE_DESCRIPTORS: Record<ForgeResourceType, ForgeResourceDescriptor> = {
@@ -334,6 +336,19 @@ const RESOURCE_DESCRIPTORS: Record<ForgeResourceType, ForgeResourceDescriptor> =
     scopeMode: 'LOCATION',
     numberColumn: 'rack_number',
     titleColumn: 'label',
+    statusColumn: 'status'
+  },
+
+  // Port slice 25: safety stop, line hazard and startup check CAPAs link back to the production line, scoped by its location.
+  mfg_line: {
+    resourceType: 'mfg_line',
+    table: 'forge_mfg_lines',
+    featureKey: 'manufacturing_safety',
+    defaultViewPermission: 'manufacturing.view',
+    defaultManagePermission: 'manufacturing.manage',
+    scopeMode: 'LOCATION',
+    numberColumn: 'line_number',
+    titleColumn: 'name',
     statusColumn: 'status'
   }
 }

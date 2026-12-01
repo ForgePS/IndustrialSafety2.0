@@ -45,7 +45,9 @@ export const scanReportRackDamage = async (token: string, item: DamageInputValue
     p_actor_user_id: viewer.kind === 'user' ? viewer.userId : null,
     p_rack_id: rack.id,
     p_via: 'qr',
-    p_item: { ...clean.row, reporter_name: viewer.name }
+
+    // The QR form asks only for the cause, never a forklift (slice 24d).
+    p_item: { ...clean.row, forklift_id: '', reporter_name: viewer.name }
   })
 
   const after = result.data ? await loadRack(qr.organizationId, rack.id) : null
@@ -84,7 +86,7 @@ export const scanInspectRack = async (token: string, input: InspectionSubmission
     p_actor_user_id: viewer.userId,
     p_rack_id: rack.id,
     p_data: clean.data,
-    p_damage: clean.damage
+    p_damage: clean.damage.map(item => ({ ...item, forklift_id: '' }))
   })
 
   const after = result.data ? await loadRack(qr.organizationId, rack.id) : null

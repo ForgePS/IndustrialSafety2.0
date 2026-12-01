@@ -11,6 +11,7 @@ import { DueBadge, RackStatusBadge, SeverityBadge, WarehouseTabs } from '@/compo
 import WarehouseQrCard from '@/components/warehouse/WarehouseQrCard'
 import {
   capaSummaries,
+  companyForklifts,
   companyPersonnel,
   companyTimeZone,
   listDamage,
@@ -26,6 +27,7 @@ import {
 } from '@/lib/forgeWarehouseAccess'
 import {
   COMPONENT_LABELS,
+  DAMAGE_CAUSE_LABELS,
   DAMAGE_STATUS_LABELS,
   dueState,
   formatDate,
@@ -36,7 +38,7 @@ import {
   WAREHOUSE_RACK_CHECKLIST,
   ZONE_TYPE_LABELS
 } from '@/lib/forgeWarehouseRules'
-import type { Component, MeasurementKind, RackType, ZoneType } from '@/lib/forgeWarehouseRules'
+import type { Component, DamageCause, MeasurementKind, RackType, ZoneType } from '@/lib/forgeWarehouseRules'
 import { warehousePage } from '@/lib/forgeWarehouseServer'
 
 export const metadata: Metadata = { title: 'Rack' }
@@ -74,10 +76,13 @@ const RackPage = async ({ params }: { params: Promise<{ id: string }> }) => {
   const standing = standingMap.get(rack.id)
   const today = todayIn(timeZone)
 
-  const [capas, names] = await Promise.all([
+  const [capas, names, forklifts] = await Promise.all([
     capaSummaries(organizationId, damage.map(item => item.capa_id)),
-    userNameMap([...damage.flatMap(item => [item.reported_by_user_id, item.offloaded_by, item.repaired_by]), ...inspections.map(item => item.inspector_user_id), ...activity.map(item => item.actor_user_id)])
+    userNameMap([...damage.flatMap(item => [item.reported_by_user_id, item.offloaded_by, item.repaired_by]), ...inspections.map(item => item.inspector_user_id), ...activity.map(item => item.actor_user_id)]),
+    damage.some(item => item.forklift_id) ? companyForklifts(organizationId, null, damage.map(item => item.forklift_id)) : Promise.resolve([])
   ])
+
+  const forkliftName = new Map(forklifts.map(item => [item.id, item.name]))
 
   const removed = rack.status === 'removed'
   const open = damage.filter(item => item.status === 'open')
@@ -235,6 +240,19 @@ const RackPage = async ({ params }: { params: Promise<{ id: string }> }) => {
                     </span>
                   </div>
                   <p>{item.description}</p>
+                  {item.cause !== 'unknown' || item.forklift_id ? (
+                    <p className='text-textSecondary text-xs' data-damage-cause={item.cause}>
+                      Cause: {DAMAGE_CAUSE_LABELS[item.cause as DamageCause] || item.cause}
+                      {item.forklift_id ? (
+                        <>
+                          {' · '}
+                          <Link href={'/forklifts/trucks/' + item.forklift_id} className='text-primary hover:underline' data-damage-forklift={item.forklift_id}>
+                            {forkliftName.get(item.forklift_id) || 'Forklift'}
+                          </Link>
+                        </>
+                      ) : null}
+                    </p>
+                  ) : null}
                   {item.measurement_kind !== 'none' ? (
                     <p className='text-textSecondary text-xs'>
                       {MEASUREMENT_KIND_LABELS[item.measurement_kind as MeasurementKind] || item.measurement_kind}: {item.measurement_mm} mm{item.span_mm ? ` over a ${item.span_mm} mm span` : ''}

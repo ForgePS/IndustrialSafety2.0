@@ -144,3 +144,42 @@ test('app helpers: urgency order, unsafe trailers left at the dock, numbers from
   assert.equal(rules.todayIn('UTC', new Date('2026-06-15T23:30:00Z')), '2026-06-15')
   assert.equal(rules.formatDate('2026-06-05'), 'June 5, 2026')
 })
+
+test('collisions (24d): repeat impacts in 90 days, counts by key and the red/amber share', () => {
+  const rows = [
+    { rack_id: 'A', reported_on: '2026-11-27', severity: 'red' },
+    { rack_id: 'A', reported_on: '2026-08-30', severity: 'green' },
+    { rack_id: 'B', reported_on: '2026-11-01', severity: 'amber' },
+    { rack_id: 'B', reported_on: '2026-08-29', severity: 'amber' },
+    { rack_id: 'C', reported_on: '2026-10-01', severity: 'green' },
+    { rack_id: 'C', reported_on: '2026-10-02', severity: 'green' },
+    { rack_id: 'C', reported_on: '2026-10-03', severity: 'green' },
+    { rack_id: 'D', reported_on: '2026-11-28', severity: 'red' },
+    { rack_id: 'D', reported_on: '2026-11-20', severity: 'red' }
+  ]
+
+  // The window is the 90 days ending today: 2026-08-30 is the first day in it, 2026-08-29 is out; a future date is out.
+  assert.deepEqual(
+    rules.repeatImpactRacks(rows, '2026-11-27').map(row => [row.rack_id, row.count, row.first_on, row.last_on]),
+    [
+      ['C', 3, '2026-10-01', '2026-10-03'],
+      ['A', 2, '2026-08-30', '2026-11-27']
+    ]
+  )
+  assert.deepEqual(rules.repeatImpactRacks(rows, '2026-11-27', 30).map(row => row.rack_id), [], 'a shorter window')
+  assert.deepEqual(rules.repeatImpactRacks(rows, '2026-11-28').map(row => row.rack_id), ['C', 'D'], 'A drops out a day later, D comes in')
+  assert.equal(rules.REPEAT_IMPACT_COUNT, 2)
+  assert.equal(rules.REPEAT_IMPACT_DAYS, 90)
+
+  assert.deepEqual(rules.countBy(rows, row => row.rack_id).slice(0, 2), [
+    { key: 'C', count: 3 },
+    { key: 'A', count: 2 }
+  ])
+  assert.deepEqual(rules.countBy([{ z: null }, { z: 'x' }, { z: null }], row => row.z), [
+    { key: '', count: 2 },
+    { key: 'x', count: 1 }
+  ])
+  assert.deepEqual(rules.severeShare(rows), { total: 9, red: 3, amber: 2, percent: 56 })
+  assert.deepEqual(rules.severeShare([]), { total: 0, red: 0, amber: 0, percent: 0 })
+  assert.deepEqual(rules.DAMAGE_CAUSES, ['forklift_impact', 'other_vehicle', 'product_handling', 'unknown'])
+})

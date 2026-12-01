@@ -10,8 +10,9 @@ import { runFleetImport } from '@/lib/forgeFleetImport'
 import { mapCsvHeaders, mapCsvRow, VEHICLE_FIELD_BY_KEY } from '@/lib/forgeFleetImportRules'
 import { companyWideGrant } from '@/lib/forgeImportAccess'
 import type { DuplicateMode, ImportType, MappedImportRow } from '@/lib/forgeImportRules'
-import { changedSince, containerUnit, importMatchKeys, IMPORT_TARGET_TABLE, ppeKeys, updatePatch } from '@/lib/forgeImportRules'
+import { changedSince, containerUnit, DOCK_IMPORT_KEYS, DOCK_UPDATE_KEYS, importMatchKeys, IMPORT_TARGET_TABLE, ppeKeys, RACK_IMPORT_KEYS, RACK_UPDATE_KEYS, updatePatch, warehouseRecordProblems } from '@/lib/forgeImportRules'
 import { personnelWriteErrorMessage, validatePersonnelStructure } from '@/lib/forgePersonnelStructure'
+import { loadDock, loadRack, warehouseRpc } from '@/lib/forgeWarehouseAccess'
 
 /**
  * Port slice 23: one adapter per import type. Server only; the caller checks the Import Center and target permissions.
@@ -23,6 +24,10 @@ import { personnelWriteErrorMessage, validatePersonnelStructure } from '@/lib/fo
  *   return what the row wrote: the record after, and for an update the fields as they were (for rollback).
  * - rollback: remove a created record only when nothing depends on it; restore an updated one only when nobody changed
  *   those fields since. Otherwise the row is kept, with the reason.
+ *
+ * Racks and dock doors (slice 24c) save through forge_warehouse_rack_save / _dock_save and are removed on rollback by
+ * forge_warehouse_rack_remove_imported / _dock_remove_imported, which refuse once they have inspections, damage, dock
+ * checks, a QR code or links.
  *
  * Vehicles wrap the fleet CSV import (src/lib/forgeFleetImport.ts): its own column recognition, matching, driver and
  * mileage handling run unchanged, one row at a time.
@@ -158,7 +163,7 @@ const matchIndex = (type: ImportType, records: { id: string; label: string; shap
   return index
 }
 
-const KEY_REASONS: Record<string, string> = { emp: 'employee number', email: 'email', code: 'code', name: 'name', tc: 'person, course and date', chem: 'product and manufacturer', vin: 'VIN', unit: 'unit number' }
+const KEY_REASONS: Record<string, string> = { emp: 'employee number', email: 'email', code: 'code', name: 'name', tc: 'person, course and date', chem: 'product and manufacturer', vin: 'VIN', unit: 'unit number', rack: 'rack number', label: 'label and location', door: 'door number and location' }
 
 const findMatch = (type: ImportType, index: Map<string, { id: string; label: string }>, shape: Record<string, unknown>) => {
   for (const key of importMatchKeys(type, shape)) {
@@ -1371,6 +1376,254 @@ const vehiclesAdapter: Adapter = {
     })
 }
 
+// ---------------------------------------------------------------------------
+// Warehouse racks and dock doors (port slice 24c)
+// ---------------------------------------------------------------------------
+
+type ZoneLite = { id: string; location_id: string; name: string }
+
+const loadWarehouseZones = (ctx: AdapterContext) =>
+  cached(ctx, 'warehouse_zones', async () => {
+    const { data, error } = await db().from('forge_warehouse_zones').select('id, location_id, name').eq('organization_id', ctx.organizationId).is('archived_at', null)
+
+    if (error) throw new Error('Unable to load zones: ' + error.message)
+
+    return (data || []) as ZoneLite[]
+  })
+
+const warehouseToday = (ctx: AdapterContext) =>
+  cached(ctx, 'warehouse_today', async () => {
+    const { data, error } = await db().rpc('forge_warehouse_today', { p_organization_id: ctx.organizationId })
+
+    if (error) throw new Error(error.message)
+
+    return String(data)
+  })
+
+/** The row's zone (by name, at its location) into mapped.zone_id. */
+const resolveZone = (zones: ZoneLite[], row: PreparedRow) => {
+  if (!present(row.mapped.zone) || !row.mapped.location_id) return
+  const zone = zones.find(item => item.location_id === row.mapped.location_id && norm(item.name) === norm(row.mapped.zone))
+
+  if (zone) row.mapped.zone_id = zone.id
+  else row.problems.push(`Zone "${row.mapped.zone}" isn't set up at that location.`)
+}
+
+/** The values a rack or dock row writes (only the cells it has). */
+const warehouseValues = (mapped: Record<string, any>, keys: readonly string[]) =>
+  defined(Object.fromEntries(['location_id', 'zone_id', ...keys].map(key => [key, present(mapped[key]) ? mapped[key] : undefined])))
+
+/** A record as the save function's p_data (every field; the save writes them all). */
+const saveData = (record: Record<string, any>, keys: readonly string[]) => Object.fromEntries(['location_id', 'zone_id', ...keys].map(key => [key, record[key] ?? '']))
+
+const loadRackRecord = (ctx: AdapterContext, id: string | null) => (id ? loadRack(ctx.organizationId, id) : Promise.resolve(null)) as Promise<Record<string, any> | null>
+
+const loadDockRecord = (ctx: AdapterContext, id: string | null) => (id ? loadDock(ctx.organizationId, id) : Promise.resolve(null)) as Promise<Record<string, any> | null>
+
+type RackLite = { id: string; rack_number: string; label: string; location_id: string }
+
+const loadRacksLite = (ctx: AdapterContext) =>
+  fetchAllRows<RackLite>(
+    () => db().from('forge_warehouse_racks').select('id, rack_number, label, location_id').eq('organization_id', ctx.organizationId).neq('status', 'removed').order('id'),
+    'Unable to load racks'
+  )
+
+type DockLite = { id: string; door_number: string; location_id: string }
+
+const loadDocksLite = (ctx: AdapterContext) =>
+  fetchAllRows<DockLite>(() => db().from('forge_warehouse_docks').select('id, door_number, location_id').eq('organization_id', ctx.organizationId).is('archived_at', null).order('id'), 'Unable to load docks')
+
+const rackIndex = (racks: RackLite[]) =>
+  matchIndex(
+    'warehouse_racks',
+    racks.map(item => ({ id: item.id, label: `${item.rack_number} (${item.label})`, shape: item }))
+  )
+
+const dockIndex = (docks: DockLite[]) =>
+  matchIndex(
+    'warehouse_docks',
+    docks.map(item => ({ id: item.id, label: `door ${item.door_number}`, shape: item }))
+  )
+
+const racksAdapter: Adapter = {
+  prepare: async (ctx, rows) => {
+    const [locations, zones, racks, today] = await Promise.all([loadLocations(ctx), loadWarehouseZones(ctx), loadRacksLite(ctx), warehouseToday(ctx)])
+    const index = rackIndex(racks)
+    const byNumber = new Map(racks.map(item => [norm(item.rack_number), item]))
+    const records = new Map<string, Record<string, any> | null>()
+
+    const prepared: PreparedRow[] = []
+
+    for (const source of rows) {
+      const row: PreparedRow = { ...source, mapped: { ...source.mapped }, problems: [...source.problems], warnings: [...source.warnings], existing: null }
+      const numbered = present(row.mapped.rack_number) ? byNumber.get(norm(row.mapped.rack_number)) : undefined
+
+      // A row naming an existing rack by number keeps that rack's location unless it gives another.
+      if (!present(row.mapped.location) && numbered) row.mapped.location_id = numbered.location_id
+      else resolveLocation(ctx, locations, row, { required: true })
+
+      resolveZone(zones, row)
+      row.existing = findMatch('warehouse_racks', index, row.mapped)
+      if (present(row.mapped.rack_number) && !numbered) row.warnings.push(`Rack number ${row.mapped.rack_number} isn't on file; a new rack gets the next number.`)
+
+      if (row.existing && (present(row.mapped.last_internal_on) || present(row.mapped.last_expert_on))) {
+        row.warnings.push('The last inspection dates of an existing rack are not changed; they move on when it is inspected.')
+      }
+
+      if (row.existing && !records.has(row.existing.id)) records.set(row.existing.id, await loadRackRecord(ctx, row.existing.id))
+      row.problems.push(...warehouseRecordProblems('warehouse_racks', row.mapped, row.existing ? records.get(row.existing.id) || null : null, today))
+      prepared.push(row)
+    }
+
+    return prepared
+  },
+  apply: async (ctx, row) => {
+    const values = warehouseValues(row.mapped, RACK_IMPORT_KEYS)
+
+    if (row.operation === 'create') {
+      if (findMatch('warehouse_racks', rackIndex(await loadRacksLite(ctx)), { ...row.mapped, rack_number: null })) {
+        return { outcome: 'skipped', error: 'A rack with this label at this location was added after the file was checked.' }
+      }
+
+      const saved = await warehouseRpc<string>('forge_warehouse_rack_save', { p_organization_id: ctx.organizationId, p_actor_user_id: ctx.userId, p_rack_id: null, p_data: values })
+
+      if (saved.error || !saved.data) return { outcome: 'failed', error: saved.error || 'Unable to save the rack.' }
+      const after = (await loadRackRecord(ctx, saved.data)) as Record<string, any>
+
+      await audit(ctx, 'warehouse.rack_created', 'warehouse_rack', after.id, after)
+
+      return { outcome: 'created', targetId: after.id, before: null, after, rollbackClass: 'reversible' }
+    }
+
+    const existing = await loadRackRecord(ctx, row.duplicate_of)
+
+    if (!existing || existing.status === 'removed') return { outcome: 'failed', error: 'The matching rack no longer exists. Check the file again.' }
+    const patch = updatePatch(existing, values)
+    const keys = Object.keys(patch).filter(key => RACK_UPDATE_KEYS.includes(key))
+
+    if (!keys.length) return { outcome: 'skipped', error: 'Nothing to change.' }
+
+    // A move to another location leaves the old zone behind.
+    const merged = { ...existing, ...pick(patch, keys), ...(keys.includes('location_id') && !keys.includes('zone_id') ? { zone_id: null } : {}) }
+    const saved = await warehouseRpc('forge_warehouse_rack_save', { p_organization_id: ctx.organizationId, p_actor_user_id: ctx.userId, p_rack_id: existing.id, p_data: saveData(merged, RACK_IMPORT_KEYS) })
+
+    if (saved.error) return { outcome: 'failed', error: saved.error }
+    const after = (await loadRackRecord(ctx, existing.id)) as Record<string, any>
+    const written = [...new Set([...keys, ...(merged.zone_id !== existing.zone_id ? ['zone_id'] : [])])]
+
+    await audit(ctx, 'warehouse.rack_updated', 'warehouse_rack', existing.id, pick(after, written), pick(existing, written))
+
+    return { outcome: 'updated', targetId: existing.id, before: pick(existing, written), after: pick(after, written), rollbackClass: 'compensating' }
+  },
+  rollback: async (ctx, row) => {
+    const current = await loadRackRecord(ctx, row.target_id)
+
+    if (!current) return { reversed: true, note: 'Already removed.' }
+
+    if (row.status === 'created') {
+      const removed = await warehouseRpc('forge_warehouse_rack_remove_imported', { p_organization_id: ctx.organizationId, p_actor_user_id: ctx.userId, p_rack_id: current.id })
+
+      if (removed.error) return { reversed: false, note: `Kept: ${removed.error}` }
+      await audit(ctx, 'warehouse.rack_removed', 'warehouse_rack', current.id, null, current)
+
+      return { reversed: true, note: null }
+    }
+
+    const before = row.before_data || {}
+    const changed = changedSince(current, row.after_data || {}, Object.keys(before))
+
+    if (changed.length) return { reversed: false, note: changedNote(changed) }
+    if (current.status === 'removed') return { reversed: false, note: 'Kept: the rack was removed after the import.' }
+    const saved = await warehouseRpc('forge_warehouse_rack_save', { p_organization_id: ctx.organizationId, p_actor_user_id: ctx.userId, p_rack_id: current.id, p_data: saveData({ ...current, ...before }, RACK_IMPORT_KEYS) })
+
+    if (saved.error) return { reversed: false, note: `Kept: ${saved.error}` }
+    await audit(ctx, 'warehouse.rack_restored', 'warehouse_rack', current.id, before, pick(current, Object.keys(before)))
+
+    return { reversed: true, note: null }
+  }
+}
+
+const docksAdapter: Adapter = {
+  prepare: async (ctx, rows) => {
+    const [locations, zones, docks, today] = await Promise.all([loadLocations(ctx), loadWarehouseZones(ctx), loadDocksLite(ctx), warehouseToday(ctx)])
+    const index = dockIndex(docks)
+    const records = new Map<string, Record<string, any> | null>()
+    const prepared: PreparedRow[] = []
+
+    for (const source of rows) {
+      const row: PreparedRow = { ...source, mapped: { ...source.mapped }, problems: [...source.problems], warnings: [...source.warnings], existing: null }
+
+      resolveLocation(ctx, locations, row, { required: true })
+      resolveZone(zones, row)
+      row.existing = findMatch('warehouse_docks', index, row.mapped)
+      if (row.existing && !records.has(row.existing.id)) records.set(row.existing.id, await loadDockRecord(ctx, row.existing.id))
+      row.problems.push(...warehouseRecordProblems('warehouse_docks', row.mapped, row.existing ? records.get(row.existing.id) || null : null, today))
+      prepared.push(row)
+    }
+
+    return prepared
+  },
+  apply: async (ctx, row) => {
+    const values = warehouseValues(row.mapped, DOCK_IMPORT_KEYS)
+
+    if (row.operation === 'create') {
+      if (findMatch('warehouse_docks', dockIndex(await loadDocksLite(ctx)), row.mapped)) return { outcome: 'skipped', error: 'This dock door was added after the file was checked.' }
+      const saved = await warehouseRpc<string>('forge_warehouse_dock_save', { p_organization_id: ctx.organizationId, p_actor_user_id: ctx.userId, p_dock_id: null, p_data: values })
+
+      if (saved.error || !saved.data) return { outcome: 'failed', error: saved.error || 'Unable to save the dock door.' }
+      const after = (await loadDockRecord(ctx, saved.data)) as Record<string, any>
+
+      await audit(ctx, 'warehouse.dock_created', 'warehouse_dock', after.id, after)
+
+      return { outcome: 'created', targetId: after.id, before: null, after, rollbackClass: 'reversible' }
+    }
+
+    const existing = await loadDockRecord(ctx, row.duplicate_of)
+
+    if (!existing || existing.archived_at) return { outcome: 'failed', error: 'The matching dock door no longer exists. Check the file again.' }
+    const patch = updatePatch(existing, values)
+    const keys = Object.keys(patch).filter(key => DOCK_UPDATE_KEYS.includes(key))
+
+    if (!keys.length) return { outcome: 'skipped', error: 'Nothing to change.' }
+    const merged = { ...existing, ...pick(patch, keys), ...(keys.includes('location_id') && !keys.includes('zone_id') ? { zone_id: null } : {}) }
+    const saved = await warehouseRpc('forge_warehouse_dock_save', { p_organization_id: ctx.organizationId, p_actor_user_id: ctx.userId, p_dock_id: existing.id, p_data: saveData(merged, DOCK_IMPORT_KEYS) })
+
+    if (saved.error) return { outcome: 'failed', error: saved.error }
+    const after = (await loadDockRecord(ctx, existing.id)) as Record<string, any>
+    const written = [...new Set([...keys, ...(merged.zone_id !== existing.zone_id ? ['zone_id'] : [])])]
+
+    await audit(ctx, 'warehouse.dock_updated', 'warehouse_dock', existing.id, pick(after, written), pick(existing, written))
+
+    return { outcome: 'updated', targetId: existing.id, before: pick(existing, written), after: pick(after, written), rollbackClass: 'compensating' }
+  },
+  rollback: async (ctx, row) => {
+    const current = await loadDockRecord(ctx, row.target_id)
+
+    if (!current) return { reversed: true, note: 'Already removed.' }
+
+    if (row.status === 'created') {
+      const removed = await warehouseRpc('forge_warehouse_dock_remove_imported', { p_organization_id: ctx.organizationId, p_actor_user_id: ctx.userId, p_dock_id: current.id })
+
+      if (removed.error) return { reversed: false, note: `Kept: ${removed.error}` }
+      await audit(ctx, 'warehouse.dock_removed', 'warehouse_dock', current.id, null, current)
+
+      return { reversed: true, note: null }
+    }
+
+    const before = row.before_data || {}
+    const changed = changedSince(current, row.after_data || {}, Object.keys(before))
+
+    if (changed.length) return { reversed: false, note: changedNote(changed) }
+    if (current.archived_at) return { reversed: false, note: 'Kept: the dock door was removed after the import.' }
+    const saved = await warehouseRpc('forge_warehouse_dock_save', { p_organization_id: ctx.organizationId, p_actor_user_id: ctx.userId, p_dock_id: current.id, p_data: saveData({ ...current, ...before }, DOCK_IMPORT_KEYS) })
+
+    if (saved.error) return { reversed: false, note: `Kept: ${saved.error}` }
+    await audit(ctx, 'warehouse.dock_restored', 'warehouse_dock', current.id, before, pick(current, Object.keys(before)))
+
+    return { reversed: true, note: null }
+  }
+}
+
 export const IMPORT_ADAPTERS: Record<ImportType, Adapter> = {
   personnel: personnelAdapter,
   locations: locationsAdapter,
@@ -1379,7 +1632,9 @@ export const IMPORT_ADAPTERS: Record<ImportType, Adapter> = {
   training_completions: trainingAdapter,
   vehicles: vehiclesAdapter,
   chemicals: chemicalsAdapter,
-  chemical_containers: containersAdapter
+  chemical_containers: containersAdapter,
+  warehouse_racks: racksAdapter,
+  warehouse_docks: docksAdapter
 }
 
 export const targetTable = (type: ImportType) => IMPORT_TARGET_TABLE[type]

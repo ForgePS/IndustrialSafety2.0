@@ -15,7 +15,10 @@ export const SCAN_TARGET_TYPES = ['asset', 'location', 'form', 'vehicle'] as con
 
 /** Port slice 24: rack and dock-door QR codes, made from the warehouse pages (not offered in the generic QR form). */
 export const WAREHOUSE_SCAN_TARGET_TYPES = ['warehouse_rack', 'warehouse_dock'] as const
-export type ScanTargetType = (typeof SCAN_TARGET_TYPES)[number] | (typeof WAREHOUSE_SCAN_TARGET_TYPES)[number]
+
+/** Port slice 25: production line QR codes, made from the line page (not offered in the generic QR form). */
+export const MFG_SCAN_TARGET_TYPES = ['mfg_line'] as const
+export type ScanTargetType = (typeof SCAN_TARGET_TYPES)[number] | (typeof WAREHOUSE_SCAN_TARGET_TYPES)[number] | (typeof MFG_SCAN_TARGET_TYPES)[number]
 
 export const SCAN_ACCESS_MODES = ['signed_in', 'employee_number', 'public_report'] as const
 export type ScanAccessMode = (typeof SCAN_ACCESS_MODES)[number]
@@ -183,6 +186,8 @@ export type ScanActionId =
   | 'warehouse_rack_damage'
   | 'warehouse_rack_inspect'
   | 'warehouse_dock_check'
+  | 'mfg_startup_check'
+  | 'mfg_safety_stop'
 
 export type ScanAction = {
   id: ScanActionId
@@ -236,6 +241,9 @@ export type ScanMenuInput = {
 
   /** Port slice 24: the rack's status (removed racks offer nothing) or the dock door's status. */
   warehouseStatus?: string | null
+
+  /** Port slice 25: the production line's status (retired lines offer nothing). */
+  mfgStatus?: string | null
 }
 
 const has = (viewer: ScanViewer, ...keys: string[]) => viewer.kind === 'user' && keys.some(key => viewer.permissions.includes(key))
@@ -328,10 +336,35 @@ const buildWarehouseScanActions = (input: ScanMenuInput): ScanAction[] => {
   return [{ id: 'warehouse_dock_check', label: 'Dock check', description: 'Check the trailer is restrained and safe before loading or unloading.', href: `/scan/${input.token}/warehouse/dock` }]
 }
 
+/**
+ * Port slice 25: a production line QR offers the startup check (signed-in members who operate the line; a re-check
+ * releases a line held by a failed check, so it stays on offer during a safety hold) and reporting a safety stop
+ * (employees by number, signed-in members with a manufacturing right, or anyone with their name on a public QR).
+ */
+const buildMfgScanActions = (input: ScanMenuInput): ScanAction[] => {
+  if (input.mfgStatus === 'archived') return []
+
+  return [
+    {
+      id: 'mfg_startup_check',
+      label: 'Startup check',
+      description: input.mfgStatus === 'safety_hold' ? 'The line is on safety hold. A passing check releases a hold from a failed check.' : 'Check guards, emergency stops and the crew before the line starts.',
+      href: `/scan/${input.token}/manufacturing/startup`
+    },
+    {
+      id: 'mfg_safety_stop',
+      label: 'Report a safety stop',
+      description: 'You stopped the line, or it must stop, for a safety reason.',
+      href: `/scan/${input.token}/manufacturing/stop`
+    }
+  ]
+}
+
 /** Every action this QR offers, before the viewer filter. */
 export const buildScanActions = (input: ScanMenuInput): ScanAction[] => {
   if (input.targetType === 'vehicle') return buildVehicleScanActions(input)
   if (input.targetType === 'warehouse_rack' || input.targetType === 'warehouse_dock') return buildWarehouseScanActions(input)
+  if (input.targetType === 'mfg_line') return buildMfgScanActions(input)
 
   const { config, targetType } = input
   const isAsset = targetType === 'asset'
@@ -485,6 +518,10 @@ export const canUseScanAction = (action: ScanAction, viewer: ScanViewer, accessM
       return has(viewer, 'warehouse.inspect', 'warehouse.manage')
     case 'warehouse_dock_check':
       return has(viewer, 'warehouse.inspect')
+    case 'mfg_startup_check':
+      return has(viewer, 'manufacturing.operate', 'manufacturing.manage')
+    case 'mfg_safety_stop':
+      return viewer.kind === 'employee' || (viewer.kind === 'anonymous' && accessMode === 'public_report') || has(viewer, 'manufacturing.report', 'manufacturing.operate', 'manufacturing.manage')
     case 'out_of_service':
       return viewer.kind === 'employee' || has(viewer, 'qr_management.service_status', 'assets_equipment.edit')
     case 'return_to_service':

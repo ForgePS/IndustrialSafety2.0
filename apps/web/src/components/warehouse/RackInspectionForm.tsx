@@ -9,7 +9,7 @@ import { toast } from '@repo/ui/utils/toast'
 import { inspectRack } from '@/app/(back)/warehouse/actions'
 import { scanInspectRack } from '@/app/scan/[token]/warehouse/actions'
 import DamageFields, { emptyDamage, rowProblems, rowSeverity } from '@/components/warehouse/DamageFields'
-import type { DamageRow } from '@/components/warehouse/DamageFields'
+import type { DamageRow, ForkliftOption } from '@/components/warehouse/DamageFields'
 import { SeverityBadge } from '@/components/warehouse/WarehouseBadges'
 import { WAREHOUSE_RACK_CHECKLIST } from '@/lib/forgeWarehouseRules'
 
@@ -20,7 +20,21 @@ const field = 'bg-background w-full rounded-md border px-3 py-2 text-sm'
  * least one damage entry. Expert inspections need the inspector's name and also count as the internal inspection.
  * Used on the rack page and from the rack's QR code (scanToken).
  */
-const RackInspectionForm = ({ rackId, today, uploadUrl, doneHref, scanToken }: { rackId: string; today: string; uploadUrl: string; doneHref: string; scanToken?: string }) => {
+const RackInspectionForm = ({
+  rackId,
+  today,
+  uploadUrl,
+  doneHref,
+  scanToken,
+  forklifts
+}: {
+  rackId: string
+  today: string
+  uploadUrl: string
+  doneHref: string
+  scanToken?: string
+  forklifts?: ForkliftOption[] | null
+}) => {
   const router = useRouter()
   const [pending, startTransition] = useTransition()
   const [kind, setKind] = useState('internal')
@@ -122,6 +136,7 @@ const RackInspectionForm = ({ rackId, today, uploadUrl, doneHref, scanToken }: {
             index={index}
             row={row}
             uploadUrl={uploadUrl}
+            forklifts={scanToken ? null : forklifts}
             onChange={next => setDamage(current => current.map((item, at) => (at === index ? next : item)))}
             onRemove={() => setDamage(current => current.filter((_, at) => at !== index))}
           />

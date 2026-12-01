@@ -9,9 +9,22 @@ import { toast } from '@repo/ui/utils/toast'
 import { reportRackDamage } from '@/app/(back)/warehouse/actions'
 import { scanReportRackDamage } from '@/app/scan/[token]/warehouse/actions'
 import DamageFields, { emptyDamage, rowProblems } from '@/components/warehouse/DamageFields'
+import type { ForkliftOption } from '@/components/warehouse/DamageFields'
 
-/** Port slice 24: report damage on one rack, from the rack page or its QR code (scanToken). */
-const ReportDamageForm = ({ rackId, uploadUrl, doneHref, scanToken }: { rackId: string; uploadUrl: string | null; doneHref: string; scanToken?: string }) => {
+/** Port slice 24: report damage on one rack, from the rack page or its QR code (scanToken). The QR form has no forklift list (24d). */
+const ReportDamageForm = ({
+  rackId,
+  uploadUrl,
+  doneHref,
+  scanToken,
+  forklifts
+}: {
+  rackId: string
+  uploadUrl: string | null
+  doneHref: string
+  scanToken?: string
+  forklifts?: ForkliftOption[] | null
+}) => {
   const router = useRouter()
   const [pending, startTransition] = useTransition()
   const [row, setRow] = useState(emptyDamage())
@@ -38,7 +51,7 @@ const ReportDamageForm = ({ rackId, uploadUrl, doneHref, scanToken }: { rackId: 
       <p className='text-textSecondary text-sm'>
         Not sure of the grade? Choose red if an upright is visibly bent, torn or a beam is unseated: the rack is taken out of service until a manager checks it.
       </p>
-      <DamageFields index={0} row={row} onChange={setRow} uploadUrl={uploadUrl} />
+      <DamageFields index={0} row={row} onChange={setRow} uploadUrl={uploadUrl} forklifts={scanToken ? null : forklifts} />
       <div>
         <Button type='submit' disabled={pending} data-report-damage-save>
           {pending ? 'Sending...' : 'Report damage'}

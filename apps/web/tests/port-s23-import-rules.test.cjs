@@ -144,7 +144,7 @@ test('settings, lists and labels', () => {
   assert.deepEqual(rules.parseListCell('[broken'), ['[broken'])
   assert.equal(rules.rowsLabel(1), '1 row')
   assert.equal(rules.importTemplateHeaders('positions').join(','), 'Name,Code,Department')
-  assert.equal(rules.IMPORT_TYPES.length, 8)
+  assert.equal(rules.IMPORT_TYPES.length, 10) // slice 24c added warehouse racks and dock doors
 })
 
 test('adapter helpers: PPE, units, labels and the rollback comparison', () => {

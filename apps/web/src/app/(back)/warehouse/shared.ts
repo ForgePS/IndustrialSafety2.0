@@ -2,6 +2,7 @@ import { companyTimeZone } from '@/lib/forgeWarehouseAccess'
 import type { Answer, MeasurementKind, Severity } from '@/lib/forgeWarehouseRules'
 import {
   COMPONENTS,
+  DAMAGE_CAUSES,
   DOCK_OPERATIONS,
   isUuid,
   LEVELER_TYPES,
@@ -130,6 +131,8 @@ export type DamageInputValues = {
   description?: string
   photo_paths?: string[]
   reporter_name?: string
+  cause?: string
+  forklift_id?: string | null
 }
 
 /** One damage row as forge_warehouse_add_damage reads it. Photo paths must be ones uploaded for this rack. */
@@ -149,7 +152,11 @@ export const cleanDamage = (item: DamageInputValues, photoPrefix: string | null)
       severity: (SEVERITIES.includes(item?.severity as Severity) ? item?.severity : '') as Severity | '',
       description: text(item?.description, 2000) || '',
       photo_paths: photos,
-      reporter_name: text(item?.reporter_name, 200) || ''
+      reporter_name: text(item?.reporter_name, 200) || '',
+      cause: pick(item?.cause, DAMAGE_CAUSES, 'unknown'),
+
+      // A forklift only for a forklift impact (the database checks it is one of the company's).
+      forklift_id: item?.cause === 'forklift_impact' && isUuid(item?.forklift_id) ? item.forklift_id : ''
     }
   }
 }

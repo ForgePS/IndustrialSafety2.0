@@ -388,7 +388,7 @@ export const rackStandingFromDb = async (organizationId: string, rackId?: string
 // ---------------------------------------------------------------------------
 
 export const DAMAGE_COLUMNS =
-  'id, rack_id, inspection_id, bay, level, component, measurement_kind, measurement_mm, span_mm, severity, description, photo_paths, reported_via, reported_by_user_id, reporter_name, reported_on, repair_due_on, status, offloaded_at, offloaded_by, offload_note, repaired_at, repaired_by, repair_note, capa_id, created_at'
+  'id, rack_id, inspection_id, bay, level, component, measurement_kind, measurement_mm, span_mm, severity, description, photo_paths, reported_via, reported_by_user_id, reporter_name, reported_on, repair_due_on, status, offloaded_at, offloaded_by, offload_note, repaired_at, repaired_by, repair_note, capa_id, cause, forklift_id, created_at'
 
 export type Damage = {
   id: string
@@ -416,6 +416,10 @@ export type Damage = {
   repaired_by: string | null
   repair_note: string | null
   capa_id: string | null
+
+  /** Slice 24d: what caused it, and the forklift for a forklift impact. */
+  cause: string
+  forklift_id: string | null
   created_at: string
 }
 
@@ -440,6 +444,65 @@ export const listDamage = async ({ organizationId, rackIds, openOnly = false, si
   for (const chunk of inChunks([...new Set(rackIds)])) rows.push(...((await run(chunk)) as any[]).map(toDamage))
 
   return rows
+}
+
+/** Slice 24d: damage a forklift caused (any rack in the company), newest first. Callers check the forklift's access. */
+export const listForkliftDamage = async (organizationId: string, forkliftId: string, limit = 100) => {
+  if (!isUuid(forkliftId)) return [] as Damage[]
+
+  const { data, error } = await db()
+    .from('forge_warehouse_rack_damage')
+    .select(DAMAGE_COLUMNS)
+    .eq('organization_id', organizationId)
+    .eq('forklift_id', forkliftId)
+    .order('reported_on', { ascending: false })
+    .order('created_at', { ascending: false })
+    .limit(limit)
+
+  if (error) throw new Error('Unable to load rack damage: ' + error.message)
+
+  return ((data || []) as any[]).map(toDamage)
+}
+
+/** Slice 24d: the rack damage a forklift caused on racks the grant reaches, with each rack, for the forklift's page. */
+export const forkliftRackDamage = async (organizationId: string, forkliftId: string, grant: Grant | null) => {
+  if (!grant) return []
+  const damage = await listForkliftDamage(organizationId, forkliftId)
+  const ids = [...new Set(damage.map(item => item.rack_id))]
+
+  if (!ids.length) return []
+  const { data, error } = await db().from('forge_warehouse_racks').select('id, rack_number, label, location_id').eq('organization_id', organizationId).in('id', ids)
+
+  if (error) throw new Error('Unable to load racks: ' + error.message)
+  const racks = new Map(((data || []) as { id: string; rack_number: string; label: string; location_id: string }[]).map(rack => [rack.id, rack]))
+
+  return damage.flatMap(item => {
+    const rack = racks.get(item.rack_id)
+
+    return rack && covers(grant, rack.location_id) ? [{ damage: item, rack }] : []
+  })
+}
+
+export type ForkliftChoice = { id: string; name: string; locationId: string | null }
+
+/**
+ * Slice 24d: the company's forklifts (slice 19, not retired) for the damage forms, as "asset number name". Those at
+ * locationId come first.
+ */
+export const companyForklifts = async (organizationId: string, locationId?: string | null, includeIds: (string | null | undefined)[] = []) => {
+  const { data, error } = await db()
+    .from('forge_forklifts')
+    .select('id, forge_assets!inner(asset_number, name, location_id, retired_at)')
+    .eq('organization_id', organizationId)
+    .limit(2000)
+
+  if (error) throw new Error('Unable to load forklifts: ' + error.message)
+  const keep = new Set(includeIds.filter(Boolean) as string[])
+
+  return ((data || []) as any[])
+    .filter(row => !row.forge_assets?.retired_at || keep.has(row.id))
+    .map(row => ({ id: row.id as string, name: `${row.forge_assets.asset_number} ${row.forge_assets.name}`.trim(), locationId: (row.forge_assets.location_id as string | null) ?? null }))
+    .sort((a, b) => Number(b.locationId === locationId) - Number(a.locationId === locationId) || a.name.localeCompare(b.name)) as ForkliftChoice[]
 }
 
 export const loadDamage = async (organizationId: string, damageId: string) => {
