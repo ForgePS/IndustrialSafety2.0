@@ -4,6 +4,7 @@ import { NextResponse } from 'next/server'
 
 import { ISSUE_PHOTO_MAX_BYTES, sniffImageType } from '@/lib/forgeScanIssues'
 import { WAREHOUSE_BUCKET } from '@/lib/forgeWarehouseAccess'
+import { FORM_OVERHEAD_BYTES, readFormCapped } from '@/lib/forgeUploadBody'
 import { storage } from '@/lib/platform/storage'
 
 /**
@@ -15,7 +16,10 @@ import { storage } from '@/lib/platform/storage'
 export const photoFail = (error: string, status: number) => NextResponse.json({ error }, { status })
 
 export const storeRackPhoto = async (organizationId: string, rackId: string, request: Request) => {
-  const form = await request.formData().catch(() => null)
+  const read = await readFormCapped(request, ISSUE_PHOTO_MAX_BYTES + FORM_OVERHEAD_BYTES)
+
+  if ('tooBig' in read) return photoFail('Each photo must be under 5 MB.', 413)
+  const form = 'form' in read ? read.form : null
   const file = form?.get('file')
 
   if (!file || typeof file === 'string') return photoFail('Choose a photo to upload.', 400)

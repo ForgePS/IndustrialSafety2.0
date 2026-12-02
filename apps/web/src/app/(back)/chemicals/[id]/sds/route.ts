@@ -9,6 +9,7 @@ import { safeFileName, sniffDocumentType } from '@/lib/forgeDocumentRules'
 import { storage } from '@/lib/platform/storage'
 
 import { SDS_MAX_BYTES } from '../../shared'
+import { FORM_OVERHEAD_BYTES, readFormCapped } from '@/lib/forgeUploadBody'
 
 const SDS_TYPES = ['application/pdf', 'image/jpeg', 'image/png', 'image/webp']
 
@@ -30,7 +31,10 @@ export async function POST(request: Request, { params }: { params: Promise<{ id:
   if (!chemical) return fail('Not found.', 404)
   if (!mayAddSds(who.rights, who.userId, chemical)) return fail('You do not have permission to add a safety data sheet.', 403)
 
-  const form = await request.formData().catch(() => null)
+  const read = await readFormCapped(request, SDS_MAX_BYTES + FORM_OVERHEAD_BYTES)
+
+  if ('tooBig' in read) return fail('Files must be 25 MB or smaller.', 413)
+  const form = 'form' in read ? read.form : null
   const file = form?.get('file')
   const revisionDate = String(form?.get('revisionDate') || '').trim()
   const language = String(form?.get('language') || 'en').trim().toLowerCase().slice(0, 10) || 'en'

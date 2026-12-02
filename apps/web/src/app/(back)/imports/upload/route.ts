@@ -9,6 +9,7 @@ import type { ImportType } from '@/lib/forgeImportRules'
 import { IMPORT_TYPES } from '@/lib/forgeImportRules'
 import { IMPORT_MAX_BYTES, loadImportProfile, startImport } from '@/lib/forgeImportServer'
 import { detectImportFormat } from '@/lib/forgeImportScan'
+import { FORM_OVERHEAD_BYTES, readFormCapped } from '@/lib/forgeUploadBody'
 
 /**
  * Port slice 23: upload a file for import (multipart: file, type, profileId, sheet). Slice 23c: a CSV (UTF-8 text) or an
@@ -24,7 +25,10 @@ export async function POST(request: Request) {
   const who = await importSession()
 
   if (!who) return fail('Not found.', 404)
-  const form = await request.formData().catch(() => null)
+  const read = await readFormCapped(request, IMPORT_MAX_BYTES + FORM_OVERHEAD_BYTES)
+
+  if ('tooBig' in read) return fail('Files must be 10 MB or smaller.', 413)
+  const form = 'form' in read ? read.form : null
   const file = form?.get('file')
   const type = String(form?.get('type') || '')
   const profileId = String(form?.get('profileId') || '') || null

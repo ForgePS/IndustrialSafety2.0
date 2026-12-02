@@ -3,6 +3,7 @@ import { NextResponse } from 'next/server'
 import { routeFail as fail, sameOrigin } from '@/lib/forgeDocumentRoute'
 import { importSession } from '@/lib/forgeImportAccess'
 import { IMPORT_MAX_BYTES } from '@/lib/forgeImportServer'
+import { FORM_OVERHEAD_BYTES, readFormCapped } from '@/lib/forgeUploadBody'
 import { detectImportFormat } from '@/lib/forgeImportScan'
 import { readXlsx, XlsxError } from '@/lib/forgeXlsx'
 
@@ -18,7 +19,10 @@ export async function POST(request: Request) {
   const who = await importSession()
 
   if (!who || !who.rights.run) return fail('Not found.', 404)
-  const form = await request.formData().catch(() => null)
+  const read = await readFormCapped(request, IMPORT_MAX_BYTES + FORM_OVERHEAD_BYTES)
+
+  if ('tooBig' in read) return fail('Files must be 10 MB or smaller.', 413)
+  const form = 'form' in read ? read.form : null
   const file = form?.get('file')
 
   if (!(file instanceof File) || file.size < 1) return fail('Choose the Excel file.', 400)

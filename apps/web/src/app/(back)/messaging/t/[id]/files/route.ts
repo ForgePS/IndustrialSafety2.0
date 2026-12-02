@@ -6,6 +6,7 @@ import { clamdConfig, clamdScan, hasEicar } from '@/lib/forgeImportScan'
 import { conversationSession, MSG_BUCKET } from '@/lib/forgeMessagingAccess'
 import { checkFile, MAX_FILE_BYTES } from '@/lib/forgeMessagingRules'
 import { msgRpc, threadAccess } from '@/lib/forgeMessagingServer'
+import { FORM_OVERHEAD_BYTES, readFormCapped } from '@/lib/forgeUploadBody'
 import { storage } from '@/lib/platform/storage'
 
 export const dynamic = 'force-dynamic'
@@ -23,31 +24,9 @@ export const dynamic = 'force-dynamic'
 const fail = (error: string, status: number) => NextResponse.json({ error }, { status })
 
 /** Room for the multipart form around the file. */
-const LIMIT = MAX_FILE_BYTES + 64 * 1024
+const LIMIT = MAX_FILE_BYTES + FORM_OVERHEAD_BYTES
 const TOO_BIG = 'Each file must be 25 MB or less.'
 const TRY_AGAIN = 'Unable to upload the file. Try again.'
-
-/** The body, or null once it goes over the limit: Content-Length can be missing or wrong. */
-const readLimited = async (request: Request) => {
-  const reader = request.body?.getReader()
-  const chunks: Uint8Array[] = []
-  let size = 0
-
-  for (;;) {
-    const { done, value } = reader ? await reader.read() : { done: true, value: undefined }
-
-    if (done || !value) return new Uint8Array(Buffer.concat(chunks))
-    size += value.byteLength
-
-    if (size > LIMIT) {
-      await reader?.cancel().catch(() => {})
-
-      return null
-    }
-
-    chunks.push(value)
-  }
-}
 
 const scanProblem = async (bytes: Uint8Array) => {
   const blocked = fail('This file was blocked by the security scan.', 400)
@@ -71,10 +50,10 @@ export async function POST(request: Request, { params }: { params: Promise<{ id:
     if (!who || !thread) return fail('Not found.', 404)
     if (!thread.allow_attachments) return fail('Attachments are turned off for this company.', 403)
     if (Number(request.headers.get('content-length') || 0) > LIMIT) return fail(TOO_BIG, 413)
-    const body = await readLimited(request)
+    const read = await readFormCapped(request, LIMIT)
 
-    if (!body) return fail(TOO_BIG, 413)
-    const form = await new Response(body, { headers: { 'Content-Type': request.headers.get('content-type') || '' } }).formData().catch(() => null)
+    if ('tooBig' in read) return fail(TOO_BIG, 413)
+    const form = 'form' in read ? read.form : null
     const file = form?.get('file')
 
     if (!file || typeof file === 'string') return fail('Choose a file to upload.', 400)
