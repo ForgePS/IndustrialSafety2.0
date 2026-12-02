@@ -13,6 +13,7 @@ import {
   requireForgePermissionForResource,
   requireForgeResourceManage
 } from '@/lib/forgeResourceRegistry'
+import { FORM_OVERHEAD_BYTES, readFormCapped } from '@/lib/forgeUploadBody'
 import { storage } from '@/lib/platform/storage'
 
 export async function POST(request: Request) {
@@ -41,7 +42,11 @@ export async function POST(request: Request) {
 
   if (!user) return NextResponse.json({ error: 'Sign in required.' }, { status: 401 })
 
-  const form = await request.formData()
+  const read = await readFormCapped(request, EVIDENCE_MAX_BYTES + FORM_OVERHEAD_BYTES)
+
+  if ('tooBig' in read) return NextResponse.json({ error: 'File is too large.' }, { status: 413 })
+  if (!('form' in read)) return NextResponse.json({ error: 'Choose a file under 10 MB.' }, { status: 400 })
+  const form = read.form
   const file = form.get('file')
   const resourceType = String(form.get('resourceType') || '')
   const resourceId = String(form.get('resourceId') || '')

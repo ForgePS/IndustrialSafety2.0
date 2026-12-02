@@ -6,6 +6,7 @@ import { createServiceRoleClient } from '@repo/supabase/server'
 import { writeForgeAudit } from '@/lib/forgeAudit'
 import { requireTenantPermission } from '@/lib/forgeTenantAuth'
 import { MATERIAL_MAX_BYTES, MATERIAL_TYPES, TRAINING_BUCKET } from '@/lib/forgeTrainingLms'
+import { FORM_OVERHEAD_BYTES, readFormCapped } from '@/lib/forgeUploadBody'
 import { storage } from '@/lib/platform/storage'
 
 export const dynamic = 'force-dynamic'
@@ -30,7 +31,11 @@ export async function POST(request: Request) {
 
   const context = await requireTenantPermission('training.manage_content')
   const organizationId = context.activeOrganization.id
-  const form = await request.formData()
+  const read = await readFormCapped(request, MATERIAL_MAX_BYTES + FORM_OVERHEAD_BYTES)
+
+  if ('tooBig' in read) return NextResponse.json({ error: 'Files must be 50 MB or smaller.' }, { status: 413 })
+  if (!('form' in read)) return NextResponse.json({ error: 'Choose a file.' }, { status: 400 })
+  const form = read.form
   const file = form.get('file')
   const courseId = String(form.get('courseId') || '')
   const title = String(form.get('title') || '').trim()

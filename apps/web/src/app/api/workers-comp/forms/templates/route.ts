@@ -8,6 +8,7 @@ import { requireTenantPermission } from '@/lib/forgeTenantAuth'
 import { WC_FORMS_BUCKET, WC_TEMPLATE_MAX_BYTES } from '@/lib/forgeWcForms'
 import { inspectWcFormTemplate } from '@/lib/forgeWcFormsPdf'
 import { WC_FORM_DEFINITIONS, isWcFormKey } from '@/lib/forgeWcFormsRules'
+import { FORM_OVERHEAD_BYTES, readFormCapped } from '@/lib/forgeUploadBody'
 import { storage } from '@/lib/platform/storage'
 
 export const dynamic = 'force-dynamic'
@@ -35,7 +36,11 @@ export async function POST(request: Request) {
 
   const context = await requireTenantPermission('workers_comp.configure')
   const organizationId = context.activeOrganization.id
-  const form = await request.formData()
+  const read = await readFormCapped(request, WC_TEMPLATE_MAX_BYTES + FORM_OVERHEAD_BYTES)
+
+  if ('tooBig' in read) return NextResponse.json({ error: 'Form files must be 5 MB or smaller.' }, { status: 413 })
+  if (!('form' in read)) return NextResponse.json({ error: 'Choose a PDF file.' }, { status: 400 })
+  const form = read.form
   const file = form.get('file')
   const formKey = String(form.get('formKey') || '')
 

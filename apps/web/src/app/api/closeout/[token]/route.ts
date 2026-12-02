@@ -7,6 +7,7 @@ import {
   submitPublicCloseout,
   type CloseoutPhotoInput
 } from '@/lib/forgeCapaCloseout'
+import { readFormCapped } from '@/lib/forgeUploadBody'
 
 export const dynamic = 'force-dynamic'
 
@@ -36,13 +37,14 @@ export async function POST(request: Request, { params }: { params: Promise<{ tok
     return NextResponse.json({ error: 'The photos are too large. Each must be under 10 MB.' }, { status: 413 })
   }
 
-  let form: FormData
+  const read = await readFormCapped(request, MAX_BODY_BYTES)
 
-  try {
-    form = await request.formData()
-  } catch {
-    return NextResponse.json({ error: 'Unable to read the submission.' }, { status: 400 })
+  if ('tooBig' in read) {
+    return NextResponse.json({ error: 'The photos are too large. Each must be under 10 MB.' }, { status: 413 })
   }
+
+  if (!('form' in read)) return NextResponse.json({ error: 'Unable to read the submission.' }, { status: 400 })
+  const form = read.form
 
   const files = form.getAll('photos').filter((item): item is File => item instanceof File && item.size > 0)
 

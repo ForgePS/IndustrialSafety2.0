@@ -6,6 +6,7 @@ import { writeForgeAudit } from '@/lib/forgeAudit'
 import { fleetActivity } from '@/lib/forgeFleetAccess'
 import { DOCUMENT_TYPES, FLEET_DOCUMENT_MAX_BYTES, loadVehicleInScope, sniffFleetDocument, type FleetContext } from '@/lib/forgeFleetVehicles'
 import { tenantPermissionOrNull } from '@/lib/forgeLotoServer'
+import { FORM_OVERHEAD_BYTES, readFormCapped } from '@/lib/forgeUploadBody'
 import { storage } from '@/lib/platform/storage'
 
 /**
@@ -42,7 +43,10 @@ export async function POST(request: Request, { params }: { params: Promise<{ id:
 
   if (!vehicle) return fail('Not found.', 404)
 
-  const form = await request.formData().catch(() => null)
+  const read = await readFormCapped(request, FLEET_DOCUMENT_MAX_BYTES + FORM_OVERHEAD_BYTES)
+
+  if ('tooBig' in read) return fail('Files must be 12 MB or smaller.', 413)
+  const form = 'form' in read ? read.form : null
   const file = form?.get('file')
   const documentType = String(form?.get('documentType') || '')
   const title = String(form?.get('title') || '').trim().slice(0, 200) || null

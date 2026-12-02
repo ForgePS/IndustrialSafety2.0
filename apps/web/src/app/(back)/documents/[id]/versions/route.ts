@@ -8,6 +8,7 @@ import { nextVersionNumber } from '@/lib/forgeDocumentLibrary'
 import { routeFail as fail, sameOrigin } from '@/lib/forgeDocumentRoute'
 import { canUploadVersion, DOCUMENT_MAX_BYTES, safeFileName, sniffDocumentType } from '@/lib/forgeDocumentRules'
 import { tenantPermissionOrNull } from '@/lib/forgeLotoServer'
+import { FORM_OVERHEAD_BYTES, readFormCapped } from '@/lib/forgeUploadBody'
 import { storage } from '@/lib/platform/storage'
 
 /**
@@ -31,7 +32,10 @@ export async function POST(request: Request, { params }: { params: Promise<{ id:
   if (!doc || !access?.manage) return fail('Not found.', 404)
   if (!canUploadVersion(doc)) return fail('Versions can only be added to an active document.', 400)
 
-  const form = await request.formData().catch(() => null)
+  const read = await readFormCapped(request, DOCUMENT_MAX_BYTES + FORM_OVERHEAD_BYTES)
+
+  if ('tooBig' in read) return fail('Files must be 25 MB or smaller.', 413)
+  const form = 'form' in read ? read.form : null
   const file = form?.get('file')
   const changeSummary = String(form?.get('changeSummary') || '').trim().slice(0, 2000) || null
 

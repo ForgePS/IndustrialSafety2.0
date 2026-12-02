@@ -4,6 +4,7 @@ import { createServiceRoleClient } from '@repo/supabase/server'
 import { getHelpdeskStaffAccess, getRequestMeta, isUuid } from '@/lib/forgeHelpdeskAccess'
 import { HELPDESK_BUCKET, validateAttachment } from '@/lib/forgeHelpdeskAttachments'
 import { isSameOrigin, jsonError } from '@/lib/forgeHelpdeskHttp'
+import { FORM_OVERHEAD_BYTES, readFormCapped } from '@/lib/forgeUploadBody'
 import { storage } from '@/lib/platform/storage'
 
 const KB_TYPES = /^(image\/(png|jpeg|webp|gif)|application\/pdf|video\/(mp4|webm))$/
@@ -22,7 +23,12 @@ export async function POST(request: Request, { params }: { params: Promise<{ id:
   if (!article) return jsonError('Article not found.', 404)
   if (article.status === 'archived') return jsonError('Restore the article before adding media.', 409)
 
-  const form = await request.formData()
+  // The video limit (25 MB) is the larger of the two passed to validateAttachment below.
+  const read = await readFormCapped(request, 25 * 1024 * 1024 + FORM_OVERHEAD_BYTES)
+
+  if ('tooBig' in read) return jsonError('File is too large.', 413)
+  if (!('form' in read)) return jsonError('Choose a file.', 400)
+  const form = read.form
   const file = form.get('file')
 
   if (!(file instanceof File)) return jsonError('Choose a file.', 400)

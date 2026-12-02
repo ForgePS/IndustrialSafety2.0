@@ -4,6 +4,7 @@ import { revalidatePath } from 'next/cache'
 import { DOT_FILE_MAX_BYTES, DOT_FILE_TYPES, DOT_SLOT_KEYS, looksLikeDotFile, nextMvrDue } from '@/lib/forgeDotRules'
 import { loadCompanyDriverInScope, loadDotRecordInScope, loadDriverFileInScope } from '@/lib/forgeDotServer'
 import { audit, tenantPermissionOrNull } from '@/lib/forgeLotoServer'
+import { FORM_OVERHEAD_BYTES, readFormCapped } from '@/lib/forgeUploadBody'
 import { storage } from '@/lib/platform/storage'
 
 const sameOrigin = (request: Request) => {
@@ -36,7 +37,11 @@ export async function POST(request: Request) {
 
   if (!context) return NextResponse.json({ error: 'Not found.' }, { status: 404 })
 
-  const form = await request.formData()
+  const read = await readFormCapped(request, DOT_FILE_MAX_BYTES + FORM_OVERHEAD_BYTES)
+
+  if ('tooBig' in read) return NextResponse.json({ error: 'Files must be under 12 MB.' }, { status: 413 })
+  if (!('form' in read)) return NextResponse.json({ error: 'Choose a file under 12 MB.' }, { status: 400 })
+  const form = read.form
   const file = form.get('file')
   const parentType = String(form.get('parentType') || '')
   const parentId = String(form.get('parentId') || '')

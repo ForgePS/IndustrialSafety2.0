@@ -3,6 +3,7 @@ import { randomUUID } from 'node:crypto'
 import { NextResponse } from 'next/server'
 
 import { ISSUE_PHOTO_MAX_BYTES, safePhotoName, sniffImageType } from '@/lib/forgeScanIssues'
+import { FORM_OVERHEAD_BYTES, readFormCapped } from '@/lib/forgeUploadBody'
 import { storage } from '@/lib/platform/storage'
 
 import { db, loadReportContext, uploadLimitReached, uploaderIds } from '../reportContext'
@@ -28,7 +29,10 @@ export async function POST(request: Request, { params }: { params: Promise<{ tok
 
   if (await uploadLimitReached(qr.id)) return fail('Too many photos were uploaded on this QR code. Wait 10 minutes and try again.', 429)
 
-  const form = await request.formData().catch(() => null)
+  const read = await readFormCapped(request, ISSUE_PHOTO_MAX_BYTES + FORM_OVERHEAD_BYTES)
+
+  if ('tooBig' in read) return fail('Each photo must be under 5 MB.', 413)
+  const form = 'form' in read ? read.form : null
   const file = form?.get('file')
 
   if (!file || typeof file === 'string') return fail('Choose a photo to upload.', 400)
