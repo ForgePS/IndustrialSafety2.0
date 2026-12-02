@@ -16,6 +16,7 @@ export type StorageBucket =
   | 'forge-fleet'
   | 'forge-loto'
   | 'forge-manufacturing'
+  | 'forge-messaging'
   | 'forge-support'
   | 'forge-training'
   | 'forge-warehouse'

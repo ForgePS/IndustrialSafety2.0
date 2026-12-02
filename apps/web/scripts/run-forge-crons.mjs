@@ -25,6 +25,7 @@ export const FORGE_CRON_JOBS = [
   { name: 'permits', path: '/api/permits/cron', cadence: 'frequent', secret: 'FORGE_CRON_SECRET' },
   { name: 'reporting', path: '/api/reporting/cron', cadence: 'frequent', secret: 'FORGE_CRON_SECRET' },
   { name: 'forge-ai-events', path: '/api/forge-ai/watch/cron?mode=events', cadence: 'frequent', secret: 'FORGE_AI_CRON_SECRET' },
+  { name: 'messaging', path: '/api/messaging/cron', cadence: 'frequent', secret: 'FORGE_CRON_SECRET' },
   { name: 'imports', path: '/api/imports/cron', cadence: 'frequent', secret: 'FORGE_CRON_SECRET' },
 
   // Hourly.

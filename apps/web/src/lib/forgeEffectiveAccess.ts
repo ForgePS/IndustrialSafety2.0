@@ -29,22 +29,26 @@ export type EffectivePermission = {
   featureAvailable: boolean
 }
 
+// Without strict, a failed query reads as "not allowed". With strict it throws, for jobs that act on a lost permission
+// and must not mistake an outage for one.
 export const getEffectiveTenantAccess = async ({
   organizationId,
-  userId
+  userId,
+  strict = false
 }: {
   organizationId: string
   userId: string
+  strict?: boolean
 }) => {
   const supabase = createServiceRoleClient() as any
 
-  const [
-    { data: permissions },
-    { data: assignedUserRoles },
-    { data: overrides },
-    { data: subscriptionRows },
-    { data: entitlementOverrides }
-  ] = await Promise.all([
+  const check = (results: any[]) => {
+    const failed = strict ? results.find(result => result.error) : null
+
+    if (failed) throw new Error('Unable to load access: ' + failed.error.message)
+  }
+
+  const basics = await Promise.all([
     supabase
       .from('forge_permission_registry')
       .select('*')
@@ -73,6 +77,10 @@ export const getEffectiveTenantAccess = async ({
       .eq('organization_id', organizationId)
   ])
 
+  check(basics)
+
+  const [{ data: permissions }, { data: assignedUserRoles }, { data: overrides }, { data: subscriptionRows }, { data: entitlementOverrides }]: any[] = basics
+
   const subscription = subscriptionRows?.[0] || null
   const planId = subscription?.plan_id || null
 
@@ -83,7 +91,7 @@ export const getEffectiveTenantAccess = async ({
   const activeRoleIds = activeRoles.map((role: any) => role.id)
   const roleNameById = new Map<string, string>(activeRoles.map((role: any) => [role.id, role.name]))
 
-  const [{ data: features }, { data: planEntitlements }, { data: rolePermissionRows }] = await Promise.all([
+  const details = await Promise.all([
     supabase.from('forge_feature_registry').select('id, feature_key, platform_state, requires_entitlement'),
     planId
       ? supabase.from('forge_plan_entitlements').select('feature_id, enabled').eq('plan_id', planId)
@@ -96,6 +104,10 @@ export const getEffectiveTenantAccess = async ({
           .eq('allowed', true)
       : Promise.resolve({ data: [] })
   ])
+
+  check(details)
+
+  const [{ data: features }, { data: planEntitlements }, { data: rolePermissionRows }]: any[] = details
 
   const featureByKey = new Map<string, any>((features || []).map((feature: any) => [feature.feature_key, feature]))
   const planEntitlementByFeature = new Map<string, boolean | null>((planEntitlements || []).map((item: any) => [item.feature_id, item.enabled]))

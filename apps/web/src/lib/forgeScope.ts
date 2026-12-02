@@ -2,16 +2,19 @@ import { createServiceRoleClient } from '@repo/supabase/server'
 
 export type TenantDataScope = 'own' | 'assigned' | 'location' | 'division' | 'organization'
 
+/** With strict, a failed query throws instead of reading as "no locations". */
 export const getTenantScopeAssignments = async ({
   organizationId,
-  userId
+  userId,
+  strict = false
 }: {
   organizationId: string
   userId: string
+  strict?: boolean
 }) => {
   const supabase = createServiceRoleClient() as any
 
-  const [{ data: locations }, { data: divisions }] = await Promise.all([
+  const [{ data: locations, error: locationError }, { data: divisions, error: divisionError }] = await Promise.all([
     supabase
       .from('forge_tenant_user_location_access')
       .select('location_id')
@@ -23,6 +26,8 @@ export const getTenantScopeAssignments = async ({
       .eq('organization_id', organizationId)
       .eq('user_id', userId)
   ])
+
+  if (strict && (locationError || divisionError)) throw new Error('Unable to load scope: ' + (locationError || divisionError).message)
 
   return {
     locationIds: (locations || []).map((item: any) => item.location_id),

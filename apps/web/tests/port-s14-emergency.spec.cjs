@@ -14,6 +14,7 @@
  * Run from apps/web: SMOKE_BASE_URL=http://localhost:3001 npx playwright test tests/port-s14-emergency.spec.cjs --reporter=line --workers=1
  */
 const crypto = require('crypto')
+const { execFileSync } = require('child_process')
 const fs = require('fs')
 const path = require('path')
 const { test, expect: baseExpect } = require('@playwright/test')
@@ -69,12 +70,39 @@ const open = async (page, url) => {
   return response
 }
 
+/**
+ * The audit log is append-only, so the run's audit entries are removed as supabase_admin with the guard off, matched by
+ * the ids of the plans and alert this run created. Only against a local database.
+ */
+const removeAudit = ids => {
+  const local = /^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?\/?$/.test(API_URL || '')
+
+  if (!ids.length || !local || !ids.every(id => /^[0-9a-f-]{36}$/.test(id))) return
+  const list = ids.map(id => `'${id}'`).join(', ')
+  const sql = `begin; set local session_replication_role = replica; delete from public.forge_creator_audit_log where organization_id = '${ORG}' and entity_type in ('emergency_plan', 'emergency_alert') and entity_id::text in (${list}); commit;`
+
+  try {
+    execFileSync('docker', ['exec', '-i', process.env.SUPABASE_DB_CONTAINER || 'supabase_db_forge-industrial-safety-2-0', 'psql', '-U', 'supabase_admin', '-d', 'postgres', '-qAt', '-v', 'ON_ERROR_STOP=1'], { input: sql, stdio: ['pipe', 'pipe', 'pipe'] })
+  } catch (error) {
+    console.warn('Audit entries from this run were left behind:', error.message)
+  }
+}
+
 test.afterAll(async () => {
-  for (const title of [DRILL, PLAN, TEAM]) await rest(`/rest/v1/forge_emergency_plans?organization_id=eq.${ORG}&title=eq.${encodeURIComponent(title)}`, { method: 'DELETE' }).catch(() => {})
+  const ids = fixture.alertId ? [fixture.alertId] : []
+
+  for (const title of [DRILL, PLAN, TEAM]) {
+    const deleted = await rest(`/rest/v1/forge_emergency_plans?organization_id=eq.${ORG}&title=eq.${encodeURIComponent(title)}`, { method: 'DELETE' }).catch(() => [])
+
+    ids.push(...(deleted || []).map(plan => plan.id))
+  }
+
   if (fixture.alertId) {
     await rest(`/rest/v1/forge_notification_events?resource_id=eq.${fixture.alertId}`, { method: 'DELETE' }).catch(() => {})
     await rest(`/rest/v1/forge_emergency_alerts?id=eq.${fixture.alertId}`, { method: 'DELETE' }).catch(() => {})
   }
+
+  removeAudit(ids)
 })
 
 test('admin writes an action plan, a drill with its review, and a response team', async ({ page }) => {

@@ -1,6 +1,6 @@
 name: Forge scheduled jobs
 
-# Calls the app's /api/.../cron routes (reminders, escalations, scheduled reports, Forge AI watch) on a schedule.
+# Calls the app's /api/.../cron routes (reminders, escalations, scheduled reports, text messages and announcements, Forge AI watch) on a schedule.
 # The job list and cadences live in apps/web/scripts/run-forge-crons.mjs.
 #
 # Setup (repository or environment settings):
@@ -13,7 +13,7 @@ name: Forge scheduled jobs
 
 on:
   schedule:
-    - cron: '*/5 * * * *' # frequent: helpdesk, permits, scheduled reports, Forge AI events, background imports
+    - cron: '*/5 * * * *' # frequent: helpdesk, permits, scheduled reports, Forge AI events, texts and announcements, background imports
     - cron: '7 * * * *' # hourly: corrective actions, training, workers' comp, fleet, warehouse, manufacturing
     - cron: '15 11 * * *' # daily (about 5-6 am US Central): document, forklift, crane reminders; Forge AI cycle
   workflow_dispatch:
