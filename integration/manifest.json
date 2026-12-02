@@ -2,7 +2,7 @@
   "product": "forge-industrial-safety-2.0",
   "version": "2.0.0",
   "basePath": "/v2",
-  "schemaVersion": "20261120140000",
+  "schemaVersion": "20261205110000",
   "database": {
     "schema": "forge2",
     "ledger": "forge2.schema_migrations"
@@ -27,6 +27,15 @@
       "tenantConfigurable": true
     },
     {
+      "key": "chemical_safety",
+      "name": "Chemical Safety",
+      "category": "Compliance",
+      "type": "module",
+      "state": "enabled",
+      "requiresEntitlement": true,
+      "tenantConfigurable": true
+    },
+    {
       "key": "contractor_safety",
       "name": "Contractor Safety",
       "category": "Compliance",
@@ -39,6 +48,15 @@
       "key": "corrective_actions",
       "name": "Corrective Actions",
       "category": "Risk & Prevention",
+      "type": "module",
+      "state": "enabled",
+      "requiresEntitlement": true,
+      "tenantConfigurable": true
+    },
+    {
+      "key": "cranes_rigging",
+      "name": "Cranes & Rigging",
+      "category": "Operations",
       "type": "module",
       "state": "enabled",
       "requiresEntitlement": true,
@@ -135,6 +153,15 @@
       "tenantConfigurable": true
     },
     {
+      "key": "forklifts",
+      "name": "Forklifts",
+      "category": "Operations",
+      "type": "module",
+      "state": "enabled",
+      "requiresEntitlement": true,
+      "tenantConfigurable": true
+    },
+    {
       "key": "forms",
       "name": "Forms",
       "category": "Risk & Prevention",
@@ -147,6 +174,15 @@
       "key": "grain_sanitation",
       "name": "Grain Sanitation",
       "category": "Specialty",
+      "type": "module",
+      "state": "enabled",
+      "requiresEntitlement": true,
+      "tenantConfigurable": true
+    },
+    {
+      "key": "import_center",
+      "name": "Import Center",
+      "category": "Administration",
       "type": "module",
       "state": "enabled",
       "requiresEntitlement": true,
@@ -183,6 +219,24 @@
       "key": "loto",
       "name": "Lockout / Tagout",
       "category": "Safety",
+      "type": "module",
+      "state": "enabled",
+      "requiresEntitlement": true,
+      "tenantConfigurable": true
+    },
+    {
+      "key": "machine_safety",
+      "name": "Machine Safety",
+      "category": "Operations",
+      "type": "module",
+      "state": "enabled",
+      "requiresEntitlement": true,
+      "tenantConfigurable": true
+    },
+    {
+      "key": "manufacturing_safety",
+      "name": "Manufacturing Safety",
+      "category": "Compliance Programs",
       "type": "module",
       "state": "enabled",
       "requiresEntitlement": true,
@@ -333,6 +387,24 @@
       "tenantConfigurable": true
     },
     {
+      "key": "warehouse_safety",
+      "name": "Warehouse Safety",
+      "category": "Compliance Programs",
+      "type": "module",
+      "state": "enabled",
+      "requiresEntitlement": true,
+      "tenantConfigurable": true
+    },
+    {
+      "key": "waypoint",
+      "name": "Waypoint",
+      "category": "Operations",
+      "type": "module",
+      "state": "enabled",
+      "requiresEntitlement": true,
+      "tenantConfigurable": true
+    },
+    {
       "key": "workers_comp",
       "name": "Workers Compensation",
       "category": "Safety",
@@ -345,6 +417,15 @@
       "key": "workflow_core",
       "name": "Universal Workflow Core",
       "category": "Platform",
+      "type": "module",
+      "state": "enabled",
+      "requiresEntitlement": true,
+      "tenantConfigurable": true
+    },
+    {
+      "key": "work_permits",
+      "name": "High-Risk Work Permits",
+      "category": "High-Risk Work",
       "type": "module",
       "state": "enabled",
       "requiresEntitlement": true,
@@ -452,6 +533,86 @@
       "key": "assets_equipment.view",
       "feature": "assets_equipment",
       "group": "Assets & Equipment",
+      "action": "view",
+      "scopes": [
+        "own",
+        "assigned",
+        "location",
+        "division",
+        "organization"
+      ],
+      "defaultScope": "organization",
+      "tenantAssignable": true,
+      "sensitive": false
+    },
+    {
+      "key": "chemicals.approve",
+      "feature": "chemical_safety",
+      "group": "Chemical Safety",
+      "action": "approve",
+      "scopes": [
+        "own",
+        "assigned",
+        "location",
+        "division",
+        "organization"
+      ],
+      "defaultScope": "organization",
+      "tenantAssignable": true,
+      "sensitive": false
+    },
+    {
+      "key": "chemicals.inventory",
+      "feature": "chemical_safety",
+      "group": "Chemical Safety",
+      "action": "inventory",
+      "scopes": [
+        "own",
+        "assigned",
+        "location",
+        "division",
+        "organization"
+      ],
+      "defaultScope": "organization",
+      "tenantAssignable": true,
+      "sensitive": false
+    },
+    {
+      "key": "chemicals.manage",
+      "feature": "chemical_safety",
+      "group": "Chemical Safety",
+      "action": "manage",
+      "scopes": [
+        "own",
+        "assigned",
+        "location",
+        "division",
+        "organization"
+      ],
+      "defaultScope": "organization",
+      "tenantAssignable": true,
+      "sensitive": false
+    },
+    {
+      "key": "chemicals.request",
+      "feature": "chemical_safety",
+      "group": "Chemical Safety",
+      "action": "request",
+      "scopes": [
+        "own",
+        "assigned",
+        "location",
+        "division",
+        "organization"
+      ],
+      "defaultScope": "organization",
+      "tenantAssignable": true,
+      "sensitive": false
+    },
+    {
+      "key": "chemicals.view",
+      "feature": "chemical_safety",
+      "group": "Chemical Safety",
       "action": "view",
       "scopes": [
         "own",
@@ -669,6 +830,102 @@
         "organization"
       ],
       "defaultScope": "own",
+      "tenantAssignable": true,
+      "sensitive": false
+    },
+    {
+      "key": "cranes.approve",
+      "feature": "cranes_rigging",
+      "group": "Cranes & Rigging",
+      "action": "approve",
+      "scopes": [
+        "own",
+        "assigned",
+        "location",
+        "division",
+        "organization"
+      ],
+      "defaultScope": "organization",
+      "tenantAssignable": true,
+      "sensitive": true
+    },
+    {
+      "key": "cranes.inspect",
+      "feature": "cranes_rigging",
+      "group": "Cranes & Rigging",
+      "action": "inspect",
+      "scopes": [
+        "own",
+        "assigned",
+        "location",
+        "division",
+        "organization"
+      ],
+      "defaultScope": "organization",
+      "tenantAssignable": true,
+      "sensitive": false
+    },
+    {
+      "key": "cranes.manage",
+      "feature": "cranes_rigging",
+      "group": "Cranes & Rigging",
+      "action": "manage",
+      "scopes": [
+        "own",
+        "assigned",
+        "location",
+        "division",
+        "organization"
+      ],
+      "defaultScope": "organization",
+      "tenantAssignable": true,
+      "sensitive": false
+    },
+    {
+      "key": "cranes.plan",
+      "feature": "cranes_rigging",
+      "group": "Cranes & Rigging",
+      "action": "plan",
+      "scopes": [
+        "own",
+        "assigned",
+        "location",
+        "division",
+        "organization"
+      ],
+      "defaultScope": "organization",
+      "tenantAssignable": true,
+      "sensitive": false
+    },
+    {
+      "key": "cranes.qualify",
+      "feature": "cranes_rigging",
+      "group": "Cranes & Rigging",
+      "action": "qualify",
+      "scopes": [
+        "own",
+        "assigned",
+        "location",
+        "division",
+        "organization"
+      ],
+      "defaultScope": "organization",
+      "tenantAssignable": true,
+      "sensitive": true
+    },
+    {
+      "key": "cranes.view",
+      "feature": "cranes_rigging",
+      "group": "Cranes & Rigging",
+      "action": "view",
+      "scopes": [
+        "own",
+        "assigned",
+        "location",
+        "division",
+        "organization"
+      ],
+      "defaultScope": "organization",
       "tenantAssignable": true,
       "sensitive": false
     },
@@ -1361,6 +1618,70 @@
       "sensitive": true
     },
     {
+      "key": "forklifts.authorize",
+      "feature": "forklifts",
+      "group": "Forklifts",
+      "action": "authorize",
+      "scopes": [
+        "own",
+        "assigned",
+        "location",
+        "division",
+        "organization"
+      ],
+      "defaultScope": "organization",
+      "tenantAssignable": true,
+      "sensitive": true
+    },
+    {
+      "key": "forklifts.check",
+      "feature": "forklifts",
+      "group": "Forklifts",
+      "action": "check",
+      "scopes": [
+        "own",
+        "assigned",
+        "location",
+        "division",
+        "organization"
+      ],
+      "defaultScope": "organization",
+      "tenantAssignable": true,
+      "sensitive": false
+    },
+    {
+      "key": "forklifts.manage",
+      "feature": "forklifts",
+      "group": "Forklifts",
+      "action": "manage",
+      "scopes": [
+        "own",
+        "assigned",
+        "location",
+        "division",
+        "organization"
+      ],
+      "defaultScope": "organization",
+      "tenantAssignable": true,
+      "sensitive": false
+    },
+    {
+      "key": "forklifts.view",
+      "feature": "forklifts",
+      "group": "Forklifts",
+      "action": "view",
+      "scopes": [
+        "own",
+        "assigned",
+        "location",
+        "division",
+        "organization"
+      ],
+      "defaultScope": "organization",
+      "tenantAssignable": true,
+      "sensitive": false
+    },
+    {
       "key": "forms.archive",
       "feature": "forms",
       "group": "Forms",
@@ -2033,6 +2354,70 @@
       "sensitive": true
     },
     {
+      "key": "imports.approve",
+      "feature": "import_center",
+      "group": "Import Center",
+      "action": "approve",
+      "scopes": [
+        "own",
+        "assigned",
+        "location",
+        "division",
+        "organization"
+      ],
+      "defaultScope": "organization",
+      "tenantAssignable": true,
+      "sensitive": true
+    },
+    {
+      "key": "imports.manage",
+      "feature": "import_center",
+      "group": "Import Center",
+      "action": "manage",
+      "scopes": [
+        "own",
+        "assigned",
+        "location",
+        "division",
+        "organization"
+      ],
+      "defaultScope": "organization",
+      "tenantAssignable": true,
+      "sensitive": true
+    },
+    {
+      "key": "imports.run",
+      "feature": "import_center",
+      "group": "Import Center",
+      "action": "run",
+      "scopes": [
+        "own",
+        "assigned",
+        "location",
+        "division",
+        "organization"
+      ],
+      "defaultScope": "organization",
+      "tenantAssignable": true,
+      "sensitive": true
+    },
+    {
+      "key": "imports.view",
+      "feature": "import_center",
+      "group": "Import Center",
+      "action": "view",
+      "scopes": [
+        "own",
+        "assigned",
+        "location",
+        "division",
+        "organization"
+      ],
+      "defaultScope": "organization",
+      "tenantAssignable": true,
+      "sensitive": false
+    },
+    {
       "key": "incidents.approve",
       "feature": "incidents",
       "group": "Incidents",
@@ -2673,6 +3058,182 @@
       "sensitive": false
     },
     {
+      "key": "machines.assess",
+      "feature": "machine_safety",
+      "group": "Machine Safety",
+      "action": "assess",
+      "scopes": [
+        "own",
+        "assigned",
+        "location",
+        "division",
+        "organization"
+      ],
+      "defaultScope": "organization",
+      "tenantAssignable": true,
+      "sensitive": false
+    },
+    {
+      "key": "machines.inspect",
+      "feature": "machine_safety",
+      "group": "Machine Safety",
+      "action": "inspect",
+      "scopes": [
+        "own",
+        "assigned",
+        "location",
+        "division",
+        "organization"
+      ],
+      "defaultScope": "organization",
+      "tenantAssignable": true,
+      "sensitive": false
+    },
+    {
+      "key": "machines.manage",
+      "feature": "machine_safety",
+      "group": "Machine Safety",
+      "action": "manage",
+      "scopes": [
+        "own",
+        "assigned",
+        "location",
+        "division",
+        "organization"
+      ],
+      "defaultScope": "organization",
+      "tenantAssignable": true,
+      "sensitive": false
+    },
+    {
+      "key": "machines.view",
+      "feature": "machine_safety",
+      "group": "Machine Safety",
+      "action": "view",
+      "scopes": [
+        "own",
+        "assigned",
+        "location",
+        "division",
+        "organization"
+      ],
+      "defaultScope": "organization",
+      "tenantAssignable": true,
+      "sensitive": false
+    },
+    {
+      "key": "manufacturing.manage",
+      "feature": "manufacturing_safety",
+      "group": "Manufacturing Safety",
+      "action": "manage",
+      "scopes": [
+        "own",
+        "assigned",
+        "location",
+        "division",
+        "organization"
+      ],
+      "defaultScope": "location",
+      "tenantAssignable": true,
+      "sensitive": true
+    },
+    {
+      "key": "manufacturing.operate",
+      "feature": "manufacturing_safety",
+      "group": "Manufacturing Safety",
+      "action": "operate",
+      "scopes": [
+        "own",
+        "assigned",
+        "location",
+        "division",
+        "organization"
+      ],
+      "defaultScope": "location",
+      "tenantAssignable": true,
+      "sensitive": false
+    },
+    {
+      "key": "manufacturing.report",
+      "feature": "manufacturing_safety",
+      "group": "Manufacturing Safety",
+      "action": "report",
+      "scopes": [
+        "own",
+        "assigned",
+        "location",
+        "division",
+        "organization"
+      ],
+      "defaultScope": "location",
+      "tenantAssignable": true,
+      "sensitive": false
+    },
+    {
+      "key": "manufacturing.view",
+      "feature": "manufacturing_safety",
+      "group": "Manufacturing Safety",
+      "action": "view",
+      "scopes": [
+        "own",
+        "assigned",
+        "location",
+        "division",
+        "organization"
+      ],
+      "defaultScope": "location",
+      "tenantAssignable": true,
+      "sensitive": false
+    },
+    {
+      "key": "messaging.announce",
+      "feature": "messaging",
+      "group": "Messaging",
+      "action": "announce",
+      "scopes": [
+        "own",
+        "assigned",
+        "location",
+        "division",
+        "organization"
+      ],
+      "defaultScope": "location",
+      "tenantAssignable": true,
+      "sensitive": true
+    },
+    {
+      "key": "messaging.manage",
+      "feature": "messaging",
+      "group": "Messaging",
+      "action": "manage",
+      "scopes": [
+        "own",
+        "assigned",
+        "location",
+        "division",
+        "organization"
+      ],
+      "defaultScope": "organization",
+      "tenantAssignable": true,
+      "sensitive": true
+    },
+    {
+      "key": "messaging.use",
+      "feature": "messaging",
+      "group": "Messaging",
+      "action": "use",
+      "scopes": [
+        "own",
+        "assigned",
+        "location",
+        "division",
+        "organization"
+      ],
+      "defaultScope": "organization",
+      "tenantAssignable": true,
+      "sensitive": false
+    },
+    {
       "key": "my_training.view",
       "feature": "my_training",
       "group": "My Training",
@@ -2895,6 +3456,70 @@
       "defaultScope": "organization",
       "tenantAssignable": true,
       "sensitive": true
+    },
+    {
+      "key": "permits.approve",
+      "feature": "work_permits",
+      "group": "Work Permits",
+      "action": "approve",
+      "scopes": [
+        "own",
+        "assigned",
+        "location",
+        "division",
+        "organization"
+      ],
+      "defaultScope": "organization",
+      "tenantAssignable": true,
+      "sensitive": false
+    },
+    {
+      "key": "permits.manage",
+      "feature": "work_permits",
+      "group": "Work Permits",
+      "action": "manage",
+      "scopes": [
+        "own",
+        "assigned",
+        "location",
+        "division",
+        "organization"
+      ],
+      "defaultScope": "organization",
+      "tenantAssignable": true,
+      "sensitive": false
+    },
+    {
+      "key": "permits.request",
+      "feature": "work_permits",
+      "group": "Work Permits",
+      "action": "request",
+      "scopes": [
+        "own",
+        "assigned",
+        "location",
+        "division",
+        "organization"
+      ],
+      "defaultScope": "organization",
+      "tenantAssignable": true,
+      "sensitive": false
+    },
+    {
+      "key": "permits.view",
+      "feature": "work_permits",
+      "group": "Work Permits",
+      "action": "view",
+      "scopes": [
+        "own",
+        "assigned",
+        "location",
+        "division",
+        "organization"
+      ],
+      "defaultScope": "organization",
+      "tenantAssignable": true,
+      "sensitive": false
     },
     {
       "key": "personnel.archive",
@@ -4145,6 +4770,102 @@
       "sensitive": false
     },
     {
+      "key": "warehouse.inspect",
+      "feature": "warehouse_safety",
+      "group": "Warehouse Safety",
+      "action": "inspect",
+      "scopes": [
+        "own",
+        "assigned",
+        "location",
+        "division",
+        "organization"
+      ],
+      "defaultScope": "location",
+      "tenantAssignable": true,
+      "sensitive": false
+    },
+    {
+      "key": "warehouse.manage",
+      "feature": "warehouse_safety",
+      "group": "Warehouse Safety",
+      "action": "manage",
+      "scopes": [
+        "own",
+        "assigned",
+        "location",
+        "division",
+        "organization"
+      ],
+      "defaultScope": "location",
+      "tenantAssignable": true,
+      "sensitive": true
+    },
+    {
+      "key": "warehouse.report",
+      "feature": "warehouse_safety",
+      "group": "Warehouse Safety",
+      "action": "report",
+      "scopes": [
+        "own",
+        "assigned",
+        "location",
+        "division",
+        "organization"
+      ],
+      "defaultScope": "location",
+      "tenantAssignable": true,
+      "sensitive": false
+    },
+    {
+      "key": "warehouse.view",
+      "feature": "warehouse_safety",
+      "group": "Warehouse Safety",
+      "action": "view",
+      "scopes": [
+        "own",
+        "assigned",
+        "location",
+        "division",
+        "organization"
+      ],
+      "defaultScope": "location",
+      "tenantAssignable": true,
+      "sensitive": false
+    },
+    {
+      "key": "waypoint.manage",
+      "feature": "waypoint",
+      "group": "Waypoint",
+      "action": "edit",
+      "scopes": [
+        "own",
+        "assigned",
+        "location",
+        "division",
+        "organization"
+      ],
+      "defaultScope": "organization",
+      "tenantAssignable": true,
+      "sensitive": false
+    },
+    {
+      "key": "waypoint.view",
+      "feature": "waypoint",
+      "group": "Waypoint",
+      "action": "view",
+      "scopes": [
+        "own",
+        "assigned",
+        "location",
+        "division",
+        "organization"
+      ],
+      "defaultScope": "organization",
+      "tenantAssignable": true,
+      "sensitive": false
+    },
+    {
       "key": "workers_comp.configure",
       "feature": "workers_comp",
       "group": "Workers Compensation",
@@ -4345,6 +5066,17 @@
       "routeLive": false
     },
     {
+      "key": "nav.chemicals",
+      "parent": null,
+      "label": "Chemical Safety",
+      "route": "/chemicals",
+      "feature": "chemical_safety",
+      "category": "Compliance Programs",
+      "sortOrder": 182,
+      "enabled": true,
+      "routeLive": true
+    },
+    {
       "key": "nav.company_forms",
       "parent": null,
       "label": "Form Designer",
@@ -4378,6 +5110,17 @@
       "routeLive": true
     },
     {
+      "key": "nav.confined_space",
+      "parent": null,
+      "label": "Confined Space",
+      "route": "/permits/confined-space",
+      "feature": "work_permits",
+      "category": "High-Risk Work",
+      "sortOrder": 192,
+      "enabled": true,
+      "routeLive": true
+    },
+    {
       "key": "nav.contractor_safety",
       "parent": null,
       "label": "Contractor Safety",
@@ -4396,6 +5139,17 @@
       "feature": "corrective_actions",
       "category": "Risk & Prevention",
       "sortOrder": 135,
+      "enabled": true,
+      "routeLive": true
+    },
+    {
+      "key": "nav.cranes",
+      "parent": null,
+      "label": "Cranes & Rigging",
+      "route": "/cranes",
+      "feature": "cranes_rigging",
+      "category": "Equipment & Operations",
+      "sortOrder": 186,
       "enabled": true,
       "routeLive": true
     },
@@ -4429,6 +5183,17 @@
       "feature": "dot",
       "category": "Compliance Programs",
       "sortOrder": 160,
+      "enabled": true,
+      "routeLive": true
+    },
+    {
+      "key": "nav.electrical_safety",
+      "parent": null,
+      "label": "Electrical Safety",
+      "route": "/permits/electrical",
+      "feature": "work_permits",
+      "category": "High-Risk Work",
+      "sortOrder": 195,
       "enabled": true,
       "routeLive": true
     },
@@ -4510,6 +5275,17 @@
       "routeLive": true
     },
     {
+      "key": "nav.forklifts",
+      "parent": null,
+      "label": "Forklifts",
+      "route": "/forklifts",
+      "feature": "forklifts",
+      "category": "Equipment & Operations",
+      "sortOrder": 185,
+      "enabled": true,
+      "routeLive": true
+    },
+    {
       "key": "nav.forms",
       "parent": null,
       "label": "Forms",
@@ -4517,6 +5293,28 @@
       "feature": "forms",
       "category": "Risk & Prevention",
       "sortOrder": 118,
+      "enabled": true,
+      "routeLive": true
+    },
+    {
+      "key": "nav.hot_work",
+      "parent": null,
+      "label": "Hot Work",
+      "route": "/permits/hot-work",
+      "feature": "work_permits",
+      "category": "High-Risk Work",
+      "sortOrder": 193,
+      "enabled": true,
+      "routeLive": true
+    },
+    {
+      "key": "nav.imports",
+      "parent": null,
+      "label": "Import Center",
+      "route": "/imports",
+      "feature": "import_center",
+      "category": "System Tools",
+      "sortOrder": 240,
       "enabled": true,
       "routeLive": true
     },
@@ -4565,6 +5363,28 @@
       "routeLive": true
     },
     {
+      "key": "nav.machines",
+      "parent": null,
+      "label": "Machine Safety",
+      "route": "/machines",
+      "feature": "machine_safety",
+      "category": "Equipment & Operations",
+      "sortOrder": 187,
+      "enabled": true,
+      "routeLive": true
+    },
+    {
+      "key": "nav.manufacturing",
+      "parent": null,
+      "label": "Manufacturing Safety",
+      "route": "/manufacturing",
+      "feature": "manufacturing_safety",
+      "category": "Compliance Programs",
+      "sortOrder": 185,
+      "enabled": true,
+      "routeLive": true
+    },
+    {
       "key": "nav.messaging",
       "parent": null,
       "label": "Messaging",
@@ -4573,7 +5393,7 @@
       "category": "System Tools",
       "sortOrder": 235,
       "enabled": true,
-      "routeLive": false
+      "routeLive": true
     },
     {
       "key": "nav.my_training",
@@ -4605,6 +5425,17 @@
       "feature": "osha",
       "category": "Incident & Claims",
       "sortOrder": 140,
+      "enabled": true,
+      "routeLive": true
+    },
+    {
+      "key": "nav.permits",
+      "parent": null,
+      "label": "Work Permits",
+      "route": "/permits",
+      "feature": "work_permits",
+      "category": "High-Risk Work",
+      "sortOrder": 191,
       "enabled": true,
       "routeLive": true
     },
@@ -4697,6 +5528,28 @@
       "routeLive": true
     },
     {
+      "key": "nav.warehouse",
+      "parent": null,
+      "label": "Warehouse Safety",
+      "route": "/warehouse",
+      "feature": "warehouse_safety",
+      "category": "Compliance Programs",
+      "sortOrder": 184,
+      "enabled": true,
+      "routeLive": true
+    },
+    {
+      "key": "nav.waypoint",
+      "parent": null,
+      "label": "Waypoint",
+      "route": "/waypoint",
+      "feature": "waypoint",
+      "category": "Facility & Operations Safety",
+      "sortOrder": 246,
+      "enabled": true,
+      "routeLive": true
+    },
+    {
       "key": "nav.workers_comp",
       "parent": null,
       "label": "Workers Comp",
@@ -4704,6 +5557,17 @@
       "feature": "workers_comp",
       "category": "Incident & Claims",
       "sortOrder": 150,
+      "enabled": true,
+      "routeLive": true
+    },
+    {
+      "key": "nav.working_at_heights",
+      "parent": null,
+      "label": "Working at Heights",
+      "route": "/permits/working-at-heights",
+      "feature": "work_permits",
+      "category": "High-Risk Work",
+      "sortOrder": 194,
       "enabled": true,
       "routeLive": true
     }
@@ -4762,6 +5626,24 @@
       "/auth/magic-link",
       "/auth/register",
       "/auth/verify-email",
+      "/chemicals",
+      "/chemicals/[id]",
+      "/chemicals/[id]/edit",
+      "/chemicals/[id]/label",
+      "/chemicals/[id]/sds",
+      "/chemicals/exposures",
+      "/chemicals/inventory",
+      "/chemicals/inventory/[containerId]",
+      "/chemicals/inventory/export",
+      "/chemicals/inventory/new",
+      "/chemicals/inventory/print",
+      "/chemicals/list",
+      "/chemicals/new",
+      "/chemicals/reports/tier2",
+      "/chemicals/reports/tier2/export",
+      "/chemicals/reports/tier2/print",
+      "/chemicals/sds/[sdsId]",
+      "/chemicals/settings",
       "/closeout/[token]",
       "/company/settings",
       "/company/settings/forms",
@@ -4781,6 +5663,32 @@
       "/corrective-actions/create",
       "/corrective-actions/reports",
       "/corrective-actions/reports/export",
+      "/cranes",
+      "/cranes/[id]",
+      "/cranes/[id]/charts/[chartId]/edit",
+      "/cranes/[id]/charts/new",
+      "/cranes/[id]/edit",
+      "/cranes/[id]/inspect",
+      "/cranes/crew",
+      "/cranes/crew/[id]",
+      "/cranes/crew/[id]/card",
+      "/cranes/crew/[id]/renew",
+      "/cranes/crew/new",
+      "/cranes/defects",
+      "/cranes/inspections",
+      "/cranes/inspections/[inspectionId]",
+      "/cranes/lifts",
+      "/cranes/lifts/[id]",
+      "/cranes/lifts/[id]/edit",
+      "/cranes/lifts/[id]/print",
+      "/cranes/lifts/new",
+      "/cranes/list",
+      "/cranes/new",
+      "/cranes/rigging",
+      "/cranes/rigging/[id]",
+      "/cranes/rigging/[id]/edit",
+      "/cranes/rigging/new",
+      "/cranes/settings",
       "/dashboard",
       "/documents",
       "/documents/[id]",
@@ -4855,6 +5763,21 @@
       "/fleet/vehicles/[id]/documents/[documentId]",
       "/fleet/vehicles/[id]/edit",
       "/fleet/vehicles/new",
+      "/forklifts",
+      "/forklifts/checks",
+      "/forklifts/checks/[checkId]",
+      "/forklifts/defects",
+      "/forklifts/operators",
+      "/forklifts/operators/[id]",
+      "/forklifts/operators/[id]/card",
+      "/forklifts/operators/[id]/evaluate",
+      "/forklifts/operators/new",
+      "/forklifts/settings",
+      "/forklifts/trucks",
+      "/forklifts/trucks/[id]",
+      "/forklifts/trucks/[id]/check",
+      "/forklifts/trucks/[id]/edit",
+      "/forklifts/trucks/new",
       "/forms",
       "/forms/fill/[templateId]",
       "/forms/import",
@@ -4891,6 +5814,14 @@
       "/help-desk/tickets",
       "/help-desk/tickets/[id]",
       "/help-desk/tickets/new",
+      "/imports",
+      "/imports/[id]",
+      "/imports/[id]/errors",
+      "/imports/new",
+      "/imports/settings",
+      "/imports/sheets",
+      "/imports/template/[type]",
+      "/imports/upload",
       "/incidents",
       "/incidents/[id]",
       "/incidents/[id]/rca/print",
@@ -4911,6 +5842,50 @@
       "/loto/lockouts",
       "/loto/lockouts/[id]",
       "/loto/settings",
+      "/machines",
+      "/machines/[id]",
+      "/machines/[id]/assessments/new",
+      "/machines/[id]/edit",
+      "/machines/[id]/inspect",
+      "/machines/assessments",
+      "/machines/assessments/[assessmentId]",
+      "/machines/defects",
+      "/machines/inspections",
+      "/machines/inspections/[inspectionId]",
+      "/machines/list",
+      "/machines/new",
+      "/machines/settings",
+      "/manufacturing",
+      "/manufacturing/hazards/[id]/edit",
+      "/manufacturing/lines",
+      "/manufacturing/lines/[id]",
+      "/manufacturing/lines/[id]/changeover",
+      "/manufacturing/lines/[id]/edit",
+      "/manufacturing/lines/[id]/hazards/new",
+      "/manufacturing/lines/[id]/photos",
+      "/manufacturing/lines/[id]/print",
+      "/manufacturing/lines/[id]/startup",
+      "/manufacturing/lines/[id]/stop",
+      "/manufacturing/lines/new",
+      "/manufacturing/settings",
+      "/manufacturing/stops/[id]",
+      "/manufacturing/stops/export",
+      "/messaging",
+      "/messaging/announcements",
+      "/messaging/announcements/[id]",
+      "/messaging/announcements/[id]/edit",
+      "/messaging/announcements/[id]/export",
+      "/messaging/announcements/new",
+      "/messaging/consents",
+      "/messaging/consents/[id]",
+      "/messaging/files/[id]",
+      "/messaging/groups",
+      "/messaging/preferences",
+      "/messaging/settings",
+      "/messaging/t/[id]",
+      "/messaging/t/[id]/files",
+      "/messaging/t/[id]/messages",
+      "/messaging/templates",
       "/my-profile",
       "/my-training",
       "/my-training/[assignmentId]",
@@ -4925,6 +5900,17 @@
       "/osha/log",
       "/osha/summary",
       "/page-not-found",
+      "/permits",
+      "/permits/[type]",
+      "/permits/[type]/[id]",
+      "/permits/[type]/[id]/edit",
+      "/permits/[type]/[id]/print",
+      "/permits/[type]/new",
+      "/permits/[type]/spaces",
+      "/permits/[type]/spaces/[spaceId]",
+      "/permits/[type]/spaces/[spaceId]/edit",
+      "/permits/[type]/spaces/new",
+      "/permits/settings",
       "/personnel",
       "/personnel/[id]",
       "/personnel/create",
@@ -4957,11 +5943,23 @@
       "/risk-register/matrices",
       "/scan",
       "/scan/[token]",
+      "/scan/[token]/crane",
       "/scan/[token]/dvir/[trip]",
       "/scan/[token]/history",
       "/scan/[token]/inspect/[frequency]",
+      "/scan/[token]/machine",
+      "/scan/[token]/machine/defect",
+      "/scan/[token]/manufacturing/photos",
+      "/scan/[token]/manufacturing/startup",
+      "/scan/[token]/manufacturing/stop",
       "/scan/[token]/report",
       "/scan/[token]/report/photos",
+      "/scan/[token]/sds",
+      "/scan/[token]/sds/[sdsId]",
+      "/scan/[token]/warehouse/damage",
+      "/scan/[token]/warehouse/dock",
+      "/scan/[token]/warehouse/inspect",
+      "/scan/[token]/warehouse/photos",
       "/sign/[token]",
       "/support",
       "/support/[id]",
@@ -4990,6 +5988,30 @@
       "/training/reports/overdue",
       "/training/reports/qc",
       "/training/settings",
+      "/warehouse",
+      "/warehouse/collisions",
+      "/warehouse/docks",
+      "/warehouse/docks/[id]",
+      "/warehouse/docks/[id]/check",
+      "/warehouse/docks/[id]/edit",
+      "/warehouse/docks/new",
+      "/warehouse/racks",
+      "/warehouse/racks/[id]",
+      "/warehouse/racks/[id]/edit",
+      "/warehouse/racks/[id]/inspect",
+      "/warehouse/racks/[id]/photos",
+      "/warehouse/racks/[id]/print",
+      "/warehouse/racks/[id]/report",
+      "/warehouse/racks/export",
+      "/warehouse/racks/new",
+      "/warehouse/settings",
+      "/warehouse/zones",
+      "/warehouse/zones/[id]/edit",
+      "/warehouse/zones/new",
+      "/waypoint",
+      "/waypoint/[id]",
+      "/waypoint/[id]/edit",
+      "/waypoint/new",
       "/workers-comp",
       "/workers-comp/[id]",
       "/workers-comp/[id]/forms/[formId]",
@@ -5002,8 +6024,10 @@
       "/workers-comp/weekly"
     ],
     "api": [
+      "/api/chemicals/cron",
       "/api/closeout/[token]",
       "/api/corrective-actions/cron",
+      "/api/cranes/cron",
       "/api/documents/cron",
       "/api/dot/compliance-report",
       "/api/dot/files",
@@ -5014,6 +6038,7 @@
       "/api/forge-ai/chat",
       "/api/forge-ai/knowledge/upload",
       "/api/forge-ai/watch/cron",
+      "/api/forklifts/cron",
       "/api/forms/sign/[token]",
       "/api/helpdesk/attachments/[id]",
       "/api/helpdesk/cron",
@@ -5023,8 +6048,13 @@
       "/api/helpdesk/knowledge/media/[id]",
       "/api/helpdesk/status",
       "/api/helpdesk/tickets/[id]/attachments",
+      "/api/imports/cron",
       "/api/loto/photos",
+      "/api/machines/cron",
+      "/api/manufacturing/cron",
+      "/api/messaging/cron",
       "/api/osha/log",
+      "/api/permits/cron",
       "/api/reporting/cron",
       "/api/support/[id]/attachments",
       "/api/support/attachments/[attachmentId]",
@@ -5034,6 +6064,7 @@
       "/api/training/materials",
       "/api/training/matrix",
       "/api/training/reports/[kind]",
+      "/api/warehouse/cron",
       "/api/workers-comp/cron",
       "/api/workers-comp/forms/[formId]/pdf",
       "/api/workers-comp/forms/templates",

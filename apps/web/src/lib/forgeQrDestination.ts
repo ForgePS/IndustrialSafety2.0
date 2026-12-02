@@ -24,6 +24,7 @@ export const QR_TARGET_TYPE_LABELS: Record<ScanTargetType, string> = {
   location: 'Location',
   form: 'Form',
   vehicle: 'Fleet vehicle',
+  area: 'Area (Waypoint)',
   warehouse_rack: 'Warehouse rack',
   warehouse_dock: 'Dock door',
   mfg_line: 'Production line'
@@ -82,6 +83,8 @@ export const scanRecordHref = (recordType: string | null | undefined, recordId: 
     case 'form':
     case 'form_template':
       return '/forms/fill/' + recordId
+    case 'area':
+      return '/waypoint/' + recordId
     case 'location':
       return null
     case 'chemical':
@@ -100,6 +103,7 @@ export const scanRecordHref = (recordType: string | null | undefined, recordId: 
 export const SCAN_RECORD_TYPE_LABELS: Record<string, string> = {
   asset: 'Asset',
   vehicle: 'Vehicle',
+  area: 'Area',
   fleet_dvir: 'DVIR',
   inspection: 'Inspection',
   corrective_action: 'Corrective Action',

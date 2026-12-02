@@ -11,7 +11,7 @@
  * - user: signed in and a member of the QR's company, with their effective permissions
  */
 
-export const SCAN_TARGET_TYPES = ['asset', 'location', 'form', 'vehicle'] as const
+export const SCAN_TARGET_TYPES = ['asset', 'location', 'form', 'vehicle', 'area'] as const
 
 /** Port slice 24: rack and dock-door QR codes, made from the warehouse pages (not offered in the generic QR form). */
 export const WAREHOUSE_SCAN_TARGET_TYPES = ['warehouse_rack', 'warehouse_dock'] as const
