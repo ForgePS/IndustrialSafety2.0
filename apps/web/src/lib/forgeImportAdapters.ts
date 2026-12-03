@@ -1,0 +1,1640 @@
+import { createServiceRoleClient } from '@repo/supabase/server'
+
+import { writeForgeAudit } from '@/lib/forgeAudit'
+import type { Chemical, Container } from '@/lib/forgeChemicalAccess'
+import { chemicalRpc, companyTimeZone, loadChemical, loadComponents, loadContainer } from '@/lib/forgeChemicalAccess'
+import { todayIn } from '@/lib/forgeChemicalRules'
+import type { EffectivePermission } from '@/lib/forgeEffectiveAccess'
+import { fetchAllRows, inChunks } from '@/lib/forgeFetchAll'
+import { runFleetImport } from '@/lib/forgeFleetImport'
+import { mapCsvHeaders, mapCsvRow, VEHICLE_FIELD_BY_KEY } from '@/lib/forgeFleetImportRules'
+import { companyWideGrant } from '@/lib/forgeImportAccess'
+import type { DuplicateMode, ImportType, MappedImportRow } from '@/lib/forgeImportRules'
+import { changedSince, containerUnit, DOCK_IMPORT_KEYS, DOCK_UPDATE_KEYS, importMatchKeys, IMPORT_TARGET_TABLE, ppeKeys, RACK_IMPORT_KEYS, RACK_UPDATE_KEYS, updatePatch, warehouseRecordProblems } from '@/lib/forgeImportRules'
+import { personnelWriteErrorMessage, validatePersonnelStructure } from '@/lib/forgePersonnelStructure'
+import { loadDock, loadRack, warehouseRpc } from '@/lib/forgeWarehouseAccess'
+
+/**
+ * Port slice 23: one adapter per import type. Server only; the caller checks the Import Center and target permissions.
+ *
+ * - prepare: resolve each row's references (location by code or name, department by name and location, position by
+ *   name and department, course by code or title, person by employee number else email, supervisor by email) and find
+ *   the existing record it matches (importMatchKeys). Problems make the row invalid; warnings are shown in the preview.
+ * - apply: create or update the record through the same writes the app's own forms and workflow functions make, and
+ *   return what the row wrote: the record after, and for an update the fields as they were (for rollback).
+ * - rollback: remove a created record only when nothing depends on it; restore an updated one only when nobody changed
+ *   those fields since. Otherwise the row is kept, with the reason.
+ *
+ * Racks and dock doors (slice 24c) save through forge_warehouse_rack_save / _dock_save and are removed on rollback by
+ * forge_warehouse_rack_remove_imported / _dock_remove_imported, which refuse once they have inspections, damage, dock
+ * checks, a QR code or links.
+ *
+ * Vehicles wrap the fleet CSV import (src/lib/forgeFleetImport.ts): its own column recognition, matching, driver and
+ * mileage handling run unchanged, one row at a time.
+ */
+
+const db = () => createServiceRoleClient() as any
+
+export type ImportOptions = { duplicate_mode: DuplicateMode; default_location_id?: string | null; approve_records?: boolean }
+
+export type AdapterContext = {
+  organizationId: string
+  userId: string
+  access: { effective: EffectivePermission[] }
+  options: ImportOptions
+  headers: string[]
+  fileName: string
+  cache: Map<string, unknown>
+}
+
+export type StagedRow = {
+  id: string
+  row_number: number
+  raw: Record<string, string>
+  mapped: Record<string, any>
+  problems: string[]
+  warnings: string[]
+  operation: 'create' | 'update' | 'skip'
+  duplicate_of: string | null
+  duplicate_reason: string | null
+  status: string
+  target_table: string | null
+  target_id: string | null
+  before_data: Record<string, any> | null
+  after_data: Record<string, any> | null
+  rollback_class: string | null
+  error: string | null
+  attempts: number
+}
+
+export type PreparedRow = Omit<MappedImportRow, 'mapped'> & {
+  mapped: Record<string, any>
+
+  /** The existing record the row matches. */
+  existing: { id: string; reason: string } | null
+
+  /** What the row is matched on in the file (defaults to mapped). */
+  matchShape?: Record<string, unknown>
+}
+
+export type ApplyResult =
+  | { outcome: 'created' | 'updated'; targetId: string; before: Record<string, unknown> | null; after: Record<string, unknown>; rollbackClass: 'reversible' | 'compensating' | 'manual_review' }
+  | { outcome: 'skipped'; error?: string }
+  | { outcome: 'failed'; error: string }
+
+export type RollbackResult = { reversed: boolean; note: string | null }
+
+type Adapter = {
+  prepare: (ctx: AdapterContext, rows: MappedImportRow[]) => Promise<PreparedRow[]>
+  apply: (ctx: AdapterContext, row: StagedRow) => Promise<ApplyResult>
+  rollback: (ctx: AdapterContext, row: StagedRow) => Promise<RollbackResult>
+}
+
+// ---------------------------------------------------------------------------
+// Shared lookups and helpers
+// ---------------------------------------------------------------------------
+
+const norm = (value: unknown) =>
+  String(value ?? '')
+    .trim()
+    .toLowerCase()
+    .replace(/\s+/g, ' ')
+
+const present = (value: unknown) => value !== undefined && value !== null && value !== ''
+
+const pick = (record: Record<string, any>, keys: string[]) => Object.fromEntries(keys.map(key => [key, record[key] ?? null]))
+
+/** Only the keys with a value. */
+const defined = (values: Record<string, unknown>) => Object.fromEntries(Object.entries(values).filter(([, value]) => value !== undefined))
+
+const cached = async <T>(ctx: AdapterContext, key: string, load: () => Promise<T>): Promise<T> => {
+  if (!ctx.cache.has(key)) ctx.cache.set(key, await load())
+
+  return ctx.cache.get(key) as T
+}
+
+const dbMessage = (error: { code?: string; message?: string } | null | undefined, fallback: string) => {
+  if (!error) return fallback
+  if (error.code === '23505') return 'A record with the same name, code or number already exists.'
+  if (error.code === '23503') return 'It refers to a record that no longer exists.'
+  if (/violates check constraint/.test(error.message || '')) return 'Some values are out of range.'
+
+  return error.message || fallback
+}
+
+type Place = { id: string; name: string; code: string | null; is_active: boolean }
+
+const loadLocations = (ctx: AdapterContext) =>
+  cached(ctx, 'locations', async () => {
+    const { data, error } = await db().from('locations').select('id, name, code, is_active').eq('organization_id', ctx.organizationId).order('name')
+
+    if (error) throw new Error('Unable to load locations: ' + error.message)
+
+    return (data || []) as Place[]
+  })
+
+/** A location by code, else name (active ones). */
+const findLocation = (locations: Place[], text: unknown) => {
+  const token = norm(text)
+
+  if (!token) return null
+
+  return locations.find(row => row.is_active && row.code && norm(row.code) === token) || locations.find(row => row.is_active && norm(row.name) === token) || null
+}
+
+/** Resolve the row's location (or the default location) into mapped.location_id. */
+const resolveLocation = (ctx: AdapterContext, locations: Place[], row: PreparedRow, { required = false, useDefault = true } = {}) => {
+  if (present(row.mapped.location)) {
+    const found = findLocation(locations, row.mapped.location)
+
+    if (found) row.mapped.location_id = found.id
+    else row.problems.push(`Location "${row.mapped.location}" wasn't found.`)
+  } else if (useDefault && ctx.options.default_location_id && locations.some(row_ => row_.id === ctx.options.default_location_id)) {
+    row.mapped.location_id = ctx.options.default_location_id
+  } else if (required) row.problems.push('Give the location.')
+}
+
+/** Existing records indexed by the type's match keys (first record wins). */
+const matchIndex = (type: ImportType, records: { id: string; label: string; shape: Record<string, unknown> }[]) => {
+  const index = new Map<string, { id: string; label: string }>()
+
+  for (const record of records) for (const key of importMatchKeys(type, record.shape)) if (!index.has(key)) index.set(key, { id: record.id, label: record.label })
+
+  return index
+}
+
+const KEY_REASONS: Record<string, string> = { emp: 'employee number', email: 'email', code: 'code', name: 'name', tc: 'person, course and date', chem: 'product and manufacturer', vin: 'VIN', unit: 'unit number', rack: 'rack number', label: 'label and location', door: 'door number and location' }
+
+const findMatch = (type: ImportType, index: Map<string, { id: string; label: string }>, shape: Record<string, unknown>) => {
+  for (const key of importMatchKeys(type, shape)) {
+    const hit = index.get(key)
+
+    if (hit) return { id: hit.id, reason: `Same ${KEY_REASONS[key.split(':')[0]] || 'details'} as ${hit.label}` }
+  }
+
+  return null
+}
+
+const loadRecord = async (table: string, organizationId: string, id: string | null) => {
+  if (!id) return null
+  const { data, error } = await db().from(table).select('*').eq('organization_id', organizationId).eq('id', id).maybeSingle()
+
+  if (error) throw new Error(error.message)
+
+  return (data as Record<string, any>) || null
+}
+
+const TABLE_NAMES: Record<string, string> = {
+  forge_personnel: 'people',
+  forge_training_completions: 'training records',
+  forge_training_assignments: 'training assignments',
+  forge_training_attempts: 'quiz attempts',
+  forge_training_completion_files: 'training files',
+  forge_departments: 'departments',
+  forge_positions: 'positions',
+  forge_fleet_vehicles: 'vehicles',
+  forge_fleet_dvirs: 'vehicle inspections',
+  forge_fleet_maintenance: 'maintenance records',
+  forge_fleet_documents: 'vehicle documents',
+  forge_chemical_containers: 'chemical containers',
+  forge_tenant_user_location_access: 'user location access'
+}
+
+const tableName = (table: string) => TABLE_NAMES[table] || table.replace(/^forge_/, '').replace(/_/g, ' ')
+
+/** What points at a record (less the tables that are its own history), as a sentence, or null. */
+const dependentsNote = async (table: string, id: string, ignore: string[] = [], extra: string[] = []) => {
+  const { data, error } = await db().rpc('forge_import_dependents', { p_table: table, p_id: id, p_ignore: ignore })
+
+  if (error) throw new Error(error.message)
+  const totals = new Map<string, number>()
+
+  for (const item of (data || []) as { table: string; count: number }[]) totals.set(item.table, (totals.get(item.table) || 0) + Number(item.count))
+  const parts = [...[...totals.entries()].map(([name, count]) => `${count} ${tableName(name)}`), ...extra]
+
+  return parts.length ? `Kept: other records depend on it (${parts.join(', ')}).` : null
+}
+
+const changedNote = (keys: string[]) => `Kept: ${keys.join(', ').replace(/_/g, ' ')} changed after the import.`
+
+const audit = (ctx: AdapterContext, action: string, entityType: string, entityId: string, after: Record<string, unknown> | null, before: Record<string, unknown> | null = null) =>
+  writeForgeAudit({ actorUserId: ctx.userId, organizationId: ctx.organizationId, action, entityType, entityId, beforeValue: before, afterValue: after, reason: `Import Center: ${ctx.fileName}` }).catch(() => {})
+
+/**
+ * The common shape of an adapter for a plain table: build the row's values, create or patch the record, and on
+ * rollback delete it (when nothing depends on it) or restore the patched fields.
+ */
+const simpleApply = async (
+  ctx: AdapterContext,
+  row: StagedRow,
+  spec: {
+    table: string
+    values: (mapped: Record<string, any>) => Record<string, unknown>
+    stillNew?: (mapped: Record<string, any>) => Promise<string | null>
+    create: (values: Record<string, unknown>) => Promise<Record<string, any>>
+    update: (existing: Record<string, any>, patch: Record<string, unknown>) => Promise<Record<string, any>>
+  }
+): Promise<ApplyResult> => {
+  const values = defined(spec.values(row.mapped))
+
+  if (row.operation === 'create') {
+    const again = spec.stillNew ? await spec.stillNew(row.mapped) : null
+
+    if (again) return { outcome: 'skipped', error: `${again}; it was added after the file was checked.` }
+    const record = await spec.create(values)
+
+    return { outcome: 'created', targetId: record.id, before: null, after: record, rollbackClass: 'reversible' }
+  }
+
+  const existing = await loadRecord(spec.table, ctx.organizationId, row.duplicate_of)
+
+  if (!existing) return { outcome: 'failed', error: 'The matching record no longer exists. Check the file again.' }
+  const patch = updatePatch(existing, values)
+  const keys = Object.keys(patch)
+
+  if (!keys.length) return { outcome: 'skipped', error: 'Nothing to change.' }
+  const record = await spec.update(existing, patch)
+
+  return { outcome: 'updated', targetId: existing.id, before: pick(existing, keys), after: pick(record, keys), rollbackClass: 'compensating' }
+}
+
+const simpleRollback = async (
+  ctx: AdapterContext,
+  row: StagedRow,
+  spec: {
+    table: string
+    ignore?: string[]
+    extraDependents?: (record: Record<string, any>) => Promise<string[]>
+    remove: (record: Record<string, any>) => Promise<void>
+    restore: (record: Record<string, any>, before: Record<string, unknown>) => Promise<void>
+  }
+): Promise<RollbackResult> => {
+  const current = await loadRecord(spec.table, ctx.organizationId, row.target_id)
+
+  if (!current) return { reversed: true, note: 'Already removed.' }
+
+  if (row.status === 'created') {
+    const note = await dependentsNote(spec.table, current.id, spec.ignore, spec.extraDependents ? await spec.extraDependents(current) : [])
+
+    if (note) return { reversed: false, note }
+    await spec.remove(current)
+
+    return { reversed: true, note: null }
+  }
+
+  const before = row.before_data || {}
+  const changed = changedSince(current, row.after_data || {}, Object.keys(before))
+
+  if (changed.length) return { reversed: false, note: changedNote(changed) }
+  await spec.restore(current, before)
+
+  return { reversed: true, note: null }
+}
+
+const insertRecord = async (table: string, values: Record<string, unknown>, failure: string, message = dbMessage) => {
+  const { data, error } = await db().from(table).insert(values).select('*').single()
+
+  if (error || !data) throw new Error(message(error, failure))
+
+  return data as Record<string, any>
+}
+
+const updateRecord = async (table: string, organizationId: string, id: string, patch: Record<string, unknown>, failure: string, message = dbMessage) => {
+  const { data, error } = await db().from(table).update(patch).eq('organization_id', organizationId).eq('id', id).select('*').single()
+
+  if (error || !data) throw new Error(message(error, failure))
+
+  return data as Record<string, any>
+}
+
+const deleteRecord = async (table: string, organizationId: string, id: string, failure: string) => {
+  const { error } = await db().from(table).delete().eq('organization_id', organizationId).eq('id', id)
+
+  if (error) throw new Error(dbMessage(error, failure))
+}
+
+// ---------------------------------------------------------------------------
+// Locations
+// ---------------------------------------------------------------------------
+
+const locationValues = (mapped: Record<string, any>) => ({
+  name: mapped.name,
+  code: mapped.code,
+  address_line_1: mapped.address,
+  city: mapped.city,
+  state_region: mapped.region,
+  postal_code: mapped.postal_code,
+  country_code: mapped.country_code
+})
+
+const locationsAdapter: Adapter = {
+  prepare: async (ctx, rows) => {
+    const locations = await loadLocations(ctx)
+
+    const index = matchIndex(
+      'locations',
+      locations.map(row => ({ id: row.id, label: row.name, shape: { code: row.code, name: row.name } }))
+    )
+
+    return rows.map(row => ({ ...row, existing: findMatch('locations', index, row.mapped) }))
+  },
+  apply: (ctx, row) =>
+    simpleApply(ctx, row, {
+      table: 'locations',
+      values: locationValues,
+      stillNew: async mapped => {
+        const { data } = await db().from('locations').select('id, name, code').eq('organization_id', ctx.organizationId)
+        const hit = findMatch('locations', matchIndex('locations', ((data || []) as any[]).map(item => ({ id: item.id, label: item.name, shape: item }))), mapped)
+
+        return hit ? hit.reason : null
+      },
+      create: async values => {
+        const record = await insertRecord('locations', { country_code: 'US', ...values, organization_id: ctx.organizationId }, 'Unable to add the location.')
+
+        await audit(ctx, 'location.created', 'location', record.id, record)
+
+        return record
+      },
+      update: async (existing, patch) => {
+        const record = await updateRecord('locations', ctx.organizationId, existing.id, { ...patch, updated_at: new Date().toISOString() }, 'Unable to update the location.')
+
+        await audit(ctx, 'location.updated', 'location', record.id, patch, pick(existing, Object.keys(patch)))
+
+        return record
+      }
+    }),
+  rollback: (ctx, row) =>
+    simpleRollback(ctx, row, {
+      table: 'locations',
+      extraDependents: async record => {
+        const { count } = await db().from('forge_chemicals').select('id', { count: 'exact', head: true }).eq('organization_id', ctx.organizationId).contains('allowed_location_ids', [record.id])
+
+        return count ? [`${count} chemicals approved for it`] : []
+      },
+      remove: async record => {
+        await deleteRecord('locations', ctx.organizationId, record.id, 'Unable to remove the location.')
+        await audit(ctx, 'location.removed', 'location', record.id, null, record)
+      },
+      restore: async (record, before) => {
+        await updateRecord('locations', ctx.organizationId, record.id, { ...before, updated_at: new Date().toISOString() }, 'Unable to restore the location.')
+        await audit(ctx, 'location.restored', 'location', record.id, before)
+      }
+    })
+}
+
+// ---------------------------------------------------------------------------
+// Departments and positions (Personnel structure)
+// ---------------------------------------------------------------------------
+
+type Department = { id: string; name: string; code: string | null; location_id: string | null; is_active: boolean }
+type Position = { id: string; name: string; code: string | null; department_id: string | null; is_active: boolean }
+
+const loadDepartments = (ctx: AdapterContext) =>
+  cached(ctx, 'departments', async () => {
+    const { data, error } = await db().from('forge_departments').select('id, name, code, location_id, is_active').eq('organization_id', ctx.organizationId).order('name')
+
+    if (error) throw new Error('Unable to load departments: ' + error.message)
+
+    return (data || []) as Department[]
+  })
+
+const loadPositions = (ctx: AdapterContext) =>
+  cached(ctx, 'positions', async () => {
+    const { data, error } = await db().from('forge_positions').select('id, name, code, department_id, is_active').eq('organization_id', ctx.organizationId).order('name')
+
+    if (error) throw new Error('Unable to load positions: ' + error.message)
+
+    return (data || []) as Position[]
+  })
+
+/** A department by name: at the row's location first, then company-wide; more than one is a problem. */
+const findDepartment = (departments: Department[], name: unknown, locationId: string | null | undefined) => {
+  const named = departments.filter(row => row.is_active && (norm(row.name) === norm(name) || (row.code && norm(row.code) === norm(name))))
+  const here = locationId ? named.filter(row => row.location_id === locationId) : []
+  const pool = here.length ? here : locationId ? named.filter(row => !row.location_id) : named
+
+  if (pool.length === 1) return { department: pool[0] }
+  if (!pool.length && !locationId && named.length > 1) return { problem: `More than one department is named "${name}"; give the location.` }
+  if (pool.length > 1) return { problem: `More than one department is named "${name}".` }
+
+  return { problem: `Department "${name}" wasn't found${locationId ? ' at that location' : ''}.` }
+}
+
+const findPosition = (positions: Position[], name: unknown, departmentId: string | null | undefined) => {
+  const named = positions.filter(row => row.is_active && (norm(row.name) === norm(name) || (row.code && norm(row.code) === norm(name))))
+  const pool = departmentId ? named.filter(row => row.department_id === departmentId || !row.department_id) : named
+  const exact = departmentId ? pool.filter(row => row.department_id === departmentId) : pool
+  const choice = exact.length === 1 ? exact : pool
+
+  if (choice.length === 1) return { position: choice[0] }
+  if (choice.length > 1) return { problem: `More than one position is named "${name}"; give the department.` }
+
+  return { problem: `Position "${name}" wasn't found${departmentId ? ' in that department' : ''}.` }
+}
+
+const departmentsAdapter: Adapter = {
+  prepare: async (ctx, rows) => {
+    const [locations, departments] = await Promise.all([loadLocations(ctx), loadDepartments(ctx)])
+
+    const index = matchIndex(
+      'departments',
+      departments.filter(row => row.is_active).map(row => ({ id: row.id, label: row.name, shape: { name: row.name, location_id: row.location_id } }))
+    )
+
+    return rows.map(source => {
+      const row: PreparedRow = { ...source, mapped: { ...source.mapped }, problems: [...source.problems], warnings: [...source.warnings], existing: null }
+
+      resolveLocation(ctx, locations, row)
+      row.mapped.location_id = row.mapped.location_id || ''
+      row.existing = findMatch('departments', index, row.mapped)
+
+      return row
+    })
+  },
+  apply: (ctx, row) =>
+    simpleApply(ctx, row, {
+      table: 'forge_departments',
+      values: mapped => ({ name: mapped.name, code: mapped.code, location_id: mapped.location_id || null }),
+      create: async values => {
+        const record = await insertRecord('forge_departments', { location_id: null, ...values, organization_id: ctx.organizationId, created_by: ctx.userId, updated_by: ctx.userId }, 'Unable to save department.')
+
+        await audit(ctx, 'personnel.department_created', 'department', record.id, record)
+
+        return record
+      },
+      update: async (existing, patch) => {
+        const record = await updateRecord('forge_departments', ctx.organizationId, existing.id, { ...patch, updated_by: ctx.userId }, 'Unable to save department.')
+
+        await audit(ctx, 'personnel.department_updated', 'department', record.id, record, existing)
+
+        return record
+      }
+    }),
+  rollback: (ctx, row) =>
+    simpleRollback(ctx, row, {
+      table: 'forge_departments',
+      remove: async record => {
+        await deleteRecord('forge_departments', ctx.organizationId, record.id, 'Unable to remove the department.')
+        await audit(ctx, 'personnel.department_removed', 'department', record.id, null, record)
+      },
+      restore: async (record, before) => {
+        await updateRecord('forge_departments', ctx.organizationId, record.id, { ...before, updated_by: ctx.userId }, 'Unable to restore the department.')
+        await audit(ctx, 'personnel.department_updated', 'department', record.id, before, record)
+      }
+    })
+}
+
+const positionsAdapter: Adapter = {
+  prepare: async (ctx, rows) => {
+    const [departments, positions] = await Promise.all([loadDepartments(ctx), loadPositions(ctx)])
+
+    const index = matchIndex(
+      'positions',
+      positions.filter(row => row.is_active).map(row => ({ id: row.id, label: row.name, shape: { name: row.name, department_id: row.department_id } }))
+    )
+
+    return rows.map(source => {
+      const row: PreparedRow = { ...source, mapped: { ...source.mapped }, problems: [...source.problems], warnings: [...source.warnings], existing: null }
+
+      if (present(row.mapped.department)) {
+        const found = findDepartment(departments, row.mapped.department, null)
+
+        if (found.department) row.mapped.department_id = found.department.id
+        else row.problems.push(found.problem as string)
+      }
+
+      row.mapped.department_id = row.mapped.department_id || ''
+      row.existing = findMatch('positions', index, row.mapped)
+
+      return row
+    })
+  },
+  apply: (ctx, row) =>
+    simpleApply(ctx, row, {
+      table: 'forge_positions',
+      values: mapped => ({ name: mapped.name, code: mapped.code, department_id: mapped.department_id || null }),
+      create: async values => {
+        const record = await insertRecord('forge_positions', { department_id: null, ...values, organization_id: ctx.organizationId, created_by: ctx.userId, updated_by: ctx.userId }, 'Unable to save position.')
+
+        await audit(ctx, 'personnel.position_created', 'position', record.id, record)
+
+        return record
+      },
+      update: async (existing, patch) => {
+        const record = await updateRecord('forge_positions', ctx.organizationId, existing.id, { ...patch, updated_by: ctx.userId }, 'Unable to save position.')
+
+        await audit(ctx, 'personnel.position_updated', 'position', record.id, record, existing)
+
+        return record
+      }
+    }),
+  rollback: (ctx, row) =>
+    simpleRollback(ctx, row, {
+      table: 'forge_positions',
+      remove: async record => {
+        await deleteRecord('forge_positions', ctx.organizationId, record.id, 'Unable to remove the position.')
+        await audit(ctx, 'personnel.position_removed', 'position', record.id, null, record)
+      },
+      restore: async (record, before) => {
+        await updateRecord('forge_positions', ctx.organizationId, record.id, { ...before, updated_by: ctx.userId }, 'Unable to restore the position.')
+        await audit(ctx, 'personnel.position_updated', 'position', record.id, before, record)
+      }
+    })
+}
+
+// ---------------------------------------------------------------------------
+// Personnel
+// ---------------------------------------------------------------------------
+
+type Person = { id: string; first_name: string; last_name: string; employee_number: string | null; email: string | null; auth_user_id: string | null }
+
+const loadPeople = (ctx: AdapterContext) =>
+  cached(ctx, 'people', () =>
+    fetchAllRows<Person>(
+      () =>
+        db()
+          .from('forge_personnel')
+          .select('id, first_name, last_name, employee_number, email, auth_user_id')
+          .eq('organization_id', ctx.organizationId)
+          .is('archived_at', null)
+          .order('id'),
+      'Unable to load personnel'
+    )
+  )
+
+const personName = (person: Pick<Person, 'first_name' | 'last_name'>) => `${person.first_name} ${person.last_name}`.trim()
+
+const PERSONNEL_COLUMNS = ['first_name', 'last_name', 'employee_number', 'email', 'phone', 'job_title', 'employment_status', 'employment_type', 'hire_date', 'location_id', 'department_id', 'position_id', 'supervisor_personnel_id', 'supervisor_user_id']
+
+const personnelValues = (mapped: Record<string, any>) => Object.fromEntries(PERSONNEL_COLUMNS.map(key => [key, present(mapped[key]) ? mapped[key] : undefined]))
+
+/** The structure checks the personnel form makes, on the record as it will be. */
+const checkPersonnel = async (ctx: AdapterContext, record: Record<string, any>, previous?: Record<string, any>) => {
+  const supabase = db()
+
+  if (record.location_id && (!previous || previous.location_id !== record.location_id)) {
+    const { data } = await supabase.from('locations').select('id').eq('id', record.location_id).eq('organization_id', ctx.organizationId).eq('is_active', true).maybeSingle()
+
+    if (!data) throw new Error('The location is not an active location of this company.')
+  }
+
+  const problem = await validatePersonnelStructure({
+    supabase,
+    organizationId: ctx.organizationId,
+    personnelId: previous?.id,
+    departmentId: record.department_id ?? null,
+    positionId: record.position_id ?? null,
+    supervisorPersonnelId: record.supervisor_personnel_id ?? null,
+    previous: previous || null
+  })
+
+  if (problem) throw new Error(problem)
+}
+
+const personnelAdapter: Adapter = {
+  prepare: async (ctx, rows) => {
+    const [locations, departments, positions, people] = await Promise.all([loadLocations(ctx), loadDepartments(ctx), loadPositions(ctx), loadPeople(ctx)])
+
+    const index = matchIndex(
+      'personnel',
+      people.map(person => ({ id: person.id, label: personName(person), shape: { employee_number: person.employee_number, email: person.email } }))
+    )
+
+    const byEmail = new Map(people.filter(person => person.email).map(person => [norm(person.email), person]))
+
+    return rows.map(source => {
+      const row: PreparedRow = { ...source, mapped: { ...source.mapped }, problems: [...source.problems], warnings: [...source.warnings], existing: null }
+
+      resolveLocation(ctx, locations, row)
+
+      if (present(row.mapped.department)) {
+        const found = findDepartment(departments, row.mapped.department, row.mapped.location_id)
+
+        if (found.department) row.mapped.department_id = found.department.id
+        else row.problems.push(found.problem as string)
+      }
+
+      if (present(row.mapped.position)) {
+        const found = findPosition(positions, row.mapped.position, row.mapped.department_id)
+
+        if (found.position) row.mapped.position_id = found.position.id
+        else row.problems.push(found.problem as string)
+      }
+
+      if (present(row.mapped.supervisor_email)) {
+        const supervisor = byEmail.get(norm(row.mapped.supervisor_email))
+
+        if (supervisor) {
+          row.mapped.supervisor_personnel_id = supervisor.id
+          if (supervisor.auth_user_id) row.mapped.supervisor_user_id = supervisor.auth_user_id
+        } else row.warnings.push(`No one with the email ${row.mapped.supervisor_email} is in Personnel; the supervisor is left blank.`)
+      }
+
+      row.existing = findMatch('personnel', index, row.mapped)
+      if (row.existing && row.mapped.supervisor_personnel_id === row.existing.id) row.problems.push('A person cannot be their own supervisor.')
+
+      return row
+    })
+  },
+  apply: (ctx, row) =>
+    simpleApply(ctx, row, {
+      table: 'forge_personnel',
+      values: personnelValues,
+      stillNew: async mapped => {
+        // Only the people who could match this row (same employee number or email), not the whole company.
+        const like = (value: unknown) => String(value).trim().replace(/[\\%_]/g, match => `\\${match}`)
+        const candidates: Person[] = []
+
+        for (const [column, value] of [['employee_number', mapped.employee_number], ['email', mapped.email]] as const) {
+          if (!present(value)) continue
+
+          const { data, error } = await db()
+            .from('forge_personnel')
+            .select('id, first_name, last_name, employee_number, email, auth_user_id')
+            .eq('organization_id', ctx.organizationId)
+            .is('archived_at', null)
+            .ilike(column, like(value))
+            .limit(5)
+
+          if (error) throw new Error('Unable to load personnel')
+          candidates.push(...((data ?? []) as Person[]))
+        }
+
+        const hit = findMatch(
+          'personnel',
+          matchIndex(
+            'personnel',
+            candidates.map(person => ({ id: person.id, label: personName(person), shape: person }))
+          ),
+          mapped
+        )
+
+        return hit ? hit.reason : null
+      },
+      create: async values => {
+        await checkPersonnel(ctx, values)
+
+        const record = await insertRecord(
+          'forge_personnel',
+          { employment_status: 'active', ...values, organization_id: ctx.organizationId, created_by: ctx.userId, updated_by: ctx.userId },
+          'Unable to save personnel record.',
+          personnelWriteErrorMessage
+        )
+
+        await audit(ctx, 'personnel.created', 'personnel', record.id, record)
+
+        return record
+      },
+      update: async (existing, patch) => {
+        await checkPersonnel(ctx, { ...existing, ...patch }, existing)
+
+        const record = await updateRecord(
+          'forge_personnel',
+          ctx.organizationId,
+          existing.id,
+          { ...patch, updated_by: ctx.userId, updated_at: new Date().toISOString() },
+          'Unable to save personnel record.',
+          personnelWriteErrorMessage
+        )
+
+        await audit(ctx, 'personnel.updated', 'personnel', record.id, record, existing)
+
+        return record
+      }
+    }),
+  rollback: (ctx, row) =>
+    simpleRollback(ctx, row, {
+      table: 'forge_personnel',
+
+      // The "hired" event the database writes for every new person is its own history.
+      ignore: ['forge_personnel_employment_events'],
+      remove: async record => {
+        await deleteRecord('forge_personnel', ctx.organizationId, record.id, 'Unable to remove the person.')
+        await audit(ctx, 'personnel.removed', 'personnel', record.id, null, record)
+      },
+      restore: async (record, before) => {
+        await updateRecord('forge_personnel', ctx.organizationId, record.id, { ...before, updated_by: ctx.userId, updated_at: new Date().toISOString() }, 'Unable to restore the person.', personnelWriteErrorMessage)
+        await audit(ctx, 'personnel.updated', 'personnel', record.id, before, record)
+      }
+    })
+}
+
+// ---------------------------------------------------------------------------
+// Training records
+// ---------------------------------------------------------------------------
+
+type Course = { id: string; title: string; course_code: string | null; validity_months: number | null; is_active: boolean }
+
+const loadCourses = (ctx: AdapterContext) =>
+  cached(ctx, 'courses', async () => {
+    const { data, error } = await db().from('forge_training_courses').select('id, title, course_code, validity_months, is_active').eq('organization_id', ctx.organizationId)
+
+    if (error) throw new Error('Unable to load courses: ' + error.message)
+
+    return (data || []) as Course[]
+  })
+
+const RESULTS: Record<string, string> = { passed: 'passed', failed: 'failed', attended: 'completed' }
+
+/** A date as the completion time the app stores (midday UTC, so the date never shifts). */
+const completionTime = (date: string) => `${date}T12:00:00.000Z`
+
+const addMonths = (date: string, months: number) => {
+  const [year, month, day] = date.split('-').map(Number)
+
+  return new Date(Date.UTC(year, month - 1 + months, day)).toISOString().slice(0, 10)
+}
+
+const trainingAdapter: Adapter = {
+  prepare: async (ctx, rows) => {
+    const [people, courses] = await Promise.all([loadPeople(ctx), loadCourses(ctx)])
+    const byNumber = new Map(people.filter(person => person.employee_number).map(person => [norm(person.employee_number), person]))
+    const byEmail = new Map(people.filter(person => person.email).map(person => [norm(person.email), person]))
+
+    const prepared = rows.map(source => {
+      const row: PreparedRow = { ...source, mapped: { ...source.mapped }, problems: [...source.problems], warnings: [...source.warnings], existing: null }
+      const person = (present(row.mapped.employee_number) && byNumber.get(norm(row.mapped.employee_number))) || (present(row.mapped.email) && byEmail.get(norm(row.mapped.email))) || null
+
+      if (person) {
+        row.mapped.personnel_id = person.id
+        row.mapped.person = personName(person)
+      } else if (present(row.mapped.employee_number) || present(row.mapped.email)) row.problems.push(`No one with ${present(row.mapped.employee_number) ? 'employee number ' + row.mapped.employee_number : 'email ' + row.mapped.email} is in Personnel.`)
+
+      if (present(row.mapped.course)) {
+        const course = courses.find(item => item.course_code && norm(item.course_code) === norm(row.mapped.course)) || courses.find(item => norm(item.title) === norm(row.mapped.course))
+
+        if (!course) row.problems.push(`Course "${row.mapped.course}" wasn't found.`)
+        else {
+          row.mapped.course_id = course.id
+          if (!course.is_active) row.warnings.push(`${course.title} is inactive.`)
+
+          if (!present(row.mapped.expires_at) && course.validity_months && row.mapped.completed_at) {
+            row.mapped.expires_at = addMonths(String(row.mapped.completed_at), course.validity_months)
+            row.warnings.push(`Expires on is set from the course: ${row.mapped.expires_at}.`)
+          }
+        }
+      }
+
+      return row
+    })
+
+    const ids = [...new Set(prepared.map(row => row.mapped.personnel_id).filter(Boolean) as string[])]
+    const existing: { id: string; personnel_id: string; course_id: string; completed_at: string }[] = []
+
+    for (const chunk of inChunks(ids)) {
+      const { data } = await db().from('forge_training_completions').select('id, personnel_id, course_id, completed_at').eq('organization_id', ctx.organizationId).in('personnel_id', chunk).is('archived_at', null).limit(20000)
+
+      existing.push(...((data || []) as any[]))
+    }
+
+    const index = matchIndex(
+      'training_completions',
+      existing.map(item => ({ id: item.id, label: `the record of ${String(item.completed_at).slice(0, 10)}`, shape: item }))
+    )
+
+    for (const row of prepared) row.existing = findMatch('training_completions', index, row.mapped)
+
+    return prepared
+  },
+  apply: async (ctx, row) => {
+    const mapped = row.mapped
+
+    if (row.operation !== 'create') return { outcome: 'skipped', error: 'The same training record is already on file.' }
+
+    const { data: again } = await db()
+      .from('forge_training_completions')
+      .select('id, completed_at')
+      .eq('organization_id', ctx.organizationId)
+      .eq('personnel_id', mapped.personnel_id)
+      .eq('course_id', mapped.course_id)
+      .is('archived_at', null)
+
+    if (((again || []) as any[]).some(item => String(item.completed_at).slice(0, 10) === mapped.completed_at)) return { outcome: 'skipped', error: 'The same training record was added after the file was checked.' }
+
+    const { data: assignment } = await db()
+      .from('forge_training_assignments')
+      .select('id, status')
+      .eq('organization_id', ctx.organizationId)
+      .eq('course_id', mapped.course_id)
+      .eq('personnel_id', mapped.personnel_id)
+      .in('status', ['assigned', 'in_progress', 'overdue'])
+      .order('assigned_at', { ascending: false })
+      .limit(1)
+      .maybeSingle()
+
+    const approve = Boolean(ctx.options.approve_records) && companyWideGrant(ctx.access, 'training.approve')
+
+    const record = await insertRecord(
+      'forge_training_completions',
+      {
+        organization_id: ctx.organizationId,
+        assignment_id: assignment?.id || null,
+        course_id: mapped.course_id,
+        personnel_id: mapped.personnel_id,
+        completed_at: completionTime(mapped.completed_at),
+        hours: mapped.hours ?? null,
+        score: mapped.score ?? null,
+        instructor: mapped.instructor ?? null,
+        result: RESULTS[mapped.result] || 'completed',
+        approval_status: approve ? 'approved' : 'pending',
+        approved_by: approve ? ctx.userId : null,
+        approved_at: approve ? new Date().toISOString() : null,
+        certificate_number: mapped.certificate_number ?? null,
+        expires_at: mapped.expires_at ?? null,
+        notes: `Imported from ${ctx.fileName}`,
+        created_by: ctx.userId,
+        updated_by: ctx.userId
+      },
+      'Unable to record training completion.'
+    )
+
+    if (assignment?.id) {
+      await db().from('forge_training_assignments').update({ status: 'completed', updated_at: new Date().toISOString() }).eq('id', assignment.id)
+    }
+
+    await audit(ctx, 'training.completion_recorded', 'training_completion', record.id, record)
+
+    return {
+      outcome: 'created',
+      targetId: record.id,
+      before: null,
+      after: { ...record, _assignment: assignment ? { id: assignment.id, status: assignment.status } : null },
+      rollbackClass: assignment ? 'compensating' : 'reversible'
+    }
+  },
+  rollback: (ctx, row) =>
+    simpleRollback(ctx, row, {
+      table: 'forge_training_completions',
+      extraDependents: async record => (record.approval_status !== (row.after_data?.approval_status ?? record.approval_status) ? ['it was approved or rejected after the import'] : []),
+      remove: async record => {
+        await deleteRecord('forge_training_completions', ctx.organizationId, record.id, 'Unable to remove the training record.')
+        const assignment = row.after_data?._assignment as { id: string; status: string } | null
+
+        if (assignment) {
+          await db().from('forge_training_assignments').update({ status: assignment.status, updated_at: new Date().toISOString() }).eq('organization_id', ctx.organizationId).eq('id', assignment.id).eq('status', 'completed')
+        }
+
+        await audit(ctx, 'training.completion_removed', 'training_completion', record.id, null, record)
+      },
+      restore: async () => {
+        throw new Error('Training records are not updated by imports.')
+      }
+    })
+}
+
+// ---------------------------------------------------------------------------
+// Chemicals (catalog)
+// ---------------------------------------------------------------------------
+
+type ChemicalLite = { id: string; product_name: string; manufacturer: string | null; status: string; allowed_location_ids: string[] }
+
+const loadChemicalsLite = (ctx: AdapterContext) =>
+  cached(ctx, 'chemicals', () =>
+    fetchAllRows<ChemicalLite>(() => db().from('forge_chemicals').select('id, product_name, manufacturer, status, allowed_location_ids').eq('organization_id', ctx.organizationId).order('id'), 'Unable to load chemicals')
+  )
+
+const loadChemicalSettingsRow = (ctx: AdapterContext) =>
+  cached(ctx, 'chemical_settings', async () => {
+    const { data } = await db().rpc('forge_chemical_settings_for', { p_organization_id: ctx.organizationId })
+
+    return { require_approval: data?.require_approval ?? true, require_sds_for_approval: data?.require_sds_for_approval ?? true }
+  })
+
+/** forge_chemical_save's p_data for an existing chemical, with some fields replaced. */
+const chemicalSaveData = (chemical: Chemical, patch: Record<string, unknown> = {}) => {
+  const keys = [
+    'product_name', 'manufacturer', 'manufacturer_phone', 'emergency_phone', 'product_code', 'synonyms', 'intended_use', 'physical_state', 'signal_word', 'pictograms', 'hazard_classes',
+    'flammable_category', 'flash_point_f', 'corrosive_kind', 'hazard_statements', 'precautionary_statements', 'first_aid', 'ppe_required', 'glove_type', 'respirator_type', 'nfpa_health',
+    'nfpa_flammability', 'nfpa_instability', 'nfpa_special', 'request_reason', 'density_lb_per_gal', 'specific_gravity', 'ehs', 'ehs_tpq_lb', 'required_course_ids'
+  ]
+
+  const data: Record<string, unknown> = {}
+
+  for (const key of keys) data[key] = (chemical as any)[key] ?? (Array.isArray((chemical as any)[key]) ? [] : '')
+  for (const [key, value] of Object.entries(patch)) data[key] = value ?? ''
+
+  return data
+}
+
+const componentRows = async (organizationId: string, chemicalId: string) =>
+  (await loadComponents(organizationId, chemicalId)).map(item => ({
+    name: item.name,
+    cas_number: item.cas_number || '',
+    percent_min: item.percent_min ?? '',
+    percent_max: item.percent_max ?? '',
+    osha_pel: item.osha_pel || '',
+    acgih_tlv: item.acgih_tlv || '',
+    carcinogen: item.carcinogen
+  }))
+
+const CHEMICAL_UPDATE_KEYS = ['manufacturer', 'product_code', 'intended_use', 'signal_word', 'ppe_required']
+
+const chemicalValues = (mapped: Record<string, any>) => ({
+  manufacturer: mapped.manufacturer,
+  product_code: mapped.product_code,
+  intended_use: mapped.intended_use,
+  signal_word: mapped.signal_word,
+  ppe_required: mapped.ppe_required
+})
+
+/** What to do about approval for a chemical row: approve, restrict, or leave it requested (with the reason). */
+const chemicalDecision = (mapped: Record<string, any>, settings: { require_sds_for_approval: boolean }, mayApprove: boolean) => {
+  const restricted = (mapped.allowed_location_ids?.length ?? 0) > 0 || present(mapped.conditions)
+  const wanted = mapped.status === 'approved' || mapped.status === 'restricted' || (!present(mapped.status) && restricted)
+
+  if (!wanted) return { decision: null as 'approve' | 'restrict' | null, warning: mapped.status === 'discontinued' ? 'Discontinued chemicals are added as requested; discontinue it on the chemical page.' : null }
+  if (!mayApprove) return { decision: null, warning: 'You do not approve chemicals, so it is added as requested.' }
+  if (settings.require_sds_for_approval && !present(mapped.sds_url)) return { decision: null, warning: 'No SDS link, so it stays requested until a safety data sheet is added and it is approved.' }
+
+  return { decision: restricted ? ('restrict' as const) : ('approve' as const), warning: null }
+}
+
+const chemicalsAdapter: Adapter = {
+  prepare: async (ctx, rows) => {
+    const [locations, chemicals, settings] = await Promise.all([loadLocations(ctx), loadChemicalsLite(ctx), loadChemicalSettingsRow(ctx)])
+
+    const index = matchIndex(
+      'chemicals',
+      chemicals.map(item => ({ id: item.id, label: item.product_name, shape: item }))
+    )
+
+    const mayApprove = companyWideGrant(ctx.access, 'chemicals.approve')
+
+    return rows.map(source => {
+      const row: PreparedRow = { ...source, mapped: { ...source.mapped }, problems: [...source.problems], warnings: [...source.warnings], existing: null }
+
+      if (Array.isArray(row.mapped.ppe)) {
+        const { keys, unknown } = ppeKeys(row.mapped.ppe)
+
+        row.mapped.ppe_required = keys
+        if (unknown.length) row.warnings.push(`PPE not on the list, left out: ${unknown.join(', ')}.`)
+      }
+
+      if (Array.isArray(row.mapped.approved_locations) && row.mapped.approved_locations.length) {
+        const ids: string[] = []
+
+        for (const name of row.mapped.approved_locations) {
+          const found = findLocation(locations, name)
+
+          if (found) ids.push(found.id)
+          else row.problems.push(`Approved location "${name}" wasn't found.`)
+        }
+
+        row.mapped.allowed_location_ids = [...new Set(ids)]
+      }
+
+      row.existing = findMatch('chemicals', index, row.mapped)
+
+      if (!row.existing) {
+        const { warning } = chemicalDecision(row.mapped, settings, mayApprove)
+
+        if (warning) row.warnings.push(warning)
+      } else if (row.mapped.status || row.mapped.approved_locations || row.mapped.sds_url) {
+        row.warnings.push('For a chemical already in the catalog, status, approved locations and the SDS are not changed; review it on the chemical page.')
+      }
+
+      return row
+    })
+  },
+  apply: async (ctx, row) => {
+    const mapped = row.mapped
+
+    if (row.operation === 'update') {
+      const existing = await loadChemical(ctx.organizationId, row.duplicate_of || '')
+
+      if (!existing) return { outcome: 'failed', error: 'The matching chemical no longer exists. Check the file again.' }
+      const patch = updatePatch(existing as any, defined(chemicalValues(mapped)))
+      const keys = Object.keys(patch).filter(key => CHEMICAL_UPDATE_KEYS.includes(key))
+
+      if (!keys.length) return { outcome: 'skipped', error: 'Nothing to change.' }
+
+      const saved = await chemicalRpc('forge_chemical_save', {
+        p_organization_id: ctx.organizationId,
+        p_actor_user_id: ctx.userId,
+        p_chemical_id: existing.id,
+        p_data: chemicalSaveData(existing, pick(patch, keys)),
+        p_components: await componentRows(ctx.organizationId, existing.id)
+      })
+
+      if (saved.error) return { outcome: 'failed', error: saved.error }
+      const after = (await loadChemical(ctx.organizationId, existing.id)) as Chemical
+
+      await audit(ctx, 'chemical.updated', 'forge_chemical', existing.id, pick(after as any, keys), pick(existing as any, keys))
+
+      return { outcome: 'updated', targetId: existing.id, before: pick(existing as any, keys), after: pick(after as any, keys), rollbackClass: 'compensating' }
+    }
+
+    // A chemical with this name and manufacturer added since the check is not added twice.
+    const { data: again } = await db().from('forge_chemicals').select('id, product_name, manufacturer').eq('organization_id', ctx.organizationId).ilike('product_name', String(mapped.product_name).replace(/[\\%_]/g, match => `\\${match}`))
+
+    if (findMatch('chemicals', matchIndex('chemicals', ((again || []) as any[]).map(item => ({ id: item.id, label: item.product_name, shape: item }))), mapped)) {
+      return { outcome: 'skipped', error: 'This chemical was added after the file was checked.' }
+    }
+
+    const saved = await chemicalRpc<string>('forge_chemical_save', {
+      p_organization_id: ctx.organizationId,
+      p_actor_user_id: ctx.userId,
+      p_chemical_id: null,
+      p_data: { product_name: mapped.product_name, ...chemicalValues(mapped), ppe_required: mapped.ppe_required || [], request_reason: `Imported from ${ctx.fileName}` },
+      p_components: []
+    })
+
+    if (saved.error || !saved.data) return { outcome: 'failed', error: saved.error || 'Unable to save the chemical.' }
+    const chemicalId = saved.data as string
+    const notes: string[] = []
+
+    if (present(mapped.sds_url)) {
+      const today = todayIn(await companyTimeZone(ctx.organizationId))
+
+      const added = await chemicalRpc('forge_chemical_add_sds', {
+        p_organization_id: ctx.organizationId,
+        p_actor_user_id: ctx.userId,
+        p_chemical_id: chemicalId,
+        p_data: { revision_date: mapped.sds_revision_date || today, language: 'en', url: mapped.sds_url, notes: `Imported from ${ctx.fileName}` }
+      })
+
+      if (added.error) notes.push(`SDS not added: ${added.error}`)
+    }
+
+    const settings = await loadChemicalSettingsRow(ctx)
+    const { decision } = chemicalDecision(mapped, settings, companyWideGrant(ctx.access, 'chemicals.approve'))
+
+    if (decision) {
+      const reviewed = await chemicalRpc('forge_chemical_review', {
+        p_organization_id: ctx.organizationId,
+        p_actor_user_id: ctx.userId,
+        p_chemical_id: chemicalId,
+        p_decision: decision,
+        p_note: `Approved by import of ${ctx.fileName}`,
+        p_conditions: decision === 'restrict' ? mapped.conditions || null : null,
+        p_allowed_location_ids: decision === 'restrict' ? mapped.allowed_location_ids || [] : []
+      })
+
+      if (reviewed.error) notes.push(`Left requested: ${reviewed.error}`)
+    }
+
+    const after = (await loadChemical(ctx.organizationId, chemicalId)) as Chemical
+
+    await audit(ctx, 'chemical.created', 'forge_chemical', chemicalId, { product_name: after.product_name, status: after.status })
+
+    return { outcome: 'created', targetId: chemicalId, before: null, after: { ...after, ...(notes.length ? { _note: notes.join(' ') } : {}) }, rollbackClass: 'reversible' }
+  },
+  rollback: async (ctx, row) => {
+    const current = await loadChemical(ctx.organizationId, row.target_id || '')
+
+    if (!current) return { reversed: true, note: 'Already removed.' }
+
+    if (row.status === 'created') {
+      const removed = await chemicalRpc('forge_chemical_remove_imported', { p_organization_id: ctx.organizationId, p_actor_user_id: ctx.userId, p_chemical_id: current.id })
+
+      if (removed.error) return { reversed: false, note: `Kept: ${removed.error}` }
+      await audit(ctx, 'chemical.removed', 'forge_chemical', current.id, null, { product_name: current.product_name })
+
+      return { reversed: true, note: null }
+    }
+
+    const before = row.before_data || {}
+    const changed = changedSince(current as any, row.after_data || {}, Object.keys(before))
+
+    if (changed.length) return { reversed: false, note: changedNote(changed) }
+
+    const saved = await chemicalRpc('forge_chemical_save', {
+      p_organization_id: ctx.organizationId,
+      p_actor_user_id: ctx.userId,
+      p_chemical_id: current.id,
+      p_data: chemicalSaveData(current, before),
+      p_components: await componentRows(ctx.organizationId, current.id)
+    })
+
+    if (saved.error) return { reversed: false, note: `Kept: ${saved.error}` }
+    await audit(ctx, 'chemical.updated', 'forge_chemical', current.id, before, pick(current as any, Object.keys(before)))
+
+    return { reversed: true, note: null }
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Chemical containers (inventory)
+// ---------------------------------------------------------------------------
+
+const CONTAINER_KEYS = ['area', 'storage_type', 'container_count', 'size', 'unit', 'lot_number', 'received_on', 'expires_on']
+
+const containerSaveData = (container: Container, patch: Record<string, unknown> = {}) => {
+  const merged: Record<string, any> = { ...container, ...patch }
+
+  return {
+    chemical_id: merged.chemical_id,
+    location_id: merged.location_id,
+    area: merged.area,
+    storage_type: merged.storage_type,
+    container_type: merged.container_type,
+    container_count: merged.container_count,
+    size: merged.size,
+    unit: merged.unit,
+    lot_number: merged.lot_number || '',
+    received_on: merged.received_on || '',
+    expires_on: merged.expires_on || '',
+    secondary_container: merged.secondary_container,
+    labeled: merged.labeled,
+    notes: merged.notes || ''
+  }
+}
+
+const containerValues = (mapped: Record<string, any>) => ({
+  area: mapped.area,
+  storage_type: mapped.storage_type,
+  container_count: mapped.container_count,
+  size: mapped.size,
+  unit: mapped.unit ? containerUnit(mapped.unit) : undefined,
+  lot_number: mapped.lot_number,
+  received_on: mapped.received_on,
+  expires_on: mapped.expires_on
+})
+
+const containersAdapter: Adapter = {
+  prepare: async (ctx, rows) => {
+    const [locations, chemicals, settings] = await Promise.all([loadLocations(ctx), loadChemicalsLite(ctx), loadChemicalSettingsRow(ctx)])
+    const byId = new Map(chemicals.map(item => [item.id, item]))
+
+    const containers = await fetchAllRows<any>(
+      () => db().from('forge_chemical_containers').select('id, chemical_id, location_id, area, lot_number').eq('organization_id', ctx.organizationId).eq('status', 'in_use').order('id'),
+      'Unable to load containers'
+    )
+
+    const shapeOf = (item: { chemical_id: string; location_id: string; area: string; lot_number: string | null }) => {
+      const chemical = byId.get(item.chemical_id)
+
+      return { product_name: chemical?.product_name, manufacturer: chemical?.manufacturer, location_id: item.location_id, area: item.area, lot_number: item.lot_number }
+    }
+
+    const index = matchIndex(
+      'chemical_containers',
+      containers.map(item => ({ id: item.id, label: `${byId.get(item.chemical_id)?.product_name || 'a container'} in ${item.area}`, shape: shapeOf(item) }))
+    )
+
+    return rows.map(source => {
+      const row: PreparedRow = { ...source, mapped: { ...source.mapped }, problems: [...source.problems], warnings: [...source.warnings], existing: null }
+      const named = chemicals.filter(item => norm(item.product_name) === norm(row.mapped.product_name) && !['rejected', 'discontinued'].includes(item.status))
+      const pool = present(row.mapped.manufacturer) ? named.filter(item => norm(item.manufacturer) === norm(row.mapped.manufacturer)) : named
+
+      if (present(row.mapped.product_name)) {
+        if (pool.length === 1) row.mapped.chemical_id = pool[0].id
+        else if (pool.length > 1) row.problems.push(`More than one chemical is named "${row.mapped.product_name}"; give the manufacturer.`)
+        else row.problems.push(`"${row.mapped.product_name}" isn't in the chemical catalog. Import the catalog first.`)
+      }
+
+      resolveLocation(ctx, locations, row, { required: true })
+      const chemical = row.mapped.chemical_id ? byId.get(row.mapped.chemical_id) : null
+
+      if (chemical) {
+        if (chemical.status === 'requested' && settings.require_approval) row.problems.push(`${chemical.product_name} is waiting for approval; containers can be recorded once it is approved.`)
+
+        if (chemical.status === 'restricted' && chemical.allowed_location_ids?.length && row.mapped.location_id && !chemical.allowed_location_ids.includes(row.mapped.location_id)) {
+          row.problems.push(`${chemical.product_name} is not approved for that location.`)
+        }
+      }
+
+      if (chemical && row.mapped.location_id && row.mapped.area) {
+        row.matchShape = shapeOf({ chemical_id: chemical.id, location_id: row.mapped.location_id, area: row.mapped.area, lot_number: row.mapped.lot_number ?? null })
+        row.existing = findMatch('chemical_containers', index, row.matchShape)
+      }
+
+      return row
+    })
+  },
+  apply: async (ctx, row) => {
+    const mapped = row.mapped
+
+    if (row.operation === 'update') {
+      const existing = await loadContainer(ctx.organizationId, row.duplicate_of || '')
+
+      if (!existing || existing.status !== 'in_use') return { outcome: 'failed', error: 'The matching container is no longer in use. Check the file again.' }
+      const patch = updatePatch(existing as any, defined(containerValues(mapped)))
+      const keys = Object.keys(patch).filter(key => CONTAINER_KEYS.includes(key))
+
+      if (!keys.length) return { outcome: 'skipped', error: 'Nothing to change.' }
+      const saved = await chemicalRpc('forge_chemical_container_save', { p_organization_id: ctx.organizationId, p_actor_user_id: ctx.userId, p_container_id: existing.id, p_data: containerSaveData(existing, pick(patch, keys)) })
+
+      if (saved.error) return { outcome: 'failed', error: saved.error }
+      const after = (await loadContainer(ctx.organizationId, existing.id)) as Container
+
+      await audit(ctx, 'chemical_container.updated', 'forge_chemical_container', existing.id, pick(after as any, keys), pick(existing as any, keys))
+
+      return { outcome: 'updated', targetId: existing.id, before: pick(existing as any, keys), after: pick(after as any, keys), rollbackClass: 'compensating' }
+    }
+
+    const saved = await chemicalRpc<string>('forge_chemical_container_save', {
+      p_organization_id: ctx.organizationId,
+      p_actor_user_id: ctx.userId,
+      p_container_id: null,
+      p_data: { chemical_id: mapped.chemical_id, location_id: mapped.location_id, ...containerValues(mapped), storage_type: mapped.storage_type || 'shelf', container_type: 'bottle', notes: `Imported from ${ctx.fileName}` }
+    })
+
+    if (saved.error || !saved.data) return { outcome: 'failed', error: saved.error || 'Unable to add the container.' }
+    const after = (await loadContainer(ctx.organizationId, saved.data as string)) as Container
+
+    await audit(ctx, 'chemical_container.added', 'forge_chemical_container', after.id, { ...after })
+
+    return { outcome: 'created', targetId: after.id, before: null, after: { ...after }, rollbackClass: 'reversible' }
+  },
+  rollback: async (ctx, row) => {
+    const current = await loadContainer(ctx.organizationId, row.target_id || '')
+
+    if (!current) return { reversed: true, note: 'Already removed.' }
+
+    if (row.status === 'created') {
+      const removed = await chemicalRpc('forge_chemical_container_remove_imported', { p_organization_id: ctx.organizationId, p_actor_user_id: ctx.userId, p_container_id: current.id })
+
+      if (removed.error) return { reversed: false, note: `Kept: ${removed.error}` }
+      await audit(ctx, 'chemical_container.removed', 'forge_chemical_container', current.id, null, { ...current })
+
+      return { reversed: true, note: null }
+    }
+
+    const before = row.before_data || {}
+    const changed = changedSince(current as any, row.after_data || {}, Object.keys(before))
+
+    if (changed.length) return { reversed: false, note: changedNote(changed) }
+    if (current.status !== 'in_use') return { reversed: false, note: `Kept: the container is ${current.status.replace('_', ' ')}.` }
+    const saved = await chemicalRpc('forge_chemical_container_save', { p_organization_id: ctx.organizationId, p_actor_user_id: ctx.userId, p_container_id: current.id, p_data: containerSaveData(current, before) })
+
+    if (saved.error) return { reversed: false, note: `Kept: ${saved.error}` }
+
+    return { reversed: true, note: null }
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Fleet vehicles (wraps the fleet CSV import)
+// ---------------------------------------------------------------------------
+
+const csvLine = (cells: string[]) => cells.map(cell => `"${String(cell ?? '').replace(/"/g, '""')}"`).join(',')
+
+const fleetCsv = (headers: string[], rows: string[][]) => [csvLine(headers), ...rows.map(csvLine)].join('\r\n')
+
+const fleetContext = (ctx: AdapterContext) => {
+  const grant = ctx.access.effective.find(item => item.permissionKey === 'fleet.create' && item.allowed)
+
+  return { user: { id: ctx.userId }, activeOrganization: { id: ctx.organizationId }, permission: { scope: grant?.scope ?? 'organization' }, access: ctx.access }
+}
+
+const VEHICLE_EXTRA_LABELS: Record<string, string> = {
+  location: 'Location',
+  division: 'Division',
+  driver: 'Assigned driver',
+  driver_employee_number: 'Driver employee number',
+  mileage: 'Mileage',
+  engine_hours: 'Engine hours',
+  status: 'Status',
+  vehicle_number: 'Vehicle number (matching only)',
+  ignore: 'Not imported'
+}
+
+/** The fleet import's reading of a file's headers: header → the vehicle field it fills (or null). */
+export const vehicleColumns = (headers: string[]) => {
+  const { keys } = mapCsvHeaders(headers)
+
+  return headers.map((header, index) => {
+    const key = keys[index]
+
+    return { header, key, label: key ? VEHICLE_FIELD_BY_KEY.get(key)?.label || VEHICLE_EXTRA_LABELS[key] || key : null }
+  })
+}
+
+const cellsOf = (ctx: AdapterContext, raw: Record<string, string>) => ctx.headers.map(header => raw[header] ?? '')
+
+const VEHICLE_DERIVED = ['updated_at', 'updated_by', 'mileage', 'engine_hours', 'mileage_recorded_at', 'engine_hours_recorded_at', 'mileage_updated_at', 'engine_hours_updated_at']
+
+const VEHICLE_HISTORY = ['forge_fleet_activity', 'forge_fleet_meter_readings', 'forge_fleet_status_history', 'forge_fleet_assignment_history']
+
+const vehiclesAdapter: Adapter = {
+  prepare: async (ctx, rows) => {
+    const { keys } = mapCsvHeaders(ctx.headers)
+    const summary = await runFleetImport({ context: fleetContext(ctx) as any, text: fleetCsv(ctx.headers, rows.map(row => cellsOf(ctx, row.raw))), dryRun: true })
+
+    return rows.map((source, index) => {
+      const fleet = summary.rows[index]
+      const fields = mapCsvRow(cellsOf(ctx, source.raw), keys, source.rowNumber)
+      const mapped = { ...fields.fields, location: fields.location, driver: fields.driverName || fields.driverEmployeeNumber, mileage: fields.mileage }
+      const row: PreparedRow = { ...source, mapped: defined(mapped), problems: [...source.problems], warnings: [...source.warnings], existing: null }
+
+      if (!fleet) {
+        row.problems.push('The row could not be read.')
+
+        return row
+      }
+
+      row.problems.push(...fleet.problems)
+      row.warnings.push(...fleet.warnings)
+      if (fleet.vehicleId && (fleet.action === 'update' || fleet.action === 'unchanged' || (fleet.action === 'skip' && !fleet.problems.length))) {
+        row.existing = { id: fleet.vehicleId, reason: fleet.action === 'unchanged' ? `Matches ${fleet.label}; nothing to change` : `Matches ${fleet.label} (${fleet.changes.join(', ').replace(/_/g, ' ')})` }
+      } else if (fleet.vehicleId && fleet.problems.length) row.existing = { id: fleet.vehicleId, reason: `Matches ${fleet.label}` }
+
+      return row
+    })
+  },
+  apply: async (ctx, row) => {
+    const text = fleetCsv(ctx.headers, [cellsOf(ctx, row.raw)])
+    const check = (await runFleetImport({ context: fleetContext(ctx) as any, text, dryRun: true })).rows[0]
+
+    if (!check) return { outcome: 'failed', error: 'The row could not be read.' }
+    if (check.action === 'skip') return { outcome: 'failed', error: check.problems.join(' ') || 'The vehicle could not be imported.' }
+    if (row.operation === 'create' && check.action !== 'create') return { outcome: 'skipped', error: 'This vehicle was added after the file was checked.' }
+    if (row.operation === 'update' && check.vehicleId !== row.duplicate_of) return { outcome: 'failed', error: 'The row now matches a different vehicle. Check the file again.' }
+    if (check.action === 'unchanged') return { outcome: 'skipped', error: 'Nothing to change.' }
+
+    const before = row.operation === 'update' ? await loadRecord('forge_fleet_vehicles', ctx.organizationId, row.duplicate_of) : null
+    const result = (await runFleetImport({ context: fleetContext(ctx) as any, text, dryRun: false })).rows[0]
+
+    if (!result || result.action === 'skip' || !result.vehicleId) return { outcome: 'failed', error: result?.problems.join(' ') || 'The vehicle could not be imported.' }
+    const after = (await loadRecord('forge_fleet_vehicles', ctx.organizationId, result.vehicleId)) as Record<string, any>
+
+    if (result.action === 'create') return { outcome: 'created', targetId: after.id, before: null, after, rollbackClass: 'reversible' }
+    const keys = Object.keys(before || {}).filter(key => !VEHICLE_DERIVED.includes(key) && changedSince(before || {}, after, [key]).length > 0)
+
+    // A row that only added a mileage reading changes no vehicle field; the reading is kept on rollback.
+    return { outcome: 'updated', targetId: after.id, before: pick(before || {}, keys), after: pick(after, keys), rollbackClass: keys.length ? 'compensating' : 'manual_review' }
+  },
+  rollback: (ctx, row) =>
+    simpleRollback(ctx, row, {
+      table: 'forge_fleet_vehicles',
+      ignore: VEHICLE_HISTORY,
+      extraDependents: async record => {
+        const { count } = await db().from('forge_fleet_meter_readings').select('id', { count: 'exact', head: true }).eq('organization_id', ctx.organizationId).eq('vehicle_id', record.id).neq('source', 'import')
+
+        return count ? [`${count} meter readings`] : []
+      },
+      remove: async record => {
+        await deleteRecord('forge_fleet_vehicles', ctx.organizationId, record.id, 'Unable to remove the vehicle.')
+        await audit(ctx, 'fleet.vehicle_removed', 'fleet_vehicle', record.id, null, record)
+      },
+      restore: async (record, before) => {
+        if (!Object.keys(before).length) return
+        await updateRecord('forge_fleet_vehicles', ctx.organizationId, record.id, { ...before, updated_by: ctx.userId }, 'Unable to restore the vehicle.')
+        await audit(ctx, 'fleet.vehicle_restored', 'fleet_vehicle', record.id, before, pick(record, Object.keys(before)))
+      }
+    })
+}
+
+// ---------------------------------------------------------------------------
+// Warehouse racks and dock doors (port slice 24c)
+// ---------------------------------------------------------------------------
+
+type ZoneLite = { id: string; location_id: string; name: string }
+
+const loadWarehouseZones = (ctx: AdapterContext) =>
+  cached(ctx, 'warehouse_zones', async () => {
+    const { data, error } = await db().from('forge_warehouse_zones').select('id, location_id, name').eq('organization_id', ctx.organizationId).is('archived_at', null)
+
+    if (error) throw new Error('Unable to load zones: ' + error.message)
+
+    return (data || []) as ZoneLite[]
+  })
+
+const warehouseToday = (ctx: AdapterContext) =>
+  cached(ctx, 'warehouse_today', async () => {
+    const { data, error } = await db().rpc('forge_warehouse_today', { p_organization_id: ctx.organizationId })
+
+    if (error) throw new Error(error.message)
+
+    return String(data)
+  })
+
+/** The row's zone (by name, at its location) into mapped.zone_id. */
+const resolveZone = (zones: ZoneLite[], row: PreparedRow) => {
+  if (!present(row.mapped.zone) || !row.mapped.location_id) return
+  const zone = zones.find(item => item.location_id === row.mapped.location_id && norm(item.name) === norm(row.mapped.zone))
+
+  if (zone) row.mapped.zone_id = zone.id
+  else row.problems.push(`Zone "${row.mapped.zone}" isn't set up at that location.`)
+}
+
+/** The values a rack or dock row writes (only the cells it has). */
+const warehouseValues = (mapped: Record<string, any>, keys: readonly string[]) =>
+  defined(Object.fromEntries(['location_id', 'zone_id', ...keys].map(key => [key, present(mapped[key]) ? mapped[key] : undefined])))
+
+/** A record as the save function's p_data (every field; the save writes them all). */
+const saveData = (record: Record<string, any>, keys: readonly string[]) => Object.fromEntries(['location_id', 'zone_id', ...keys].map(key => [key, record[key] ?? '']))
+
+const loadRackRecord = (ctx: AdapterContext, id: string | null) => (id ? loadRack(ctx.organizationId, id) : Promise.resolve(null)) as Promise<Record<string, any> | null>
+
+const loadDockRecord = (ctx: AdapterContext, id: string | null) => (id ? loadDock(ctx.organizationId, id) : Promise.resolve(null)) as Promise<Record<string, any> | null>
+
+type RackLite = { id: string; rack_number: string; label: string; location_id: string }
+
+const loadRacksLite = (ctx: AdapterContext) =>
+  fetchAllRows<RackLite>(
+    () => db().from('forge_warehouse_racks').select('id, rack_number, label, location_id').eq('organization_id', ctx.organizationId).neq('status', 'removed').order('id'),
+    'Unable to load racks'
+  )
+
+type DockLite = { id: string; door_number: string; location_id: string }
+
+const loadDocksLite = (ctx: AdapterContext) =>
+  fetchAllRows<DockLite>(() => db().from('forge_warehouse_docks').select('id, door_number, location_id').eq('organization_id', ctx.organizationId).is('archived_at', null).order('id'), 'Unable to load docks')
+
+const rackIndex = (racks: RackLite[]) =>
+  matchIndex(
+    'warehouse_racks',
+    racks.map(item => ({ id: item.id, label: `${item.rack_number} (${item.label})`, shape: item }))
+  )
+
+const dockIndex = (docks: DockLite[]) =>
+  matchIndex(
+    'warehouse_docks',
+    docks.map(item => ({ id: item.id, label: `door ${item.door_number}`, shape: item }))
+  )
+
+const racksAdapter: Adapter = {
+  prepare: async (ctx, rows) => {
+    const [locations, zones, racks, today] = await Promise.all([loadLocations(ctx), loadWarehouseZones(ctx), loadRacksLite(ctx), warehouseToday(ctx)])
+    const index = rackIndex(racks)
+    const byNumber = new Map(racks.map(item => [norm(item.rack_number), item]))
+    const records = new Map<string, Record<string, any> | null>()
+
+    const prepared: PreparedRow[] = []
+
+    for (const source of rows) {
+      const row: PreparedRow = { ...source, mapped: { ...source.mapped }, problems: [...source.problems], warnings: [...source.warnings], existing: null }
+      const numbered = present(row.mapped.rack_number) ? byNumber.get(norm(row.mapped.rack_number)) : undefined
+
+      // A row naming an existing rack by number keeps that rack's location unless it gives another.
+      if (!present(row.mapped.location) && numbered) row.mapped.location_id = numbered.location_id
+      else resolveLocation(ctx, locations, row, { required: true })
+
+      resolveZone(zones, row)
+      row.existing = findMatch('warehouse_racks', index, row.mapped)
+      if (present(row.mapped.rack_number) && !numbered) row.warnings.push(`Rack number ${row.mapped.rack_number} isn't on file; a new rack gets the next number.`)
+
+      if (row.existing && (present(row.mapped.last_internal_on) || present(row.mapped.last_expert_on))) {
+        row.warnings.push('The last inspection dates of an existing rack are not changed; they move on when it is inspected.')
+      }
+
+      if (row.existing && !records.has(row.existing.id)) records.set(row.existing.id, await loadRackRecord(ctx, row.existing.id))
+      row.problems.push(...warehouseRecordProblems('warehouse_racks', row.mapped, row.existing ? records.get(row.existing.id) || null : null, today))
+      prepared.push(row)
+    }
+
+    return prepared
+  },
+  apply: async (ctx, row) => {
+    const values = warehouseValues(row.mapped, RACK_IMPORT_KEYS)
+
+    if (row.operation === 'create') {
+      if (findMatch('warehouse_racks', rackIndex(await loadRacksLite(ctx)), { ...row.mapped, rack_number: null })) {
+        return { outcome: 'skipped', error: 'A rack with this label at this location was added after the file was checked.' }
+      }
+
+      const saved = await warehouseRpc<string>('forge_warehouse_rack_save', { p_organization_id: ctx.organizationId, p_actor_user_id: ctx.userId, p_rack_id: null, p_data: values })
+
+      if (saved.error || !saved.data) return { outcome: 'failed', error: saved.error || 'Unable to save the rack.' }
+      const after = (await loadRackRecord(ctx, saved.data)) as Record<string, any>
+
+      await audit(ctx, 'warehouse.rack_created', 'warehouse_rack', after.id, after)
+
+      return { outcome: 'created', targetId: after.id, before: null, after, rollbackClass: 'reversible' }
+    }
+
+    const existing = await loadRackRecord(ctx, row.duplicate_of)
+
+    if (!existing || existing.status === 'removed') return { outcome: 'failed', error: 'The matching rack no longer exists. Check the file again.' }
+    const patch = updatePatch(existing, values)
+    const keys = Object.keys(patch).filter(key => RACK_UPDATE_KEYS.includes(key))
+
+    if (!keys.length) return { outcome: 'skipped', error: 'Nothing to change.' }
+
+    // A move to another location leaves the old zone behind.
+    const merged = { ...existing, ...pick(patch, keys), ...(keys.includes('location_id') && !keys.includes('zone_id') ? { zone_id: null } : {}) }
+    const saved = await warehouseRpc('forge_warehouse_rack_save', { p_organization_id: ctx.organizationId, p_actor_user_id: ctx.userId, p_rack_id: existing.id, p_data: saveData(merged, RACK_IMPORT_KEYS) })
+
+    if (saved.error) return { outcome: 'failed', error: saved.error }
+    const after = (await loadRackRecord(ctx, existing.id)) as Record<string, any>
+    const written = [...new Set([...keys, ...(merged.zone_id !== existing.zone_id ? ['zone_id'] : [])])]
+
+    await audit(ctx, 'warehouse.rack_updated', 'warehouse_rack', existing.id, pick(after, written), pick(existing, written))
+
+    return { outcome: 'updated', targetId: existing.id, before: pick(existing, written), after: pick(after, written), rollbackClass: 'compensating' }
+  },
+  rollback: async (ctx, row) => {
+    const current = await loadRackRecord(ctx, row.target_id)
+
+    if (!current) return { reversed: true, note: 'Already removed.' }
+
+    if (row.status === 'created') {
+      const removed = await warehouseRpc('forge_warehouse_rack_remove_imported', { p_organization_id: ctx.organizationId, p_actor_user_id: ctx.userId, p_rack_id: current.id })
+
+      if (removed.error) return { reversed: false, note: `Kept: ${removed.error}` }
+      await audit(ctx, 'warehouse.rack_removed', 'warehouse_rack', current.id, null, current)
+
+      return { reversed: true, note: null }
+    }
+
+    const before = row.before_data || {}
+    const changed = changedSince(current, row.after_data || {}, Object.keys(before))
+
+    if (changed.length) return { reversed: false, note: changedNote(changed) }
+    if (current.status === 'removed') return { reversed: false, note: 'Kept: the rack was removed after the import.' }
+    const saved = await warehouseRpc('forge_warehouse_rack_save', { p_organization_id: ctx.organizationId, p_actor_user_id: ctx.userId, p_rack_id: current.id, p_data: saveData({ ...current, ...before }, RACK_IMPORT_KEYS) })
+
+    if (saved.error) return { reversed: false, note: `Kept: ${saved.error}` }
+    await audit(ctx, 'warehouse.rack_restored', 'warehouse_rack', current.id, before, pick(current, Object.keys(before)))
+
+    return { reversed: true, note: null }
+  }
+}
+
+const docksAdapter: Adapter = {
+  prepare: async (ctx, rows) => {
+    const [locations, zones, docks, today] = await Promise.all([loadLocations(ctx), loadWarehouseZones(ctx), loadDocksLite(ctx), warehouseToday(ctx)])
+    const index = dockIndex(docks)
+    const records = new Map<string, Record<string, any> | null>()
+    const prepared: PreparedRow[] = []
+
+    for (const source of rows) {
+      const row: PreparedRow = { ...source, mapped: { ...source.mapped }, problems: [...source.problems], warnings: [...source.warnings], existing: null }
+
+      resolveLocation(ctx, locations, row, { required: true })
+      resolveZone(zones, row)
+      row.existing = findMatch('warehouse_docks', index, row.mapped)
+      if (row.existing && !records.has(row.existing.id)) records.set(row.existing.id, await loadDockRecord(ctx, row.existing.id))
+      row.problems.push(...warehouseRecordProblems('warehouse_docks', row.mapped, row.existing ? records.get(row.existing.id) || null : null, today))
+      prepared.push(row)
+    }
+
+    return prepared
+  },
+  apply: async (ctx, row) => {
+    const values = warehouseValues(row.mapped, DOCK_IMPORT_KEYS)
+
+    if (row.operation === 'create') {
+      if (findMatch('warehouse_docks', dockIndex(await loadDocksLite(ctx)), row.mapped)) return { outcome: 'skipped', error: 'This dock door was added after the file was checked.' }
+      const saved = await warehouseRpc<string>('forge_warehouse_dock_save', { p_organization_id: ctx.organizationId, p_actor_user_id: ctx.userId, p_dock_id: null, p_data: values })
+
+      if (saved.error || !saved.data) return { outcome: 'failed', error: saved.error || 'Unable to save the dock door.' }
+      const after = (await loadDockRecord(ctx, saved.data)) as Record<string, any>
+
+      await audit(ctx, 'warehouse.dock_created', 'warehouse_dock', after.id, after)
+
+      return { outcome: 'created', targetId: after.id, before: null, after, rollbackClass: 'reversible' }
+    }
+
+    const existing = await loadDockRecord(ctx, row.duplicate_of)
+
+    if (!existing || existing.archived_at) return { outcome: 'failed', error: 'The matching dock door no longer exists. Check the file again.' }
+    const patch = updatePatch(existing, values)
+    const keys = Object.keys(patch).filter(key => DOCK_UPDATE_KEYS.includes(key))
+
+    if (!keys.length) return { outcome: 'skipped', error: 'Nothing to change.' }
+    const merged = { ...existing, ...pick(patch, keys), ...(keys.includes('location_id') && !keys.includes('zone_id') ? { zone_id: null } : {}) }
+    const saved = await warehouseRpc('forge_warehouse_dock_save', { p_organization_id: ctx.organizationId, p_actor_user_id: ctx.userId, p_dock_id: existing.id, p_data: saveData(merged, DOCK_IMPORT_KEYS) })
+
+    if (saved.error) return { outcome: 'failed', error: saved.error }
+    const after = (await loadDockRecord(ctx, existing.id)) as Record<string, any>
+    const written = [...new Set([...keys, ...(merged.zone_id !== existing.zone_id ? ['zone_id'] : [])])]
+
+    await audit(ctx, 'warehouse.dock_updated', 'warehouse_dock', existing.id, pick(after, written), pick(existing, written))
+
+    return { outcome: 'updated', targetId: existing.id, before: pick(existing, written), after: pick(after, written), rollbackClass: 'compensating' }
+  },
+  rollback: async (ctx, row) => {
+    const current = await loadDockRecord(ctx, row.target_id)
+
+    if (!current) return { reversed: true, note: 'Already removed.' }
+
+    if (row.status === 'created') {
+      const removed = await warehouseRpc('forge_warehouse_dock_remove_imported', { p_organization_id: ctx.organizationId, p_actor_user_id: ctx.userId, p_dock_id: current.id })
+
+      if (removed.error) return { reversed: false, note: `Kept: ${removed.error}` }
+      await audit(ctx, 'warehouse.dock_removed', 'warehouse_dock', current.id, null, current)
+
+      return { reversed: true, note: null }
+    }
+
+    const before = row.before_data || {}
+    const changed = changedSince(current, row.after_data || {}, Object.keys(before))
+
+    if (changed.length) return { reversed: false, note: changedNote(changed) }
+    if (current.archived_at) return { reversed: false, note: 'Kept: the dock door was removed after the import.' }
+    const saved = await warehouseRpc('forge_warehouse_dock_save', { p_organization_id: ctx.organizationId, p_actor_user_id: ctx.userId, p_dock_id: current.id, p_data: saveData({ ...current, ...before }, DOCK_IMPORT_KEYS) })
+
+    if (saved.error) return { reversed: false, note: `Kept: ${saved.error}` }
+    await audit(ctx, 'warehouse.dock_restored', 'warehouse_dock', current.id, before, pick(current, Object.keys(before)))
+
+    return { reversed: true, note: null }
+  }
+}
+
+export const IMPORT_ADAPTERS: Record<ImportType, Adapter> = {
+  personnel: personnelAdapter,
+  locations: locationsAdapter,
+  departments: departmentsAdapter,
+  positions: positionsAdapter,
+  training_completions: trainingAdapter,
+  vehicles: vehiclesAdapter,
+  chemicals: chemicalsAdapter,
+  chemical_containers: containersAdapter,
+  warehouse_racks: racksAdapter,
+  warehouse_docks: docksAdapter
+}
+
+export const targetTable = (type: ImportType) => IMPORT_TARGET_TABLE[type]

@@ -248,9 +248,14 @@ const ComposeAlertForm = ({
                 <strong data-emergency-preview-count>{preview.recipients}</strong> {preview.recipients === 1 ? 'person' : 'people'} will get it in Forge and by email
                 {preview.sample?.length ? ': ' + preview.sample.join(', ') + ((preview.recipients || 0) > preview.sample.length ? ', ...' : '') : ''}.
               </p>
+              {preview.texts ? (
+                <p data-emergency-preview-texts={preview.texts}>
+                  {preview.texts} {preview.texts === 1 ? 'phone' : 'phones'} will also get a text (people who agreed to emergency texts, with or without a Forge account).
+                </p>
+              ) : null}
               {preview.excluded?.map(item => (
                 <p key={item.reason} className='text-textSecondary' data-emergency-excluded={item.reason}>
-                  {item.count} not reached: {item.label.toLowerCase()} ({item.names.join(', ')}
+                  {item.count} not reached in Forge or by email: {item.label.toLowerCase()} ({item.names.join(', ')}
                   {item.count > item.names.length ? ', ...' : ''})
                 </p>
               ))}
@@ -264,7 +269,7 @@ const ComposeAlertForm = ({
             <Button
               type='button'
               variant={isDrill ? 'default' : 'destructive'}
-              disabled={!preview || !preview.recipients || preview.tooMany}
+              disabled={!preview || (!preview.recipients && !preview.texts) || preview.tooMany}
               onClick={() => setConfirming(true)}
               data-emergency-send
             >
@@ -273,7 +278,8 @@ const ComposeAlertForm = ({
           ) : (
             <>
               <span className='text-sm font-semibold' data-emergency-confirm-text>
-                {isDrill ? 'Send this drill' : 'Send this LIVE alert'} to {preview?.recipients} {preview?.recipients === 1 ? 'person' : 'people'} now?
+                {isDrill ? 'Send this drill' : 'Send this LIVE alert'} to {preview?.recipients} {preview?.recipients === 1 ? 'person' : 'people'}
+                {preview?.texts ? ` and text ${preview.texts} ${preview.texts === 1 ? 'phone' : 'phones'}` : ''} now?
               </span>
               <Button type='button' variant={isDrill ? 'default' : 'destructive'} onClick={send} data-emergency-confirm>
                 {pending ? 'Sending...' : 'Yes, send it'}

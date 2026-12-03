@@ -1,0 +1,176 @@
+/**
+ * Port slice 23 (Import Center): unit tests for src/lib/forgeImportRules.ts.
+ * Run: node --experimental-strip-types --test apps/web/tests/port-s23-import-rules.test.cjs
+ */
+const test = require('node:test')
+const assert = require('node:assert/strict')
+const path = require('path')
+
+const rules = require(path.join(__dirname, '../src/lib/forgeImportRules.ts'))
+
+test('headers map by key, label, alias and saved mapping, once per field', () => {
+  const { mapping, missing, unmapped } = rules.mapImportHeaders('personnel', ['First Name', 'Surname', 'Emp #', 'E-mail Address', 'Site', 'Favourite colour', 'First'])
+
+  assert.equal(mapping['First Name'], 'first_name')
+  assert.equal(mapping.Surname, 'last_name')
+  assert.equal(mapping['E-mail Address'], 'email')
+  assert.equal(mapping.Site, 'location')
+  assert.equal(mapping.First, null, 'first_name is already taken by an earlier column')
+  assert.deepEqual(missing, [])
+  assert.ok(unmapped.includes('Favourite colour'))
+  assert.equal(mapping['Emp #'], null, '"emp" alone is not an alias')
+
+  const saved = rules.mapImportHeaders('personnel', ['Emp #', 'First Name', 'Surname'], { 'Emp #': 'employee_number', 'First Name': null })
+
+  assert.equal(saved.mapping['Emp #'], 'employee_number')
+  assert.equal(saved.mapping['First Name'], null, 'a saved "not imported" wins over the alias')
+  assert.deepEqual(saved.missing, ['First name'])
+})
+
+test('1.0 sanitation chemical columns map onto the catalog', () => {
+  const headers = ['name', 'manufacturer', 'intended_use', 'approved_areas', 'restricted_areas', 'ppe_required', 'status']
+  const { mapping } = rules.mapImportHeaders('chemicals', headers)
+
+  assert.deepEqual(mapping, {
+    name: 'product_name',
+    manufacturer: 'manufacturer',
+    intended_use: 'intended_use',
+    approved_areas: 'approved_locations',
+    restricted_areas: 'conditions',
+    ppe_required: 'ppe',
+    status: 'status'
+  })
+  const row = rules.mapImportRow('chemicals', headers, ['Quat Sanitizer', 'Acme', 'Food contact surfaces', '["Plant A","Plant B"]', 'Not near ovens', '["Goggles","Nitrile gloves"]', 'APPROVED'], mapping, 2)
+
+  assert.deepEqual(row.problems, [])
+  assert.deepEqual(row.mapped.approved_locations, ['Plant A', 'Plant B'])
+  assert.deepEqual(row.mapped.ppe, ['Goggles', 'Nitrile gloves'])
+  assert.equal(row.mapped.status, 'approved')
+})
+
+test('cells are cleaned and checked by kind', () => {
+  const headers = ['Employee number', 'Course', 'Completed on', 'Expires on', 'Score', 'Result']
+  const { mapping } = rules.mapImportHeaders('training_completions', headers)
+  const good = rules.mapImportRow('training_completions', headers, ['E100', 'Forklift', '3/1/2026', '2029-03-01', '95', 'Pass'], mapping, 2)
+
+  assert.deepEqual(good.problems, [])
+  assert.equal(good.mapped.completed_at, '2026-03-01')
+  assert.equal(good.mapped.score, 95)
+  assert.equal(good.mapped.result, 'passed')
+
+  const bad = rules.mapImportRow('training_completions', headers, ['', 'Forklift', 'yesterday', '2020-01-01', '120', 'maybe'], mapping, 3)
+
+  assert.ok(bad.problems.includes('Completed on "yesterday" isn\'t a date.'))
+  assert.ok(bad.problems.includes('Give the employee number or email of the person trained.'))
+  assert.ok(bad.problems.includes('Score is a percentage (0–100).'))
+  assert.ok(bad.problems.some(problem => problem.startsWith('Result "maybe"')))
+  assert.ok(!bad.problems.includes('Completed on is required.'), 'one problem per field')
+
+  const loc = rules.mapImportRow('locations', ['Name', 'Country'], ['Plant', 'usa'], { Name: 'name', Country: 'country_code' }, 2)
+
+  assert.ok(loc.problems.includes('Country should be a two-letter code, for example US.'))
+
+  const box = rules.mapImportRow('chemical_containers', ['Product', 'Site', 'Area', 'Size', 'UOM'], ['Acetone', 'Plant', 'Paint room', '5', 'Gallons'], rules.mapImportHeaders('chemical_containers', ['Product', 'Site', 'Area', 'Size', 'UOM']).mapping, 2)
+
+  assert.deepEqual(box.problems, [])
+  assert.equal(box.mapped.unit, 'gal')
+  assert.equal(box.mapped.container_count, 1)
+})
+
+test('mapping problems', () => {
+  assert.deepEqual(rules.mappingProblems('locations', { A: 'name', B: 'name' }), ['Name is mapped from more than one column.'])
+  assert.ok(rules.mappingProblems('training_completions', { A: 'course', B: 'completed_at' }).includes('Map a column to Employee number or Email so each record finds its person.'))
+  assert.deepEqual(rules.mappingProblems('positions', {}), ['Map a column to Name.'])
+})
+
+test('match keys, in-file duplicates and the planned operation', () => {
+  assert.deepEqual(rules.importMatchKeys('personnel', { employee_number: ' E1 ', email: 'A@x.com' }), ['emp:e1', 'email:a@x.com'])
+  assert.deepEqual(rules.importMatchKeys('chemicals', { product_name: 'Acetone  ', manufacturer: 'ACME' }), ['chem:acetone|acme'])
+  assert.deepEqual(rules.importMatchKeys('departments', { name: 'Ops' }), ['name:ops@'])
+
+  const dups = rules.inFileDuplicates('personnel', [
+    { rowNumber: 2, mapped: { employee_number: 'E1' } },
+    { rowNumber: 3, mapped: { email: 'b@x.com' } },
+    { rowNumber: 4, mapped: { employee_number: 'e1', email: 'c@x.com' } },
+    { rowNumber: 5, mapped: { email: 'B@x.com' } }
+  ])
+
+  assert.deepEqual([...dups.entries()], [
+    [4, 'Repeats row 2 of the file.'],
+    [5, 'Repeats row 3 of the file.']
+  ])
+  assert.equal(rules.plannedOperation(false, 'skip', 'personnel'), 'create')
+  assert.equal(rules.plannedOperation(true, 'skip', 'personnel'), 'skip')
+  assert.equal(rules.plannedOperation(true, 'update', 'personnel'), 'update')
+  assert.equal(rules.plannedOperation(true, 'update', 'training_completions'), 'skip')
+})
+
+test('an update patch never clears a value', () => {
+  assert.deepEqual(rules.updatePatch({ a: 1, b: 'x', c: ['p'] }, { a: 1, b: '', c: [], d: 'new', e: null }), { d: 'new' })
+  assert.deepEqual(rules.updatePatch({ c: ['p'] }, { c: ['p', 'q'] }), { c: ['p', 'q'] })
+})
+
+test('the job state machine mirrors the database', () => {
+  const job = { status: 'validated', needs_approval: true, created_by: 'u1', to_create: 3, to_update: 0 }
+
+  assert.equal(rules.importActionProblem(job, 'start', 'u1'), 'This import needs approval before it runs.')
+  assert.equal(rules.importActionProblem(job, 'submit', 'u1'), null)
+  assert.equal(rules.importActionProblem({ ...job, status: 'awaiting_approval' }, 'approve', 'u1'), 'Someone other than the person who uploaded the file must approve it.')
+  assert.equal(rules.importActionProblem({ ...job, status: 'awaiting_approval' }, 'approve', 'u2'), null)
+  assert.equal(rules.importActionProblem({ ...job, status: 'approved' }, 'start', 'u1'), null)
+  assert.equal(rules.importActionProblem({ ...job, needs_approval: false, to_create: 0 }, 'start', 'u1'), 'There is nothing to import: every row has problems or is skipped.')
+  assert.equal(rules.importActionProblem({ ...job, status: 'running' }, 'cancel', 'u1'), 'This import is running.')
+  assert.equal(rules.importActionProblem({ ...job, needs_approval: false }, 'submit', 'u1'), 'This import is small enough to run without approval.')
+
+  const now = new Date('2026-11-26T12:00:00Z')
+  const done = { status: 'completed', completed_at: '2026-11-01T12:00:00Z' }
+
+  assert.equal(rules.importActionProblem(done, 'rollback', 'u1', rules.DEFAULT_IMPORT_SETTINGS, now), null)
+  assert.equal(rules.rollbackOpen({ ...done, completed_at: '2026-10-01T12:00:00Z' }, rules.DEFAULT_IMPORT_SETTINGS, now), false)
+  assert.equal(rules.rollbackOpen({ ...done, status: 'rolled_back' }, rules.DEFAULT_IMPORT_SETTINGS, now), false)
+  assert.equal(rules.needsApproval(100), true)
+  assert.equal(rules.needsApproval(99), false)
+  assert.equal(rules.IMPORT_STATUSES.length, 13)
+  assert.equal(rules.IMPORT_STATUS_LABELS.quarantined, 'Quarantined')
+  assert.equal(rules.SCAN_VERDICT_LABELS.overridden, 'Released after review')
+  assert.equal(rules.scanPassed('overridden'), true)
+  assert.equal(rules.scanPassed('failed'), false)
+})
+
+test('settings, lists and labels', () => {
+  assert.deepEqual(rules.importSettingsProblems(rules.DEFAULT_IMPORT_SETTINGS), [])
+  assert.deepEqual(rules.importSettingsProblems({ approval_row_threshold: 0, rollback_days: 400, max_rows: 1.5 }).length, 3)
+  assert.deepEqual(rules.parseListCell('a; b | c'), ['a', 'b', 'c'])
+  assert.deepEqual(rules.parseListCell('[broken'), ['[broken'])
+  assert.equal(rules.rowsLabel(1), '1 row')
+  assert.equal(rules.importTemplateHeaders('positions').join(','), 'Name,Code,Department')
+  assert.equal(rules.IMPORT_TYPES.length, 10) // slice 24c added warehouse racks and dock doors
+})
+
+test('adapter helpers: PPE, units, labels and the rollback comparison', () => {
+  assert.deepEqual(rules.ppeKeys(['Goggles', 'Nitrile gloves', 'Gloves', 'Face shield', 'Tyvek suit', 'Lucky hat']), { keys: ['goggles', 'chemical_gloves', 'gloves', 'face_shield', 'coveralls'], unknown: ['Lucky hat'] })
+  assert.equal(rules.containerUnit('ml'), 'mL')
+  assert.equal(rules.containerUnit('l'), 'L')
+  assert.equal(rules.containerUnit('gal'), 'gal')
+  const box = rules.mapImportRow('chemical_containers', ['Product', 'Site', 'Area', 'Size', 'UOM', 'Cabinet'], ['Acetone', 'Plant', 'Paint room', '5', 'L', 'Storage room'], rules.mapImportHeaders('chemical_containers', ['Product', 'Site', 'Area', 'Size', 'UOM', 'Cabinet']).mapping, 2)
+
+  assert.equal(box.mapped.storage_type, 'inside_storage_room')
+  assert.equal(rules.importRowLabel('personnel', { first_name: 'Ann', last_name: 'Lee', employee_number: 'E1' }, 2), 'Ann Lee · E1')
+  assert.equal(rules.importRowLabel('locations', {}, 7), 'Row 7')
+  assert.equal(rules.sameValue('5.0', 5), true)
+  assert.equal(rules.sameValue(null, ''), true)
+  assert.equal(rules.sameValue(['a'], ['a']), true)
+  assert.deepEqual(rules.changedSince({ a: 1, b: 'x', c: null }, { a: '1', b: 'y', c: '' }, ['a', 'b', 'c']), ['b'])
+})
+
+test('every import type names its table and the permissions the app checks', () => {
+  for (const type of rules.IMPORT_TYPES) {
+    assert.ok(rules.IMPORT_TARGET_TABLE[type], type)
+    assert.match(rules.IMPORT_TYPE_PERMISSION[type], /^[a-z_]+\.[a-z_.]+$/, type)
+  }
+  assert.equal(rules.IMPORT_TYPE_PERMISSION.personnel, 'personnel.create')
+  assert.equal(rules.IMPORT_TYPE_PERMISSION.departments, 'personnel.configure')
+  assert.equal(rules.IMPORT_TYPE_PERMISSION.locations, 'tenant.settings.manage')
+  assert.equal(rules.IMPORT_TYPE_PERMISSION.vehicles, 'fleet.create')
+  assert.equal(rules.IMPORT_UPDATE_PERMISSION.personnel, 'personnel.edit')
+})

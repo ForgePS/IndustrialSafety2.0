@@ -21,9 +21,12 @@ import appConfig from '@configs/appConfig'
 // Lib Imports
 import { getForgePlatformRole } from '@/lib/forgeCreatorAuth'
 import { getTenantContext } from '@/lib/forgeTenantContext'
+import { getEffectiveTenantAccess } from '@/lib/forgeEffectiveAccess'
 import { getEffectiveExperience } from '@/lib/forgeExperience'
 import { getHelpdeskStaffAccess } from '@/lib/forgeHelpdeskAccess'
 import { getForgeAiHeaderState } from '@/lib/forgeAiHeader'
+import { MSG_KEYS } from '@/lib/forgeMessagingAccess'
+import { messagesHeaderState } from '@/lib/forgeMessagingServer'
 import NavigationProgress from '@components/layout/NavigationProgress'
 
 export async function generateMetadata(): Promise<Metadata> {
@@ -58,10 +61,19 @@ const AdminLayout = async ({ children }: { children: ReactNode }) => {
         })
       : []
 
-  const forgeAi =
-    tenantContext.user && tenantContext.activeOrganization
-      ? await getForgeAiHeaderState({ organizationId: tenantContext.activeOrganization.id, userId: tenantContext.user.id })
-      : null
+  let forgeAi: Awaited<ReturnType<typeof getForgeAiHeaderState>> = null
+  let unreadMessages: number | null = null
+
+  if (tenantContext.user && tenantContext.activeOrganization) {
+    // Both need the person's access, so it is loaded once.
+    const organizationId = tenantContext.activeOrganization.id
+    const userId = tenantContext.user.id
+    const access = await getEffectiveTenantAccess({ organizationId, userId })
+
+    const canMessage = access.effective.some(item => item.permissionKey === MSG_KEYS.use && item.allowed)
+
+    ;[forgeAi, unreadMessages] = await Promise.all([getForgeAiHeaderState({ organizationId, access }), messagesHeaderState(organizationId, userId, canMessage)])
+  }
 
   return (
     <SidebarProvider defaultOpen={sidebarCookie ? JSON.parse(sidebarCookie.value) : appConfig.layout === 'vertical'}>
@@ -84,6 +96,7 @@ const AdminLayout = async ({ children }: { children: ReactNode }) => {
             organizations={tenantContext.organizations}
             activeOrganizationId={tenantContext.activeOrganization?.id || null}
             forgeAi={forgeAi}
+            unreadMessages={unreadMessages}
           />
         }
       >

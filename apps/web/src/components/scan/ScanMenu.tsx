@@ -46,7 +46,16 @@ const ICONS: Record<ScanActionId, IconType> = {
   fill_form: TbFileText,
   open_record: TbExternalLink,
   dvir_pre_trip: TbClipboardList,
-  dvir_post_trip: TbClipboardList
+  dvir_post_trip: TbClipboardList,
+  crane_shift_inspection: TbClipboardCheck,
+  machine_pre_use: TbClipboardCheck,
+  machine_defect: TbAlertTriangle,
+  chemical_sds: TbFileText,
+  warehouse_rack_damage: TbAlertTriangle,
+  warehouse_rack_inspect: TbClipboardCheck,
+  warehouse_dock_check: TbClipboardList,
+  mfg_startup_check: TbClipboardCheck,
+  mfg_safety_stop: TbAlertTriangle
 }
 
 /** ?next= key for actions that live on their own scan page. */
@@ -57,7 +66,15 @@ const NEXT_KEYS: Partial<Record<ScanActionId, string>> = {
   inspect_monthly: 'inspect-monthly',
   history: 'history',
   dvir_pre_trip: 'dvir-pre_trip',
-  dvir_post_trip: 'dvir-post_trip'
+  dvir_post_trip: 'dvir-post_trip',
+  crane_shift_inspection: 'crane-shift',
+  machine_pre_use: 'machine-pre-use',
+  machine_defect: 'machine-defect',
+  warehouse_rack_damage: 'warehouse-damage',
+  warehouse_rack_inspect: 'warehouse-inspect',
+  warehouse_dock_check: 'warehouse-dock',
+  mfg_startup_check: 'mfg-startup',
+  mfg_safety_stop: 'mfg-stop'
 }
 
 const NEXT_LABELS: Record<string, string> = {
@@ -67,7 +84,23 @@ const NEXT_LABELS: Record<string, string> = {
   'inspect-monthly': 'start the monthly inspection',
   history: 'see the equipment history',
   'dvir-pre_trip': 'fill out the pre-trip DVIR',
-  'dvir-post_trip': 'fill out the post-trip DVIR'
+  'dvir-post_trip': 'fill out the post-trip DVIR',
+  'crane-shift': 'start the crane shift inspection',
+  'machine-pre-use': 'start the machine pre-use inspection',
+  'machine-defect': 'report a machine defect',
+  'warehouse-damage': 'report rack damage',
+  'warehouse-inspect': 'inspect this rack',
+  'warehouse-dock': 'do the dock check',
+  'mfg-startup': 'do the startup check',
+  'mfg-stop': 'report a safety stop'
+}
+
+const WAREHOUSE_NEXT: Record<string, string> = {
+  'warehouse-damage': 'warehouse/damage',
+  'warehouse-inspect': 'warehouse/inspect',
+  'warehouse-dock': 'warehouse/dock',
+  'mfg-startup': 'manufacturing/startup',
+  'mfg-stop': 'manufacturing/stop'
 }
 
 const nextSubPath = (next: string | null) =>
@@ -79,7 +112,15 @@ const nextSubPath = (next: string | null) =>
         ? 'inspect/' + next.slice(8)
         : next === 'dvir-pre_trip' || next === 'dvir-post_trip'
           ? 'dvir/' + next.slice(5)
-          : ''
+          : next === 'crane-shift'
+            ? 'crane'
+            : next === 'machine-pre-use'
+              ? 'machine'
+              : next === 'machine-defect'
+                ? 'machine/defect'
+                : next?.startsWith('warehouse-') || next?.startsWith('mfg-')
+                  ? WAREHOUSE_NEXT[next] || ''
+                  : ''
 
 const actionHref = (token: string, action: ScanAction) => {
   if (action.id === 'report_issue') return `/scan/${token}/report`

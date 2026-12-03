@@ -116,6 +116,19 @@ export const qrCodeWithinScope = async ({
     return Boolean(vehicle) && vehicleWithinScope({ organizationId, userId, scope, vehicle })
   }
 
+  // Port slice 24: rack and dock-door QRs follow the rack's or dock's location.
+  // Port slice 25: production line QRs follow the line's location.
+  if (qrCode.target_type === 'warehouse_rack' || qrCode.target_type === 'warehouse_dock' || qrCode.target_type === 'mfg_line') {
+    const { data: row } = await (createServiceRoleClient() as any)
+      .from(qrCode.target_type === 'warehouse_rack' ? 'forge_warehouse_racks' : qrCode.target_type === 'mfg_line' ? 'forge_mfg_lines' : 'forge_warehouse_docks')
+      .select('location_id')
+      .eq('organization_id', organizationId)
+      .eq('id', qrCode.target_id)
+      .maybeSingle()
+
+    return Boolean(row) && locationWithinScope({ organizationId, userId, scope, locationId: row.location_id })
+  }
+
   if (qrCode.target_type !== 'asset') return false
 
   const supabase = createServiceRoleClient() as any
@@ -178,12 +191,43 @@ export const getScopedQrCodes = async ({
 
   if (error) throw new Error('Unable to load managed QR codes: ' + error.message)
 
+  // Port slice 24: rack and dock-door QRs, with each target's location (for scope) and display name.
+  const warehouseIds = (type: string) => Array.from(new Set((data || []).filter((row: any) => row.target_type === type).map((row: any) => row.target_id as string)))
+  const rackIds = warehouseIds('warehouse_rack')
+  const dockIds = warehouseIds('warehouse_dock')
+  const mfgLineIds = warehouseIds('mfg_line')
+
+  const [racksResult, docksResult, linesResult] = await Promise.all([
+    rackIds.length ? supabase.from('forge_warehouse_racks').select('id, rack_number, label, location_id').eq('organization_id', organizationId).in('id', rackIds) : Promise.resolve({ data: [] }),
+    dockIds.length ? supabase.from('forge_warehouse_docks').select('id, door_number, location_id').eq('organization_id', organizationId).in('id', dockIds) : Promise.resolve({ data: [] }),
+    mfgLineIds.length ? supabase.from('forge_mfg_lines').select('id, line_number, name, location_id').eq('organization_id', organizationId).in('id', mfgLineIds) : Promise.resolve({ data: [] })
+  ])
+
+  const warehouseLocationById = new Map<string, string>()
+  const warehouseNameById = new Map<string, { name: string; detail: string }>()
+
+  for (const rack of (racksResult.data || []) as any[]) {
+    warehouseLocationById.set(rack.id, rack.location_id)
+    warehouseNameById.set(rack.id, { name: rack.label, detail: rack.rack_number })
+  }
+
+  for (const dock of (docksResult.data || []) as any[]) {
+    warehouseLocationById.set(dock.id, dock.location_id)
+    warehouseNameById.set(dock.id, { name: 'Dock door ' + dock.door_number, detail: dock.door_number })
+  }
+
+  for (const line of (linesResult.data || []) as any[]) {
+    warehouseLocationById.set(line.id, line.location_id)
+    warehouseNameById.set(line.id, { name: line.name, detail: line.line_number })
+  }
+
   const rows = (data || []).filter((row: any) => {
     if (!allowedAssetIds || !allowedLocationIds || !allowedVehicleIds) return true
     if (row.target_type === 'asset') return allowedAssetIds.has(row.target_id)
     if (row.target_type === 'vehicle') return allowedVehicleIds.has(row.target_id)
     if (row.target_type === 'location') return allowedLocationIds.has(row.target_id)
     if (row.target_type === 'form') return Boolean(permission.scope)
+    if (row.target_type === 'warehouse_rack' || row.target_type === 'warehouse_dock' || row.target_type === 'mfg_line') return warehouseLocationById.has(row.target_id) && allowedLocationIds.has(warehouseLocationById.get(row.target_id) as string)
 
     return false
   })
@@ -238,14 +282,19 @@ export const getScopedQrCodes = async ({
       targetLocation,
       targetForm,
       targetVehicle,
-      targetName: (targetAsset?.name || targetLocation?.name || targetForm?.title || (targetVehicle ? vehicleDisplayName(targetVehicle) : null) || null) as string | null,
-      targetDetail: (targetAsset?.asset_number || targetLocation?.code || targetVehicle?.vehicle_number || null) as string | null
+      targetName: (targetAsset?.name ||
+        targetLocation?.name ||
+        targetForm?.title ||
+        (targetVehicle ? vehicleDisplayName(targetVehicle) : null) ||
+        warehouseNameById.get(row.target_id)?.name ||
+        null) as string | null,
+      targetDetail: (targetAsset?.asset_number || targetLocation?.code || targetVehicle?.vehicle_number || warehouseNameById.get(row.target_id)?.detail || null) as string | null
     }
   })
 }
 
 export type QrTarget = {
-  type: 'asset' | 'location' | 'form' | 'vehicle' | 'area'
+  type: 'asset' | 'location' | 'form' | 'vehicle' | 'area' | 'warehouse_rack' | 'warehouse_dock' | 'mfg_line'
   id: string
   name: string
   detail: string | null
@@ -331,6 +380,24 @@ export const getQrTarget = async ({
     return data
       ? { type: 'form', id: data.id, name: data.title, detail: data.status === 'active' ? 'Published form' : 'Form (' + data.status + ')', href: '/forms/templates/' + data.id, asset: null }
       : null
+  }
+
+  if (targetType === 'warehouse_rack') {
+    const { data } = await supabase.from('forge_warehouse_racks').select('id, rack_number, label').eq('organization_id', organizationId).eq('id', targetId).maybeSingle()
+
+    return data ? { type: 'warehouse_rack', id: data.id, name: data.label, detail: data.rack_number, href: '/warehouse/racks/' + data.id, asset: null } : null
+  }
+
+  if (targetType === 'warehouse_dock') {
+    const { data } = await supabase.from('forge_warehouse_docks').select('id, door_number').eq('organization_id', organizationId).eq('id', targetId).maybeSingle()
+
+    return data ? { type: 'warehouse_dock', id: data.id, name: 'Dock door ' + data.door_number, detail: data.door_number, href: '/warehouse/docks/' + data.id, asset: null } : null
+  }
+
+  if (targetType === 'mfg_line') {
+    const { data } = await supabase.from('forge_mfg_lines').select('id, line_number, name').eq('organization_id', organizationId).eq('id', targetId).maybeSingle()
+
+    return data ? { type: 'mfg_line', id: data.id, name: data.name, detail: data.line_number, href: '/manufacturing/lines/' + data.id, asset: null } : null
   }
 
   return null

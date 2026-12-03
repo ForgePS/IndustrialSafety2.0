@@ -5,6 +5,12 @@ import type { ScanQr, ScanTarget } from '@/lib/forgeScanContext'
 import type { ScanViewer } from '@/lib/forgeScanRules'
 import { scanPath } from '@/lib/forgeScanRules'
 
+/** Port slice 24: rack and dock-door statuses. */
+const WAREHOUSE_STATUS_LABELS: Record<string, string> = { in_service: 'In service', restricted: 'Restricted: amber damage', out_of_service: 'Out of service', removed: 'Removed' }
+
+/** Port slice 25: production line statuses. */
+const MFG_STATUS_LABELS: Record<string, string> = { active: 'Running', safety_hold: 'SAFETY HOLD — DO NOT RUN', idle: 'Idle', archived: 'Retired' }
+
 const STATUS_LABELS: Record<string, string> = {
   active: 'In service',
   out_of_service: 'Out of service',
@@ -36,9 +42,11 @@ const ScanPageShell = ({
   back?: boolean
   children: React.ReactNode
 }) => {
-  const hasStatus = target.type === 'asset' || target.type === 'vehicle'
-  const outOfService = hasStatus && target.status === 'out_of_service'
-  const statusLabels: Record<string, string> = target.type === 'vehicle' ? VEHICLE_STATUS_LABELS : STATUS_LABELS
+  const warehouse = target.type === 'warehouse_rack' || target.type === 'warehouse_dock'
+  const line = target.type === 'mfg_line'
+  const hasStatus = target.type === 'asset' || target.type === 'vehicle' || warehouse || line
+  const outOfService = hasStatus && (target.status === 'out_of_service' || target.status === 'safety_hold')
+  const statusLabels: Record<string, string> = target.type === 'vehicle' ? VEHICLE_STATUS_LABELS : warehouse ? WAREHOUSE_STATUS_LABELS : line ? MFG_STATUS_LABELS : STATUS_LABELS
 
   return (
     <main className='bg-background min-h-screen px-4 py-6' data-scan-page={qr.qrNumber}>
@@ -53,15 +61,24 @@ const ScanPageShell = ({
               ? [target.type === 'vehicle' ? 'Vehicle ' + target.number : target.number, target.locationName].filter(Boolean).join(' · ')
               : target.type === 'location'
                 ? 'Location'
-                : target.type === 'area'
-                  ? ['Area', target.code, target.locationName].filter(Boolean).join(' · ')
-                  : 'Form'}
+                : warehouse
+                  ? [target.type === 'warehouse_rack' ? 'Rack' : 'Dock door', target.locationName].filter(Boolean).join(' · ')
+                  : line
+                    ? ['Production line', target.locationName].filter(Boolean).join(' · ')
+                    : target.type === 'area'
+                      ? ['Area', target.code, target.locationName].filter(Boolean).join(' · ')
+                      : 'Form'}
             {' · '}
             {qr.qrNumber}
           </p>
           {hasStatus ? (
             <p className='mt-2 inline-block rounded bg-white/20 px-2 py-0.5 text-sm font-bold' data-testid='scan-asset-status' data-status={target.status}>
-              {outOfService ? 'OUT OF SERVICE — DO NOT USE' : statusLabels[target.status] || target.status}
+              {target.status === 'out_of_service' ? 'OUT OF SERVICE — DO NOT USE' : statusLabels[target.status] || target.status}
+            </p>
+          ) : null}
+          {line && target.status === 'safety_hold' && target.holdReason ? (
+            <p className='mt-2 text-sm font-semibold' data-testid='scan-hold-reason'>
+              {target.holdReason}
             </p>
           ) : null}
         </header>

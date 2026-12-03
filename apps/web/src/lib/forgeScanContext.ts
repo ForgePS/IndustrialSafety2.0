@@ -75,12 +75,25 @@ export type ScanTarget =
       assignedDriverPersonnelId: string | null
     }
   | { type: 'form'; id: string; name: string; status: string; currentVersion: number }
+  | {
+      type: 'warehouse_rack' | 'warehouse_dock'
+      id: string
+      name: string
+      number: string
+      status: string
+      locationId: string
+      locationName: string | null
+      divisionId: null
+    }
+  | { type: 'mfg_line'; id: string; name: string; number: string; status: string; holdReason: string | null; locationId: string; locationName: string | null; divisionId: null }
 
 /** The target fields buildScanActions needs (asset status, or vehicle status and DOT regulation). */
 export const scanMenuTargetInput = (target: ScanTarget) => ({
   assetStatus: target.type === 'asset' ? target.status : null,
   vehicleStatus: target.type === 'vehicle' ? target.status : null,
-  vehicleDotRegulated: target.type === 'vehicle' ? target.dotRegulated : null
+  vehicleDotRegulated: target.type === 'vehicle' ? target.dotRegulated : null,
+  warehouseStatus: target.type === 'warehouse_rack' || target.type === 'warehouse_dock' ? target.status : null,
+  mfgStatus: target.type === 'mfg_line' ? target.status : null
 })
 
 /** The active, unexpired QR for a token, or null. */
@@ -188,6 +201,57 @@ export const loadScanTarget = async (qr: ScanQr): Promise<ScanTarget | null> => 
           locationName: data.locations?.name || null,
           divisionId: data.division_id,
           assignedDriverPersonnelId: data.assigned_driver_personnel_id
+        }
+      : null
+  }
+
+  // Port slice 24: racks and dock doors.
+  if (qr.targetType === 'warehouse_rack') {
+    const { data } = await supabase
+      .from('forge_warehouse_racks')
+      .select('id, rack_number, label, status, location_id, locations(name)')
+      .eq('organization_id', qr.organizationId)
+      .eq('id', qr.targetId)
+      .maybeSingle()
+
+    return data
+      ? { type: 'warehouse_rack', id: data.id, name: `Rack ${data.rack_number} · ${data.label}`, number: data.rack_number, status: data.status, locationId: data.location_id, locationName: data.locations?.name || null, divisionId: null }
+      : null
+  }
+
+  if (qr.targetType === 'warehouse_dock') {
+    const { data } = await supabase
+      .from('forge_warehouse_docks')
+      .select('id, door_number, status, archived_at, location_id, locations(name)')
+      .eq('organization_id', qr.organizationId)
+      .eq('id', qr.targetId)
+      .maybeSingle()
+
+    return data && !data.archived_at
+      ? { type: 'warehouse_dock', id: data.id, name: `Dock door ${data.door_number}`, number: data.door_number, status: data.status, locationId: data.location_id, locationName: data.locations?.name || null, divisionId: null }
+      : null
+  }
+
+  // Port slice 25: production lines (retired lines are not scan targets).
+  if (qr.targetType === 'mfg_line') {
+    const { data } = await supabase
+      .from('forge_mfg_lines')
+      .select('id, line_number, name, status, hold_reason, location_id, locations(name)')
+      .eq('organization_id', qr.organizationId)
+      .eq('id', qr.targetId)
+      .maybeSingle()
+
+    return data && data.status !== 'archived'
+      ? {
+          type: 'mfg_line',
+          id: data.id,
+          name: `${data.line_number} · ${data.name}`,
+          number: data.line_number,
+          status: data.status,
+          holdReason: data.hold_reason || null,
+          locationId: data.location_id,
+          locationName: data.locations?.name || null,
+          divisionId: null
         }
       : null
   }

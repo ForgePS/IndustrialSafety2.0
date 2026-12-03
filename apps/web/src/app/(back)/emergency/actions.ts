@@ -15,6 +15,7 @@ import {
   queueAlertNotices,
   rightFor
 } from '@/lib/forgeEmergency'
+import { countTextable, textablePersonnel, textAlert } from '@/lib/forgeEmergencySms'
 import { alertNumber, audienceWithinScope, cleanAlertInput, cleanAlertMessage, cleanAudience, cleanPlanInput, cleanResponse, EXCLUSION_LABELS, isUuid, MAX_RECIPIENTS } from '@/lib/forgeEmergencyRules'
 import { getEffectiveTenantAccess } from '@/lib/forgeEffectiveAccess'
 import { tenantPermissionOrNull } from '@/lib/forgeLotoServer'
@@ -253,7 +254,14 @@ export type AudiencePreview = {
   sample?: string[]
   excluded?: { reason: string; label: string; count: number; names: string[] }[]
   tooMany?: boolean
+
+  /** How many phone numbers would be texted (emergency consent; 0 when the company has texts off). */
+  texts?: number
 }
+
+/** What happened with the texts, to add to the sender's message. */
+const textsNote = (texts: { queued: number; warning: string | null }) =>
+  texts.warning ? ' ' + texts.warning : texts.queued ? ` ${texts.queued.toLocaleString('en-US')} ${texts.queued === 1 ? 'text' : 'texts'} queued.` : ''
 
 /** Who an alert would reach, for the compose screen. Only for people who can send. */
 export const previewAudience = async (rawAudience: unknown, isDrill: boolean): Promise<AudiencePreview> => {
@@ -277,6 +285,7 @@ export const previewAudience = async (rawAudience: unknown, isDrill: boolean): P
 
   return {
     recipients: resolved.recipients.length,
+    texts: await countTextable(who.organizationId, textablePersonnel(resolved.recipients, resolved.exclusions)),
     sample: resolved.recipients.slice(0, 12).map(recipient => recipient.name),
     excluded: Object.entries(resolved.byReason).map(([reason, count]) => ({
       reason,
@@ -328,7 +337,10 @@ export const sendAlert = async (input: Record<string, unknown> & { audience: unk
 
   const resolved = await buildAudience(who.organizationId, audience)
 
-  if (!resolved.recipients.length) return { error: "Nobody in that audience can be reached. Pick a wider audience." }
+  const textable = textablePersonnel(resolved.recipients, resolved.exclusions)
+
+  // Some crews have no Forge accounts: an alert can go out by text alone.
+  if (!resolved.recipients.length && !(await countTextable(who.organizationId, textable))) return { error: "Nobody in that audience can be reached. Pick a wider audience." }
   if (resolved.tooMany) return { error: `That audience is over ${MAX_RECIPIENTS.toLocaleString('en-US')} people. Narrow it down.` }
 
   let templateId: string | null = null
@@ -398,21 +410,25 @@ export const sendAlert = async (input: Record<string, unknown> & { audience: unk
     .select('id')
     .single()
 
+  // Texts go first: they reach people who aren't looking at Forge.
+  const texts = await textAlert({ alert, kind: 'issued', personnelIds: textable, stepId: update?.id || 'issued' })
   const notices = await queueAlertNotices({ alert, kind: 'issued', recipients: resolved.recipients, actorUserId: who.userId, updateId: update?.id || 'issued' })
 
   await audit(who, clean.isDrill ? 'emergency_alert.drill_sent' : 'emergency_alert.sent', 'emergency_alert', alert.id, {
     alert_number: alert.alert_number,
     audience,
     recipients: resolved.recipients.length,
+    texts: texts.warning || texts.queued,
     notices: notices.ok ? 'queued' : notices.error
   })
   revalidatePath('/emergency/alerts', 'layout')
 
   return {
     id: alert.id,
-    message: notices.ok
-      ? `Sent to ${resolved.recipients.length.toLocaleString('en-US')} ${resolved.recipients.length === 1 ? 'person' : 'people'}.`
-      : `The alert is active, but ${notices.error.toLowerCase()}`
+    message:
+      (notices.ok
+        ? `Sent to ${resolved.recipients.length.toLocaleString('en-US')} ${resolved.recipients.length === 1 ? 'person' : 'people'}.`
+        : `The alert is active, but ${notices.error.toLowerCase()}`) + textsNote(texts)
   }
 }
 
@@ -450,12 +466,13 @@ export const updateAlert = async (id: string, input: Record<string, unknown>): P
     .single()
 
   const recipients = await alertRecipients(alert.id)
+  const texts = await textAlert({ alert, kind: 'update', personnelIds: textablePersonnel(recipients, []), stepId: update?.id || 'update-' + Date.now() })
   const notices = await queueAlertNotices({ alert, kind: 'update', recipients, actorUserId: who.userId, updateId: update?.id || 'update-' + Date.now() })
 
   await audit(who, 'emergency_alert.updated', 'emergency_alert', alert.id, { headline: alert.headline, severity: alert.severity }, { headline: found.alert.headline, severity: found.alert.severity })
   revalidatePath('/emergency/alerts', 'layout')
 
-  return { message: notices.ok ? `Update sent to ${recipients.length.toLocaleString('en-US')} ${recipients.length === 1 ? 'person' : 'people'}.` : `Updated, but ${notices.error.toLowerCase()}` }
+  return { message: (notices.ok ? `Update sent to ${recipients.length.toLocaleString('en-US')} ${recipients.length === 1 ? 'person' : 'people'}.` : `Updated, but ${notices.error.toLowerCase()}`) + textsNote(texts) }
 }
 
 /** Ends an alert and tells everyone it went to. Responses close with it. */
@@ -497,12 +514,13 @@ export const clearAlert = async (id: string, input: Record<string, unknown>): Pr
     .single()
 
   const recipients = await alertRecipients(alert.id)
+  const texts = await textAlert({ alert: { ...alert, message: text, instructions }, kind: 'all_clear', personnelIds: textablePersonnel(recipients, []), stepId: update?.id || 'all-clear' })
   const notices = await queueAlertNotices({ alert: { ...alert, message: text, instructions }, kind: 'all_clear', recipients, actorUserId: who.userId, updateId: update?.id || 'all-clear' })
 
   await audit(who, 'emergency_alert.cleared', 'emergency_alert', alert.id, { message: text })
   revalidatePath('/emergency/alerts', 'layout')
 
-  return { message: notices.ok ? `All clear sent to ${recipients.length.toLocaleString('en-US')} ${recipients.length === 1 ? 'person' : 'people'}.` : `Cleared, but ${notices.error.toLowerCase()}` }
+  return { message: (notices.ok ? `All clear sent to ${recipients.length.toLocaleString('en-US')} ${recipients.length === 1 ? 'person' : 'people'}.` : `Cleared, but ${notices.error.toLowerCase()}`) + textsNote(texts) }
 }
 
 /** "I'm safe" or "I need help" from someone the alert was sent to, while it is active. */

@@ -1,7 +1,7 @@
 // Third-party Imports
 import Link from 'next/link'
 import { clsx } from 'clsx'
-import { TbBell, TbLifebuoy } from 'react-icons/tb'
+import { TbBell, TbLifebuoy, TbMessageCircle } from 'react-icons/tb'
 import { Button } from '@repo/ui/components/ui/button'
 import LayoutHeader from '@repo/ui/layouts/components/vertical/Header'
 import { Separator } from '@repo/ui/components/ui/separator'
@@ -45,11 +45,15 @@ const transformSearchData = (data: SearchDataItem[]): SearchDataProps[] => {
 const Header = async ({
   organizations = [],
   activeOrganizationId,
-  forgeAi = null
+  forgeAi = null,
+  unreadMessages = null
 }: {
   organizations?: Array<{ id: string; name: string; slug: string; membershipRole: string }>
   activeOrganizationId?: string | null
   forgeAi?: { assistantName: string; commandCenter: boolean } | null
+
+  /** Null for people who don't use conversations. */
+  unreadMessages?: number | null
 }) => {
   const user = await currentUser()
 
@@ -73,7 +77,8 @@ const Header = async ({
           <TenantSwitcher organizations={organizations} activeOrganizationId={activeOrganizationId} />
           <Search data={transformSearchData(permissionFilteredData)} roles={roles} />
         </div>
-        <div className='flex items-center gap-3 sm:gap-5'>
+        {/* Small gaps below lg so these buttons don't cover search. */}
+        <div className='flex items-center gap-0.5 sm:gap-2.5 lg:gap-5'>
           {forgeAi ? <ForgeAiGlobalAssistant assistantName={forgeAi.assistantName} commandCenter={forgeAi.commandCenter} /> : null}
           <Button variant='ghost' size='sm' asChild className='hidden sm:inline-flex'>
             <Link href='/help-desk'>
@@ -81,6 +86,18 @@ const Header = async ({
               Need Help?
             </Link>
           </Button>
+          {unreadMessages !== null ? (
+            <Button variant='ghost' size='icon' asChild className='relative'>
+              <Link href='/messaging' aria-label={unreadMessages ? `Messages, ${unreadMessages > 99 ? 'more than 99' : unreadMessages} unread` : 'Messages'} data-messages-icon={unreadMessages}>
+                <TbMessageCircle className='text-xl' />
+                {unreadMessages ? (
+                  <span className='bg-destructive absolute -right-0.5 -top-0.5 min-w-[18px] rounded-full px-1 text-center text-[10px] font-semibold leading-[18px] text-white'>
+                    {unreadMessages > 99 ? '99+' : unreadMessages}
+                  </span>
+                ) : null}
+              </Link>
+            </Button>
+          ) : null}
           <Button variant='ghost' size='icon' asChild className='relative'>
             <Link href='/notifications' aria-label={unread ? `Notifications, ${unread} unread` : 'Notifications'}>
               <TbBell className='text-xl' />

@@ -12,7 +12,13 @@
  */
 
 export const SCAN_TARGET_TYPES = ['asset', 'location', 'form', 'vehicle', 'area'] as const
-export type ScanTargetType = (typeof SCAN_TARGET_TYPES)[number]
+
+/** Port slice 24: rack and dock-door QR codes, made from the warehouse pages (not offered in the generic QR form). */
+export const WAREHOUSE_SCAN_TARGET_TYPES = ['warehouse_rack', 'warehouse_dock'] as const
+
+/** Port slice 25: production line QR codes, made from the line page (not offered in the generic QR form). */
+export const MFG_SCAN_TARGET_TYPES = ['mfg_line'] as const
+export type ScanTargetType = (typeof SCAN_TARGET_TYPES)[number] | (typeof WAREHOUSE_SCAN_TARGET_TYPES)[number] | (typeof MFG_SCAN_TARGET_TYPES)[number]
 
 export const SCAN_ACCESS_MODES = ['signed_in', 'employee_number', 'public_report'] as const
 export type ScanAccessMode = (typeof SCAN_ACCESS_MODES)[number]
@@ -42,7 +48,9 @@ export const SCAN_EVENT_ACTIONS = [
   'view_loto',
   'fill_form',
   'open_record',
-  'dvir_submit'
+  'dvir_submit',
+  'view_sds',
+  'open_sds'
 ] as const
 export type ScanEventAction = (typeof SCAN_EVENT_ACTIONS)[number]
 
@@ -59,7 +67,9 @@ export const SCAN_EVENT_LABELS: Record<ScanEventAction, string> = {
   view_loto: 'Viewed LOTO',
   fill_form: 'Opened form',
   open_record: 'Opened record',
-  dvir_submit: 'DVIR submitted'
+  dvir_submit: 'DVIR submitted',
+  view_sds: 'Viewed safety data sheets',
+  open_sds: 'Opened a safety data sheet'
 }
 
 export const ISSUE_PRIORITIES = ['low', 'medium', 'high', 'critical'] as const
@@ -169,6 +179,15 @@ export type ScanActionId =
   | 'open_record'
   | 'dvir_pre_trip'
   | 'dvir_post_trip'
+  | 'crane_shift_inspection'
+  | 'machine_pre_use'
+  | 'machine_defect'
+  | 'chemical_sds'
+  | 'warehouse_rack_damage'
+  | 'warehouse_rack_inspect'
+  | 'warehouse_dock_check'
+  | 'mfg_startup_check'
+  | 'mfg_safety_stop'
 
 export type ScanAction = {
   id: ScanActionId
@@ -205,11 +224,26 @@ export type ScanMenuInput = {
   vehicleStatus?: string | null
   vehicleDotRegulated?: boolean | null
 
+  /** The asset has a crane profile (port slice 20), so its QR offers the shift (frequent) inspection. */
+  craneProfile?: boolean
+
+  /** The asset has a machine profile (port slice 21), so its QR offers the pre-use machine inspection. */
+  machineProfile?: boolean
+
   /** The asset has at least one approved LOTO procedure. */
   lotoAvailable?: boolean
 
+  /** The location has approved chemicals in use (port slice 22), so its QR lists their safety data sheets. */
+  chemicalSds?: boolean
+
   /** Published templates for config.formTemplateIds (and the target form), in display order. */
   forms?: { id: string; title: string }[]
+
+  /** Port slice 24: the rack's status (removed racks offer nothing) or the dock door's status. */
+  warehouseStatus?: string | null
+
+  /** Port slice 25: the production line's status (retired lines offer nothing). */
+  mfgStatus?: string | null
 }
 
 const has = (viewer: ScanViewer, ...keys: string[]) => viewer.kind === 'user' && keys.some(key => viewer.permissions.includes(key))
@@ -277,9 +311,60 @@ const buildVehicleScanActions = (input: ScanMenuInput): ScanAction[] => {
   return actions
 }
 
+/**
+ * Port slice 24: a rack QR offers damage reporting (employees by number, or signed-in members with a warehouse
+ * permission) and, for signed-in inspectors, the rack inspection; a dock-door QR offers the dock check to signed-in
+ * inspectors. The scan pages check the location again.
+ */
+const buildWarehouseScanActions = (input: ScanMenuInput): ScanAction[] => {
+  if (input.warehouseStatus === 'removed') return []
+
+  if (input.targetType === 'warehouse_rack') {
+    return [
+      {
+        id: 'warehouse_rack_damage',
+        label: 'Report rack damage',
+        description: 'A bent upright, a dislodged beam, missing locks or anchors. Red damage takes the rack out of service.',
+        href: `/scan/${input.token}/warehouse/damage`
+      },
+      { id: 'warehouse_rack_inspect', label: 'Inspect this rack', description: 'The internal or expert rack inspection checklist.', href: `/scan/${input.token}/warehouse/inspect` }
+    ]
+  }
+
+  if (input.warehouseStatus === 'out_of_service') return []
+
+  return [{ id: 'warehouse_dock_check', label: 'Dock check', description: 'Check the trailer is restrained and safe before loading or unloading.', href: `/scan/${input.token}/warehouse/dock` }]
+}
+
+/**
+ * Port slice 25: a production line QR offers the startup check (signed-in members who operate the line; a re-check
+ * releases a line held by a failed check, so it stays on offer during a safety hold) and reporting a safety stop
+ * (employees by number, signed-in members with a manufacturing right, or anyone with their name on a public QR).
+ */
+const buildMfgScanActions = (input: ScanMenuInput): ScanAction[] => {
+  if (input.mfgStatus === 'archived') return []
+
+  return [
+    {
+      id: 'mfg_startup_check',
+      label: 'Startup check',
+      description: input.mfgStatus === 'safety_hold' ? 'The line is on safety hold. A passing check releases a hold from a failed check.' : 'Check guards, emergency stops and the crew before the line starts.',
+      href: `/scan/${input.token}/manufacturing/startup`
+    },
+    {
+      id: 'mfg_safety_stop',
+      label: 'Report a safety stop',
+      description: 'You stopped the line, or it must stop, for a safety reason.',
+      href: `/scan/${input.token}/manufacturing/stop`
+    }
+  ]
+}
+
 /** Every action this QR offers, before the viewer filter. */
 export const buildScanActions = (input: ScanMenuInput): ScanAction[] => {
   if (input.targetType === 'vehicle') return buildVehicleScanActions(input)
+  if (input.targetType === 'warehouse_rack' || input.targetType === 'warehouse_dock') return buildWarehouseScanActions(input)
+  if (input.targetType === 'mfg_line') return buildMfgScanActions(input)
 
   const { config, targetType } = input
   const isAsset = targetType === 'asset'
@@ -306,6 +391,34 @@ export const buildScanActions = (input: ScanMenuInput): ScanAction[] => {
     }
   }
 
+  if (isAsset && input.craneProfile && !retired && !outOfService) {
+    actions.push({
+      id: 'crane_shift_inspection',
+      label: 'Crane shift inspection',
+      description: 'The frequent inspection before the crane is used this shift.',
+      href: `/scan/${input.token}/crane`
+    })
+  }
+
+  if (isAsset && input.machineProfile && !retired && !outOfService) {
+    actions.push({
+      id: 'machine_pre_use',
+      label: 'Machine pre-use inspection',
+      description: 'Check the guards and safety devices before the machine is used.',
+      href: `/scan/${input.token}/machine`
+    })
+  }
+
+  // A defect can be reported on a machine that is already out of service (another fault); not on a retired one.
+  if (isAsset && input.machineProfile && !retired) {
+    actions.push({
+      id: 'machine_defect',
+      label: 'Report a machine defect',
+      description: 'A guard, safety device or control that is damaged, missing or not working.',
+      href: `/scan/${input.token}/machine/defect`
+    })
+  }
+
   if (isAsset && !retired) {
     if (!outOfService && config.markOutOfService) {
       actions.push({ id: 'out_of_service', label: 'Mark out of service', description: 'Tag this equipment out so nobody uses it until it is fixed.' })
@@ -326,6 +439,16 @@ export const buildScanActions = (input: ScanMenuInput): ScanAction[] => {
       label: 'Lockout / Tagout procedure',
       description: 'Open the approved energy control procedure.',
       href: `/q/${input.token}/loto`
+    })
+  }
+
+  // Safety data sheets are right-to-know documents (1910.1200(g)(8)): every viewer of a location QR may open them.
+  if (targetType === 'location' && input.chemicalSds) {
+    actions.push({
+      id: 'chemical_sds',
+      label: 'Safety data sheets',
+      description: 'The safety data sheets for the chemicals used here.',
+      href: `/scan/${input.token}/sds`
     })
   }
 
@@ -376,6 +499,7 @@ export const canUseScanAction = (action: ScanAction, viewer: ScanViewer, accessM
 
   switch (action.id) {
     case 'view_loto':
+    case 'chemical_sds':
       return true
     case 'report_issue':
       return viewer.kind !== 'anonymous' || accessMode === 'public_report'
@@ -383,6 +507,21 @@ export const canUseScanAction = (action: ScanAction, viewer: ScanViewer, accessM
     case 'inspect_weekly':
     case 'inspect_monthly':
       return viewer.kind === 'employee' || has(viewer, 'inspections.create')
+    case 'crane_shift_inspection':
+      return viewer.kind === 'employee' || has(viewer, 'cranes.inspect')
+    case 'machine_pre_use':
+    case 'machine_defect':
+      return viewer.kind === 'employee' || has(viewer, 'machines.inspect', 'machines.manage')
+    case 'warehouse_rack_damage':
+      return viewer.kind === 'employee' || has(viewer, 'warehouse.report', 'warehouse.inspect', 'warehouse.manage')
+    case 'warehouse_rack_inspect':
+      return has(viewer, 'warehouse.inspect', 'warehouse.manage')
+    case 'warehouse_dock_check':
+      return has(viewer, 'warehouse.inspect')
+    case 'mfg_startup_check':
+      return has(viewer, 'manufacturing.operate', 'manufacturing.manage')
+    case 'mfg_safety_stop':
+      return viewer.kind === 'employee' || (viewer.kind === 'anonymous' && accessMode === 'public_report') || has(viewer, 'manufacturing.report', 'manufacturing.operate', 'manufacturing.manage')
     case 'out_of_service':
       return viewer.kind === 'employee' || has(viewer, 'qr_management.service_status', 'assets_equipment.edit')
     case 'return_to_service':

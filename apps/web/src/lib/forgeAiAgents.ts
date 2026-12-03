@@ -56,7 +56,7 @@ export const FORGE_AI_AGENTS: readonly ForgeAiAgent[] = [
     key: 'inspection',
     name: 'Inspection Intelligence Agent',
     summary: 'Reviews inspections, findings and equipment condition, including repeat and overdue findings.',
-    tools: ['search_inspections', 'analytics_inspections', 'search_assets', 'analytics_assets', 'search_loto', 'record_context', ...COMMON],
+    tools: ['search_inspections', 'analytics_inspections', 'search_assets', 'analytics_assets', 'search_loto', 'search_food_safety', 'record_context', ...COMMON],
     maxToolCalls: 6,
     maxRounds: 4,
     keywords: { inspection: 3, inspect: 3, finding: 3, audit: 2, checklist: 2, equipment: 2, asset: 2, maintenance: 2, 'out of service': 3, forklift: 2, guard: 1, 'pm ': 1 },

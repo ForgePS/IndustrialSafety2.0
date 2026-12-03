@@ -73,8 +73,8 @@ async function signIn(email) {
   return data.access_token
 }
 
-function assert(condition, message) {
-  if (!condition) throw new Error(message)
+function assert(condition, message, detail) {
+  if (!condition) throw new Error(detail === undefined ? message : `${message} (got ${detail})`)
   console.log('  ok - ' + message)
 }
 
@@ -146,9 +146,11 @@ async function main() {
     body: { organization_id: CYPRESS, actor_user_id: CYPRESS_USER, event_type: 'test.event', agent_run_id: run.id, detail: { probe: true } }
   })
   const edit = await call(`/rest/v1/forge_ai_audit_events?id=eq.${event.id}`, { method: 'PATCH', body: { event_type: 'tampered' } })
-  assert(!edit.ok && /append-only/.test(JSON.stringify(edit.data)), 'AI audit events cannot be edited')
+  assert(!edit.ok && /append-only/.test(JSON.stringify(edit.data)), 'AI audit events cannot be edited',
+    `${edit.status} ${JSON.stringify(edit.data)}`)
   const removal = await call(`/rest/v1/forge_ai_audit_events?id=eq.${event.id}`, { method: 'DELETE' })
-  assert(!removal.ok && /append-only/.test(JSON.stringify(removal.data)), 'AI audit events cannot be deleted')
+  assert(!removal.ok && /append-only/.test(JSON.stringify(removal.data)), 'AI audit events cannot be deleted',
+    `${removal.status} ${JSON.stringify(removal.data)}`)
 
   await must(`/rest/v1/forge_ai_agent_runs?id=eq.${run.id}`, { method: 'DELETE', prefer: 'return=minimal' })
   const [orphaned] = await must(`/rest/v1/forge_ai_audit_events?id=eq.${event.id}&select=agent_run_id,event_type`)

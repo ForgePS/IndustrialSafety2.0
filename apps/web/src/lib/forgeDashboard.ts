@@ -1,22 +1,36 @@
 import { createServiceRoleClient } from '@repo/supabase/server'
 
 import { getBodyMapCardData } from '@/lib/forgeBodyMap'
+import { chemicalRights, countChemicalRequests, listExposures } from '@/lib/forgeChemicalAccess'
 import { getScopedCorrectiveActions } from '@/lib/forgeCorrectiveActions'
+import { covers as craneCovers, craneRights, listLiftPlans, listQualifications, loadCraneSettings } from '@/lib/forgeCraneAccess'
+import { crewStandings, matchesCrewStanding } from '@/lib/forgeCraneCrew'
+import { approvableBy } from '@/lib/forgeCraneLifts'
+import { covers as machineCovers, listMachineDefects, listMachines, machineRights } from '@/lib/forgeMachineAccess'
 import { pendingAcknowledgments } from '@/lib/forgeDocumentAccess'
 import { getScopedCompanyDrivers, getScopedDotRecords, getScopedDriverFiles } from '@/lib/forgeDot'
 import { buildDotAttentionCards, dotDueOverdueLabel } from '@/lib/forgeDotRules'
 import type { EffectivePermission } from '@/lib/forgeEffectiveAccess'
 import type { EffectiveExperienceElement } from '@/lib/forgeExperience'
+import { covers as forkliftCovers, forkliftRights, listOperators } from '@/lib/forgeForkliftAccess'
+import { matchesStanding, operatorStandings } from '@/lib/forgeForkliftOperators'
 import { getScopedIncidents } from '@/lib/forgeIncidents'
 import { getScopedInspections } from '@/lib/forgeInspections'
 import { getScopedLockouts, getScopedLotoProcedures } from '@/lib/forgeLoto'
 import { lotoReviewOverdue } from '@/lib/forgeLotoRules'
 import { listObservations } from '@/lib/forgeObservations'
 import { getScopedOshaCases } from '@/lib/forgeOsha'
+import { covers, listPermits, permitRights } from '@/lib/forgePermitAccess'
+import { OPEN_STATUSES } from '@/lib/forgePermitRules'
 import { getScopedTasks } from '@/lib/forgeTasks'
 import { getTrainingOverview } from '@/lib/forgeTraining'
 import { trainingTodayIso } from '@/lib/forgeTrainingLms'
 import { assignmentOverdue } from '@/lib/forgeTrainingManageRules'
+import { mfgRights } from '@/lib/forgeManufacturingAccess'
+import { startupMissing, todayIn as mfgToday } from '@/lib/forgeManufacturingRules'
+import { companyTimeZone as mfgTimeZone, listHazards as listMfgHazards, listLines as listMfgLines, listStops as listMfgStops, loadMfgSettings } from '@/lib/forgeManufacturingServer'
+import { companyTimeZone as warehouseTimeZone, listDamage as listRackDamage, listRacks, warehouseRights } from '@/lib/forgeWarehouseAccess'
+import { todayIn as warehouseToday } from '@/lib/forgeWarehouseRules'
 import { getScopedWcCases } from '@/lib/forgeWorkersComp'
 import {
   SAFETY_PERIODS,
@@ -246,6 +260,156 @@ export const getDashboardData = async ({
     const toRead = await quietly('documents to read', async () => (await pendingAcknowledgments(organizationId, userId)).length)
 
     if (toRead !== null) attention.push({ key: 'documents-to-read', label: 'Documents to read', count: toRead, href: '/documents/acknowledgments', tone: 'primary' })
+  }
+
+  // Port slice 18: permits waiting for the viewer's approval, and open permits past their end time at the
+  // locations they approve for.
+  if (allowed(access, 'permits.approve')) {
+    const permits = await quietly('permits', async () => {
+      const rights = await permitRights(organizationId, userId, access)
+      const rows = await listPermits({ organizationId, rights, open: true })
+      const now = Date.now()
+      const approvable = rows.filter((row: any) => covers(rights.approve, row.location_id))
+
+      return {
+        waiting: approvable.filter((row: any) => row.status === 'requested' && row.requested_by !== userId).length,
+        expired: approvable.filter((row: any) => OPEN_STATUSES.includes(row.status) && new Date(row.valid_until).getTime() <= now).length
+      }
+    })
+
+    if (permits) {
+      attention.push({ key: 'permits-waiting', label: 'Permits waiting for your approval', count: permits.waiting, href: '/permits', tone: 'warning' })
+      attention.push({ key: 'permits-expired', label: 'Open permits past their end time', count: permits.expired, href: '/permits', tone: 'danger' })
+    }
+  }
+
+  // Port slice 19: forklift operators the viewer authorizes whose evaluation has expired, is due within the reminder
+  // window, or who need refresher training.
+  if (allowed(access, 'forklifts.authorize')) {
+    const due = await quietly('forklift operators', async () => {
+      const rights = await forkliftRights(organizationId, userId, access)
+      const operators = (await listOperators({ organizationId, rights })).filter(operator => forkliftCovers(rights.authorize, operator.person.locationId))
+      const { standings } = await operatorStandings(organizationId, operators)
+
+      return operators.filter(operator => matchesStanding(standings.get(operator.id) || 'none', 'due')).length
+    })
+
+    if (due !== null) attention.push({ key: 'forklift-operators-due', label: 'Forklift operators due for re-evaluation', count: due, href: '/forklifts/operators?standing=due', tone: 'warning' })
+  }
+
+  // Port slice 20: submitted lift plans at the locations the viewer approves for (not their own critical ones, which
+  // need someone else), and crew qualifications the viewer qualifies that have expired or are due within the window.
+  if (allowed(access, 'cranes.approve')) {
+    const waiting = await quietly('lift plans', async () => {
+      const [rights, settings] = await Promise.all([craneRights(organizationId, userId, access), loadCraneSettings(organizationId)])
+      const plans = await listLiftPlans({ organizationId, rights, status: 'submitted' })
+
+      return plans.filter((plan: any) => craneCovers(rights.approve, plan.location_id) && approvableBy(plan, userId, settings)).length
+    })
+
+    if (waiting !== null) attention.push({ key: 'lift-plans-waiting', label: 'Lift plans waiting for your approval', count: waiting, href: '/cranes/lifts?status=submitted', tone: 'warning' })
+  }
+
+  if (allowed(access, 'cranes.qualify')) {
+    const due = await quietly('crane crew', async () => {
+      const rights = await craneRights(organizationId, userId, access)
+      const rows = (await listQualifications({ organizationId, rights })).filter(row => craneCovers(rights.qualify, row.person.locationId))
+      const { standings } = await crewStandings(organizationId, rows)
+
+      return rows.filter(row => matchesCrewStanding(standings.get(row.id) || 'none', 'due')).length
+    })
+
+    if (due !== null) attention.push({ key: 'crane-crew-due', label: 'Crane crew qualifications expiring', count: due, href: '/cranes/crew?standing=due', tone: 'warning' })
+  }
+
+  // Port slice 21: open critical machine defects (each keeps its machine out of service) at the locations the viewer
+  // manages machines for.
+  if (allowed(access, 'machines.manage')) {
+    const critical = await quietly('machine defects', async () => {
+      const rights = await machineRights(organizationId, userId, access)
+      const machines = (await listMachines({ organizationId, rights })).filter(machine => machineCovers(rights.manage, machine.asset.location_id))
+
+      if (!machines.length) return 0
+      const defects = await listMachineDefects({ organizationId, machineIds: machines.map(machine => machine.id), openOnly: true })
+
+      return defects.filter(defect => defect.critical && defect.status === 'open').length
+    })
+
+    if (critical !== null) attention.push({ key: 'machine-critical-defects', label: 'Critical machine defects open', count: critical, href: '/machines/defects', tone: 'warning' })
+  }
+
+  // Port slice 22: chemical requests waiting for approval, and exposure samples over the limit with no corrective action
+  // at the locations the viewer approves chemicals for.
+  if (allowed(access, 'chemicals.approve')) {
+    const chemicals = await quietly('chemicals', async () => {
+      const rights = await chemicalRights(organizationId, userId, access)
+      const [requests, exposures] = await Promise.all([countChemicalRequests(organizationId), listExposures({ organizationId, grant: rights.approve, overOnly: true })])
+
+      return { requests, over: exposures.filter(exposure => !exposure.capa_id).length }
+    })
+
+    if (chemicals !== null) {
+      attention.push({ key: 'chemical-requests', label: 'Chemical requests waiting', count: chemicals.requests, href: '/chemicals/list?status=requested', tone: 'warning' })
+      attention.push({ key: 'chemical-exposures-over', label: 'Exposures over the limit', count: chemicals.over, href: '/chemicals/exposures?result=over_limit', tone: 'danger' })
+    }
+  }
+
+  // Port slice 24: racks out of service and amber rack damage past its repair date, at the locations the viewer manages
+  // warehouse safety for.
+  if (allowed(access, 'warehouse.manage')) {
+    const warehouse = await quietly('warehouse racks', async () => {
+      const rights = await warehouseRights(organizationId, userId, access)
+      const racks = await listRacks({ organizationId, grant: rights.manage })
+
+      if (!racks.length) return { out: 0, late: 0 }
+      const [damage, timeZone] = await Promise.all([listRackDamage({ organizationId, rackIds: racks.map(rack => rack.id), openOnly: true }), warehouseTimeZone(organizationId)])
+      const today = warehouseToday(timeZone)
+
+      return {
+        out: racks.filter(rack => rack.status === 'out_of_service').length,
+        late: damage.filter(item => item.severity === 'amber' && item.repair_due_on && item.repair_due_on < today).length
+      }
+    })
+
+    if (warehouse !== null) {
+      attention.push({ key: 'warehouse-racks-out', label: 'Racks out of service', count: warehouse.out, href: '/warehouse/racks?status=out_of_service', tone: 'danger' })
+      attention.push({ key: 'warehouse-amber-late', label: 'Rack damage past its repair date', count: warehouse.late, href: '/warehouse/racks?status=restricted', tone: 'warning' })
+    }
+  }
+
+  // Port slice 25: lines on safety hold, safety stops not yet reviewed, hazard reviews past due and running lines with no
+  // startup check today, at the locations the viewer manages manufacturing safety for.
+  if (allowed(access, 'manufacturing.manage')) {
+    const mfg = await quietly('manufacturing lines', async () => {
+      const rights = await mfgRights(organizationId, userId, access)
+      const lines = await listMfgLines({ organizationId, grant: rights.manage })
+
+      if (!lines.length) return { held: 0, stops: 0, hazards: 0, startup: 0 }
+      const lineIds = lines.map(line => line.id)
+
+      const [stops, hazards, timeZone, settings] = await Promise.all([
+        listMfgStops({ organizationId, lineIds, notReviewed: true }),
+        listMfgHazards({ organizationId, lineIds }),
+        mfgTimeZone(organizationId),
+        loadMfgSettings(organizationId)
+      ])
+
+      const today = mfgToday(timeZone)
+
+      return {
+        held: lines.filter(line => line.status === 'safety_hold').length,
+        stops: stops.length,
+        hazards: hazards.filter(hazard => hazard.status !== 'closed' && hazard.review_due_on && hazard.review_due_on < today).length,
+        startup: lines.filter(line => startupMissing(line, today, settings)).length
+      }
+    })
+
+    if (mfg !== null) {
+      attention.push({ key: 'mfg-lines-held', label: 'Production lines on safety hold', count: mfg.held, href: '/manufacturing/lines?status=safety_hold', tone: 'danger' })
+      attention.push({ key: 'mfg-stops-open', label: 'Safety stops not yet reviewed', count: mfg.stops, href: '/manufacturing#stops', tone: 'warning' })
+      attention.push({ key: 'mfg-hazard-reviews', label: 'Line hazard reviews overdue', count: mfg.hazards, href: '/manufacturing#hazards', tone: 'warning' })
+      attention.push({ key: 'mfg-startup-missing', label: "Lines without today's startup check", count: mfg.startup, href: '/manufacturing/lines?startup=missing', tone: 'warning' })
+    }
   }
 
   if (oshaScope && incidents) {

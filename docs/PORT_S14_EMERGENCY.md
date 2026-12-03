@@ -102,12 +102,12 @@ The 2.0 menu: Emergency Management → **Emergency Alerts** (`/emergency/alerts`
 
 ## Remaining
 
-- SMS delivery: provider, per-person SMS consent and opt-out, the QR self-signup, and delivery receipts. In 1.0 this used AWS End User Messaging; 2.0 has no SMS provider yet. The delivery table already allows an `sms` channel.
+- QR self-signup for texts, and carrier delivery receipts. Port slice 26 added texts, consent and STOP handling (see `PORT_S26_MESSAGING.md`).
 - The CAP / digital signage (Mvix) feed.
-- Saved audience groups. 1.0 had static and dynamic groups; here, locations, departments and people are picked each time.
+- Saved audience groups for alerts. 1.0 had static and dynamic groups; here, locations, departments and people are picked each time. The saved groups from slice 26 are only used for announcements.
 - An alert approval step. 1.0 had the statuses but never used them.
 - Dashboard tile for alerts waiting on you, and a site-wide banner while an alert is active.
 - Drill reminders and a plan review-due reminder cron.
 - Raising a corrective action from a drill's after-action review.
-- Recipients are people with a Forge account. Employees without one are listed as not reached and get nothing until SMS exists.
+- The roll call covers people with a Forge account. Employees without one can now get the alert by text, if they have consented, but they can't respond and aren't in the roll call.
 - 1.0 data migration: emergency response records, alerts and templates.
