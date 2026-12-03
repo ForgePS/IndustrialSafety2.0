@@ -69,7 +69,8 @@ const STATUS_OPTIONS: Array<{ key: AssignmentStatusFilter; label: string }> = [
   { key: 'all', label: 'All statuses' }
 ]
 
-const field = 'border-input bg-card h-[38px] rounded-md border px-3 text-sm'
+// max-w-full: a select sizes to its longest option, and a long course name would push the page sideways on a phone.
+const field = 'border-input bg-card h-[38px] max-w-full rounded-md border px-3 text-sm'
 
 const personName = (item: { forge_personnel: Assignment['forge_personnel'] }) =>
   item.forge_personnel ? String(item.forge_personnel.first_name) + ' ' + String(item.forge_personnel.last_name) : 'Unknown'
