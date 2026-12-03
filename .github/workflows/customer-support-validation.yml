@@ -239,8 +239,20 @@ jobs:
           NEXT_PUBLIC_FORGE_PLATFORM_LOGIN_URL: http://localhost:4010/login
           NEXT_PUBLIC_FORGE_PLATFORM_LOGOUT_URL: http://localhost:4010/api/v1/auth/session/logout
         run: |
+          # The saved pid is pnpm's, and Next renames its server process to "next-server (v…)",
+          # so match that too. Then wait for port 3000 to free up: if the previous server still
+          # holds it, the cognito-mode server fails with EADDRINUSE and the old one answers instead.
           kill "$(cat /tmp/forge-smoke.pid)" || true
           pkill -f 'next start' || true
+          pkill -f 'next-server' || true
+          for i in $(seq 1 30); do
+            curl -s -o /dev/null --max-time 2 http://127.0.0.1:3000/ || break
+            sleep 1
+          done
+          if curl -s -o /dev/null --max-time 2 http://127.0.0.1:3000/; then
+            echo "Port 3000 is still in use after stopping the web app."
+            exit 1
+          fi
           pnpm --filter forge-industrial-safety-2.0-web build
 
       - name: Start local 1.0 sign-in and Forge web app in cognito mode
@@ -256,7 +268,8 @@ jobs:
           pnpm --filter forge-industrial-safety-2.0-web start --hostname 127.0.0.1 --port 3000 > /tmp/forge-smoke.log 2>&1 &
 
           for i in $(seq 1 90); do
-            if curl -sS -o /dev/null http://127.0.0.1:3000/ && curl -fsS -o /dev/null http://127.0.0.1:4010/login; then
+            # Ready only when 2.0 answers in cognito mode: a signed-out /dashboard redirects to 1.0's sign-in.
+            if curl -s -o /dev/null -w '%{redirect_url}' http://127.0.0.1:3000/dashboard | grep -q ':4010/login' && curl -fsS -o /dev/null http://127.0.0.1:4010/login; then
               exit 0
             fi
             sleep 2
