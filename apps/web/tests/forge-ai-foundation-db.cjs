@@ -149,7 +149,10 @@ async function main() {
   assert(!edit.ok && /append-only/.test(JSON.stringify(edit.data)), 'AI audit events cannot be edited',
     `${edit.status} ${JSON.stringify(edit.data)}`)
   const removal = await call(`/rest/v1/forge_ai_audit_events?id=eq.${event.id}`, { method: 'DELETE' })
-  assert(!removal.ok && /append-only/.test(JSON.stringify(removal.data)), 'AI audit events cannot be deleted',
+  // Refused either by the append-only trigger or, where service_role was never granted DELETE
+  // (the migration grants select/insert/update only), by Postgres itself before the trigger runs.
+  assert(!removal.ok && /append-only|permission denied for table forge_ai_audit_events/.test(JSON.stringify(removal.data)),
+    'AI audit events cannot be deleted',
     `${removal.status} ${JSON.stringify(removal.data)}`)
 
   await must(`/rest/v1/forge_ai_agent_runs?id=eq.${run.id}`, { method: 'DELETE', prefer: 'return=minimal' })
