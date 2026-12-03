@@ -27,7 +27,7 @@
     "legacy:dev": "cd legacy/forge-platform && npx -y pnpm@10.12.1 dev"
   },
   "devDependencies": {
-    "@playwright/test": "1.55.0",
+    "@playwright/test": "1.62.0",
     "@turbo/gen": "^2.4.2",
     "prettier": "^3.5.2",
     "prettier-plugin-tailwindcss": "^0.6.11",

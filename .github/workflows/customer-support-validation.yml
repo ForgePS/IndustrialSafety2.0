@@ -129,9 +129,7 @@ jobs:
         run: node apps/web/tests/waypoint-db.cjs
 
       - name: Install Playwright Chromium
-        run: |
-          pnpm add -Dw @playwright/test@1.55.0 --lockfile=false
-          pnpm exec playwright install --with-deps chromium
+        run: pnpm exec playwright install --with-deps chromium
 
       # Serve a production build: `next dev` compiled every route the suites visit, hit Next's
       # 80%-of-heap restart watcher mid-run and dropped connections (ERR_CONNECTION_REFUSED/RESET).
