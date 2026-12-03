@@ -96,7 +96,7 @@ const ObservationList = ({
       </div>
 
       <Card>
-        <CardContent className='grid gap-4 p-5 md:grid-cols-2 xl:grid-cols-5'>
+        <CardContent className='grid grid-cols-1 gap-4 p-5 md:grid-cols-2 xl:grid-cols-5'>
           <div className='relative xl:col-span-2'>
             <TbSearch className='text-textSecondary absolute left-3 top-1/2 -translate-y-1/2' />
             <Input

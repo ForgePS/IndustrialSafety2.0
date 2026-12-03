@@ -14,7 +14,7 @@ import { requireTenantPermission } from '@/lib/forgeTenantAuth'
 export const metadata: Metadata = { title: 'Training Records' }
 
 const usDate = (iso: string | null) => (iso ? `${iso.slice(5, 7)}/${iso.slice(8, 10)}/${iso.slice(0, 4)}` : '—')
-const field = 'border-input bg-card h-[38px] rounded-md border px-3 text-sm'
+const field = 'border-input bg-card h-[38px] max-w-full rounded-md border px-3 text-sm'
 const KEYS = ['course', 'q', 'from', 'to', 'source', 'result']
 
 const TrainingRecordsPage = async ({ searchParams }: { searchParams: Promise<Record<string, string | string[] | undefined>> }) => {
