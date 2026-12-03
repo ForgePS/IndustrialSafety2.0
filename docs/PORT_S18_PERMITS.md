@@ -166,7 +166,7 @@ All four can be scoped to locations. Default grants by role:
 
 ## Schema
 
-`20261123100000_s18_permits.sql`:
+`20261123090000_s18_permits.sql`:
 - **Tables:**
   - `forge_permit_settings`, `forge_permit_sequences`, `forge_confined_spaces`, `forge_permits`;
   - `forge_permit_check_definitions` (built-in items have no organization) and `forge_permit_checks`;

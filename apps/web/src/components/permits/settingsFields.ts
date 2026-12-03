@@ -1,6 +1,6 @@
 /**
  * Port slice 18: the company permit settings, with the same ranges the database checks
- * (forge_permit_settings in 20261123100000_s18_permits.sql). Shared by the settings form and the save action.
+ * (forge_permit_settings in 20261123090000_s18_permits.sql). Shared by the settings form and the save action.
  */
 
 type NumberField = { key: string; kind: 'number'; label: string; help?: string; min: number; max: number; integer?: boolean; step?: number; group: string }

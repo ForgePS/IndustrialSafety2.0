@@ -1,7 +1,7 @@
 /**
  * Port slice 18: rules for high-risk work permits (confined space, hot work, working at heights, energized electrical
  * work) on one Permit-to-Work engine. Pure functions, shared by pages, actions and tests. The database enforces the
- * same rules in its workflow functions (supabase/migrations/20261123100000_s18_permits.sql); these give the page
+ * same rules in its workflow functions (supabase/migrations/20261123090000_s18_permits.sql); these give the page
  * the same answer before it asks.
  */
 
