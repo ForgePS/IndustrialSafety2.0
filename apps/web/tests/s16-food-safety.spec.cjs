@@ -77,6 +77,12 @@ const open = async (page, url) => {
   return response
 }
 
+// Success toasts sit over the header actions (and stay while hovered); reload to clear them before clicking one.
+const clearToasts = async page => {
+  await page.reload()
+  await page.waitForLoadState('networkidle')
+}
+
 const form = (page, name) => page.locator(`form[data-food-form="${name}"]`)
 
 test('admin writes a plan, submits it and cannot approve their own submission', async ({ page }) => {
@@ -135,6 +141,7 @@ test('admin writes a plan, submits it and cannot approve their own submission', 
 
   await page.getByRole('button', { name: 'Submit for approval' }).click()
   await expect(page.locator('[data-status="in_review"]').first()).toBeVisible()
+  await clearToasts(page)
   await page.getByRole('button', { name: 'Approve plan' }).click()
   await expect(page.getByText(/Someone other than the person who submitted it/)).toBeVisible()
 
