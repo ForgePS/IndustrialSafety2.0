@@ -7,6 +7,7 @@ import { getScopedInspections } from '@/lib/forgeInspections'
 import { getScopedAssets } from '@/lib/forgeAssets'
 import { getScopedQrCodes } from '@/lib/forgeQr'
 import { getScopedLotoProcedures } from '@/lib/forgeLoto'
+import { listDeviations, listLots, listPlans, monitoringBoard, viewRightsFor } from '@/lib/forgeFoodSafety'
 import { getScopedTasks } from '@/lib/forgeTasks'
 import { listObservations } from '@/lib/forgeObservations'
 import { listRisks, loadRisk } from '@/lib/forgeRiskRegister'
@@ -266,6 +267,22 @@ const definitions: Record<string, any> = {
         limit: { type: ['integer','null'], minimum: 1, maximum: 50, description: 'Maximum records to return, or null for the default.' }
       },
       required: ['query','status','review_due_only','limit'],
+      additionalProperties: false
+    }
+  },
+  search_food_safety: {
+    type: 'function',
+    name: 'search_food_safety',
+    description: 'Search Food Safety within the user permission scope: food safety plans, controls overdue or never monitored, open deviations, lots on hold. Filter by text (plan, control code, lot number, location) and focus.',
+    strict: true,
+    parameters: {
+      type: 'object',
+      properties: {
+        query: { type: 'string' },
+        focus: { type: 'string', enum: ['all', 'plans', 'monitoring', 'deviations', 'lots_on_hold'] },
+        limit: { type: ['integer','null'], minimum: 1, maximum: 50, description: 'Maximum records per section, or null for the default.' }
+      },
+      required: ['query','focus','limit'],
       additionalProperties: false
     }
   },
@@ -1027,6 +1044,45 @@ const executeToolValue = async ({
           scan_count: Number(item.scan_count || 0),
           last_scanned_at: item.last_scanned_at
         }))
+    }
+
+    case 'search_food_safety': {
+      if (!permission) return { denied: true, reason: 'Food Safety permission is not available.' }
+      const rights = await viewRightsFor(organizationId, userId, permission)
+      const limit = limitValue(args.limit)
+      const focus = String(args.focus || 'all')
+      const query = String(args.query || '')
+      const result: Record<string, unknown> = {}
+
+      if (focus === 'all' || focus === 'plans') {
+        result.plans = (await listPlans(organizationId, rights))
+          .filter((item: any) => searchMatch([item.plan_number, item.title, item.status, item.locations?.name], query))
+          .slice(0, limit)
+          .map((item: any) => ({ record_type: 'food_plan', id: item.id, plan_number: item.plan_number, version: item.version, title: item.title, status: item.status, location: item.locations?.name || null, reanalysis_due_on: item.reanalysis_due_on }))
+      }
+
+      if (focus === 'all' || focus === 'monitoring') {
+        result.controls_needing_readings = (await monitoringBoard(organizationId, rights))
+          .filter((item: any) => item.due !== 'ok' && searchMatch([item.code, item.name, item.plan?.plan_number, item.plan?.locations?.name], query))
+          .slice(0, limit)
+          .map((item: any) => ({ record_type: 'food_control', id: item.id, code: item.code, name: item.name, plan_id: item.plan_id, monitoring_status: item.due, last_reading_at: item.last?.recorded_at || null, frequency_minutes: item.frequency_minutes }))
+      }
+
+      if (focus === 'all' || focus === 'deviations') {
+        result.open_deviations = (await listDeviations(organizationId, rights, 'active'))
+          .filter((item: any) => searchMatch([item.deviation_number, item.description, item.forge_food_controls?.code, item.locations?.name], query))
+          .slice(0, limit)
+          .map((item: any) => ({ record_type: 'food_deviation', id: item.id, deviation_number: item.deviation_number, status: item.status, disposition: item.disposition, detected_at: item.detected_at, control: item.forge_food_controls?.code || null, summary: fenceUntrustedExcerpt(String(item.description || '').slice(0, 300)) }))
+      }
+
+      if (focus === 'all' || focus === 'lots_on_hold') {
+        result.lots_on_hold = (await listLots(organizationId, rights, { status: 'on_hold' }))
+          .filter((item: any) => searchMatch([item.lot_number, item.material_name, item.forge_food_products?.name, item.locations?.name], query))
+          .slice(0, limit)
+          .map((item: any) => ({ record_type: 'food_lot', id: item.id, lot_number: item.lot_number, item: item.forge_food_products?.name || item.material_name, location: item.locations?.name || null, hold_reason: fenceUntrustedExcerpt(String(item.status_reason || '').slice(0, 300)) }))
+      }
+
+      return result
     }
 
     case 'search_loto': {

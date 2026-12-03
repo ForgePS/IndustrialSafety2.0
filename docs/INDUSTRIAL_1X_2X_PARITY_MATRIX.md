@@ -95,7 +95,7 @@ These are product requirements that should be delivered after or alongside parit
 
 | 2.0 addition | Target |
 | --- | --- |
-| Food Safety | Specialty program using shared forms, inspections, CAPA, training, documents and reporting |
+| Food Safety | **Built in slice 16** (`docs/S16_FOOD_SAFETY.md`): plans, monitoring, deviations, verification, lots and recalls, prerequisite programs, suppliers and change control on the shared CAPA, notifications, audit, reporting and Forge AI services |
 | Grain Facilities Sanitation | Specialty program with sanitation schedules, inspections, findings, CAPA, documents and verification |
 | Permit-to-Work engine | Shared workflow engine underpinning Confined Space, Hot Work, Heights, Electrical and future permit types |
 | Universal Workflow Engine | Shared state transitions, approvals, returns, verification, closeout, escalation and history |

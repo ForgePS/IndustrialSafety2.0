@@ -6,6 +6,7 @@ import { getScopedDriverFiles } from '@/lib/forgeDot'
 import { getScopedEnvEvents } from '@/lib/forgeEnvironmental'
 import { getScopedIncidents } from '@/lib/forgeIncidents'
 import { getScopedInspections } from '@/lib/forgeInspections'
+import { listDeviations, listLogs, listLots, viewRightsFor } from '@/lib/forgeFoodSafety'
 import { getScopedLockouts, getScopedLotoProcedures } from '@/lib/forgeLoto'
 import { getScopedOshaCases } from '@/lib/forgeOsha'
 import { getScopedPersonnel } from '@/lib/forgePersonnel'
@@ -711,6 +712,159 @@ export const REPORTS: ReportDefinition[] = [
           }
         })
       )
+    }
+  },
+
+  // -------------------------------------------------------------------------
+  // Food Safety (slice 16)
+  // -------------------------------------------------------------------------
+  {
+    key: 'food_safety.monitoring',
+    name: 'Food safety monitoring log',
+    description: 'CCP and preventive control readings in the period, with the limits, the result, who took them and whether they were reviewed. Group by control or result.',
+    module: 'Food Safety',
+    permission: 'food_safety.view',
+    columns: [
+      { key: 'recorded_at', label: 'Taken', type: 'datetime' },
+      { key: 'control', label: 'Control', type: 'text' },
+      { key: 'reading', label: 'Reading', type: 'text' },
+      { key: 'result', label: 'Result', type: 'text' },
+      { key: 'lot', label: 'Lot', type: 'text' },
+      { key: 'location', label: 'Location', type: 'text' },
+      { key: 'recorded_by', label: 'Recorded by', type: 'text' },
+      { key: 'reviewed', label: 'Reviewed', type: 'boolean' },
+      { key: 'review_due', label: 'Review due', type: 'date' }
+    ],
+    dateLabel: 'Taken',
+    defaultPreset: '30d',
+    statuses: [
+      { key: 'within', label: 'Within limits' },
+      { key: 'outside', label: 'Outside limit' },
+      { key: 'unreviewed', label: 'Not reviewed' }
+    ],
+    groupable: ['control', 'result', 'location', 'recorded_by'],
+    load: async ({ organizationId, userId, permission, params }) => {
+      const rows = await listLogs(organizationId, await viewRightsFor(organizationId, userId, permission), { limit: 5000 })
+
+      return rows
+        .filter((row: any) => !row.voided_at)
+        .map((row: any): ReportRecord => ({
+          day: isoDay(row.recorded_at),
+          locationId: row.location_id,
+          status: params.status === 'unreviewed' ? (row.reviewed_at ? 'reviewed' : 'unreviewed') : row.within_limits ? 'within' : 'outside',
+          cells: {
+            recorded_at: row.recorded_at,
+            control: row.forge_food_controls ? `${row.forge_food_controls.code} ${row.forge_food_controls.name}` : null,
+            reading: row.numeric_value !== null ? `${Number(row.numeric_value)}${row.forge_food_controls?.unit ? ' ' + row.forge_food_controls.unit : ''}` : row.passed ? 'Pass' : 'Fail',
+            result: row.within_limits ? 'Within limits' : 'Outside limit',
+            lot: row.forge_food_lots?.lot_number || null,
+            location: lookupName(row.locations),
+            recorded_by: row.recorder || null,
+            reviewed: Boolean(row.reviewed_at),
+            review_due: row.reviewDueOn
+          }
+        }))
+    }
+  },
+  {
+    key: 'food_safety.deviations',
+    name: 'Food safety deviations',
+    description: 'Deviations found in the period with the control, disposition of the affected food, status and Corrective Action.',
+    module: 'Food Safety',
+    permission: 'food_safety.view',
+    columns: [
+      { key: 'deviation_number', label: 'Deviation', type: 'text' },
+      { key: 'detected_at', label: 'Found', type: 'datetime' },
+      { key: 'plan', label: 'Plan', type: 'text' },
+      { key: 'control', label: 'Control', type: 'text' },
+      { key: 'location', label: 'Location', type: 'text' },
+      { key: 'description', label: 'What happened', type: 'text' },
+      { key: 'root_cause', label: 'Root cause', type: 'text' },
+      { key: 'disposition', label: 'Disposition', type: 'text' },
+      { key: 'status', label: 'Status', type: 'text' },
+      { key: 'closed_at', label: 'Closed', type: 'date' }
+    ],
+    dateLabel: 'Found',
+    defaultPreset: '90d',
+    statuses: [
+      { key: 'open', label: 'Open' },
+      { key: 'corrected', label: 'Corrected' },
+      { key: 'closed', label: 'Closed' },
+      { key: 'voided', label: 'Voided' }
+    ],
+    groupable: ['plan', 'control', 'disposition', 'status', 'location'],
+    load: async ({ organizationId, userId, permission }) => {
+      const rows = await listDeviations(organizationId, await viewRightsFor(organizationId, userId, permission))
+
+      return rows.map((row: any): ReportRecord => ({
+        day: isoDay(row.detected_at),
+        locationId: row.location_id,
+        status: row.status,
+        cells: {
+          deviation_number: row.deviation_number,
+          detected_at: row.detected_at,
+          plan: row.forge_food_plans ? `${row.forge_food_plans.plan_number} v${row.forge_food_plans.version}` : null,
+          control: row.forge_food_controls?.code || null,
+          location: lookupName(row.locations),
+          description: row.description,
+          root_cause: row.root_cause,
+          disposition: humanizeKey(row.disposition),
+          status: humanizeKey(row.status),
+          closed_at: row.closed_at
+        }
+      }))
+    }
+  },
+  {
+    key: 'food_safety.lots',
+    name: 'Lot register',
+    description: 'Lots received or made in the period with supplier, quantity and status. Pick "On hold" for everything held now.',
+    module: 'Food Safety',
+    permission: 'food_safety.view',
+    columns: [
+      { key: 'lot_number', label: 'Lot', type: 'text' },
+      { key: 'lot_type', label: 'Type', type: 'text' },
+      { key: 'item', label: 'Product / material', type: 'text' },
+      { key: 'supplier', label: 'Supplier', type: 'text' },
+      { key: 'quantity', label: 'Quantity', type: 'number' },
+      { key: 'unit', label: 'Unit', type: 'text' },
+      { key: 'produced_on', label: 'Received / produced', type: 'date' },
+      { key: 'expires_on', label: 'Expires', type: 'date' },
+      { key: 'location', label: 'Location', type: 'text' },
+      { key: 'status', label: 'Status', type: 'text' },
+      { key: 'status_reason', label: 'Reason', type: 'text' }
+    ],
+    dateLabel: 'Received / produced',
+    defaultPreset: '90d',
+    statuses: [
+      { key: 'pending', label: 'Pending release' },
+      { key: 'released', label: 'Released' },
+      { key: 'on_hold', label: 'On hold' },
+      { key: 'rejected', label: 'Rejected' },
+      { key: 'destroyed', label: 'Destroyed' }
+    ],
+    groupable: ['lot_type', 'item', 'supplier', 'status', 'location'],
+    load: async ({ organizationId, userId, permission }) => {
+      const rows = await listLots(organizationId, await viewRightsFor(organizationId, userId, permission))
+
+      return rows.map((row: any): ReportRecord => ({
+        day: row.produced_on,
+        locationId: row.location_id,
+        status: row.status,
+        cells: {
+          lot_number: row.lot_number,
+          lot_type: humanizeKey(row.lot_type),
+          item: row.forge_food_products?.name || row.material_name,
+          supplier: row.forge_food_suppliers?.name || null,
+          quantity: Number(row.quantity),
+          unit: row.unit,
+          produced_on: row.produced_on,
+          expires_on: row.expires_on,
+          location: lookupName(row.locations),
+          status: humanizeKey(row.status),
+          status_reason: row.status_reason
+        }
+      }))
     }
   }
 ]
