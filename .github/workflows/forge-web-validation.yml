@@ -35,7 +35,7 @@ jobs:
       - uses: actions/checkout@v7
       - uses: supabase/setup-cli@v2
         with:
-          version: 2.108.0
+          version: 3.5.0
       - name: Apply migrations to a fresh local database
         working-directory: apps/web
         run: supabase db start
