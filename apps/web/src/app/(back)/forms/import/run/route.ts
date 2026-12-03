@@ -5,6 +5,7 @@ import { getEffectiveTenantAccess } from '@/lib/forgeEffectiveAccess'
 import { runFormCatalogImport } from '@/lib/forgeFormImport'
 import { MAX_FORM_IMPORT_BYTES } from '@/lib/forgeFormImportRules'
 import { getTenantContext } from '@/lib/forgeTenantContext'
+import { FORM_OVERHEAD_BYTES, readFormCapped } from '@/lib/forgeUploadBody'
 
 /**
  * Port slice 9: runs the Forge 1.0 form catalog import (forms.manage). A route handler rather than a server
@@ -45,7 +46,10 @@ export async function POST(request: Request) {
 
   if (length > MAX_FORM_IMPORT_BYTES + 64 * 1024) return fail('The file is larger than 20 MB.', 413)
 
-  const form = await request.formData().catch(() => null)
+  const read = await readFormCapped(request, MAX_FORM_IMPORT_BYTES + FORM_OVERHEAD_BYTES)
+
+  if ('tooBig' in read) return fail('The file is larger than 20 MB.', 413)
+  const form = 'form' in read ? read.form : null
   const file = form?.get('file')
   const dryRun = String(form?.get('dryRun') ?? '1') !== '0'
 

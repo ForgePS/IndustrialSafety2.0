@@ -6,6 +6,7 @@ import { createServiceRoleClient } from '@repo/supabase/server'
 import { getEffectiveTenantAccess } from '@/lib/forgeEffectiveAccess'
 import { allowedPermission, canEditFormSubmission } from '@/lib/forgeFormSubmissions'
 import { getTenantContext } from '@/lib/forgeTenantContext'
+import { FORM_OVERHEAD_BYTES, readFormCapped } from '@/lib/forgeUploadBody'
 import { storage } from '@/lib/platform/storage'
 
 /**
@@ -35,7 +36,10 @@ export async function POST(request: Request) {
 
   if (!allowedPermission(access, 'forms.submit') && !allowedPermission(access, 'forms.edit')) return fail('Not found.', 404)
 
-  const form = await request.formData().catch(() => null)
+  const read = await readFormCapped(request, MAX_BYTES + FORM_OVERHEAD_BYTES)
+
+  if ('tooBig' in read) return fail('Each photo must be under 10 MB.', 413)
+  const form = 'form' in read ? read.form : null
   const submissionId = String(form?.get('submissionId') || '')
   const file = form?.get('file')
 

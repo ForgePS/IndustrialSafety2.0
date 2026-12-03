@@ -10,6 +10,7 @@ import { KNOWLEDGE_MAX_FILE_BYTES, KnowledgeDocumentError, extractKnowledgeDocum
 import { createForgeAiKnowledgeVersion, indexForgeAiKnowledgeSource } from '@/lib/forgeAiKnowledge'
 import { getEffectiveTenantAccess } from '@/lib/forgeEffectiveAccess'
 import { getTenantContext } from '@/lib/forgeTenantContext'
+import { FORM_OVERHEAD_BYTES, readFormCapped } from '@/lib/forgeUploadBody'
 
 export const dynamic = 'force-dynamic'
 
@@ -59,7 +60,10 @@ export async function POST(request: Request) {
 
   if (!allowed) return NextResponse.json({ error: 'You do not have permission to manage Forge AI knowledge.' }, { status: 403 })
 
-  const form = await request.formData().catch(() => null)
+  const read = await readFormCapped(request, KNOWLEDGE_MAX_FILE_BYTES + FORM_OVERHEAD_BYTES)
+
+  if ('tooBig' in read) return NextResponse.json({ error: 'Files must be 10 MB or smaller.' }, { status: 413 })
+  const form = 'form' in read ? read.form : null
   const file = form?.get('file')
 
   if (!form || !(file instanceof File)) return NextResponse.json({ error: 'Choose a file to upload.' }, { status: 400 })

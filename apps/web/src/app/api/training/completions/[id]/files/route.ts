@@ -6,6 +6,7 @@ import { looksLikeDotFile } from '@/lib/forgeDotRules'
 import { TRAINING_FILES_BUCKET, completionAccess } from '@/lib/forgeTrainingFiles'
 import { ATTACHMENT_MAX_BYTES, ATTACHMENT_TYPES, attachmentTypeFromName } from '@/lib/forgeTrainingReportRules'
 import { getTenantContext } from '@/lib/forgeTenantContext'
+import { FORM_OVERHEAD_BYTES, readFormCapped } from '@/lib/forgeUploadBody'
 import { writeForgeAudit } from '@/lib/forgeAudit'
 import { storage } from '@/lib/platform/storage'
 
@@ -44,7 +45,11 @@ export async function POST(request: Request, { params }: { params: Promise<{ id:
   if (!access?.canEdit) return NextResponse.json({ error: 'Not found.' }, { status: 404 })
 
   const organizationId = context.activeOrganization.id
-  const form = await request.formData()
+  const read = await readFormCapped(request, ATTACHMENT_MAX_BYTES + FORM_OVERHEAD_BYTES)
+
+  if ('tooBig' in read) return NextResponse.json({ error: 'Files must be under 12 MB.' }, { status: 413 })
+  if (!('form' in read)) return NextResponse.json({ error: 'Choose a file under 12 MB.' }, { status: 400 })
+  const form = read.form
   const file = form.get('file')
 
   if (!(file instanceof File) || file.size < 1 || file.size > ATTACHMENT_MAX_BYTES) {

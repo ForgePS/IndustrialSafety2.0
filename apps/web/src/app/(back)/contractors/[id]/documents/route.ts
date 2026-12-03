@@ -4,6 +4,7 @@ import { createServiceRoleClient } from '@repo/supabase/server'
 
 import { writeForgeAudit } from '@/lib/forgeAudit'
 import { cleanDocumentInput } from '@/lib/forgeContractorRules'
+import { FORM_OVERHEAD_BYTES, readFormCapped } from '@/lib/forgeUploadBody'
 import { CONTRACTOR_BUCKET, CONTRACTOR_FILE_MAX_BYTES, contractorRights, loadCompany } from '@/lib/forgeContractors'
 import { routeFail, sameOrigin } from '@/lib/forgeDocumentRoute'
 import { safeFileName } from '@/lib/forgeDocumentRules'
@@ -32,7 +33,10 @@ export async function POST(request: Request, { params }: { params: Promise<{ id:
 
   if (!found || !found.canManage || found.company.archived_at) return routeFail('Not found.', 404)
 
-  const form = await request.formData().catch(() => null)
+  const read = await readFormCapped(request, CONTRACTOR_FILE_MAX_BYTES + FORM_OVERHEAD_BYTES)
+
+  if ('tooBig' in read) return routeFail('Files must be 12 MB or smaller.', 413)
+  const form = 'form' in read ? read.form : null
 
   if (!form) return routeFail('Send the document details.', 400)
 

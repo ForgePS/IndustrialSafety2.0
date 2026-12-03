@@ -5,6 +5,7 @@ import { callHelpdeskRpc, getRequestMeta, isUuid } from '@/lib/forgeHelpdeskAcce
 import { HELPDESK_BUCKET, validateAttachment } from '@/lib/forgeHelpdeskAttachments'
 import { getHelpdeskSettings } from '@/lib/forgeHelpdeskData'
 import { isSameOrigin, jsonError, resolveTicketActor } from '@/lib/forgeHelpdeskHttp'
+import { FORM_OVERHEAD_BYTES, readFormCapped } from '@/lib/forgeUploadBody'
 import { storage } from '@/lib/platform/storage'
 
 export async function POST(request: Request, { params }: { params: Promise<{ id: string }> }) {
@@ -19,7 +20,11 @@ export async function POST(request: Request, { params }: { params: Promise<{ id:
 
   if (!actor) return jsonError('Ticket not found.', 404)
 
-  const form = await request.formData()
+  const read = await readFormCapped(request, maxBytes + FORM_OVERHEAD_BYTES)
+
+  if ('tooBig' in read) return jsonError('File is too large.', 413)
+  if (!('form' in read)) return jsonError('Choose a file to attach.', 400)
+  const form = read.form
   const file = form.get('file')
 
   if (!(file instanceof File)) return jsonError('Choose a file to attach.', 400)

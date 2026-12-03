@@ -4,6 +4,7 @@ import { createServiceRoleClient } from '@repo/supabase/server'
 
 import { LOTO_PHOTO_MAX_BYTES, LOTO_PHOTO_TYPES, LOTO_PHOTOS_PER_SLOT } from '@/lib/forgeLotoRules'
 import { audit, looksLikePhoto, requireProcedureInScope, tenantPermissionOrNull } from '@/lib/forgeLotoServer'
+import { FORM_OVERHEAD_BYTES, readFormCapped } from '@/lib/forgeUploadBody'
 import { storage } from '@/lib/platform/storage'
 
 const sameOrigin = (request: Request) => {
@@ -31,7 +32,11 @@ export async function POST(request: Request) {
 
   if (!context) return NextResponse.json({ error: 'Not found.' }, { status: 404 })
 
-  const form = await request.formData()
+  const read = await readFormCapped(request, LOTO_PHOTO_MAX_BYTES + FORM_OVERHEAD_BYTES)
+
+  if ('tooBig' in read) return NextResponse.json({ error: 'Photos must be under 10 MB.' }, { status: 413 })
+  if (!('form' in read)) return NextResponse.json({ error: 'Choose a photo under 10 MB.' }, { status: 400 })
+  const form = read.form
   const file = form.get('file')
   const procedureId = String(form.get('procedureId') || '')
   const energySourceId = String(form.get('energySourceId') || '') || null
