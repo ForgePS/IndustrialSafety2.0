@@ -2,7 +2,7 @@
   "product": "forge-industrial-safety-2.0",
   "version": "2.0.0",
   "basePath": "/v2",
-  "schemaVersion": "20261205110000",
+  "schemaVersion": "20261206100000",
   "database": {
     "schema": "forge2",
     "ledger": "forge2.schema_migrations"
@@ -1381,6 +1381,102 @@
       "key": "fleet.view",
       "feature": "fleet",
       "group": "Fleet",
+      "action": "view",
+      "scopes": [
+        "own",
+        "assigned",
+        "location",
+        "division",
+        "organization"
+      ],
+      "defaultScope": "organization",
+      "tenantAssignable": true,
+      "sensitive": false
+    },
+    {
+      "key": "food_safety.approve",
+      "feature": "food_safety",
+      "group": "Food Safety",
+      "action": "approve",
+      "scopes": [
+        "own",
+        "assigned",
+        "location",
+        "division",
+        "organization"
+      ],
+      "defaultScope": "organization",
+      "tenantAssignable": true,
+      "sensitive": true
+    },
+    {
+      "key": "food_safety.manage",
+      "feature": "food_safety",
+      "group": "Food Safety",
+      "action": "manage",
+      "scopes": [
+        "own",
+        "assigned",
+        "location",
+        "division",
+        "organization"
+      ],
+      "defaultScope": "organization",
+      "tenantAssignable": true,
+      "sensitive": false
+    },
+    {
+      "key": "food_safety.record",
+      "feature": "food_safety",
+      "group": "Food Safety",
+      "action": "record",
+      "scopes": [
+        "own",
+        "assigned",
+        "location",
+        "division",
+        "organization"
+      ],
+      "defaultScope": "organization",
+      "tenantAssignable": true,
+      "sensitive": false
+    },
+    {
+      "key": "food_safety.settings",
+      "feature": "food_safety",
+      "group": "Food Safety",
+      "action": "settings",
+      "scopes": [
+        "own",
+        "assigned",
+        "location",
+        "division",
+        "organization"
+      ],
+      "defaultScope": "organization",
+      "tenantAssignable": true,
+      "sensitive": false
+    },
+    {
+      "key": "food_safety.verify",
+      "feature": "food_safety",
+      "group": "Food Safety",
+      "action": "verify",
+      "scopes": [
+        "own",
+        "assigned",
+        "location",
+        "division",
+        "organization"
+      ],
+      "defaultScope": "organization",
+      "tenantAssignable": true,
+      "sensitive": false
+    },
+    {
+      "key": "food_safety.view",
+      "feature": "food_safety",
+      "group": "Food Safety",
       "action": "view",
       "scopes": [
         "own",
@@ -5242,6 +5338,17 @@
       "routeLive": true
     },
     {
+      "key": "nav.food_safety",
+      "parent": null,
+      "label": "Food Safety",
+      "route": "/food-safety",
+      "feature": "food_safety",
+      "category": "Compliance Programs",
+      "sortOrder": 170,
+      "enabled": true,
+      "routeLive": true
+    },
+    {
       "key": "nav.forge_ai",
       "parent": null,
       "label": "Forge AI",
@@ -5763,6 +5870,25 @@
       "/fleet/vehicles/[id]/documents/[documentId]",
       "/fleet/vehicles/[id]/edit",
       "/fleet/vehicles/new",
+      "/food-safety",
+      "/food-safety/changes",
+      "/food-safety/changes/[id]",
+      "/food-safety/changes/new",
+      "/food-safety/deviations",
+      "/food-safety/deviations/[id]",
+      "/food-safety/lots",
+      "/food-safety/lots/[id]",
+      "/food-safety/lots/traces/[id]",
+      "/food-safety/monitoring",
+      "/food-safety/plans",
+      "/food-safety/plans/[id]",
+      "/food-safety/plans/new",
+      "/food-safety/products/[id]",
+      "/food-safety/programs",
+      "/food-safety/programs/[id]",
+      "/food-safety/settings",
+      "/food-safety/suppliers",
+      "/food-safety/suppliers/[id]",
       "/forklifts",
       "/forklifts/checks",
       "/forklifts/checks/[checkId]",
