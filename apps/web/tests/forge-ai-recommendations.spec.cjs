@@ -74,6 +74,28 @@ async function signIn(page, email) {
   await page.waitForURL(url => !url.pathname.startsWith('/auth/login'), { timeout: 60000 })
 }
 
+// The chat route allows requests_per_minute user messages per person per minute, and the Forge AI specs run just
+// before this one chat as the same admin. Wait (up to a little over a minute) until the admin is under the limit,
+// counting the same rows the route counts, so the check never fails with a 429.
+const waitForChatSlot = async (organizationId, userId) => {
+  const [settings] = await rest(`/rest/v1/forge_ai_tenant_settings?organization_id=eq.${organizationId}&select=requests_per_minute`)
+  const limit = settings?.requests_per_minute ?? 12
+  const deadline = Date.now() + 75000
+
+  for (;;) {
+    const since = new Date(Date.now() - 60000).toISOString()
+    const recent = await rest(
+      `/rest/v1/forge_ai_messages?organization_id=eq.${organizationId}&user_id=eq.${userId}&role=eq.user&created_at=gte.${encodeURIComponent(since)}&select=created_at&order=created_at`
+    )
+
+    if (recent.length < limit) return
+    if (Date.now() > deadline) throw new Error(`Still ${recent.length} chat requests in the last minute (limit ${limit}).`)
+
+    // The oldest one leaves the window first.
+    await new Promise(resolve => setTimeout(resolve, Math.max(Date.parse(recent[0].created_at) + 60500 - Date.now(), 500)))
+  }
+}
+
 // Open a recommendation card by its id and return it.
 const openCard = async (page, rec) => {
   await page.goto(baseURL + '/ai/recommendations')
@@ -320,6 +342,7 @@ test('a rejected action closes its recommendation with the reason and creates no
 
 test('the monitoring agent reads recommendations through its tool', async ({ page }) => {
   await signIn(page, 'admin@forge2.local')
+  await waitForChatSlot(CYPRESS, ADMIN)
 
   const res = await page.request.post(baseURL + '/api/forge-ai/chat', {
     data: {

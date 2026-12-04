@@ -112,7 +112,7 @@ export const runReport = async ({
   const permission = grantOf(resolved, report.permission) as EffectivePermission
 
   try {
-    const records = await report.load({ organizationId, userId, permission, params, today })
+    const records = await report.load({ organizationId, userId, permission, params, today, access: resolved })
     const visible = visibleColumns(report.columns, key => can(resolved, key))
     const result = runReportRules({ records, meta: report, params, visible, today })
 

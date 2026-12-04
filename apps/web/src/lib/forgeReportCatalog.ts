@@ -1,3 +1,6 @@
+import { loadNames, loadSources } from '@/lib/forgeAnalytics'
+import { MONTHLY_STAT_COLUMNS, monthlyStatRows } from '@/lib/forgeAnalyticsRules'
+import { addDaysIso } from '@/lib/forgeDashboardRules'
 import type { EffectivePermission } from '@/lib/forgeEffectiveAccess'
 import { getScopedAssets } from '@/lib/forgeAssets'
 import { capaReportFacts } from '@/lib/forgeCapaReportRules'
@@ -28,6 +31,9 @@ export type ReportLoadContext = {
   permission: EffectivePermission
   params: ReportParams
   today: string
+
+  /** Everything the person may do, for reports that read several modules (each with its own permission). */
+  access?: { effective: EffectivePermission[] }
 }
 
 export type ReportDefinition = ReportDefinitionMeta & {
@@ -103,6 +109,40 @@ const INCIDENT_STATUSES = labels(['draft', 'submitted', 'approved', 'closed'])
 // ---------------------------------------------------------------------------
 
 export const REPORTS: ReportDefinition[] = [
+  // Port slice 27: one row per month and location across the safety modules, each counted with the person's own
+  // permission for it (a module they can't see is left blank). Schedule it for a monthly safety pack.
+  {
+    key: 'analytics.monthly_stats',
+    name: 'Monthly safety statistics',
+    description: 'Incidents, injuries, recordables, observations, inspections, corrective actions, training and JSAs per month and location.',
+    module: 'Analytics',
+    permission: 'analytics.view',
+    columns: [{ key: 'month', label: 'Month', type: 'text' }, { key: 'location', label: 'Location', type: 'text' }, ...MONTHLY_STAT_COLUMNS.map(item => ({ key: item.key, label: item.label, type: 'number' as const }))],
+    dateLabel: 'Month',
+    defaultPreset: '12m',
+    groupable: ['month', 'location'],
+    load: async ({ organizationId, userId, today, access }) => {
+      if (!access) return []
+
+      // Whole months: a month's row counts when its last day (or today, for this month) is in the period.
+      const [sources, names] = await Promise.all([
+        loadSources({ organizationId, userId, access, from: addDaysIso(today, -5 * 366), to: today, todayIso: today }),
+        loadNames(organizationId)
+      ])
+
+      return monthlyStatRows(sources).map((row): ReportRecord => {
+        const [year, month] = row.month.split('-').map(Number)
+        const last = new Date(Date.UTC(year, month, 0)).toISOString().slice(0, 10)
+
+        return {
+          day: last < today ? last : today,
+          locationId: row.locationId,
+          status: null,
+          cells: { month: row.month, location: row.locationId ? names.locations.get(row.locationId) || 'Location' : 'No location', ...row.counts }
+        }
+      })
+    }
+  },
   {
     key: 'incidents.log',
     name: 'Incident log',
