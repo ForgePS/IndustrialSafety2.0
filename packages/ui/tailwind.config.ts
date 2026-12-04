@@ -138,6 +138,12 @@ const config: Omit<Config, 'content'> = {
           foreground: 'hsl(var(--destructive-foreground))',
           focus: 'hsl(var(--destructive-focus))'
         },
+        // Ported modules use text-error, border-error and bg-error/10 for overdue, held and failed
+        // states. Same red as destructive, so those classes render instead of silently doing nothing.
+        error: {
+          DEFAULT: 'hsl(var(--destructive))',
+          foreground: 'hsl(var(--destructive-foreground))'
+        },
         accent: {
           DEFAULT: 'hsl(var(--accent) / 0.1)',
           foreground: 'hsl(var(--accent-foreground))'
