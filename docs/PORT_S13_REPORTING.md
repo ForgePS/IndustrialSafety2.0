@@ -90,7 +90,7 @@ Seed fix: `seeds/35_assets_loto_training_ai.sql` no longer clears a training com
 ## Remaining
 
 - Schedule `/api/reporting/cron` (hourly).
-- No XLSX export; there is no spreadsheet library in 2.0. CSV opens in Excel.
+- No XLSX export yet. Slice 27 added a dependency-free writer (`src/lib/forgeXlsxWrite.ts`, used by Analytics), so Reporting can offer it next. CSV opens in Excel.
 - Saved-report favorites from 1.0 were dropped.
 - 1.0 reports not ported yet:
   - sanitation (MSS, cleaning, dust, pests, spills, findings)

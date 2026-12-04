@@ -2,12 +2,21 @@
   "product": "forge-industrial-safety-2.0",
   "version": "2.0.0",
   "basePath": "/v2",
-  "schemaVersion": "20261206100000",
+  "schemaVersion": "20261207100000",
   "database": {
     "schema": "forge2",
     "ledger": "forge2.schema_migrations"
   },
   "modules": [
+    {
+      "key": "analytics",
+      "name": "Analytics",
+      "category": "Analytics",
+      "type": "module",
+      "state": "enabled",
+      "requiresEntitlement": true,
+      "tenantConfigurable": true
+    },
     {
       "key": "assets_equipment",
       "name": "Assets & Equipment",
@@ -433,6 +442,22 @@
     }
   ],
   "permissions": [
+    {
+      "key": "analytics.view",
+      "feature": "analytics",
+      "group": "Analytics",
+      "action": "view",
+      "scopes": [
+        "own",
+        "assigned",
+        "location",
+        "division",
+        "organization"
+      ],
+      "defaultScope": "organization",
+      "tenantAssignable": true,
+      "sensitive": false
+    },
     {
       "key": "assets_equipment.assign",
       "feature": "assets_equipment",
@@ -5140,6 +5165,17 @@
   ],
   "navigation": [
     {
+      "key": "nav.analytics",
+      "parent": null,
+      "label": "Analytics",
+      "route": "/analytics",
+      "feature": "analytics",
+      "category": "System Tools",
+      "sortOrder": 258,
+      "enabled": true,
+      "routeLive": true
+    },
+    {
       "key": "nav.assets_equipment",
       "parent": null,
       "label": "Assets & Equipment",
@@ -5720,6 +5756,10 @@
       "/ai/settings",
       "/ai/usage",
       "/ai/watch",
+      "/analytics",
+      "/analytics/export",
+      "/analytics/performance",
+      "/analytics/performance/export",
       "/assets",
       "/assets/[id]",
       "/assets/[id]/maintenance/create",

@@ -44,7 +44,8 @@ This document is the working implementation ledger for Forge Industrial Safety 2
 | Calendar | Not built | Navigation placeholder exists; runtime/feature registry required |
 | Reminders | Not built | Navigation placeholder exists; runtime/feature registry required |
 | Messaging | Not built | Navigation placeholder exists; runtime/feature registry required |
-| Reporting | Partial | Forge AI Analytics exists; native reporting/report builder still required |
+| Reporting | Built (slice 13) | Report library with scoped runs, CSV/PDF, saved and scheduled reports, run history; slice 27 adds the monthly safety statistics report. See `docs/PORT_S13_REPORTING.md` |
+| Analytics | Built (slice 27) | Safety Intelligence Center (score, insights, trends, department and location scores, activity, DOT, LOTO, hotspots) and Performance Report (TRIR/DART, employees to support), Excel/CSV exports, every number scoped per module. See `docs/PORT_S27_ANALYTICS.md` |
 | Safety Supplies | Not built | Runtime and feature registry required |
 | Food Safety | Built (slice 16) | FSMA preventive controls / HACCP plans with versioning and change control, DB-evaluated CCP monitoring with automatic deviations and lot holds, records review, verification, lots with genealogy, shipments and mock recalls, prerequisite programs (sanitation schedules with LOTO links, environmental monitoring), approved suppliers, Big 9 allergen profiles, reports and Forge AI search. See `docs/S16_FOOD_SAFETY.md` |
 | Grain Sanitation | Not built | Runtime and feature registry required |
