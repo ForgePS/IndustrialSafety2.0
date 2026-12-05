@@ -1,14 +1,16 @@
 import { createServiceRoleClient } from '@repo/supabase/server'
 
+import { LEGACY_DOCUMENTS_BUCKET, s3DriverFromEnv } from './storageS3'
+
 /**
  * File storage for 2.0 server code. Every upload, download, signed link and delete goes through here,
- * so moving into 1.0's AWS swaps this driver for S3 without touching modules
+ * so moving into 1.0's AWS swaps this driver for S3 (storageS3.ts) without touching modules
  * (docs/INTEGRATION_2X_INTO_1X_PLAN.md). Callers authorize access before calling; the driver does not.
  *
  * Buckets are logical names. On Supabase they are Storage buckets; on S3 they become key prefixes.
  *
  * `forge-1x-documents` is 1.0's own document storage, which 2.0 keeps: files copied from 1.0 are read where 1.0 stored
- * them (paths are 1.0's object keys) and are never written or removed by 2.0. Only an S3 driver can reach it.
+ * them (paths are 1.0's object keys) and are never written or removed by 2.0. Only the S3 driver (storageS3.ts) reaches it.
  */
 export type StorageBucket =
   | 'forge-1x-documents'
@@ -43,7 +45,7 @@ export interface StorageDriver {
 
 const asError = (error: { message?: string } | null | undefined): StorageError | null => (error ? { message: error.message || 'Storage request failed.' } : null)
 
-export const LEGACY_DOCUMENTS_BUCKET = 'forge-1x-documents' as const
+export { LEGACY_DOCUMENTS_BUCKET }
 
 const legacyUnavailable = { message: "This file is in 1.0's file storage, which 2.0 can only read with the S3 storage driver." }
 
@@ -81,14 +83,20 @@ const supabaseDriver: StorageDriver = {
   }
 }
 
-const drivers: Record<string, StorageDriver> = { supabase: supabaseDriver }
+let s3Driver: StorageDriver | null = null
 
-/** The configured driver. FORGE_STORAGE_PROVIDER selects it; only `supabase` exists until the S3 driver lands. */
+const drivers: Record<string, () => StorageDriver> = {
+  supabase: () => supabaseDriver,
+  // Built on first use from AWS_REGION and FORGE_S3_* (storageS3.ts), then reused.
+  s3: () => (s3Driver ??= s3DriverFromEnv())
+}
+
+/** The configured driver. FORGE_STORAGE_PROVIDER selects it: `supabase` (default) or `s3` (1.0's AWS). */
 export const storage = (): StorageDriver => {
   const name = process.env.FORGE_STORAGE_PROVIDER || 'supabase'
   const driver = drivers[name]
 
   if (!driver) throw new Error(`Unknown FORGE_STORAGE_PROVIDER "${name}".`)
 
-  return driver
+  return driver()
 }
