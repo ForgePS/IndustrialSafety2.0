@@ -54,6 +54,7 @@ const C_PRIVACY = id()
 const C_DUPLICATE = id()
 const C_SITE = id()
 const C_ARCHIVED = id()
+const C_IMPORTED = id()
 const SUBJECT = `pw-legacy-sub-${RUN}`
 const DOMAIN = `pw-legacy-${RUN}.test`
 
@@ -164,7 +165,7 @@ const seedSource = () => {
        ${json({ caseNumber: '3', incidentId: I_APP, recordabilityStatus: 'RECORDABLE', caseOutcome: 'DAYS_AWAY', illnessCategory: '1', daysAway: 200, restrictedDays: 10, division: 'Milling', jobTitle: 'Operator', timeOfEvent: '4:04', timeOfEventAmPm: 'PM', gender: 'M', treatedInEr: 'true' })},
        now(), now(), null),
       (${q(C_PRIVACY)}, ${q(T)}, null, 'Privacy case', 'OPEN', '2025-03-02', null,
-       ${json(JSON.stringify({ privacyCase: true, injuryDate: '2025-03-02', employeeName: 'Privacy Case', division: 'Shipping', caseNumber: '1' }))},
+       ${json(JSON.stringify({ privacyCase: true, injuryDate: '2025-03-02', employeeName: 'Alex Moore', division: 'Shipping', caseNumber: '1' }))},
        now(), now(), null),
       (${q(C_DUPLICATE)}, ${q(T)}, ${q(SITE_MILL)}, 'Sam Ortiz', 'OPEN', '2025-10-02', ${q(P_SAM)},
        ${json({ caseNumber: '3', recordable: true, caseOutcome: 'other', illnessCategory: 'injury', division: 'Milling', injuryDate: '2025-10-02' })},
@@ -174,7 +175,11 @@ const seedSource = () => {
        now(), now(), null),
       (${q(C_ARCHIVED)}, ${q(T)}, ${q(SITE_MILL)}, 'Removed', 'OPEN', '2025-05-05', null,
        ${json({ caseNumber: '9', employeeName: 'Removed Case', recordability: 'RECORDABLE', caseOutcome: 'OTHER_RECORDABLE', illnessCategory: '6', division: 'Milling' })},
-       now(), now(), now());
+       now(), now(), now()),
+      (${q(C_IMPORTED)}, ${q(T)}, null, 'Jo Smith', 'OPEN', '2025-07-21', null,
+       ${json({ incidentId: 'fb-incident-0001', recordability: 'NOT_RECORDABLE' })},
+       now(), now(), null);
+    update industrial_incidents set source_document_id = 'fb-incident-0001' where id = ${q(I_IMPORT)};
   `)
 }
 
@@ -360,6 +365,12 @@ const main = () => {
     '2025-001|t|pending|f',
     'privacy case missing its outcome is copied as pending to finish'
   )
+  assert.equal(one(`select employee_name from forge_osha_cases where id = ${q(linkOf('industrial_osha_cases', C_PRIVACY))}`), 'Privacy Case', "a pending case can't be flagged private in 2.0, so the name is withheld")
+  assert.equal(
+    one(`select concat_ws('|', location_id = ${q(shipping)}, incident_id = ${q(imported)}, injury_date) from forge_osha_cases where id = ${q(linkOf('industrial_osha_cases', C_IMPORTED))}`),
+    't|t|2025-07-21',
+    "a case pointing at the incident's Firebase id is linked, and takes the incident's division (Shipping)"
+  )
   assert.equal(one(`select concat_ws('|', location_id = ${q(northYard)}, recordability, injury_date) from forge_osha_cases where id = ${q(linkOf('industrial_osha_cases', C_SITE))}`), 't|not_recordable|2025-11-12', 'no division: the case goes on its site')
   assert.equal(one(`select concat_ws('|', status, void_reason is not null) from forge_osha_cases where id = ${q(linkOf('industrial_osha_cases', C_ARCHIVED))}`), 'voided|t', 'archived case kept, voided')
   assert.equal(one(`select next_value from forge_osha_case_sequences where organization_id = ${q(ORG)} and location_id = ${q(mill)} and case_year = 2025`), '11', 'after the highest copied number')
@@ -402,6 +413,13 @@ const main = () => {
 
   assert.match(changed, /changed in 1\.0 after it was copied/)
   assert.match(cli(['switch', '--module', 'personnel', '--operator', 'Test Operator'], { fail: true }), /must be a successful verify/)
+  assert.match(cli(['verify', '--operator', 'Test Operator', '--accept-changed', 'yes']), /Verified/)
+
+  // Changes that leave no timestamp are found too: a role revoked in 1.0, and a 300A detail changed in a setting.
+  source(`update membership_role_assignments set status = 'REVOKED', revoked_at = now() where tenant_id = ${q(T)}`)
+  assert.match(cli(['verify', '--operator', 'Test Operator'], { fail: true }), new RegExp(`users ${U_ADMIN} changed in 1\\.0`))
+  source(`update tenant_settings set value_json = jsonb_set(value_json, '{milling,2025,totalHoursWorked}', '82000') where tenant_id = ${q(T)} and setting_key = 'osha.form300A.divisions'`)
+  assert.match(cli(['verify', '--operator', 'Test Operator'], { fail: true }), /osha_form300a division:milling:2025 changed in 1\.0/)
   assert.match(cli(['verify', '--operator', 'Test Operator', '--accept-changed', 'yes']), /Verified/)
 
   // A deleted 2.0 record fails verify.

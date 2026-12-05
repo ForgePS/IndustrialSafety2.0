@@ -164,3 +164,19 @@ test('roles: a draft suggestion, and the mapping file is checked', () => {
     ]
   )
 })
+
+test("a privacy case copied as pending keeps the worker's name off the log", () => {
+  const context = { locationId: 'loc', divisionId: null, personnelId: null, incidentId: null, linkedIncident: null, personnelName: undefined, today: '2026-12-05' }
+  const row = { id: 'c1', created_at: '2025-03-02T00:00:00Z', source_payload: { privacyCase: true, injuryDate: '2025-03-02', employeeName: 'Alex Moore' } }
+  const pending = map.mapOshaCase(row, context)
+
+  assert.equal(pending.oshaCase.recordability, 'pending')
+  assert.equal(pending.oshaCase.is_privacy_case, false)
+  assert.equal(pending.oshaCase.employee_name, 'Privacy Case')
+  assert.match(pending.problems.join('\n'), /privacy case in 1\.0/)
+
+  const complete = map.mapOshaCase({ ...row, source_payload: { ...row.source_payload, caseOutcome: 'J', illnessCategory: '1' } }, context)
+
+  assert.equal(complete.oshaCase.is_privacy_case, true, '2.0 masks the name of a flagged privacy case itself')
+  assert.equal(complete.oshaCase.employee_name, 'Alex Moore')
+})

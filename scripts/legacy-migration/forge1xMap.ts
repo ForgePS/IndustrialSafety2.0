@@ -616,8 +616,18 @@ export const mapOshaCase = (row: Row, context: OshaContext) => {
   if (daysAway > 180) daysAway = 180
   if (daysAway + restrictedDays > 180) restrictedDays = 180 - daysAway
 
+  // 2.0 flags privacy only on a recordable case. A 1.0 privacy case copied as pending can't carry the flag, so its
+  // name is withheld instead (the 300 log's "Privacy Case"); the real one stays in the server-only snapshot.
+  let withheldName = false
+
   if ((status === 'RECORDABLE' || status === 'PRIVACY_CASE') && (!outcome || !type)) {
     problems.push(`Marked recordable in 1.0 without ${!outcome ? 'a case outcome' : 'an injury or illness type'}; copied as pending so it can be completed.`)
+
+    if (status === 'PRIVACY_CASE') {
+      withheldName = true
+      problems.push('A privacy case in 1.0: the name is copied as "Privacy Case". Mark it a privacy case when completing it.')
+    }
+
     status = 'PENDING'
   }
 
@@ -638,7 +648,7 @@ export const mapOshaCase = (row: Row, context: OshaContext) => {
       personnel_id: context.personnelId,
       location_id: context.locationId,
       division_id: context.divisionId,
-      employee_name: employeeName || 'Unknown employee',
+      employee_name: withheldName ? 'Privacy Case' : employeeName || 'Unknown employee',
       job_title: text(payload.jobTitle) || text(employee.jobTitle) || null,
       injury_date: injuryDate,
       event_location: eventLocation || null,

@@ -161,11 +161,25 @@ const loadTarget = (db, organizationId) => {
 // ---------------------------------------------------------------------------
 
 /** Divisions named on OSHA cases (or their linked incident) and in the Form 300A setting: each needs a 2.0 location. */
+/**
+ * The 1.0 incident an OSHA case points at. Cases imported from Firebase hold the incident's Firebase document id,
+ * which 1.0 keeps in source_document_id (as 1.0's own OSHA reader resolves it); the rest hold its id.
+ */
+const incidentResolver = source => {
+  const ids = new Map()
+
+  for (const row of source.incidents) if (map.text(row.source_document_id)) ids.set(map.text(row.source_document_id), String(row.id))
+  for (const row of source.incidents) ids.set(String(row.id), String(row.id))
+
+  return payload => ids.get(map.text(payload.incidentId) || map.text(payload.incident_id)) || null
+}
+
 const oshaDivisions = source => {
-  const incidents = new Map(source.incidents.map(row => [row.id, map.readIncident(row)]))
+  const incidents = new Map(source.incidents.map(row => [String(row.id), map.readIncident(row)]))
+  const incidentOf = incidentResolver(source)
   const names = source.oshaCases.map(row => {
     const payload = map.unwrapPayload(row.source_payload)
-    const linked = incidents.get(map.text(payload.incidentId))
+    const linked = incidents.get(incidentOf(payload))
 
     return map.divisionFromPayload(payload) || map.divisionFromPayload(map.record(payload.incident)) || (linked ? linked.division : '') || map.divisionFromPayload(map.record(payload.employee))
   })
@@ -583,6 +597,7 @@ const buildPlan = ({ source, target, mapping, runId, operator, today }) => {
   // Cases that carry a 1.0 number claim it first, earliest injury first; a later case with the same number is
   // renumbered, and cases without one are numbered after them. created_at alone isn't a reliable order (imports).
   const hasNumber = row => Boolean(map.text(map.unwrapPayload(row.source_payload).caseNumber))
+  const incidentOf = incidentResolver(source)
   const caseOrder = [...source.oshaCases].sort(
     (x, y) => Number(hasNumber(y)) - Number(hasNumber(x)) || String(x.record_date || x.created_at).localeCompare(String(y.record_date || y.created_at)) || String(x.id).localeCompare(String(y.id))
   )
@@ -595,7 +610,7 @@ const buildPlan = ({ source, target, mapping, runId, operator, today }) => {
     }
 
     const payload = map.unwrapPayload(row.source_payload)
-    const sourceIncident = map.text(payload.incidentId) || map.text(payload.incident_id)
+    const sourceIncident = incidentOf(payload)
     const linkedIncident = readIncidents.get(sourceIncident)
     const sourcePersonnel = row.personnel_id || (UUID.test(map.text(payload.personnelId)) ? map.text(payload.personnelId) : null)
     const preview = map.mapOshaCase(row, { locationId: null, divisionId: null, personnelId: null, incidentId: null, linkedIncident: linkedIncident ? { ...linkedIncident.payload, ...linkedIncident } : null, personnelName: personnelName.get(sourcePersonnel), today })
@@ -753,7 +768,7 @@ const buildPlan = ({ source, target, mapping, runId, operator, today }) => {
 
   const footer = [`update public.forge_legacy_migration_runs set status = 'succeeded', finished_at = now(), counts = ${lit(counts)}, problems = ${lit(problems)} where id = ${lit(runId)};`, 'commit;']
 
-  return { sql: [...header, ...sql, ...footer].join('\n') + '\n', counts, problems, inserts: newLinks.length }
+  return { sql: [...header, ...sql, ...footer].join('\n') + '\n', counts, problems, inserts: newLinks.length, form300A: new Map(summaries.map(summary => [summary.sourceId, summary.meta])) }
 }
 
 // ---------------------------------------------------------------------------
@@ -792,16 +807,35 @@ const verify = ({ source, targetDb, organizationId, plan, acceptChanged }) => {
     for (const row of rows) current.set(`${table}|${row.id}`, row.updated_at)
   }
 
+  const changed = row =>
+    (acceptChanged ? notes : failures).push({
+      module: MODULE_OF[row.source_table],
+      message: `${row.source_table} ${row.source_id} changed in 1.0 after it was copied. Records are copied once: bring the change across in 2.0 by hand, then verify with --accept-changed.`
+    })
+
   const links = targetDb.rows(`select source_table, source_id, source_updated_at from forge_legacy_links where organization_id = ${o} and source_updated_at is not null`)
 
   for (const row of links) {
     const now = current.get(`${row.source_table}|${row.source_id}`)
 
-    if (now && Date.parse(now) > Date.parse(row.source_updated_at)) {
-      ;(acceptChanged ? notes : failures).push({
-        module: MODULE_OF[row.source_table],
-        message: `${row.source_table} ${row.source_id} changed in 1.0 after it was copied. Records are copied once: bring the change across in 2.0 by hand, then verify with --accept-changed.`
-      })
+    if (now && Date.parse(now) > Date.parse(row.source_updated_at)) changed(row)
+  }
+
+  // Some changes leave no timestamp: a role revoked or removed (the membership's updated_at doesn't move), and Form 300A
+  // details kept in a setting or a site's payload. For those, compare what was copied with 1.0 as it is now.
+  const userAccess = user => JSON.stringify([map.text(user.membership_status).toUpperCase(), map.text(user.user_status).toUpperCase(), [...(user.roles || [])].sort()])
+  const users = new Map(source.users.map(user => [String(user.id), user]))
+  const snapshots = targetDb.rows(`select source_table, source_id, snapshot from forge_legacy_links where organization_id = ${o} and source_table in ('users', 'osha_form300a')`)
+
+  for (const row of snapshots) {
+    if (row.source_table === 'users') {
+      const now = users.get(row.source_id)
+
+      if (now && userAccess(now) !== userAccess(row.snapshot)) changed(row)
+    } else {
+      const now = plan.form300A.get(row.source_id)
+
+      if (!now || Object.keys(now).some(key => JSON.stringify(now[key] ?? null) !== JSON.stringify(row.snapshot[key] ?? null))) changed(row)
     }
   }
 
