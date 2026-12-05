@@ -617,7 +617,9 @@ const buildPlan = ({ source, target, mapping, runId, operator, today }) => {
       const document = documents.get(file.documentId)
       const why = !document
         ? "1.0 has no stored file with that id for this company"
-        : document.archived_at
+        : map.text(document.source).toUpperCase() !== 'INDUSTRIAL_INCIDENT'
+          ? "it isn't an incident attachment in 1.0 (1.0 won't serve it from the incident either)"
+          : document.archived_at
           ? 'deleted in 1.0'
           : map.text(document.upload_status).toUpperCase() !== 'COMPLETE'
             ? 'its upload never finished in 1.0'

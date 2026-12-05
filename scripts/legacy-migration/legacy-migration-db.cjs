@@ -60,6 +60,7 @@ const D_PDF = id()
 const D_INFECTED = id()
 const D_GONE = id()
 const D_LATER = id()
+const D_FOREIGN = id()
 const SUBJECT = `pw-legacy-sub-${RUN}`
 const DOMAIN = `pw-legacy-${RUN}.test`
 
@@ -159,7 +160,7 @@ const seedSource = () => {
 
     insert into industrial_incidents (id, tenant_id, site_id, title, status, source_payload, created_at, updated_at, archived_at) values
       (${q(I_APP)}, ${q(T)}, ${q(SITE_MILL)}, 'Hand caught in conveyor', 'ACTIVE',
-       ${json({ category: 'injuries', severity: 'serious', status: 'closed', dateOccurred: '2025-07-21T16:04', personnelId: P_PAT, personAffected: 'Pat Lee', witnessNames: 'Kim Diaz, Lee Park & Ana Cruz', reportedBy: 'Sam Ortiz', reportedByTitle: 'Supervisor', division: 'Milling', description: 'Reached past the guard.', incidentTypeName: 'Laceration', attachments: [{ documentId: D_PHOTO, fileName: 'photo.jpg' }, { documentId: D_PDF, fileName: 'statement.pdf' }, { documentId: D_INFECTED, fileName: 'bad.pdf' }, { documentId: D_GONE, fileName: 'lost.jpg' }, { name: 'old-scan.pdf' }], workersCompRelevant: true })},
+       ${json({ category: 'injuries', severity: 'serious', status: 'closed', dateOccurred: '2025-07-21T16:04', personnelId: P_PAT, personAffected: 'Pat Lee', witnessNames: 'Kim Diaz, Lee Park & Ana Cruz', reportedBy: 'Sam Ortiz', reportedByTitle: 'Supervisor', division: 'Milling', description: 'Reached past the guard.', incidentTypeName: 'Laceration', attachments: [{ documentId: D_PHOTO, fileName: 'photo.jpg' }, { documentId: D_PDF, fileName: 'statement.pdf' }, { documentId: D_INFECTED, fileName: 'bad.pdf' }, { documentId: D_GONE, fileName: 'lost.jpg' }, { documentId: D_FOREIGN, fileName: 'payroll.xlsx' }, { name: 'old-scan.pdf' }], workersCompRelevant: true })},
        '2025-07-21 22:00+00', '2025-08-01 15:00+00', null),
       (${q(I_IMPORT)}, ${q(T)}, null, null, 'ACTIVE', ${q(importPayload)}::jsonb, '2025-07-22 10:00+00', '2025-07-22 10:00+00', null),
       (${q(I_ARCHIVED)}, ${q(T)}, null, 'Entered twice', 'ACTIVE', '{}'::jsonb, '2025-08-01 10:00+00', '2025-08-01 10:00+00', now()),
@@ -187,14 +188,16 @@ const seedSource = () => {
     update industrial_incidents set source_document_id = 'fb-incident-0001' where id = ${q(I_IMPORT)};
 
     -- Incident files as 1.0 stores them (the bytes are in 1.0's S3 bucket, which 2.0 keeps).
-    insert into forge_documents (id, tenant_id, original_filename, stored_filename, object_key, bucket_name, mime_type, file_size_bytes, malware_scan_status, upload_status, uploaded_at, uploaded_by_user_id) values
+    -- One belongs to another part of 1.0 (source isn't INDUSTRIAL_INCIDENT): 1.0 won't serve it from the incident.
+    insert into forge_documents (id, tenant_id, original_filename, stored_filename, object_key, bucket_name, mime_type, file_size_bytes, malware_scan_status, upload_status, uploaded_at, uploaded_by_user_id, source) values
       ${[
         [D_PHOTO, 'photo.jpg', 'image/jpeg', 48213, 'CLEAN', U_ADMIN],
         [D_PDF, 'statement.pdf', 'application/pdf', 9120, 'PENDING', U_NEVER],
         [D_INFECTED, 'bad.pdf', 'application/pdf', 777, 'INFECTED', U_ADMIN],
-        [D_LATER, 'later.docx', 'application/vnd.openxmlformats-officedocument.wordprocessingml.document', 30000, 'CLEAN', U_ADMIN]
+        [D_LATER, 'later.docx', 'application/vnd.openxmlformats-officedocument.wordprocessingml.document', 30000, 'CLEAN', U_ADMIN],
+        [D_FOREIGN, 'payroll.xlsx', 'application/vnd.ms-excel', 5000, 'CLEAN', U_ADMIN, 'RMS_WEB']
       ]
-        .map(([doc, name, mime, size, scan, user]) => `(${q(doc)}, ${q(T)}, ${q(name)}, ${q(doc + '-' + name)}, ${q(`tenants/${T}/incidents/${I_APP}/attachments/${doc}-${name}`)}, 'forge-docs-test', ${q(mime)}, ${size}, ${q(scan)}, 'COMPLETE', '2025-07-22 09:00+00', ${q(user)})`)
+        .map(([doc, name, mime, size, scan, user, origin = 'INDUSTRIAL_INCIDENT']) => `(${q(doc)}, ${q(T)}, ${q(name)}, ${q(doc + '-' + name)}, ${q(`tenants/${T}/incidents/${I_APP}/attachments/${doc}-${name}`)}, 'forge-docs-test', ${q(mime)}, ${size}, ${q(scan)}, 'COMPLETE', '2025-07-22 09:00+00', ${q(user)}, ${q(origin)})`)
         .join(',\n      ')};
   `)
 }
@@ -417,19 +420,19 @@ const main = () => {
   const report = JSON.parse(fs.readFileSync(fs.readdirSync(OUT).filter(name => name.includes('-apply-') && name.endsWith('.json')).map(name => path.join(OUT, name))[0], 'utf8'))
   const notes = report.problems.map(item => item.message).join('\n')
 
-  for (const expected of [/never signed in to 1\.0/, /access to this company is suspended/, /already used in 2\.0; copied without it/, /Supervisor "Nobody Known"/, /deleted \(archived\) in 1\.0/, /bad\.pdf.*malware scan flagged it/, /lost\.jpg.*no stored file with that id/, /1 attachment\(s\) are listed in 1\.0 without a stored file/, /No date it happened/, /copied as pending/, /renumbered 2025-010/, /already has a summary for the year/, /Form 300A for Shipping 2025 was missing details/]) {
+  for (const expected of [/never signed in to 1\.0/, /access to this company is suspended/, /already used in 2\.0; copied without it/, /Supervisor "Nobody Known"/, /deleted \(archived\) in 1\.0/, /bad\.pdf.*malware scan flagged it/, /lost\.jpg.*no stored file with that id/, /payroll\.xlsx.*isn't an incident attachment/, /1 attachment\(s\) are listed in 1\.0 without a stored file/, /No date it happened/, /copied as pending/, /renumbered 2025-010/, /already has a summary for the year/, /Form 300A for Shipping 2025 was missing details/]) {
     assert.match(notes, expected)
   }
 
   assert.deepEqual(report.counts.users, { source: 3, copied: 0, toCopy: 1, skipped: 2 })
   assert.deepEqual(report.counts.incidents, { source: 3, copied: 0, toCopy: 3, skipped: 1 })
-  assert.deepEqual(report.counts.files, { source: 4, copied: 0, toCopy: 2, skipped: 2 })
+  assert.deepEqual(report.counts.files, { source: 5, copied: 0, toCopy: 2, skipped: 3 })
 
   // apply again: nothing new
   const again = cli(['apply', '--operator', 'Test Operator'])
 
   assert.match(again, /incidents\s+3\s+3\s+0\s+1/)
-  assert.match(again, /files\s+4\s+2\s+0\s+2/)
+  assert.match(again, /files\s+5\s+2\s+0\s+3/)
   assert.equal(one(`select count(*) from forge_incidents where organization_id = ${q(ORG)}`), '3')
   assert.equal(one(`select count(*) from forge_personnel where organization_id = ${q(ORG)}`), '4')
 
@@ -459,7 +462,7 @@ const main = () => {
   // A file attached in 1.0 after the copy: verify fails until it's copied; apply adds just that file.
   source(`update industrial_incidents set source_payload = jsonb_set(source_payload, '{attachments}', source_payload->'attachments' || ${json([{ documentId: D_LATER, fileName: 'later.docx' }])}), updated_at = now() + interval '1 minute' where id = ${q(I_APP)}`)
   assert.match(cli(['verify', '--operator', 'Test Operator', '--accept-changed', 'yes'], { fail: true }), /\[files\] 1 record\(s\) still to copy/)
-  assert.match(cli(['apply', '--operator', 'Test Operator']), /files\s+5\s+2\s+1\s+2/)
+  assert.match(cli(['apply', '--operator', 'Test Operator']), /files\s+6\s+2\s+1\s+3/)
   assert.equal(one(`select evidence_type || '|' || size_bytes from forge_record_evidence where id = ${q(linkOf('forge_documents', D_LATER))}`), 'document|30000')
   assert.match(cli(['verify', '--operator', 'Test Operator', '--accept-changed', 'yes']), /Verified/)
 
