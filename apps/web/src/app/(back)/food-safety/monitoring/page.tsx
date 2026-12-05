@@ -54,7 +54,7 @@ const MonitoringPage = async () => {
       />
 
       {recordable.length ? (
-        <Section title='Record a reading' name='record'>
+        <Section title='Record a reading' name='record' id='record'>
           <FoodForm
             name='reading'
             action={recordReading}
