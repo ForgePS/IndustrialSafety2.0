@@ -519,6 +519,64 @@ export const mapIncident = (row: Row, context: IncidentContext) => {
 }
 
 // ---------------------------------------------------------------------------
+// Incident files
+// ---------------------------------------------------------------------------
+
+const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
+
+/** 1.0 accepted incident files up to 25 MB; so does 2.0 for files copied from 1.0. */
+export const MAX_FILE_BYTES = 25 * 1024 * 1024
+
+export type IncidentFile = { documentId: string; fileName: string; contentType: string; uploadedAt: string | null }
+
+/**
+ * The files 1.0 shows on an incident: entries of payload.attachments naming a stored document (forge_documents), read
+ * as 1.0's own readIncidentAttachments reads them. Entries without one (older imports kept only a name or a link)
+ * have no file in 1.0 to copy; they are counted as `unstored`.
+ */
+export const incidentFiles = (row: Row): { files: IncidentFile[]; unstored: number } => {
+  const entries = unwrapPayload(row.source_payload).attachments
+  const files: IncidentFile[] = []
+  const seen = new Set<string>()
+  let unstored = 0
+
+  for (const entry of Array.isArray(entries) ? entries : []) {
+    const item = record(entry)
+    const documentId = item ? text(item.documentId).toLowerCase() : ''
+
+    if (!item || !UUID_PATTERN.test(documentId)) {
+      unstored += 1
+      continue
+    }
+
+    if (seen.has(documentId)) continue
+    seen.add(documentId)
+    files.push({
+      documentId,
+      fileName: text(item.fileName) || text(item.originalFilename) || text(item.name),
+      contentType: text(item.contentType) || text(item.mimeType),
+      uploadedAt: text(item.uploadedAt) || null
+    })
+  }
+
+  return { files, unstored }
+}
+
+/** A file name 2.0 can keep (1 to 255 characters, no folders), keeping the extension when it has to be shortened. */
+export const evidenceFileName = (value: unknown) => {
+  const name = text(value).replace(/\\/g, '/').split('/').pop()!.replace(/[\u0000-\u001f]/g, '').trim() || 'Attachment'
+
+  if (name.length <= 255) return name
+
+  const dot = name.lastIndexOf('.')
+  const extension = dot > 0 && name.length - dot <= 16 ? name.slice(dot) : ''
+
+  return name.slice(0, 255 - extension.length) + extension
+}
+
+export const evidenceType = (contentType: unknown) => (text(contentType).toLowerCase().startsWith('image/') ? 'photo' : 'document')
+
+// ---------------------------------------------------------------------------
 // OSHA cases and Form 300A
 // ---------------------------------------------------------------------------
 

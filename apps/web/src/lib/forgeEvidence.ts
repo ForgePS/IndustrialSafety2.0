@@ -29,11 +29,14 @@ export type RecordEvidence = {
   resource_id: string
   file_name: string
   storage_path: string
+  /** 'forge-1x-documents' for a file kept in 1.0's storage (copied from 1.0); otherwise 2.0's own evidence bucket. */
+  storage_bucket: 'forge-evidence' | 'forge-1x-documents'
   content_type: string
   size_bytes: number
   evidence_type: EvidenceType
   description: string | null
-  uploaded_by: string
+  /** Null only for a file from 1.0 whose uploader has no 2.0 account. */
+  uploaded_by: string | null
   uploaded_at: string
   archived_at: string | null
 }
@@ -301,7 +304,7 @@ export const getEvidenceDownloadUrl = async ({
     return { error: 'Not found.' }
   }
 
-  const { url, error } = await storage().createSignedUrl('forge-evidence', evidence.storage_path, 60, { downloadAs: evidence.file_name })
+  const { url, error } = await storage().createSignedUrl(evidence.storage_bucket || 'forge-evidence', evidence.storage_path, 60, { downloadAs: evidence.file_name })
 
   if (error || !url) {
     return { error: error?.message || 'Unable to create download URL.' }

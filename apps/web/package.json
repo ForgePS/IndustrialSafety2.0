@@ -18,6 +18,8 @@
     "supabase:generate-types": "supabase gen types typescript --local > ../../packages/supabase/src/types.ts"
   },
   "dependencies": {
+    "@aws-sdk/client-s3": "^3.1161.0",
+    "@aws-sdk/s3-request-presigner": "^3.1161.0",
     "@hookform/resolvers": "^4.1.2",
     "@markdoc/markdoc": "^0.5.1",
     "@repo/auth": "workspace:*",

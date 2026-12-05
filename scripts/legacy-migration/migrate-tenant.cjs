@@ -31,6 +31,12 @@ const { execFileSync } = require('child_process')
 const map = require('./forge1xMap.ts')
 
 const MODULES = ['structure', 'users', 'personnel', 'incidents', 'osha']
+
+/** Counted apart in reports; files belong to the incidents module when it's switched. */
+const COUNTED = [...MODULES, 'files']
+
+/** 1.0's document storage, which 2.0 keeps: files are recorded in 2.0 where 1.0 stored them (see storage.ts). */
+const LEGACY_DOCUMENTS_BUCKET = 'forge-1x-documents'
 const DB_CONTAINER = process.env.FORGE_DB_CONTAINER || 'supabase_db_forge-industrial-safety-2-0'
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 
@@ -103,6 +109,9 @@ const loadSource = (db, tenantId) => {
     db.rows(`select setting_key, value_json from tenant_settings where tenant_id = ${t} and namespace = 'industrial' and setting_key in ('personnel.divisions', 'osha.form300A.divisions')`).map(row => [row.setting_key, row.value_json])
   )
 
+  const incidents = db.rows(`select * from industrial_incidents where tenant_id = ${t} order by created_at, id`)
+  const documentIds = [...new Set(incidents.flatMap(row => map.incidentFiles(row).files.map(file => file.documentId)))]
+
   return {
     tenant,
     settings,
@@ -111,7 +120,11 @@ const loadSource = (db, tenantId) => {
     positions: db.rows(`select * from industrial_positions where tenant_id = ${t} order by created_at, id`),
     employmentTypes: db.rows(`select id, name from industrial_employment_types where tenant_id = ${t}`),
     personnel: db.rows(`select * from industrial_personnel where tenant_id = ${t} order by created_at, id`),
-    incidents: db.rows(`select * from industrial_incidents where tenant_id = ${t} order by created_at, id`),
+    incidents,
+    // The stored files incidents list (1.0 serves only those that belong to the company).
+    documents: documentIds.length
+      ? db.rows(`select * from forge_documents where tenant_id = ${t} and id in (${documentIds.map(lit).join(', ')}) order by created_at, id`)
+      : [],
     oshaCases: db.rows(`select * from industrial_osha_cases where tenant_id = ${t} order by created_at, id`),
     users: db.rows(`
       select u.id, u.primary_email::text as email, coalesce(nullif(p.display_name, ''), u.username, u.primary_email::text) as name,
@@ -216,7 +229,7 @@ const buildPlan = ({ source, target, mapping, runId, operator, today }) => {
   const timeZone = target.organization.timezone || source.tenant.timezone || 'America/Chicago'
   const sql = []
   const problems = []
-  const counts = Object.fromEntries(MODULES.map(module => [module, { source: 0, copied: 0, toCopy: 0, skipped: 0 }]))
+  const counts = Object.fromEntries(COUNTED.map(module => [module, { source: 0, copied: 0, toCopy: 0, skipped: 0 }]))
   const newLinks = []
   const linked = new Map(target.links.map(row => [`${row.source_table}|${row.source_id}|${row.target_table}`, row.target_id]))
 
@@ -539,7 +552,6 @@ const buildPlan = ({ source, target, mapping, runId, operator, today }) => {
     })
 
     for (const message of mapped.problems) problem('incidents', 'industrial_incidents', row.id, message)
-    if (mapped.attachments) problem('incidents', 'industrial_incidents', row.id, `${mapped.attachments} attachment(s) not copied yet (files come in a later step).`)
     pending.push({ row, mapped, id: crypto.randomUUID() })
   }
 
@@ -582,6 +594,68 @@ const buildPlan = ({ source, target, mapping, runId, operator, today }) => {
   // Old incidents aren't new reports: nothing should react to them as if they were just submitted.
   if (newIncidents.length) {
     sql.push(`delete from public.forge_domain_event_outbox where organization_id = ${lit(org)} and resource_type = 'incident' and processed_at is null and resource_id in (${newIncidents.map(lit).join(', ')});`)
+  }
+
+  // ---- incident files: recorded where 1.0 stored them, as evidence on the 2.0 incident ------------------------------
+  const documents = new Map(source.documents.map(row => [String(row.id).toLowerCase(), row]))
+
+  for (const row of source.incidents) {
+    const incidentId = incidentIds.get(row.id)
+
+    if (row.archived_at || !incidentId) continue
+    const { files, unstored } = map.incidentFiles(row)
+
+    if (unstored) problem('files', 'industrial_incidents', row.id, `${unstored} attachment(s) are listed in 1.0 without a stored file (older imports kept only a name or link); not copied.`)
+
+    for (const file of files) {
+      counts.files.source += 1
+      if (existing('forge_documents', file.documentId, 'forge_record_evidence')) {
+        counts.files.copied += 1
+        continue
+      }
+
+      const document = documents.get(file.documentId)
+      const why = !document
+        ? "1.0 has no stored file with that id for this company"
+        : document.archived_at
+          ? 'deleted in 1.0'
+          : map.text(document.upload_status).toUpperCase() !== 'COMPLETE'
+            ? 'its upload never finished in 1.0'
+            : map.text(document.malware_scan_status).toUpperCase() === 'INFECTED'
+              ? "1.0's malware scan flagged it"
+              : !(Number(document.file_size_bytes) >= 1 && Number(document.file_size_bytes) <= map.MAX_FILE_BYTES)
+                ? `its size (${document.file_size_bytes} bytes) isn't between 1 byte and 25 MB`
+                : null
+
+      if (why) {
+        problem('files', 'forge_documents', file.documentId, `Attachment "${file.fileName || file.documentId}" on incident ${row.id} not copied: ${why}.`)
+        counts.files.skipped += 1
+        continue
+      }
+
+      const uploader = document.uploaded_by_user_id ? userTarget.get(String(document.uploaded_by_user_id)) : null
+      const contentType = map.text(document.mime_type) || file.contentType || 'application/octet-stream'
+      const id = crypto.randomUUID()
+
+      sql.push(
+        insert('public.forge_record_evidence', {
+          id,
+          organization_id: org,
+          resource_type: 'incident',
+          resource_id: incidentId,
+          file_name: map.evidenceFileName(document.original_filename || file.fileName),
+          storage_bucket: LEGACY_DOCUMENTS_BUCKET,
+          storage_path: document.object_key,
+          content_type: contentType,
+          size_bytes: Number(document.file_size_bytes),
+          evidence_type: map.evidenceType(contentType),
+          uploaded_by: uploader ? raw(uploader) : null,
+          uploaded_at: document.uploaded_at || document.created_at
+        })
+      )
+      link('forge_documents', document, 'forge_record_evidence', id)
+      counts.files.toCopy += 1
+    }
   }
 
   // ---- OSHA cases, then each establishment's Form 300A -------------------------------------------------------------
@@ -783,10 +857,11 @@ const TARGET_TABLES = {
   forge_personnel: 'public.forge_personnel',
   forge_incidents: 'public.forge_incidents',
   forge_osha_cases: 'public.forge_osha_cases',
-  forge_osha_establishment_years: 'public.forge_osha_establishment_years'
+  forge_osha_establishment_years: 'public.forge_osha_establishment_years',
+  forge_record_evidence: 'public.forge_record_evidence'
 }
 
-const MODULE_OF = { industrial_sites: 'structure', industrial_departments: 'structure', industrial_positions: 'structure', users: 'users', industrial_personnel: 'personnel', industrial_incidents: 'incidents', industrial_osha_cases: 'osha', osha_form300a: 'osha' }
+const MODULE_OF = { industrial_sites: 'structure', industrial_departments: 'structure', industrial_positions: 'structure', users: 'users', industrial_personnel: 'personnel', industrial_incidents: 'incidents', industrial_osha_cases: 'osha', osha_form300a: 'osha', forge_documents: 'files' }
 
 const verify = ({ source, targetDb, organizationId, plan, acceptChanged }) => {
   const failures = []
@@ -803,7 +878,7 @@ const verify = ({ source, targetDb, organizationId, plan, acceptChanged }) => {
 
   const current = new Map()
 
-  for (const [table, rows] of [['industrial_sites', source.sites], ['industrial_departments', source.departments], ['industrial_positions', source.positions], ['industrial_personnel', source.personnel], ['industrial_incidents', source.incidents], ['industrial_osha_cases', source.oshaCases], ['users', source.users]]) {
+  for (const [table, rows] of [['industrial_sites', source.sites], ['industrial_departments', source.departments], ['industrial_positions', source.positions], ['industrial_personnel', source.personnel], ['industrial_incidents', source.incidents], ['industrial_osha_cases', source.oshaCases], ['users', source.users], ['forge_documents', source.documents]]) {
     for (const row of rows) current.set(`${table}|${row.id}`, row.updated_at)
   }
 
