@@ -2,7 +2,7 @@
 
 Phase 4 of [CONSOLIDATION_1X_INTO_2X_PLAN.md](CONSOLIDATION_1X_INTO_2X_PLAN.md). One 1.0 company (tenant) is copied into one 2.0 company (organization), then switched to 2.0 one module at a time.
 
-Covered so far: **structure** (sites, divisions, departments, positions), **users**, **personnel**, **incidents** and **OSHA** (cases and Form 300A). Other modules, and files, come later.
+Covered so far: **structure** (sites, divisions, departments, positions), **users**, **personnel**, **incidents** (with their files) and **OSHA** (cases and Form 300A). Other modules come later.
 
 ## The tool
 
@@ -30,7 +30,7 @@ Output goes to `.legacy-migration/` (git-ignored), or `--out <dir>`. **It holds 
 2. **Inventory.** `inventory` writes `.legacy-migration/<tenant>-map.json`. It won't overwrite a file that's already there.
 3. **Review the mapping file** (below). Every OSHA division needs a location; `plan` refuses a file with a mistake in it and lists each one.
 4. **Plan.** Read the counts and the notes in the report. Notes say what was changed or left out and why (for example "No severity in 1.0; set to Minor. Review it.").
-5. **Apply.** Running it again later copies only what isn't copied yet, so it can be re-run after fixing 1.0 data or the mapping.
+5. **Apply.** Running it again later copies only what isn't copied yet, so it can be re-run after fixing 1.0 data or the mapping. The counts list files on their own line; they're switched with `incidents`.
 6. **Spot-check in 2.0.** A few people, incidents and OSHA logs, side by side with 1.0. Fix anything a note asked you to review.
 7. **Verify.** It must pass before anything is switched.
 8. **Switch** each module (`structure`, `users`, `personnel`, `incidents`, `osha`), after checking it with the company. Then point the company's users at 2.0 for that module.
@@ -70,7 +70,9 @@ One 1.0 company pairs with one 2.0 company. The database refuses a run that pair
 
 **Form 300A.** From the company's division settings, then the older per-site copies (the first for a location and year wins). A 300A that 1.0 shows as certified is certified again in 2.0, through 2.0's own certification, so the totals are 2.0's count of the copied cases. One missing details 2.0 needs is copied as a draft, with a note.
 
-**Not copied yet:** files and attachments (each incident says how many it had), and the other modules. Every copied 1.0 row is kept whole in `forge_legacy_links.snapshot`, so nothing 2.0 has no field for is lost. That table, the runs and the cutover records are readable only by the server.
+**Incident files.** 2.0 keeps 1.0's file storage, so files aren't copied: each file 1.0 shows on an incident is recorded as evidence on the 2.0 incident, pointing at the object 1.0 stored (`storage_bucket` `forge-1x-documents`, `storage_path` 1.0's object key). 2.0 only reads those objects; archiving the evidence in 2.0 leaves the object alone. The uploader is kept when they have a 2.0 login. Files 1.0 deleted, never finished uploading or flagged as malware aren't recorded, and neither are attachments older imports kept only by name or link; each gets a note. A file attached in 1.0 after the copy fails verify until `apply` is run again, which records just that file. 2.0 can open these files once it runs with the S3 storage driver (`apps/web/src/lib/platform/storage.ts`); with Supabase Storage they are listed but can't be downloaded.
+
+**Not copied yet:** the other modules, and their files (inspection photos, discipline documents, messaging attachments). Every copied 1.0 row is kept whole in `forge_legacy_links.snapshot`, so nothing 2.0 has no field for is lost. That table, the runs and the cutover records are readable only by the server.
 
 ## Testing it locally
 
