@@ -1,6 +1,6 @@
 # Consolidating Forge Platform 1.0 into Industrial Safety 2.0
 
-Status: step 1 done (1.0 imported). This plan replaces `INTEGRATION_2X_INTO_1X_PLAN.md`, which went the other way.
+Status: phases 1 and 3 done (1.0 imported; every industrial module at parity). Phase 4, data migration, in progress. This plan replaces `INTEGRATION_2X_INTO_1X_PLAN.md`, which went the other way.
 
 ## Decision (2026-11-15)
 
@@ -52,7 +52,7 @@ git subtree pull --prefix=legacy/forge-platform https://github.com/ForgePS/Forge
 
 1. **Import (done).** 1.0 lives in `legacy/forge-platform` and builds and runs from there.
 2. **Pick the shared foundation.** Decide hosting, identity and database for the combined product. Today 2.0 runs on Supabase (Auth, Postgres, Storage) and 1.0 on AWS (Cognito, Aurora, S3). The portability work already on this branch (phase 0, and phase 1's Cognito sign-in) is still useful if 2.0 is to run on AWS.
-3. **Industrial parity, slice by slice.** Keep going with `INDUSTRIAL_1X_2X_PARITY_MATRIX.md`. Slices S0–S3 (personnel, OSHA, workers' comp, training LMS) are on this branch. The matrix still lists OSHA and workers' comp as MISSING and needs updating. Next, in priority order:
+3. **Industrial parity, slice by slice (done).** Every row of `INDUSTRIAL_1X_2X_PARITY_MATRIX.md` is FUNCTIONAL or COMPLETE, through slice 27 (Analytics). The order it went in:
    - P0/P1 FOUNDATION: Corrective Actions, Forms, Scan
    - P2: Document Control, Reporting, Emergency Response, Contractor Safety, DOT, Process Safety, Environmental
    - P2 high-risk work, on a shared Permit-to-Work engine: Confined Space, Hot Work, Heights, Electrical
@@ -60,7 +60,10 @@ git subtree pull --prefix=legacy/forge-platform https://github.com/ForgePS/Forge
    - P3: Analytics, Messaging, Import Center, Warehouse, Manufacturing
 
    Each slice ports from the 1.0 source under `legacy/forge-platform` (services in `apps/platform-api/src/modules/industrial*`, schema in `packages/database`, UI in `apps/industrial-web`), and ships with its own 2.0 migration, DB tests, Playwright smoke and a `PORT_Sn_*.md` doc.
-4. **Data migration.** Per tenant: copy each module's 1.0 records into 2.0 tables, check counts and spot-check them, then switch that tenant's module to 2.0.
+4. **Data migration (in progress).** Per tenant: copy each module's 1.0 records into 2.0 tables, check counts and spot-check them, then switch that tenant's module to 2.0. The procedure and tool are in [DATA_MIGRATION_1X.md](DATA_MIGRATION_1X.md).
+   - Done: the copy tool (inventory, plan, apply, verify, switch), with run, link and cutover records in 2.0, for structure, users, personnel, incidents and OSHA (cases and Form 300A). OSHA logs move from 1.0 divisions to 2.0 locations through a reviewed mapping file.
+   - Next: files and attachments, then the other modules, in parity-matrix order.
+   - No real company has been copied yet.
 5. **Non-industrial products.** RMS, portals and academy, according to the open questions above.
 6. **Retire legacy.** Once no tenant uses a 1.0 module, delete `legacy/forge-platform` and archive the Forge-Platform repository.
 

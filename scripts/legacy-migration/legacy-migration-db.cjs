@@ -1,0 +1,425 @@
+/**
+ * End-to-end check of the Forge 1.0 → 2.0 copy (scripts/legacy-migration/migrate-tenant.cjs), against the local
+ * Supabase database and a local 1.0 database (`forge1x_source`, built by dev-source-db.cjs when missing).
+ *
+ * A 1.0 company is seeded with the awkward cases real data has: payloads stored as JSON strings, spreadsheet-import
+ * field names and US dates with a zone, an archived incident and case, an employee number that clashes, a supervisor
+ * known only by name, a user who never signed in and one whose access was suspended, OSHA cases kept by division
+ * (one division mapped to a site, one to a new location), a recordable case missing its outcome, a duplicate case
+ * number, too many days, and Form 300A details in both places 1.0 kept them.
+ *
+ * It then runs inventory, plan, apply, apply again (nothing new), verify, switch, a change in 1.0 that blocks the
+ * switch, and a different 1.0 company refused for the same 2.0 company. A throwaway 2.0 company is used and removed.
+ *
+ *   node --experimental-strip-types scripts/legacy-migration/legacy-migration-db.cjs   (needs Docker)
+ */
+const fs = require('fs')
+const os = require('os')
+const path = require('path')
+const assert = require('node:assert/strict')
+const crypto = require('crypto')
+const { execFileSync } = require('child_process')
+
+const sourceDb = require('./dev-source-db.cjs')
+
+const CONTAINER = process.env.FORGE_DB_CONTAINER || 'supabase_db_forge-industrial-safety-2-0'
+const CLI = path.join(__dirname, 'migrate-tenant.cjs')
+const ADMIN = '20000000-0000-4000-8000-000000000001'
+const RUN = Date.now().toString(36)
+const OUT = fs.mkdtempSync(path.join(os.tmpdir(), 'legacy-migration-'))
+
+const id = () => crypto.randomUUID()
+const T = id()
+const OTHER_T = id()
+const ORG = id()
+const SITE_MILL = id()
+const SITE_YARD = id()
+const DEPT_PACK = id()
+const DEPT_LOAD = id()
+const POSITION = id()
+const TYPE_FULL = id()
+const P_PAT = id()
+const P_SAM = id()
+const P_JO = id()
+const P_CLASH = id()
+const U_ADMIN = id()
+const U_NEVER = id()
+const U_SUSPENDED = id()
+const I_APP = id()
+const I_IMPORT = id()
+const I_ARCHIVED = id()
+const I_NODATE = id()
+const C_DAYS = id()
+const C_PRIVACY = id()
+const C_DUPLICATE = id()
+const C_SITE = id()
+const C_ARCHIVED = id()
+const SUBJECT = `pw-legacy-sub-${RUN}`
+const DOMAIN = `pw-legacy-${RUN}.test`
+
+const psql = (sql, database, user = 'postgres') =>
+  execFileSync('docker', ['exec', '-i', CONTAINER, 'psql', '-X', '-U', user, '-d', database || 'postgres', '-v', 'ON_ERROR_STOP=1', '-q', '-At', '-F', '|'], { input: sql, encoding: 'utf8', stdio: ['pipe', 'pipe', 'pipe'] }).trim()
+
+const target = sql => psql(sql)
+const source = sql => psql(sql, sourceDb.DATABASE)
+// Replica mode (skip triggers and foreign keys while deleting) needs a superuser; Supabase's postgres login isn't one.
+const asSuperuser = (sql, database) => psql(sql, database, 'supabase_admin')
+const rows = sql => (target(sql) ? target(sql).split('\n') : [])
+const one = sql => target(sql)
+
+const cli = (args, { fail = false } = {}) => {
+  try {
+    const output = execFileSync(process.execPath, ['--experimental-strip-types', '--no-warnings', CLI, ...args, '--tenant', T, '--org', ORG, '--source-db', sourceDb.DATABASE, '--out', OUT], { encoding: 'utf8', stdio: ['pipe', 'pipe', 'pipe'] })
+
+    if (fail) assert.fail(`Expected ${args[0]} to fail:\n${output}`)
+
+    return output
+  } catch (failure) {
+    if (!fail || failure.code === 'ERR_ASSERTION') throw failure
+
+    return String(failure.stdout) + String(failure.stderr)
+  }
+}
+
+const q = value => (value === null ? 'null' : `'${String(value).replace(/'/g, "''")}'`)
+const json = value => `${q(typeof value === 'string' ? value : JSON.stringify(value))}::jsonb`
+
+// ---------------------------------------------------------------------------
+// 1.0 company
+// ---------------------------------------------------------------------------
+
+const seedSource = () => {
+  const form300A = (overrides = {}) => ({ establishmentName: 'Main Mill', street: '1 Mill Rd', city: 'Stuttgart', state: 'AR', zip: '72160', naics: '311212', annualAverageEmployees: 40, totalHoursWorked: 81000, companyExecutive: 'Dana Reyes', executiveTitle: 'Plant Manager', phone: '555-0100', certificationDate: '2026-01-15', ...overrides })
+
+  // The import stored some payloads as JSON text, and one of them twice over.
+  const importPayload = JSON.stringify(JSON.stringify({ IncidentDateTime: '07/21/2025 04:16 PM CDT', PersonAffected: 'Jo Smith', category: 'near-misses', severity: 'low', status: 'in-workflow', Division: 'Shipping', IncidentDescription: 'Pallet slid off the forks.' }))
+
+  source(`
+    insert into tenants (id, tenant_key, slug, legal_name, display_name, timezone) values
+      (${q(T)}, 'pw-legacy-${RUN}', 'pw-legacy-${RUN}', 'PW Legacy Mill LLC', 'PW Legacy Mill', 'America/Chicago'),
+      (${q(OTHER_T)}, 'pw-legacy-other-${RUN}', 'pw-legacy-other-${RUN}', 'PW Other', 'PW Other', 'America/Chicago');
+
+    insert into tenant_settings (id, tenant_id, namespace, setting_key, value_json) values
+      (${q(id())}, ${q(T)}, 'industrial', 'personnel.divisions', ${json(['Milling', 'Shipping', 'Office'])}),
+      (${q(id())}, ${q(T)}, 'industrial', 'osha.form300A.divisions', ${json({ milling: { 2025: form300A() }, shipping: { 2025: form300A({ establishmentName: 'Shipping', certificationDate: '' }) } })});
+
+    insert into industrial_sites (id, tenant_id, name, status, site_key, city, state_province, source_payload) values
+      (${q(SITE_MILL)}, ${q(T)}, 'Main  Mill', 'ACTIVE', 'MM', 'Stuttgart', 'AR', ${json({ oshaForm300A: { 2025: form300A() } })}),
+      (${q(SITE_YARD)}, ${q(T)}, 'North Yard', 'ACTIVE', 'NY', null, null, '{}'::jsonb);
+
+    insert into industrial_departments (id, tenant_id, site_id, name, status, division_name, archived_at) values
+      (${q(DEPT_PACK)}, ${q(T)}, ${q(SITE_MILL)}, 'Packing', 'ACTIVE', 'Milling', null),
+      (${q(DEPT_LOAD)}, ${q(T)}, ${q(SITE_YARD)}, 'Loading', 'ARCHIVED', 'Shipping', now());
+
+    insert into industrial_positions (id, tenant_id, department_id, name, status) values (${q(POSITION)}, ${q(T)}, ${q(DEPT_PACK)}, 'Operator', 'ACTIVE');
+    insert into industrial_employment_types (id, tenant_id, name, status) values (${q(TYPE_FULL)}, ${q(T)}, 'Full Time', 'ACTIVE');
+
+    insert into persons (id, tenant_id, forge_person_number, first_name, last_name, display_name, email) values
+      (${q(U_ADMIN)}, ${q(T)}, 'FP-${RUN}A', 'Dana', 'Reyes', 'Dana Reyes', 'dana@${DOMAIN}');
+    insert into users (id, tenant_id, person_id, primary_email, status) values
+      (${q(U_ADMIN)}, ${q(T)}, ${q(U_ADMIN)}, 'dana@${DOMAIN}', 'ACTIVE'),
+      (${q(U_NEVER)}, ${q(T)}, null, 'never@${DOMAIN}', 'INVITED'),
+      (${q(U_SUSPENDED)}, ${q(T)}, null, 'gone@${DOMAIN}', 'ACTIVE');
+    insert into authentication_identities (id, tenant_id, user_id, provider, provider_subject) values
+      (${q(id())}, ${q(T)}, ${q(U_ADMIN)}, 'COGNITO', ${q(SUBJECT)}),
+      (${q(id())}, ${q(T)}, ${q(U_SUSPENDED)}, 'COGNITO', ${q(SUBJECT + '-gone')});
+  `)
+
+  const membership = { admin: id(), never: id(), suspended: id() }
+  const role = id()
+
+  source(`
+    insert into user_tenant_memberships (id, tenant_id, user_id, status) values
+      (${q(membership.admin)}, ${q(T)}, ${q(U_ADMIN)}, 'ACTIVE'),
+      (${q(membership.never)}, ${q(T)}, ${q(U_NEVER)}, 'ACTIVE'),
+      (${q(membership.suspended)}, ${q(T)}, ${q(U_SUSPENDED)}, 'SUSPENDED');
+    insert into roles (id, tenant_id, code, name) values (${q(role)}, ${q(T)}, 'tenant_admin', 'Company admin');
+    insert into membership_role_assignments (id, tenant_id, membership_id, role_id, status, granted_by_user_id) values
+      (${q(id())}, ${q(T)}, ${q(membership.admin)}, ${q(role)}, 'ACTIVE', ${q(U_ADMIN)});
+
+    insert into industrial_personnel (id, tenant_id, site_id, department_id, position_id, employment_type_id, employee_number, display_name, first_name, last_name,
+                                      email, hire_date, date_of_birth, gender, street, city, state, zip, supervisor_name, division_name, user_auth_id, status,
+                                      emergency_contact_1_name, emergency_contact_1_phone, emergency_contact_1_relationship, is_company_driver) values
+      (${q(P_PAT)}, ${q(T)}, ${q(SITE_MILL)}, ${q(DEPT_PACK)}, ${q(POSITION)}, ${q(TYPE_FULL)}, 'EMP-0042', 'Pat Lee', 'Pat', 'Lee',
+       'pat@${DOMAIN}', '2019-04-01', '1988-02-03', 'MALE', '9 Elm St', 'Stuttgart', 'AR', '72160', 'Sam  Ortiz', 'Milling', ${q(U_ADMIN)}, 'ACTIVE',
+       'Chris Lee', '555-0111', 'Spouse', true),
+      (${q(P_SAM)}, ${q(T)}, ${q(SITE_MILL)}, ${q(DEPT_PACK)}, null, null, '7', 'Sam Ortiz', 'Sam', 'Ortiz',
+       null, null, null, null, null, null, null, null, null, 'Milling', null, 'ACTIVE', null, null, null, false),
+      (${q(P_JO)}, ${q(T)}, null, null, null, null, null, 'Smith, Jo', null, null,
+       null, null, null, null, null, null, null, null, 'Nobody Known', 'Shipping', null, 'TERMINATED', null, null, null, false),
+      (${q(P_CLASH)}, ${q(T)}, ${q(SITE_YARD)}, null, null, null, '42', 'Kim Diaz', 'Kim', 'Diaz',
+       null, null, null, null, null, null, null, null, null, null, null, 'ACTIVE', null, null, null, false);
+    update industrial_personnel set department_name = 'Loading' where id = ${q(P_JO)};
+
+    insert into industrial_incidents (id, tenant_id, site_id, title, status, source_payload, created_at, updated_at, archived_at) values
+      (${q(I_APP)}, ${q(T)}, ${q(SITE_MILL)}, 'Hand caught in conveyor', 'ACTIVE',
+       ${json({ category: 'injuries', severity: 'serious', status: 'closed', dateOccurred: '2025-07-21T16:04', personnelId: P_PAT, personAffected: 'Pat Lee', witnessNames: 'Kim Diaz, Lee Park & Ana Cruz', reportedBy: 'Sam Ortiz', reportedByTitle: 'Supervisor', division: 'Milling', description: 'Reached past the guard.', incidentTypeName: 'Laceration', attachments: [{ documentId: id(), fileName: 'photo.jpg' }], workersCompRelevant: true })},
+       '2025-07-21 22:00+00', '2025-08-01 15:00+00', null),
+      (${q(I_IMPORT)}, ${q(T)}, null, null, 'ACTIVE', ${q(importPayload)}::jsonb, '2025-07-22 10:00+00', '2025-07-22 10:00+00', null),
+      (${q(I_ARCHIVED)}, ${q(T)}, null, 'Entered twice', 'ACTIVE', '{}'::jsonb, '2025-08-01 10:00+00', '2025-08-01 10:00+00', now()),
+      (${q(I_NODATE)}, ${q(T)}, ${q(SITE_YARD)}, 'Spill near dock', 'ACTIVE', ${json({ category: 'environmental' })}, '2025-09-05 14:00+00', '2025-09-05 14:00+00', null);
+
+    insert into industrial_osha_cases (id, tenant_id, site_id, title, status, record_date, personnel_id, source_payload, created_at, updated_at, archived_at) values
+      (${q(C_DAYS)}, ${q(T)}, ${q(SITE_MILL)}, 'Pat Lee', 'OPEN', '2025-07-21', ${q(P_PAT)},
+       ${json({ caseNumber: '3', incidentId: I_APP, recordabilityStatus: 'RECORDABLE', caseOutcome: 'DAYS_AWAY', illnessCategory: '1', daysAway: 200, restrictedDays: 10, division: 'Milling', jobTitle: 'Operator', timeOfEvent: '4:04', timeOfEventAmPm: 'PM', gender: 'M', treatedInEr: 'true' })},
+       now(), now(), null),
+      (${q(C_PRIVACY)}, ${q(T)}, null, 'Privacy case', 'OPEN', '2025-03-02', null,
+       ${json(JSON.stringify({ privacyCase: true, injuryDate: '2025-03-02', employeeName: 'Privacy Case', division: 'Shipping', caseNumber: '1' }))},
+       now(), now(), null),
+      (${q(C_DUPLICATE)}, ${q(T)}, ${q(SITE_MILL)}, 'Sam Ortiz', 'OPEN', '2025-10-02', ${q(P_SAM)},
+       ${json({ caseNumber: '3', recordable: true, caseOutcome: 'other', illnessCategory: 'injury', division: 'Milling', injuryDate: '2025-10-02' })},
+       now(), now(), null),
+      (${q(C_SITE)}, ${q(T)}, ${q(SITE_YARD)}, 'Kim Diaz', 'OPEN', '2025-11-12', ${q(P_CLASH)},
+       ${json({ recordability: 'not recordable', injuryDate: '11/12/2025' })},
+       now(), now(), null),
+      (${q(C_ARCHIVED)}, ${q(T)}, ${q(SITE_MILL)}, 'Removed', 'OPEN', '2025-05-05', null,
+       ${json({ caseNumber: '9', employeeName: 'Removed Case', recordability: 'RECORDABLE', caseOutcome: 'OTHER_RECORDABLE', illnessCategory: '6', division: 'Milling' })},
+       now(), now(), now());
+  `)
+}
+
+// ---------------------------------------------------------------------------
+// 2.0 company (as Creator makes one: the six tenant roles)
+// ---------------------------------------------------------------------------
+
+const seedTarget = () => {
+  target(`
+    insert into public.organizations (id, name, slug, status, created_by, timezone) values (${q(ORG)}, 'PW Legacy Mill', 'pw-legacy-${RUN}', 'active', ${q(ADMIN)}, 'America/Chicago');
+    insert into public.forge_tenant_roles (organization_id, name, role_key, is_system_role, is_active)
+    select ${q(ORG)}, initcap(replace(k, '-', ' ')), k, true, true
+    from unnest(array['company-owner','company-administrator','location-administrator','supervisor','employee','read-only']) k;
+    -- An existing location named like a 1.0 site, and an employee number already used in 2.0.
+    insert into public.locations (organization_id, name, code) values (${q(ORG)}, 'North Yard', null);
+  `)
+}
+
+const cleanup = () => {
+  try {
+    const tables = rows(`select table_name from information_schema.columns c join information_schema.tables t using (table_schema, table_name)
+      where c.table_schema = 'public' and c.column_name = 'organization_id' and t.table_type = 'BASE TABLE' and table_name <> 'organizations'`)
+
+    asSuperuser(`begin; set local session_replication_role = replica;
+      ${tables.map(table => `delete from public.${table} where organization_id = ${q(ORG)};`).join('\n')}
+      delete from public.organizations where id = ${q(ORG)};
+      delete from public.forge_identity_links where subject like ${q(SUBJECT + '%')};
+      delete from public.user_roles where user_id in (select id from public.users where email like ${q('%@' + DOMAIN)});
+      delete from public.users where email like ${q('%@' + DOMAIN)};
+      delete from auth.users where email like ${q('%@' + DOMAIN)};
+      commit;`)
+  } catch (failure) {
+    console.error('2.0 clean-up failed:', failure.stderr || failure.message)
+  }
+
+  try {
+    asSuperuser(`begin; set local session_replication_role = replica;
+      ${['industrial_osha_cases', 'industrial_incidents', 'industrial_personnel', 'industrial_positions', 'industrial_employment_types', 'industrial_departments', 'industrial_sites', 'membership_role_assignments', 'roles', 'user_tenant_memberships', 'authentication_identities', 'users', 'persons', 'tenant_settings']
+        .map(table => `delete from ${table} where tenant_id in (${q(T)}, ${q(OTHER_T)});`)
+        .join('\n')}
+      delete from tenants where id in (${q(T)}, ${q(OTHER_T)});
+      commit;`, sourceDb.DATABASE)
+  } catch (failure) {
+    console.error('1.0 clean-up failed:', failure.stderr || failure.message)
+  }
+
+  fs.rmSync(OUT, { recursive: true, force: true })
+}
+
+// ---------------------------------------------------------------------------
+// The run
+// ---------------------------------------------------------------------------
+
+const linkOf = (table, sourceId) => one(`select target_id from forge_legacy_links where organization_id = ${q(ORG)} and source_table = ${q(table)} and source_id = ${q(sourceId)}`)
+
+const main = () => {
+  if (!sourceDb.exists()) {
+    console.log('Building the local 1.0 database (about a minute)...')
+    sourceDb.build()
+  }
+
+  seedSource()
+  seedTarget()
+
+  // inventory: a draft mapping to review
+  cli(['inventory'])
+  const mapPath = path.join(OUT, `${T}-map.json`)
+  const draft = JSON.parse(fs.readFileSync(mapPath, 'utf8'))
+  const northYard = one(`select id from locations where organization_id = ${q(ORG)} and name = 'North Yard'`)
+
+  assert.equal(draft.sites[SITE_YARD], northYard, 'a site is matched to the 2.0 location with its name')
+  assert.equal(draft.sites[SITE_MILL], null, 'a site with no match becomes a new location')
+  assert.deepEqual(Object.keys(draft.oshaDivisions).sort(), ['Milling', 'Shipping'])
+  assert.equal(draft.oshaDivisions.Milling, 'new', 'no 2.0 location or 1.0 site is named Milling')
+  assert.deepEqual(draft.roles, { tenant_admin: 'company-administrator' })
+  assert.match(cli(['inventory'], { fail: true }), /already exists/, "inventory won't overwrite a reviewed mapping")
+
+  // The reviewer puts Milling's log on the Main Mill site and keeps Shipping as a new location.
+  fs.writeFileSync(mapPath, JSON.stringify({ ...draft, oshaDivisions: { Milling: `site:${SITE_MILL}`, Shipping: 'new' } }, null, 2))
+
+  // A mapping with a mistake is refused before anything is read into SQL.
+  const badPath = path.join(OUT, 'bad-map.json')
+
+  fs.writeFileSync(badPath, JSON.stringify({ ...draft, oshaDivisions: { Milling: 'new' }, roles: { tenant_admin: 'boss' } }))
+  const bad = cli(['plan', '--map', badPath], { fail: true })
+
+  assert.match(bad, /"Shipping" has OSHA cases or a Form 300A but no location/)
+  assert.match(bad, /maps to "boss", which isn't a 2\.0 role/)
+
+  // plan writes nothing
+  const before = one(`select count(*) from forge_personnel where organization_id = ${q(ORG)}`)
+  const plan = cli(['plan'])
+
+  assert.match(plan, /Nothing written/)
+  assert.equal(one(`select count(*) from forge_personnel where organization_id = ${q(ORG)}`), before)
+  assert.match(cli(['apply'], { fail: true }), /--operator is required/)
+
+  // apply
+  const applied = cli(['apply', '--operator', 'Test Operator'])
+
+  assert.match(applied, /Copied\. Run/)
+  const [run] = rows(`select status || '|' || operator from forge_legacy_migration_runs where organization_id = ${q(ORG)} and mode = 'apply'`)
+
+  assert.equal(run, 'succeeded|Test Operator')
+
+  // structure
+  const mill = linkOf('industrial_sites', SITE_MILL)
+
+  assert.equal(one(`select name || '|' || code || '|' || city || '|' || is_active from locations where id = ${q(mill)}`), 'Main Mill|MM|Stuttgart|true', 'spaces collapsed, code and address kept')
+  assert.equal(linkOf('industrial_sites', SITE_YARD), northYard, 'matched site linked to the existing location')
+  assert.equal(one(`select count(*) from locations where organization_id = ${q(ORG)}`), '3', 'Main Mill, North Yard and Shipping (new, from the OSHA division)')
+  assert.deepEqual(rows(`select name from divisions where organization_id = ${q(ORG)} order by name`), ['Milling', 'Office', 'Shipping'])
+  assert.equal(one(`select d.name || '|' || l.name || '|' || v.name || '|' || d.is_active from forge_departments d join locations l on l.id = d.location_id join divisions v on v.id = d.division_id where d.id = ${q(linkOf('industrial_departments', DEPT_PACK))}`), 'Packing|Main Mill|Milling|true')
+  assert.equal(one(`select is_active from forge_departments where id = ${q(linkOf('industrial_departments', DEPT_LOAD))}`), 'f', 'archived department copied inactive')
+
+  // users: only the one who can sign in, linked to their Cognito identity, with the mapped role
+  const dana = one(`select user_id from forge_identity_links where provider = 'cognito' and subject = ${q(SUBJECT)}`)
+
+  assert.ok(dana, 'Cognito subject linked')
+  assert.equal(linkOf('users', U_ADMIN), dana)
+  assert.equal(one(`select role || '|' || is_active from organization_memberships where organization_id = ${q(ORG)} and user_id = ${q(dana)}`), 'admin|true')
+  assert.deepEqual(rows(`select r.role_key from forge_tenant_user_roles ur join forge_tenant_roles r on r.id = ur.role_id where ur.organization_id = ${q(ORG)} and ur.user_id = ${q(dana)}`), ['company-administrator'])
+  assert.equal(one(`select count(*) from public.users where email in ('never@${DOMAIN}', 'gone@${DOMAIN}')`), '0', 'no login for a user who never signed in, or whose access was suspended')
+
+  // personnel
+  const pat = linkOf('industrial_personnel', P_PAT)
+  const sam = linkOf('industrial_personnel', P_SAM)
+
+  assert.equal(
+    one(`select concat_ws('|', first_name, last_name, employment_status, employment_type, hire_date, auth_user_id = ${q(dana)}, supervisor_personnel_id = ${q(sam)}, is_company_driver, position_id is not null) from forge_personnel where id = ${q(pat)}`),
+    'Pat|Lee|active|full_time|2019-04-01|t|t|t|t'
+  )
+  assert.equal(one(`select concat_ws('|', date_of_birth, sex, address_line1, postal_code) from forge_personnel_sensitive where personnel_id = ${q(pat)}`), '1988-02-03|male|9 Elm St|72160')
+  assert.equal(one(`select concat_ws('|', priority, name, phone, relationship) from forge_personnel_emergency_contacts where personnel_id = ${q(pat)}`), '1|Chris Lee|555-0111|Spouse')
+  const jo = linkOf('industrial_personnel', P_JO)
+
+  assert.equal(one(`select concat_ws('|', first_name, last_name, employment_status, (select name from forge_departments where id = department_id), supervisor_personnel_id is null) from forge_personnel where id = ${q(jo)}`), 'Jo|Smith|terminated|Loading|t', '"Last, First" split; department found by name')
+  assert.equal(
+    one(`select count(employee_number) || '/' || count(*) from forge_personnel where id in (${q(pat)}, ${q(linkOf('industrial_personnel', P_CLASH))})`),
+    '1/2',
+    'EMP-0042 and 42 are the same number: one keeps it, the other is copied without it'
+  )
+
+  // incidents
+  const app = linkOf('industrial_incidents', I_APP)
+
+  assert.equal(
+    one(`select concat_ws('|', incident_number, status, incident_type, severity, occurred_at at time zone 'UTC', location_id = ${q(mill)}, involves_injury, workers_comp_review_flag, osha_review_flag, closed_at is not null) from forge_incidents where id = ${q(app)}`),
+    'INC-2025-000001|closed|injury|serious|2025-07-21 21:04:00|t|t|t|t|t',
+    '16:04 in Chicago (CDT) is 21:04 UTC; numbered in the year it happened'
+  )
+  assert.deepEqual(
+    rows(`select role || ':' || coalesce(notes, (select first_name from forge_personnel where id = personnel_id)) from forge_incident_people where incident_id = ${q(app)} order by role, notes`),
+    ['injured:Pat', 'reporter:Sam Ortiz, Supervisor', 'witness:Ana Cruz', 'witness:Kim Diaz', 'witness:Lee Park']
+  )
+  assert.match(one(`select description from forge_incidents where id = ${q(app)}`), /Reached past the guard\.\n\nInjury type: Laceration/)
+
+  const imported = linkOf('industrial_incidents', I_IMPORT)
+
+  assert.equal(
+    one(`select concat_ws('|', incident_number, status, incident_type, severity, occurred_at at time zone 'UTC', (select name from divisions where id = division_id), summary) from forge_incidents where id = ${q(imported)}`),
+    'INC-2025-000002|approved|near_miss|minor|2025-07-21 21:16:00|Shipping|Jo Smith - 2025-07-21',
+    'double-encoded payload read; 04:16 PM CDT is 21:16 UTC'
+  )
+  assert.equal(linkOf('industrial_incidents', I_ARCHIVED), '', 'archived incident not copied')
+  assert.equal(one(`select incident_number || '|' || (occurred_at at time zone 'UTC') from forge_incidents where id = ${q(linkOf('industrial_incidents', I_NODATE))}`), 'INC-2025-000003|2025-09-05 14:00:00', 'no date: the date it was entered')
+  assert.equal(one(`select next_value from forge_incident_sequences where organization_id = ${q(ORG)} and incident_year = 2025`), '4', 'new 2025 incidents continue after the copied ones')
+  assert.equal(one(`select count(*) from forge_domain_event_outbox where organization_id = ${q(ORG)} and resource_type = 'incident'`), '0', 'old incidents raise no "submitted" events')
+
+  // OSHA
+  const days = linkOf('industrial_osha_cases', C_DAYS)
+
+  assert.equal(
+    one(`select concat_ws('|', case_number, location_id = ${q(mill)}, recordability, case_outcome, case_type, days_away, restricted_days, incident_id = ${q(app)}, personnel_id = ${q(pat)}, time_of_event, employee_sex, treated_in_er, status) from forge_osha_cases where id = ${q(days)}`),
+    '2025-003|t|recordable|days_away|injury|180|0|t|t|16:04:00|male|t|open',
+    'days capped at 180; the Milling log is on the Main Mill site'
+  )
+  assert.equal(one(`select case_number from forge_osha_cases where id = ${q(linkOf('industrial_osha_cases', C_DUPLICATE))}`), '2025-010', 'a repeated case number is renumbered after the highest on that log (the voided 2025-009)')
+  const shipping = one(`select id from locations where organization_id = ${q(ORG)} and name = 'Shipping'`)
+
+  assert.equal(
+    one(`select concat_ws('|', case_number, location_id = ${q(shipping)}, recordability, is_privacy_case) from forge_osha_cases where id = ${q(linkOf('industrial_osha_cases', C_PRIVACY))}`),
+    '2025-001|t|pending|f',
+    'privacy case missing its outcome is copied as pending to finish'
+  )
+  assert.equal(one(`select concat_ws('|', location_id = ${q(northYard)}, recordability, injury_date) from forge_osha_cases where id = ${q(linkOf('industrial_osha_cases', C_SITE))}`), 't|not_recordable|2025-11-12', 'no division: the case goes on its site')
+  assert.equal(one(`select concat_ws('|', status, void_reason is not null) from forge_osha_cases where id = ${q(linkOf('industrial_osha_cases', C_ARCHIVED))}`), 'voided|t', 'archived case kept, voided')
+  assert.equal(one(`select next_value from forge_osha_case_sequences where organization_id = ${q(ORG)} and location_id = ${q(mill)} and case_year = 2025`), '11', 'after the highest copied number')
+
+  // Form 300A: Milling certified with 2.0's own totals; Shipping kept as a draft; the site's copy for the same year skipped.
+  assert.equal(
+    one(`select concat_ws('|', status, certifier_name, certification_date, total_hours_worked, naics_code, certified_days_away_cases, certified_other_cases, certified_days_away, certified_injuries) from forge_osha_establishment_years where organization_id = ${q(ORG)} and location_id = ${q(mill)} and year = 2025`),
+    'certified|Dana Reyes|2026-01-15|81000.00|311212|1|1|180|2'
+  )
+  assert.equal(one(`select status from forge_osha_establishment_years where organization_id = ${q(ORG)} and location_id = ${q(shipping)} and year = 2025`), 'draft')
+
+  const report = JSON.parse(fs.readFileSync(fs.readdirSync(OUT).filter(name => name.includes('-apply-') && name.endsWith('.json')).map(name => path.join(OUT, name))[0], 'utf8'))
+  const notes = report.problems.map(item => item.message).join('\n')
+
+  for (const expected of [/never signed in to 1\.0/, /access to this company is suspended/, /already used in 2\.0; copied without it/, /Supervisor "Nobody Known"/, /deleted \(archived\) in 1\.0/, /1 attachment\(s\) not copied yet/, /No date it happened/, /copied as pending/, /renumbered 2025-010/, /already has a summary for the year/, /Form 300A for Shipping 2025 was missing details/]) {
+    assert.match(notes, expected)
+  }
+
+  assert.deepEqual(report.counts.users, { source: 3, copied: 0, toCopy: 1, skipped: 2 })
+  assert.deepEqual(report.counts.incidents, { source: 3, copied: 0, toCopy: 3, skipped: 1 })
+
+  // apply again: nothing new
+  const again = cli(['apply', '--operator', 'Test Operator'])
+
+  assert.match(again, /incidents\s+3\s+3\s+0\s+1/)
+  assert.equal(one(`select count(*) from forge_incidents where organization_id = ${q(ORG)}`), '3')
+  assert.equal(one(`select count(*) from forge_personnel where organization_id = ${q(ORG)}`), '4')
+
+  // A module can't be switched before verify.
+  assert.match(cli(['switch', '--module', 'incidents', '--operator', 'Test Operator'], { fail: true }), /must be a successful verify/)
+
+  // verify, then switch
+  assert.match(cli(['verify', '--operator', 'Test Operator']), /Verified/)
+  assert.match(cli(['switch', '--module', 'incidents', '--operator', 'Test Operator']), /moved to 2\.0/)
+  assert.equal(one(`select switched_by from forge_legacy_module_cutover where organization_id = ${q(ORG)} and module = 'incidents'`), 'Test Operator')
+
+  // A change in 1.0 after the copy fails verify, and then switching is refused, until it's accepted.
+  source(`update industrial_personnel set phone = '555-0199', updated_at = now() + interval '1 minute' where id = ${q(P_SAM)}`)
+  const changed = cli(['verify', '--operator', 'Test Operator'], { fail: true })
+
+  assert.match(changed, /changed in 1\.0 after it was copied/)
+  assert.match(cli(['switch', '--module', 'personnel', '--operator', 'Test Operator'], { fail: true }), /must be a successful verify/)
+  assert.match(cli(['verify', '--operator', 'Test Operator', '--accept-changed', 'yes']), /Verified/)
+
+  // A deleted 2.0 record fails verify.
+  target(`delete from forge_incident_people where incident_id = ${q(linkOf('industrial_incidents', I_NODATE))}; delete from forge_incidents where id = ${q(linkOf('industrial_incidents', I_NODATE))};`)
+  assert.match(cli(['verify', '--operator', 'Test Operator'], { fail: true }), /its 2\.0 record is gone/)
+
+  // The 2.0 company is paired with this 1.0 company only.
+  assert.throws(
+    () => execFileSync(process.execPath, ['--experimental-strip-types', '--no-warnings', CLI, 'plan', '--tenant', OTHER_T, '--org', ORG, '--source-db', sourceDb.DATABASE, '--out', OUT], { stdio: ['pipe', 'pipe', 'pipe'] }),
+    error => /already copied from 1\.0 company/.test(String(error.stderr))
+  )
+  assert.throws(() => target(`insert into forge_legacy_migration_runs (organization_id, source_tenant_id, modules, mode, operator) values (${q(ORG)}, ${q(OTHER_T)}, array['users'], 'apply', 'x')`), /already paired/)
+
+  console.log('legacy-migration-db: all checks passed')
+}
+
+try {
+  main()
+} finally {
+  cleanup()
+}

@@ -34,3 +34,6 @@ yarn-error.log*
 # typescript
 *.tsbuildinfo
 next-env.d.ts
+
+# Forge 1.0 → 2.0 copy reports and SQL (contain people's details)
+.legacy-migration/

@@ -1,0 +1,83 @@
+# Copying a company's data from Forge 1.0 into 2.0
+
+Phase 4 of [CONSOLIDATION_1X_INTO_2X_PLAN.md](CONSOLIDATION_1X_INTO_2X_PLAN.md). One 1.0 company (tenant) is copied into one 2.0 company (organization), then switched to 2.0 one module at a time.
+
+Covered so far: **structure** (sites, divisions, departments, positions), **users**, **personnel**, **incidents** and **OSHA** (cases and Form 300A). Other modules, and files, come later.
+
+## The tool
+
+`scripts/legacy-migration/migrate-tenant.cjs` (Node 22, psql):
+
+```
+node --experimental-strip-types scripts/legacy-migration/migrate-tenant.cjs <command> --tenant <1.0 tenant id> --org <2.0 organization id> [options]
+```
+
+| Command | What it does | Writes to 2.0 |
+|---|---|---|
+| `inventory` | Counts the 1.0 records and writes a draft mapping file to review | No |
+| `plan` | Works out the copy: a report (`.json`) and the exact SQL `apply` would run (`.sql`) | No |
+| `apply --operator <name>` | Runs that SQL in one transaction. If anything fails, nothing is copied and a failed run is recorded | Yes |
+| `verify --operator <name>` | Checks that nothing is left to copy, every copied record still exists in 2.0, and nothing changed in 1.0 since | A run row |
+| `switch --module <m> --operator <name>` | Records that module as moved to 2.0. Only allowed straight after a successful verify | A cutover row |
+
+Connections: 1.0 is read through `FORGE_1X_DATABASE_URL`, and only read. 2.0 is written through `SUPABASE_DB_URL`, or the local Supabase container when it isn't set.
+
+Output goes to `.legacy-migration/` (git-ignored), or `--out <dir>`. **It holds personal data**: the SQL and reports contain names, dates of birth, addresses and injury details. Keep it on the operator's machine, don't attach it to tickets or chats, and delete it once the company is switched.
+
+## Procedure for one company
+
+1. **Make the 2.0 company** in Creator, with its time zone. Times in 1.0 without an offset are read in that zone (or the 1.0 tenant's when the 2.0 company has none).
+2. **Inventory.** `inventory` writes `.legacy-migration/<tenant>-map.json`. It won't overwrite a file that's already there.
+3. **Review the mapping file** (below). Every OSHA division needs a location; `plan` refuses a file with a mistake in it and lists each one.
+4. **Plan.** Read the counts and the notes in the report. Notes say what was changed or left out and why (for example "No severity in 1.0; set to Minor. Review it.").
+5. **Apply.** Running it again later copies only what isn't copied yet, so it can be re-run after fixing 1.0 data or the mapping.
+6. **Spot-check in 2.0.** A few people, incidents and OSHA logs, side by side with 1.0. Fix anything a note asked you to review.
+7. **Verify.** It must pass before anything is switched.
+8. **Switch** each module (`structure`, `users`, `personnel`, `incidents`, `osha`), after checking it with the company. Then point the company's users at 2.0 for that module.
+
+Between apply and switch, the company should stop entering data in 1.0 for those modules. If they don't, verify reports each record changed in 1.0 after it was copied. **Records are copied once.** Bring the change across in 2.0 by hand, then run `verify --accept-changed yes`.
+
+One 1.0 company pairs with one 2.0 company. The database refuses a run that pairs either with a different one.
+
+## The mapping file
+
+```json
+{
+  "sourceTenantId": "…",
+  "organizationId": "…",
+  "sites": { "<1.0 site id>": "<2.0 location id>" , "<1.0 site id>": null },
+  "oshaDivisions": { "Milling": "site:<1.0 site id>", "Shipping": "new", "Office": "<2.0 location id>" },
+  "roles": { "tenant_admin": "company-administrator", "worker": "employee" },
+  "defaultRole": "employee"
+}
+```
+
+- **sites**: an existing 2.0 location, or `null` to create a location from the site. The draft matches by site key against location code, then by name. When it can't match, it creates a new location.
+- **oshaDivisions**: 1.0 keeps an OSHA 300 log (and a 300A) per *division*; 2.0 keeps them per *location*. Each division maps to a 2.0 location id, `site:<1.0 site id>` (the location that site becomes), or `new` (a location named after the division). The draft picks a location or site with the same name, otherwise `new`. A case with no division goes on its site's location.
+- **roles**: 1.0 role codes to 2.0 tenant roles (`company-owner`, `company-administrator`, `location-administrator`, `supervisor`, `employee`, `read-only`). The draft guesses from the code's name; check it. Users without a mapped role get `defaultRole`.
+
+## What happens to the data
+
+**Structure.** Site names have extra spaces collapsed; code, address and active status are kept. Divisions come from the company's division list and from every division a department, person or record names. Archived departments and positions are copied inactive.
+
+**Users.** Only users who can sign in to 2.0: an active membership in the company and a Cognito identity. Their Cognito login is linked (`forge_identity_link_user`), so they sign in to 2.0 as before. Users who never signed in, or whose access is suspended, revoked or expired, are left out with a note.
+
+**Personnel.** Names are split from the display name when 1.0 didn't store them separately ("Lee, Pat" too). Date of birth, sex and home address go into the restricted `forge_personnel_sensitive` table, and the first two emergency contacts are copied. Supervisors known only by name are matched when exactly one employee has that name. Two active people can't share an employee number in 2.0 (EMP-0042 and 42 count as the same), so the second is copied without it, with a note.
+
+**Incidents.** 1.0 kept most fields in the record's payload, sometimes as JSON text encoded more than once, with field names that differ between the app and spreadsheet imports; all of these are read. 1.0 had no incident numbers. They're given in the order incidents happened, per year (`INC-2025-000001`), and 2.0's numbering continues after them. 1.0 "closed" stays closed, "in workflow" becomes approved, and everything else submitted. Witnesses, the reporter and people not on file are kept as named people on the incident. Archived (deleted) incidents aren't copied. Copied incidents don't raise "incident submitted" events, so AI Watch and notifications don't fire for old records.
+
+**OSHA cases.** Each goes on the location its division maps to. 1.0 case numbers are kept (`7` becomes `2025-007`); when two cases on one log share a number, the one that happened first keeps it and the other is renumbered after the highest number on that log. Days away and restricted are capped at 180, as OSHA requires. A recordable case missing its outcome or type is copied as pending, to be completed. An archived case is kept as voided, with the reason. Cases with no injury date, or one in the future, aren't copied.
+
+**Form 300A.** From the company's division settings, then the older per-site copies (the first for a location and year wins). A 300A that 1.0 shows as certified is certified again in 2.0, through 2.0's own certification, so the totals are 2.0's count of the copied cases. One missing details 2.0 needs is copied as a draft, with a note.
+
+**Not copied yet:** files and attachments (each incident says how many it had), and the other modules. Every copied 1.0 row is kept whole in `forge_legacy_links.snapshot`, so nothing 2.0 has no field for is lost. That table, the runs and the cutover records are readable only by the server.
+
+## Testing it locally
+
+```
+node scripts/legacy-migration/dev-source-db.cjs
+node --experimental-strip-types --test scripts/legacy-migration/forge1xMap.test.cjs
+node --experimental-strip-types scripts/legacy-migration/legacy-migration-db.cjs
+```
+
+The first builds an empty 1.0 database (`forge1x_source`) in the local Supabase container from all of 1.0's migrations (about a minute). The second tests the field mapping. The third seeds a 1.0 company with the awkward cases real data has, runs inventory → plan → apply → apply again → verify → switch against a throwaway 2.0 company, checks the results, and removes both companies. Against your own local copy of a 1.0 company, pass `--source-db forge1x_source` instead of setting `FORGE_1X_DATABASE_URL`.

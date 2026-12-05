@@ -1,0 +1,780 @@
+/**
+ * Consolidation phase 4: how a 1.0 (Forge Platform) record becomes a 2.0 record. Pure functions only (no database),
+ * so the unit tests can load this file directly.
+ *
+ * 1.0 keeps most incident and OSHA fields in a jsonb `source_payload`, sometimes JSON-encoded more than once, with
+ * camelCase names for records made in the app and PascalCase names for spreadsheet imports. The readers below accept
+ * the same names, in the same order, as 1.0's own readers, so a record means here what it meant on 1.0's screens:
+ * - incidents: legacy/forge-platform/apps/industrial-web/src/lib/incidents-module.ts (toIncidentRecord)
+ * - OSHA cases and 300A: legacy/forge-platform/apps/platform-api/src/modules/industrial/osha-helpers.ts
+ */
+
+export type Row = Record<string, unknown>
+
+// ---------------------------------------------------------------------------
+// Values
+// ---------------------------------------------------------------------------
+
+export const text = (value: unknown): string => (typeof value === 'string' ? value.trim() : value == null ? '' : String(value).trim())
+
+export const record = (value: unknown): Row | null => (value && typeof value === 'object' && !Array.isArray(value) ? (value as Row) : null)
+
+/** First non-empty string among `keys` (1.0's firstText). */
+export const firstText = (source: Row, keys: readonly string[]) => {
+  for (const key of keys) {
+    const value = source[key]
+
+    if (typeof value === 'string' && value.trim() !== '') return value.trim()
+  }
+
+  return ''
+}
+
+export const asBool = (value: unknown): boolean | null => {
+  if (value === true || value === 1) return true
+  if (value === false || value === 0) return false
+  const word = text(value).toLowerCase()
+
+  if (['true', '1', 'yes', 'y'].includes(word)) return true
+  if (['false', '0', 'no', 'n'].includes(word)) return false
+
+  return null
+}
+
+export const asInt = (value: unknown): number | null => {
+  if (value == null || value === '') return null
+  const number = typeof value === 'number' ? value : Number(text(value).replace(/,/g, ''))
+
+  return Number.isFinite(number) ? Math.trunc(number) : null
+}
+
+/** Unwraps a payload stored as a JSON string, up to four times (1.0's unwrapOshaSourcePayload). */
+export const unwrapPayload = (raw: unknown): Row => {
+  let current: unknown = raw
+
+  for (let depth = 0; depth < 5; depth += 1) {
+    if (typeof current !== 'string') return record(current) || {}
+    const trimmed = current.trim()
+
+    if (!trimmed) return {}
+    try {
+      current = JSON.parse(trimmed)
+    } catch {
+      return {}
+    }
+  }
+
+  return record(current) || {}
+}
+
+/** Collapses spaces; the key two names are compared by. */
+export const nameKey = (value: unknown) => text(value).replace(/\s+/g, ' ').toLowerCase()
+
+export const cleanName = (value: unknown) => text(value).replace(/\s+/g, ' ')
+
+// ---------------------------------------------------------------------------
+// Dates and times
+// ---------------------------------------------------------------------------
+
+const ZONE_OFFSETS: Record<string, number> = { UTC: 0, GMT: 0, Z: 0, EST: -300, EDT: -240, CST: -360, CDT: -300, MST: -420, MDT: -360, PST: -480, PDT: -420, AKST: -540, AKDT: -480, HST: -600 }
+
+export type LocalDateTime = { date: string | null; time: string | null; offsetMinutes: number | null }
+
+const validDate = (date: string) => {
+  const parsed = new Date(date + 'T00:00:00Z')
+
+  return !Number.isNaN(parsed.getTime()) && parsed.toISOString().slice(0, 10) === date
+}
+
+/**
+ * Splits a 1.0 date or date-time into a local date, a 24-hour time and, when the text carries one, its UTC offset.
+ * Accepts the forms 1.0 stored: `2025-07-21`, `2025-07-21T16:04` (a datetime-local value, no zone), full ISO with Z or
+ * an offset, and the spreadsheet imports' `07/21/2025 04:16 PM CDT`.
+ */
+export const parseDateTime = (raw: unknown): LocalDateTime => {
+  const value = text(raw)
+  const none = { date: null, time: null, offsetMinutes: null }
+
+  if (!value) return none
+
+  const iso = /^(\d{4}-\d{2}-\d{2})(?:[T\s](\d{1,2}):(\d{2})(?::\d{2})?(?:\.\d+)?)?\s*(Z|[+-]\d{2}:?\d{2})?$/i.exec(value)
+
+  if (iso) {
+    if (!validDate(iso[1])) return none
+    const hour = Number(iso[2])
+    const time = iso[2] !== undefined && hour <= 23 && Number(iso[3]) <= 59 ? `${String(hour).padStart(2, '0')}:${iso[3]}` : null
+    let offsetMinutes: number | null = null
+
+    if (iso[4]) {
+      if (iso[4].toUpperCase() === 'Z') offsetMinutes = 0
+      else {
+        const sign = iso[4].startsWith('-') ? -1 : 1
+        const digits = iso[4].slice(1).replace(':', '')
+
+        offsetMinutes = sign * (Number(digits.slice(0, 2)) * 60 + Number(digits.slice(2, 4)))
+      }
+    }
+
+    return { date: iso[1], time, offsetMinutes }
+  }
+
+  const us = /^(\d{1,2})\/(\d{1,2})\/(\d{4})(?:[,\s]+(\d{1,2}):(\d{2})(?::\d{2})?\s*(AM|PM)?)?\s*([A-Z]{1,4})?$/i.exec(value)
+
+  if (us) {
+    const date = `${us[3]}-${us[1].padStart(2, '0')}-${us[2].padStart(2, '0')}`
+
+    if (!validDate(date)) return none
+    let time: string | null = null
+
+    if (us[4] !== undefined) {
+      let hour = Number(us[4])
+      const minute = Number(us[5])
+      const half = us[6]?.toUpperCase()
+
+      if (half) {
+        if (hour < 1 || hour > 12) hour = -1
+        else hour = (hour % 12) + (half === 'PM' ? 12 : 0)
+      }
+
+      if (hour >= 0 && hour <= 23 && minute <= 59) time = `${String(hour).padStart(2, '0')}:${String(minute).padStart(2, '0')}`
+    }
+
+    const zone = us[7]?.toUpperCase()
+
+    return { date, time, offsetMinutes: zone && zone in ZONE_OFFSETS ? ZONE_OFFSETS[zone] : null }
+  }
+
+  return none
+}
+
+export const asDate = (raw: unknown) => {
+  if (raw instanceof Date) return Number.isNaN(raw.getTime()) ? null : raw.toISOString().slice(0, 10)
+
+  return parseDateTime(raw).date
+}
+
+/** Minutes east of UTC that `timeZone` is at the given UTC instant. */
+const zoneOffset = (instant: number, timeZone: string) => {
+  const parts = Object.fromEntries(
+    new Intl.DateTimeFormat('en-US', { timeZone, hourCycle: 'h23', year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', second: '2-digit' })
+      .formatToParts(new Date(instant))
+      .map(part => [part.type, part.value])
+  )
+  const asUtc = Date.UTC(Number(parts.year), Number(parts.month) - 1, Number(parts.day), Number(parts.hour), Number(parts.minute), Number(parts.second))
+
+  return Math.round((asUtc - instant) / 60000)
+}
+
+/**
+ * The UTC instant (ISO) of a 1.0 local date-time. A value without its own offset is read in the company's time zone,
+ * as 1.0 showed it; a date without a time is taken as noon, so it stays on the same day in any US zone.
+ */
+export const toInstant = (value: LocalDateTime, timeZone: string): string | null => {
+  if (!value.date) return null
+  const [year, month, day] = value.date.split('-').map(Number)
+  const [hour, minute] = (value.time || '12:00').split(':').map(Number)
+  const wall = Date.UTC(year, month - 1, day, hour, minute)
+
+  if (value.offsetMinutes !== null) return new Date(wall - value.offsetMinutes * 60000).toISOString()
+
+  let guess = wall - zoneOffset(wall, timeZone) * 60000
+
+  guess = wall - zoneOffset(guess, timeZone) * 60000
+
+  return new Date(guess).toISOString()
+}
+
+/** A 1.0 clock value ("7:30", "07:30 AM") as a 24-hour `HH:MM`, or null. */
+export const clockTime = (raw: unknown, half?: unknown): string | null => {
+  const match = /^(\d{1,2}):(\d{2})(?::\d{2})?\s*(AM|PM)?$/i.exec(text(raw))
+
+  if (!match) return null
+  let hour = Number(match[1])
+  const minute = Number(match[2])
+  const marker = (match[3] || text(half)).toUpperCase()
+
+  if (marker === 'AM' || marker === 'PM' || marker === 'A' || marker === 'P') {
+    if (hour < 1 || hour > 12) return null
+    hour = (hour % 12) + (marker.startsWith('P') ? 12 : 0)
+  }
+
+  return hour <= 23 && minute <= 59 ? `${String(hour).padStart(2, '0')}:${String(minute).padStart(2, '0')}` : null
+}
+
+// ---------------------------------------------------------------------------
+// Structure: sites, divisions, departments, positions
+// ---------------------------------------------------------------------------
+
+export const isActiveStatus = (status: unknown, archivedAt: unknown) => !archivedAt && ['', 'ACTIVE'].includes(text(status).toUpperCase())
+
+export const mapSite = (site: Row) => ({
+  name: cleanName(site.name) || 'Location',
+  code: cleanName(site.site_key) || null,
+  address_line_1: text(site.address_line_1) || null,
+  address_line_2: text(site.address_line_2) || null,
+  city: text(site.city) || null,
+  state_region: text(site.state_province) || null,
+  postal_code: text(site.postal_code) || null,
+  country_code: /^[A-Za-z]{2}$/.test(text(site.country_code)) ? text(site.country_code).toUpperCase() : 'US',
+  is_active: isActiveStatus(site.status, site.archived_at)
+})
+
+/** Division names from 1.0's tenant setting `personnel.divisions` (strings, or objects with a name). */
+export const divisionsFromSetting = (value: unknown): string[] => {
+  const list = Array.isArray(value) ? value : Array.isArray(record(value)?.divisions) ? (record(value)?.divisions as unknown[]) : []
+
+  return list.map(item => cleanName(typeof item === 'string' ? item : (record(item)?.name ?? record(item)?.label))).filter(Boolean)
+}
+
+/** Distinct division names, first spelling kept, compared without case or extra spaces. */
+export const distinctNames = (names: unknown[]) => {
+  const seen = new Map<string, string>()
+
+  for (const name of names) {
+    const clean = cleanName(name)
+
+    if (clean && !seen.has(nameKey(clean))) seen.set(nameKey(clean), clean)
+  }
+
+  return [...seen.values()]
+}
+
+/** 1.0's division on an incident, case or employee payload (divisionFromPayload). */
+export const divisionFromPayload = (payload: Row | null | undefined) =>
+  payload ? cleanName(text(payload.division) || text(payload.divisionName) || text(payload.Division) || text(payload.DivisionName)) : ''
+
+// ---------------------------------------------------------------------------
+// People
+// ---------------------------------------------------------------------------
+
+/** Splits a display name ("Pat Lee", "Lee, Pat") when first and last names weren't stored separately. */
+export const splitName = (display: unknown) => {
+  const name = cleanName(display)
+
+  if (!name) return { first: '', last: '' }
+
+  if (name.includes(',')) {
+    const [last, ...rest] = name.split(',')
+
+    return { first: cleanName(rest.join(' ')) || cleanName(last), last: cleanName(last) }
+  }
+
+  const parts = name.split(' ')
+
+  return parts.length === 1 ? { first: parts[0], last: parts[0] } : { first: parts.slice(0, -1).join(' '), last: parts[parts.length - 1] }
+}
+
+/** 2.0's employee number key (forge_employee_number_key): two numbers with the same key can't both be active. */
+export const employeeNumberKey = (raw: unknown) => {
+  const value = text(raw)
+    .replace(/^emp[-_\s]*/i, '')
+    .toLowerCase()
+
+  if (!value) return null
+
+  return /^[0-9]+$/.test(value) ? value.replace(/^0+/, '') || '0' : value
+}
+
+const EMPLOYMENT_STATUS: Record<string, string> = { ACTIVE: 'active', INACTIVE: 'inactive', LEAVE: 'leave', ON_LEAVE: 'leave', TERMINATED: 'terminated', ARCHIVED: 'inactive' }
+
+export const employmentStatus = (status: unknown) => EMPLOYMENT_STATUS[text(status).toUpperCase().replace(/[\s-]+/g, '_')] || 'active'
+
+const EMPLOYMENT_TYPES: Record<string, string> = {
+  full_time: 'full_time',
+  fulltime: 'full_time',
+  ft: 'full_time',
+  part_time: 'part_time',
+  parttime: 'part_time',
+  pt: 'part_time',
+  seasonal: 'seasonal',
+  temporary: 'temporary',
+  temp: 'temporary',
+  contractor: 'contractor',
+  contract: 'contractor'
+}
+
+export const employmentType = (name: unknown) => EMPLOYMENT_TYPES[text(name).toLowerCase().replace(/[\s-]+/g, '_')] || null
+
+const sexOf = (value: unknown) => {
+  const word = text(value).toUpperCase()
+
+  return word === 'M' || word === 'MALE' ? 'male' : word === 'F' || word === 'FEMALE' ? 'female' : null
+}
+
+export type PersonnelRefs = {
+  locationId: string | null
+  divisionId: string | null
+  departmentId: string | null
+  positionId: string | null
+  authUserId: string | null
+}
+
+/** One 1.0 employee as 2.0 personnel, with the sensitive details and emergency contacts kept apart as in 2.0. */
+export const mapPersonnel = (person: Row, refs: PersonnelRefs) => {
+  const split = splitName(person.display_name)
+  const first = cleanName(person.first_name) || split.first || 'Unknown'
+  const last = cleanName(person.last_name) || split.last || 'Unknown'
+  const archived = text(person.status).toUpperCase() === 'ARCHIVED'
+
+  const contacts = [1, 2]
+    .map(index => ({
+      priority: index,
+      name: cleanName(person[`emergency_contact_${index}_name`]),
+      phone: text(person[`emergency_contact_${index}_phone`]) || null,
+      relationship: text(person[`emergency_contact_${index}_relationship`]) || null
+    }))
+    .filter(contact => contact.name)
+
+  const sensitive = {
+    date_of_birth: asDate(person.date_of_birth),
+    sex: sexOf(person.gender),
+    address_line1: text(person.street) || null,
+    city: text(person.city) || null,
+    state_region: text(person.state) || null,
+    postal_code: text(person.zip) || null
+  }
+
+  return {
+    personnel: {
+      first_name: first,
+      last_name: last,
+      middle_name: cleanName(person.middle_name) || null,
+      preferred_name: cleanName(person.preferred_name) || null,
+      suffix: cleanName(person.suffix) || null,
+      employee_number: text(person.employee_number) || null,
+      employment_status: employmentStatus(person.status),
+      job_title: cleanName(person.job_title) || null,
+      email: text(person.email) || text(person.company_email) || null,
+      phone: text(person.phone) || text(person.company_phone) || null,
+      hire_date: asDate(person.hire_date),
+      location_id: refs.locationId,
+      division_id: refs.divisionId,
+      department_id: refs.departmentId,
+      position_id: refs.positionId,
+      auth_user_id: refs.authUserId,
+      is_company_driver: person.is_company_driver === true,
+      is_dot_driver: person.is_dot_driver === true,
+      archived_at: archived ? text(person.archived_at) || null : null
+    },
+    sensitive: Object.values(sensitive).some(value => value !== null) ? sensitive : null,
+    contacts
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Incidents
+// ---------------------------------------------------------------------------
+
+const INCIDENT_TYPES: Record<string, string> = {
+  injuries: 'injury',
+  injury: 'injury',
+  'near-misses': 'near_miss',
+  'near-miss': 'near_miss',
+  near_miss: 'near_miss',
+  'property-damage': 'property_damage',
+  property_damage: 'property_damage',
+  automotive: 'vehicle',
+  vehicle: 'vehicle',
+  environmental: 'environmental',
+  security: 'security',
+  'medical-refusals': 'other',
+  'drug-alcohol': 'other'
+}
+
+const SEVERITIES: Record<string, string> = { low: 'minor', minor: 'minor', moderate: 'moderate', medium: 'moderate', serious: 'serious', high: 'serious', critical: 'critical', severe: 'critical' }
+
+/** 1.0 open / in-review → submitted; in-workflow → approved (accepted and being worked); closed → closed. */
+export const incidentStatus = (status: unknown) => {
+  const word = text(status).toLowerCase().replace(/[\s_]+/g, '-')
+
+  if (word === 'closed') return 'closed'
+  if (word === 'in-workflow') return 'approved'
+
+  return 'submitted'
+}
+
+export type IncidentContext = { timeZone: string; locationId: string | null; divisionId: string | null; personnelId: string | null }
+
+/** The 1.0 incident as 1.0's screens read it: the payload's fields, with the row's own columns as fallbacks. */
+export const readIncident = (row: Row) => {
+  const r = unwrapPayload(row.source_payload)
+  const t = (key: string) => text(r[key])
+  const personAffected = t('personAffected') || firstText(r, ['PersonAffected', 'Person'])
+  const dateOccurred = t('dateOccurred') || firstText(r, ['IncidentDateTime', 'DTStamp', 'reportDateTime'])
+  const category = (t('category') || t('incidentCategory')).toLowerCase()
+  const division = cleanName(t('division') || firstText(r, ['Division']))
+  const location = t('location') || t('site') || firstText(r, ['IncidentLocationName', 'LocationDetail'])
+  const locationDetail = t('locationDetail') || firstText(r, ['LocationDetail'])
+
+  return {
+    payload: r,
+    title: text(row.title) || t('title') || t('displayName') || t('IncidentName'),
+    status: t('status') || text(row.status),
+    category,
+    severity: (t('severity') || text(row.severity)).toLowerCase(),
+    dateOccurred,
+    occurredColumn: row.occurred_at,
+    submittedAt: t('submittedAt') || firstText(r, ['IncidentSubmitted', 'reportDateTime', 'DTStamp']),
+    description: t('description') || firstText(r, ['IncidentDescription', 'WorkDayDetails', 'InjuryTypeDesc']),
+    personAffected,
+    personnelId: t('personnelId'),
+    reportedBy: t('reportedBy') || firstText(r, ['SubmittedBy', 'Person']),
+    reportedByTitle: t('reportedByTitle') || firstText(r, ['ReportedByTitle']),
+    witnessNames: t('witnessNames') || firstText(r, ['WitnessNames', 'witnessName']),
+    division,
+    location,
+    locationDetail,
+    departmentName: t('departmentName') || firstText(r, ['DepartmentName', 'department']),
+    siteId: t('siteId'),
+    incidentTypeName: t('incidentTypeName') || firstText(r, ['IncidentTypeName']),
+    workersComp: r.workersCompRelevant === true || t('workersCompRelevant').toLowerCase() === 'true' || Boolean(t('workersCompCaseId')),
+    oshaCaseId: t('oshaCaseId'),
+    attachments: Array.isArray(r.attachments) ? r.attachments.length : 0
+  }
+}
+
+/** Witness names typed as one line ("Pat Lee, Sam Ortiz; Kim"), one per person. */
+export const splitWitnesses = (value: unknown) =>
+  text(value)
+    .split(/\s*(?:[,;\n]|\band\b|&)\s*/i)
+    .map(cleanName)
+    .filter(name => name && !/^(none|n\/a|na|no witnesses?)$/i.test(name))
+
+export type IncidentPerson = { role: 'injured' | 'involved' | 'witness' | 'reporter'; personnelId: string | null; notes: string | null }
+
+export const mapIncident = (row: Row, context: IncidentContext) => {
+  const incident = readIncident(row)
+  const problems: string[] = []
+  const occurredLocal = parseDateTime(incident.dateOccurred)
+  let occurredAt = toInstant(occurredLocal, context.timeZone)
+
+  if (!occurredAt && row.occurred_at) occurredAt = new Date(String(row.occurred_at)).toISOString()
+
+  if (!occurredAt) {
+    occurredAt = new Date(String(row.created_at)).toISOString()
+    problems.push('No date it happened; used the date it was entered in 1.0.')
+  }
+
+  const reportedAt = toInstant(parseDateTime(incident.submittedAt), context.timeZone) || new Date(String(row.created_at)).toISOString()
+  const status = incidentStatus(incident.status)
+  const updatedAt = new Date(String(row.updated_at || row.created_at)).toISOString()
+  const type = INCIDENT_TYPES[incident.category] || 'other'
+  let severity = SEVERITIES[incident.severity] || (type === 'near_miss' ? 'near_miss' : null)
+
+  if (!incident.category) problems.push('No incident type in 1.0; set to Other.')
+
+  if (!severity) {
+    severity = 'minor'
+    problems.push(`${incident.severity ? `Severity "${incident.severity}" isn't a 2.0 severity` : 'No severity in 1.0'}; set to Minor. Review it.`)
+  }
+
+  const summary = cleanName(incident.title) || [incident.personAffected, incident.location, occurredLocal.date].filter(Boolean).join(' - ') || 'Incident'
+
+  const details = [
+    incident.incidentTypeName ? `Injury type: ${incident.incidentTypeName}` : '',
+    incident.location || incident.locationDetail ? `Where: ${[incident.location, incident.locationDetail].filter(Boolean).join(', ')}` : '',
+    incident.departmentName ? `Department: ${incident.departmentName}` : ''
+  ].filter(Boolean)
+
+  const people: IncidentPerson[] = []
+
+  if (context.personnelId || incident.personAffected) {
+    people.push({
+      role: type === 'injury' ? 'injured' : 'involved',
+      personnelId: context.personnelId,
+      notes: context.personnelId ? null : incident.personAffected
+    })
+  }
+
+  for (const witness of splitWitnesses(incident.witnessNames)) people.push({ role: 'witness', personnelId: null, notes: witness })
+  if (incident.reportedBy) people.push({ role: 'reporter', personnelId: null, notes: [incident.reportedBy, incident.reportedByTitle].filter(Boolean).join(', ') })
+
+  return {
+    incident: {
+      status,
+      incident_type: type,
+      severity,
+      occurred_at: occurredAt,
+      reported_at: reportedAt,
+      location_id: context.locationId,
+      division_id: context.divisionId,
+      summary: summary.slice(0, 500),
+      description: [incident.description, details.length ? details.join('\n') : ''].filter(Boolean).join('\n\n') || null,
+      involves_injury: type === 'injury',
+      involves_vehicle: type === 'vehicle',
+      property_damage: type === 'property_damage',
+      osha_review_flag: type === 'injury' || Boolean(incident.oshaCaseId),
+      workers_comp_review_flag: incident.workersComp,
+      submitted_at: reportedAt,
+      approved_at: status === 'approved' || status === 'closed' ? updatedAt : null,
+      closed_at: status === 'closed' ? updatedAt : null,
+      created_at: new Date(String(row.created_at)).toISOString()
+    },
+    people,
+    occurredYear: Number((occurredAt as string).slice(0, 4)),
+    attachments: incident.attachments,
+    problems,
+    read: incident
+  }
+}
+
+// ---------------------------------------------------------------------------
+// OSHA cases and Form 300A
+// ---------------------------------------------------------------------------
+
+const RECORDABILITY: Record<string, string> = {
+  RECORDABLE: 'RECORDABLE',
+  YES: 'RECORDABLE',
+  NOT_RECORDABLE: 'NOT_RECORDABLE',
+  NON_RECORDABLE: 'NOT_RECORDABLE',
+  NONRECORDABLE: 'NOT_RECORDABLE',
+  NO: 'NOT_RECORDABLE',
+  PRIVACY_CASE: 'PRIVACY_CASE',
+  PRIVACY: 'PRIVACY_CASE'
+}
+
+/** 1.0's recordabilityFromFlags: privacy first, then an explicit status, then the recordable flags. */
+export const recordability = (payload: Row, linkedRecordable?: unknown) => {
+  if (asBool(payload.privacyCase ?? payload.isPrivacyCase) === true) return 'PRIVACY_CASE'
+  const explicit = text(payload.recordabilityStatus) || text(payload.recordability) || text(payload.classification)
+
+  if (explicit) return RECORDABILITY[explicit.toUpperCase().replace(/[\s-]+/g, '_')] || 'PENDING'
+  const flag = asBool(payload.oshaRecordable ?? payload.recordable ?? linkedRecordable)
+
+  return flag === true ? 'RECORDABLE' : flag === false ? 'NOT_RECORDABLE' : 'PENDING'
+}
+
+export const caseOutcome = (raw: unknown) => {
+  const word = text(raw).toUpperCase().replace(/[\s-]+/g, '_')
+
+  if (!word) return null
+  if (['G', 'DEATH', 'FATALITY'].includes(word)) return 'death'
+  if (['H', 'DAYS_AWAY', 'DAYS_AWAY_FROM_WORK'].includes(word)) return 'days_away'
+  if (['I', 'JOB_TRANSFER_RESTRICTION', 'JOB_TRANSFER', 'RESTRICTION', 'TRANSFER_OR_RESTRICTION'].includes(word)) return 'job_transfer_restriction'
+  if (['J', 'OTHER_RECORDABLE', 'OTHER'].includes(word)) return 'other_recordable'
+
+  return null
+}
+
+const CASE_TYPES = ['injury', 'skin_disorder', 'respiratory_condition', 'poisoning', 'hearing_loss', 'other_illness']
+
+export const caseType = (raw: unknown) => {
+  const value = text(raw)
+
+  if (!value) return null
+  const digit = value.replace(/[^\d]/g, '')
+
+  if (/^[1-6]$/.test(digit)) return CASE_TYPES[Number(digit) - 1]
+  const word = value.toUpperCase().replace(/[\s-]+/g, '_')
+  const words: Record<string, number> = { INJURY: 1, INJURIES: 1, SKIN: 2, SKIN_DISORDER: 2, SKIN_DISORDERS: 2, RESPIRATORY: 3, RESPIRATORY_CONDITION: 3, POISONING: 4, POISONINGS: 4, HEARING: 5, HEARING_LOSS: 5, OTHER: 6, ALL_OTHER: 6, ALL_OTHER_ILLNESSES: 6 }
+
+  return words[word] ? CASE_TYPES[words[word] - 1] : null
+}
+
+/** 1.0's case number ("7", "0007" or "2025-007") as 2.0's `YYYY-NNN`, or null when it has no number in it. */
+export const caseNumber = (raw: unknown, year: number) => {
+  const digits = /(\d+)\s*$/.exec(text(raw))?.[1]
+
+  if (!digits) return null
+  const number = Number(digits.length > 4 && digits.startsWith(String(year)) ? digits.slice(4) : digits)
+
+  return number > 0 ? `${year}-${String(number).padStart(3, '0')}` : null
+}
+
+export type OshaContext = {
+  locationId: string | null
+  divisionId: string | null
+  personnelId: string | null
+  incidentId: string | null
+  linkedIncident?: Row | null
+  personnelName?: string | null
+  today: string
+}
+
+/** The fields 2.0 keeps for a case, read with 1.0's hydrateOshaFromSource names. */
+export const mapOshaCase = (row: Row, context: OshaContext) => {
+  const payload = unwrapPayload(row.source_payload)
+  const employee = record(payload.employee) || {}
+  const incident = record(payload.incident) || {}
+  const linked = context.linkedIncident || {}
+  const problems: string[] = []
+
+  const injuryDate =
+    asDate(payload.injuryDate) || asDate(payload.dateOfInjury) || asDate(payload.dateOccurred) || asDate(incident.dateOccurred) || asDate(linked.dateOccurred) || asDate(row.record_date)
+
+  const employeeName = cleanName(
+    text(payload.employeeName) || text(payload.workerName) || text(employee.employeeName) || text(employee.name) || text(linked.personAffected) || text(context.personnelName)
+  )
+
+  let status = recordability(payload, linked.oshaRecordable)
+  const outcome = caseOutcome(payload.caseOutcome ?? payload.outcome)
+  const type = caseType(payload.illnessCategory ?? payload.injuryIllnessType ?? payload.columnM)
+  let daysAway = Math.max(asInt(payload.daysAway) ?? 0, 0)
+  let restrictedDays = Math.max(asInt(payload.restrictedDays) ?? asInt(payload.daysRestricted) ?? asInt(payload.daysJobTransfer) ?? 0, 0)
+
+  // 2.0 counts at most 180 days in all (OSHA's cap), away days first.
+  if (daysAway > 180) daysAway = 180
+  if (daysAway + restrictedDays > 180) restrictedDays = 180 - daysAway
+
+  if ((status === 'RECORDABLE' || status === 'PRIVACY_CASE') && (!outcome || !type)) {
+    problems.push(`Marked recordable in 1.0 without ${!outcome ? 'a case outcome' : 'an injury or illness type'}; copied as pending so it can be completed.`)
+    status = 'PENDING'
+  }
+
+  const recordable = status === 'RECORDABLE' || status === 'PRIVACY_CASE'
+  const archived = Boolean(row.archived_at)
+  const closed = ['CLOSED', 'COMPLETE', 'COMPLETED'].includes(text(payload.status || row.status).toUpperCase())
+  const year = injuryDate ? Number(injuryDate.slice(0, 4)) : null
+  const begin = clockTime(payload.timeBeganWork, payload.timeBeganWorkAmPm)
+  const event = clockTime(payload.timeOfEvent, payload.timeOfEventAmPm)
+  const description = text(payload.description) || text(payload.injuryDescription) || text(payload.decisionRationale) || text(linked.description)
+  const eventLocation = text(payload.eventLocation) || text(payload.whereEventOccurred) || text(payload.location)
+
+  if (injuryDate && injuryDate > context.today) problems.push('The injury date is in the future.')
+
+  return {
+    oshaCase: {
+      incident_id: context.incidentId,
+      personnel_id: context.personnelId,
+      location_id: context.locationId,
+      division_id: context.divisionId,
+      employee_name: employeeName || 'Unknown employee',
+      job_title: text(payload.jobTitle) || text(employee.jobTitle) || null,
+      injury_date: injuryDate,
+      event_location: eventLocation || null,
+      injury_description: description || null,
+      recordability: recordable ? 'recordable' : status === 'NOT_RECORDABLE' ? 'not_recordable' : 'pending',
+      is_privacy_case: status === 'PRIVACY_CASE',
+      case_outcome: recordable ? outcome : null,
+      case_type: type,
+      days_away: recordable ? daysAway : 0,
+      restricted_days: recordable ? restrictedDays : 0,
+      date_of_death: recordable && outcome === 'death' ? asDate(payload.dateOfDeath) : null,
+      employee_street: text(payload.street) || text(employee.street) || text(employee.address) || null,
+      employee_city: text(payload.city) || text(employee.city) || null,
+      employee_state: text(payload.state) || text(employee.state) || null,
+      employee_zip: text(payload.zip) || text(employee.zip) || text(employee.zipCode) || null,
+      employee_date_of_birth: asDate(payload.dateOfBirth) || asDate(employee.dateOfBirth),
+      employee_date_hired: asDate(payload.dateHired) || asDate(employee.dateHired),
+      employee_sex: sexOf(payload.gender ?? employee.gender),
+      physician_name: text(payload.physicianName) || text(payload.physician) || null,
+      treatment_facility: text(payload.treatmentFacility) || text(payload.facility) || null,
+      treatment_street: text(payload.treatmentStreet) || null,
+      treatment_city: text(payload.treatmentCity) || null,
+      treatment_state: text(payload.treatmentState) || null,
+      treatment_zip: text(payload.treatmentZip) || null,
+      treated_in_er: asBool(payload.treatedInEr),
+      hospitalized_overnight: asBool(payload.hospitalizedOvernight),
+      time_began_work: begin,
+      time_of_event: event,
+      time_cannot_be_determined: asBool(payload.timeCannotBeDetermined) === true,
+      activity_before: text(payload.activityBefore) || text(payload.whatDoing) || null,
+      what_happened: text(payload.whatHappened) || null,
+      injury_or_illness: text(payload.injuryOrIllness) || description || null,
+      object_or_substance: text(payload.objectOrSubstance) || null,
+      completed_by_name: text(payload.completedBy) || null,
+      completed_by_title: text(payload.completedByTitle) || null,
+      completed_by_phone: text(payload.completedByPhone) || null,
+      completed_date: asDate(payload.completedByDate),
+      status: archived ? 'voided' : closed ? 'closed' : 'open',
+      void_reason: archived ? 'Archived in Forge 1.0 before the move to 2.0.' : null,
+      voided_at: archived ? new Date(String(row.archived_at)).toISOString() : null,
+      closed_at: closed && !archived ? new Date(String(row.updated_at || row.created_at)).toISOString() : null,
+      created_at: new Date(String(row.created_at)).toISOString()
+    },
+    sourceCaseNumber: text(payload.caseNumber),
+    year,
+    division: divisionFromPayload(payload) || divisionFromPayload(incident) || cleanName(linked.division) || divisionFromPayload(employee),
+    problems
+  }
+}
+
+/** 1.0's Form 300A details for one establishment and year (parseOshaForm300AMeta). */
+export const read300A = (raw: unknown, establishmentName = '') => {
+  const value = record(raw)
+
+  if (!value) return null
+  const naics = text(value.naics).replace(/\D/g, '').slice(0, 6)
+
+  return {
+    establishment_name: text(value.establishmentName) || text(value.establishment) || establishmentName || null,
+    street: text(value.street) || null,
+    city: text(value.city) || null,
+    state: text(value.state) || null,
+    zip: text(value.zip) || null,
+    industry_description: text(value.industryDescription) || null,
+    naics_code: naics.length >= 2 ? naics : null,
+    annual_average_employees: asInt(value.annualAverageEmployees),
+    total_hours_worked: asInt(value.totalHoursWorked),
+    certifier_name: text(value.companyExecutive) || null,
+    certifier_title: text(value.executiveTitle) || null,
+    certifier_phone: text(value.phone) || null,
+    certification_date: asDate(value.certificationDate)
+  }
+}
+
+export type Form300A = NonNullable<ReturnType<typeof read300A>>
+
+/** Certified in 2.0 only when 1.0 had everything a certification needs; otherwise kept as a draft to finish. */
+export const isCertifiable = (meta: Form300A) =>
+  Boolean(meta.certifier_name && meta.certifier_title && meta.certification_date && meta.annual_average_employees !== null && meta.total_hours_worked !== null)
+
+// ---------------------------------------------------------------------------
+// Mapping file (reviewed by the person running the copy)
+// ---------------------------------------------------------------------------
+
+export type MappingFile = {
+  sourceTenantId: string
+  organizationId: string
+  /** 1.0 site id → existing 2.0 location id, or null to create a location from the site. */
+  sites: Record<string, string | null>
+  /** 1.0 OSHA division (as written) → 2.0 location id, "site:<1.0 site id>", or "new" to create a location named after it. */
+  oshaDivisions: Record<string, string>
+  /** 1.0 role code → 2.0 tenant role key. */
+  roles: Record<string, string>
+  /** 2.0 role for a user with no mapped 1.0 role. */
+  defaultRole: string
+}
+
+export const TENANT_ROLE_KEYS = ['company-owner', 'company-administrator', 'location-administrator', 'supervisor', 'employee', 'read-only']
+
+/** A draft for 1.0 role codes: administrators and owners keep their access, everyone else is an employee. */
+export const suggestRole = (code: unknown) => {
+  const word = text(code).toLowerCase()
+
+  if (/owner/.test(word)) return 'company-owner'
+  if (/admin/.test(word)) return /site|location|facility/.test(word) ? 'location-administrator' : 'company-administrator'
+  if (/supervisor|manager|lead/.test(word)) return 'supervisor'
+  if (/read|view|auditor/.test(word)) return 'read-only'
+
+  return 'employee'
+}
+
+/** Problems with a mapping file before anything is copied. */
+export const checkMapping = (mapping: MappingFile, known: { locationIds: string[]; siteIds: string[]; divisions: string[]; roleCodes: string[] }) => {
+  const problems: string[] = []
+  const locations = new Set(known.locationIds)
+
+  for (const [site, target] of Object.entries(mapping.sites || {})) {
+    if (!known.siteIds.includes(site)) problems.push(`sites: ${site} isn't a site of this 1.0 company.`)
+    if (target !== null && !locations.has(target)) problems.push(`sites: ${site} points at ${target}, which isn't a location of this 2.0 company.`)
+  }
+
+  for (const division of known.divisions) {
+    const target = Object.entries(mapping.oshaDivisions || {}).find(([name]) => nameKey(name) === nameKey(division))?.[1]
+
+    if (!target) problems.push(`oshaDivisions: "${division}" has OSHA cases or a Form 300A but no location.`)
+    else if (target !== 'new' && !target.startsWith('site:') && !locations.has(target)) problems.push(`oshaDivisions: "${division}" points at ${target}, which isn't a location of this 2.0 company.`)
+    else if (target.startsWith('site:') && !known.siteIds.includes(target.slice(5))) problems.push(`oshaDivisions: "${division}" points at ${target}, which isn't a site of this 1.0 company.`)
+  }
+
+  for (const code of known.roleCodes) {
+    const target = mapping.roles?.[code] || mapping.defaultRole
+
+    if (!TENANT_ROLE_KEYS.includes(target)) problems.push(`roles: "${code}" maps to "${target}", which isn't a 2.0 role.`)
+  }
+
+  if (!TENANT_ROLE_KEYS.includes(mapping.defaultRole)) problems.push(`defaultRole: "${mapping.defaultRole}" isn't a 2.0 role.`)
+
+  return problems
+}
