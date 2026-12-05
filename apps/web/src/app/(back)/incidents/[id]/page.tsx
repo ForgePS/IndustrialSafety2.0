@@ -27,6 +27,8 @@ import { getIncidentActivity, incidentWithinScope } from '@/lib/forgeIncidents'
 import { getScopedPersonnel } from '@/lib/forgePersonnel'
 import { requireTenantPermission } from '@/lib/forgeTenantAuth'
 import ForgeAiContextButton from '@/components/forge-ai/ForgeAiContextButton'
+import RecordEvidencePanel from '@/components/workflow/RecordEvidencePanel'
+import { listRecordEvidence } from '@/lib/forgeEvidence'
 
 export const metadata: Metadata = { title: 'Incident' }
 
@@ -44,7 +46,8 @@ const IncidentDetailPage = async ({ params }: { params: Promise<{ id: string }> 
     statusLookup,
     typeLookup,
     severityLookup,
-    activity
+    activity,
+    evidence
   ] = await Promise.all([
     supabase
       .from('forge_incidents')
@@ -58,7 +61,9 @@ const IncidentDetailPage = async ({ params }: { params: Promise<{ id: string }> 
     getEffectiveLookup({ organizationId, lookupKey: 'incidents.status' }),
     getEffectiveLookup({ organizationId, lookupKey: 'incidents.type' }),
     getEffectiveLookup({ organizationId, lookupKey: 'incidents.severity' }),
-    getIncidentActivity({ organizationId, incidentId: id })
+    getIncidentActivity({ organizationId, incidentId: id }),
+    // Checks the viewer's access to this incident and records.evidence.view itself; none gives an empty list.
+    listRecordEvidence({ organizationId, resourceType: 'incident', resourceId: id })
   ])
 
   if (!incident || !form) notFound()
@@ -111,6 +116,7 @@ const IncidentDetailPage = async ({ params }: { params: Promise<{ id: string }> 
   ])
 
   const canEdit = Boolean(mayEditByScope) && ['draft','returned'].includes(incident.status)
+  const canUploadEvidence = Boolean(mayEditByScope) && Boolean(permissionByKey.get('records.evidence.upload'))
 
   // A link never grants asset access. Apply the asset's current scope before displaying it.
   let linkedEquipment: Array<{
@@ -424,6 +430,8 @@ const IncidentDetailPage = async ({ params }: { params: Promise<{ id: string }> 
         canEdit={Boolean(mayEditByScope) && incident.status !== 'closed'}
         canViewCapa={Boolean(permissionByKey.get('corrective_actions.view'))}
       />
+
+      <RecordEvidencePanel resourceType='incident' resourceId={incident.id} evidence={evidence} canUpload={canUploadEvidence} />
 
       {assetViewPermission ? <IncidentEquipment incidentId={incident.id} equipment={linkedEquipment} canEdit={canEdit} /> : null}
 

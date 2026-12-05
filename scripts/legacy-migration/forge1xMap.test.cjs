@@ -180,3 +180,32 @@ test("a privacy case copied as pending keeps the worker's name off the log", () 
   assert.equal(complete.oshaCase.is_privacy_case, true, '2.0 masks the name of a flagged privacy case itself')
   assert.equal(complete.oshaCase.employee_name, 'Alex Moore')
 })
+
+test('incident files: the stored documents 1.0 lists, once each; names 2.0 can keep', () => {
+  const doc = '0b5f2c4e-8f3a-4c1e-9d2a-7a1b2c3d4e5f'
+  const row = {
+    source_payload: JSON.stringify({
+      attachments: [
+        { documentId: doc.toUpperCase(), fileName: 'photo.jpg', contentType: 'image/jpeg', uploadedAt: '2025-07-22T10:00:00Z' },
+        { documentId: doc, fileName: 'again.jpg' },
+        { name: 'old-import.pdf', url: 'https://example.test/old.pdf' },
+        'loose text'
+      ]
+    })
+  }
+
+  assert.deepEqual(map.incidentFiles(row), {
+    files: [{ documentId: doc, fileName: 'photo.jpg', contentType: 'image/jpeg', uploadedAt: '2025-07-22T10:00:00Z' }],
+    unstored: 2
+  })
+  assert.deepEqual(map.incidentFiles({ source_payload: {} }), { files: [], unstored: 0 })
+
+  assert.equal(map.evidenceFileName('C:\\Users\\pat\\scene.jpg'), 'scene.jpg')
+  assert.equal(map.evidenceFileName(''), 'Attachment')
+  const long = map.evidenceFileName('x'.repeat(300) + '.docx')
+
+  assert.equal(long.length, 255)
+  assert.ok(long.endsWith('.docx'))
+  assert.equal(map.evidenceType('image/heic'), 'photo')
+  assert.equal(map.evidenceType('application/pdf'), 'document')
+})
