@@ -1,6 +1,7 @@
 import type { ReactNode } from 'react'
 
 import Link from 'next/link'
+import { TbToolsKitchen2 } from 'react-icons/tb'
 import { Card, CardContent } from '@repo/ui/components/ui/card'
 
 import EmergencyTabs from '@/components/emergency/EmergencyTabs'
@@ -35,7 +36,10 @@ export const FoodHeader = ({
   <>
     <div className='flex flex-wrap items-start justify-between gap-4'>
       <div>
-        <h1 className='text-textPrimary text-3xl font-bold'>{title}</h1>
+        <h1 className='text-textPrimary flex items-center gap-3 text-3xl font-bold'>
+          <TbToolsKitchen2 className='text-primary shrink-0' aria-hidden />
+          {title}
+        </h1>
         {description ? <p className='text-textSecondary mt-2 max-w-3xl'>{description}</p> : null}
       </div>
       {actions ? <div className='flex flex-wrap gap-2'>{actions}</div> : null}
@@ -48,14 +52,16 @@ export const Section = ({
   title,
   children,
   actions,
-  name
+  name,
+  id
 }: {
   title: string
   children: ReactNode
   actions?: ReactNode
   name?: string
+  id?: string
 }) => (
-  <Card data-section={name}>
+  <Card data-section={name} id={id} className={id ? 'scroll-mt-4' : undefined}>
     <CardContent className='flex flex-col gap-4 p-5'>
       <div className='flex flex-wrap items-center justify-between gap-2'>
         <h2 className='text-textPrimary text-lg font-semibold'>{title}</h2>
