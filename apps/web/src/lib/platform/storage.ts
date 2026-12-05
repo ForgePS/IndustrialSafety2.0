@@ -6,8 +6,12 @@ import { createServiceRoleClient } from '@repo/supabase/server'
  * (docs/INTEGRATION_2X_INTO_1X_PLAN.md). Callers authorize access before calling; the driver does not.
  *
  * Buckets are logical names. On Supabase they are Storage buckets; on S3 they become key prefixes.
+ *
+ * `forge-1x-documents` is 1.0's own document storage, which 2.0 keeps: files copied from 1.0 are read where 1.0 stored
+ * them (paths are 1.0's object keys) and are never written or removed by 2.0. Only an S3 driver can reach it.
  */
 export type StorageBucket =
+  | 'forge-1x-documents'
   | 'forge-chemical-sds'
   | 'forge-contractors'
   | 'forge-documents'
@@ -39,20 +43,27 @@ export interface StorageDriver {
 
 const asError = (error: { message?: string } | null | undefined): StorageError | null => (error ? { message: error.message || 'Storage request failed.' } : null)
 
+export const LEGACY_DOCUMENTS_BUCKET = 'forge-1x-documents' as const
+
+const legacyUnavailable = { message: "This file is in 1.0's file storage, which 2.0 can only read with the S3 storage driver." }
+
 const supabaseDriver: StorageDriver = {
   async upload(bucket, path, body, contentType) {
+    if (bucket === LEGACY_DOCUMENTS_BUCKET) return { error: legacyUnavailable }
     const { error } = await (createServiceRoleClient() as any).storage.from(bucket).upload(path, body, { contentType, upsert: false })
 
     return { error: asError(error) }
   },
 
   async remove(bucket, paths) {
+    if (bucket === LEGACY_DOCUMENTS_BUCKET) return { error: legacyUnavailable }
     const { error } = await (createServiceRoleClient() as any).storage.from(bucket).remove(paths)
 
     return { error: asError(error) }
   },
 
   async createSignedUrl(bucket, path, expiresInSeconds, options = {}) {
+    if (bucket === LEGACY_DOCUMENTS_BUCKET) return { url: null, error: legacyUnavailable }
     const { data, error } = await (createServiceRoleClient() as any).storage
       .from(bucket)
       .createSignedUrl(path, expiresInSeconds, options.downloadAs ? { download: options.downloadAs } : undefined)
@@ -61,6 +72,7 @@ const supabaseDriver: StorageDriver = {
   },
 
   async download(bucket, path) {
+    if (bucket === LEGACY_DOCUMENTS_BUCKET) return { bytes: null, error: legacyUnavailable }
     const { data, error } = await (createServiceRoleClient() as any).storage.from(bucket).download(path)
 
     if (error || !data) return { bytes: null, error: asError(error) || { message: 'File not found.' } }
