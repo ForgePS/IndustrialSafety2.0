@@ -9,6 +9,7 @@ const assert = require('node:assert/strict')
 const path = require('path')
 
 const rules = require(path.join(__dirname, '../src/lib/forgeFormImportRules.ts'))
+const formRules = require(path.join(__dirname, '../src/lib/forgeFormRules.ts'))
 
 const PNG = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg=='
 
@@ -264,4 +265,54 @@ test('the 1.0 LOTO acknowledgment (PRM) imports as a kiosk-ready form linked by 
   assert.equal(mapped.employeeNumber, 'CB-1002')
   assert.equal(mapped.answers['employee-signature'].method, 'imported')
   assert.equal(mapped.answers.agree, true)
+})
+
+test('employeeNumberKey matches SQL forge_employee_number_key (port-s0-personnel-structure-db.cjs)', () => {
+  for (const raw of ['EMP-0042', 'emp 42', '42', '0042', ' EMP_042 ']) assert.equal(formRules.employeeNumberKey(raw), '42', raw)
+  assert.equal(formRules.employeeNumberKey('EMP_AB12'), 'ab12')
+  assert.equal(formRules.employeeNumberKey('AB12'), 'ab12')
+  assert.equal(formRules.employeeNumberKey('EMP-000'), '0')
+  for (const raw of ['   ', 'EMP', '', null, undefined]) assert.equal(formRules.employeeNumberKey(raw), null, String(raw))
+})
+
+test('subjectNumberKeys lists each key once and leaves out blanks', () => {
+  const keys = rules.subjectNumberKeys([{ employeeNumber: 'EMP-0042' }, { employeeNumber: '42' }, { employeeNumber: null }, { employeeNumber: ' ' }, { employeeNumber: 'emp 7' }])
+
+  assert.deepEqual(keys.sort(), ['42', '7'])
+})
+
+test('linkImportSubjects links by employee number key and reports each miss', () => {
+  const people = [
+    { id: 'person-42', employee_number_key: '42' },
+    { id: 'person-ab12', employee_number_key: 'ab12' }
+  ]
+  const { subjects, misses } = rules.linkImportSubjects(
+    [
+      { sourceId: 'sub-1', employeeNumber: 'EMP-0042' },
+      { sourceId: 'sub-2', employeeNumber: 'emp 42' },
+      { sourceId: 'sub-3', employeeNumber: 'AB12' },
+      { sourceId: 'sub-4', employeeNumber: ' EMP-0099 ' },
+      { sourceId: 'sub-5', employeeNumber: null },
+      { sourceId: 'sub-6', employeeNumber: 'EMP' }
+    ],
+    people
+  )
+
+  assert.equal(subjects.get('sub-1'), 'person-42')
+  assert.equal(subjects.get('sub-2'), 'person-42')
+  assert.equal(subjects.get('sub-3'), 'person-ab12')
+  assert.equal(subjects.size, 3)
+  // No employee number at all (or nothing left after "EMP") is not a miss: there is nobody to look for.
+  assert.deepEqual(misses, [{ sourceId: 'sub-4', employeeNumber: 'EMP-0099' }])
+})
+
+test('mapLegacyAnswers reads the employee number from an employeeNumber field or a raw key', () => {
+  const catalog = rules.parseFormCatalog({
+    formTemplates: [{ id: 'loto-ack', title: 'LOTO acknowledgment', schemaJson: { fields: [{ id: 'employeeNumber', label: 'Employee Number', type: 'employeeNumber' }] } }]
+  })
+  const template = catalog.templates[0]
+
+  assert.equal(rules.mapLegacyAnswers(template.schema.fields, template.idMap, { employeeNumber: 'EMP-0042' }, null).employeeNumber, 'EMP-0042')
+  assert.equal(rules.mapLegacyAnswers([], {}, { employee_number: '42' }, null).employeeNumber, '42')
+  assert.equal(rules.mapLegacyAnswers([], {}, {}, null).employeeNumber, null)
 })

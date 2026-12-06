@@ -478,6 +478,22 @@ export const employeeNumberFromAnswers = (fields: FormField[], answers: Record<s
   return null
 }
 
+/**
+ * The matching key for an employee number. Same as SQL forge_employee_number_key (the generated
+ * forge_personnel.employee_number_key column): "EMP-0042", "emp 42" and "42" all give "42".
+ */
+export const employeeNumberKey = (raw: string | null | undefined) => {
+  const value = String(raw ?? '')
+    .trim()
+    .replace(/^emp[-_\s]*/i, '')
+    .toLowerCase()
+
+  if (!value) return null
+  if (/^[0-9]+$/.test(value)) return value.replace(/^0+/, '') || '0'
+
+  return value
+}
+
 /** A one-line answer for lists, print and CSV. */
 export const formatAnswer = (field: FormField, value: unknown): string => {
   if (value == null || value === '') return ''

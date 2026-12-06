@@ -5,6 +5,8 @@
  *   someone else's submission.
  * - Importing a small 1.0 JSON file (dry run, then import) creates a published v1 form and submissions with
  *   mapped statuses; importing it again creates nothing new.
+ * - Imported submissions link to the employee by employee number key ("EMP-00<n>" in 1.0 finds "<n>" in 2.0);
+ *   a number that matches nobody is counted as Employee not found, in the dry run too, and named in Problems.
  *
  * Run: pnpm exec playwright test apps/web/tests/port-s9-form-print-import.spec.cjs --reporter=line --workers=1
  */
@@ -71,7 +73,10 @@ const SCHEMA = {
   ]
 }
 
-const fixture = { templateId: null, versionId: null, submissionId: null, importFile: null }
+const fixture = { templateId: null, versionId: null, submissionId: null, importFile: null, personId: null }
+// The 2.0 person is stored as "<n>"; the 1.0 submission says "EMP-00<n>". The second submission's number matches nobody.
+const EMPLOYEE_NUMBER = String(Number('9' + RUN))
+const MISSING_NUMBER = `EMP-NOPE-${RUN}`
 const TEMPLATE_TITLE = `S9 Print Press Check ${RUN}`
 
 // The 1.0 import file: one active form, one archived form, three submissions.
@@ -99,14 +104,14 @@ const IMPORT = {
       title: `S9 Imported Forklift ${RUN}`,
       status: 'PENDING_SIGNATURE',
       submittedAt: '2025-03-04T15:00:00.000Z',
-      answers: { truck: 'T-9', horn: 'NO', horn__notes: 'Quiet horn' }
+      answers: { truck: 'T-9', horn: 'NO', horn__notes: 'Quiet horn', employeeNumber: `EMP-00${EMPLOYEE_NUMBER}` }
     },
     {
       id: `s9-imp-sub-2-${RUN}`,
       formDefinitionId: `s9-imp-tpl-${RUN}`,
       status: 'SUBMITTED',
       submittedAt: '2025-03-05T15:00:00.000Z',
-      answers: { truck: 'T-10', horn: 'YES', supervisorSignature: { image: PNG, signedAt: '2025-03-05T16:00:00.000Z', signedByName: 'Sam Supervisor' } }
+      answers: { truck: 'T-10', horn: 'YES', employeeNumber: MISSING_NUMBER, supervisorSignature: { image: PNG, signedAt: '2025-03-05T16:00:00.000Z', signedByName: 'Sam Supervisor' } }
     },
     { sourceDocumentId: `s9-imp-sub-3-${RUN}`, data: { templateId: `s9-imp-old-${RUN}`, status: 'DRAFT', responses: { q: 'Draft answer' } } }
   ]
@@ -116,9 +121,16 @@ const importedTemplates = () =>
   rest(`/rest/v1/forge_form_templates?organization_id=eq.${ORG}&source_system=eq.forge_1x&source_id=like.s9-imp-*-${RUN}&select=id,title,status,current_version,source_id`)
 
 const importedSubmissions = () =>
-  rest(`/rest/v1/forge_form_submissions?organization_id=eq.${ORG}&source_system=eq.forge_1x&source_id=like.s9-imp-sub-*-${RUN}&select=id,status,answers,template_version_id,source_id&order=source_id`)
+  rest(`/rest/v1/forge_form_submissions?organization_id=eq.${ORG}&source_system=eq.forge_1x&source_id=like.s9-imp-sub-*-${RUN}&select=id,status,answers,template_version_id,subject_personnel_id,source_id&order=source_id`)
 
 test.beforeAll(async () => {
+  const [person] = await rest('/rest/v1/forge_personnel', {
+    method: 'POST',
+    body: { organization_id: ORG, first_name: 'Imported', last_name: `Subject ${RUN}`, employee_number: EMPLOYEE_NUMBER, employment_status: 'active', created_by: ADMIN, updated_by: ADMIN }
+  })
+
+  fixture.personId = person.id
+
   const [template] = await rest('/rest/v1/forge_form_templates', {
     method: 'POST',
     body: { organization_id: ORG, title: TEMPLATE_TITLE, status: 'active', schema: SCHEMA, current_version: 1, created_by: ADMIN, updated_by: ADMIN }
@@ -173,6 +185,7 @@ test.afterAll(async () => {
     await rest(`/rest/v1/forge_form_templates?id=in.(${templateIds.join(',')})`, { method: 'DELETE' }).catch(() => {})
   }
 
+  if (fixture.personId) await rest(`/rest/v1/forge_personnel?id=eq.${fixture.personId}`, { method: 'DELETE' }).catch(() => {})
   if (fixture.importFile) fs.rmSync(fixture.importFile, { force: true })
 })
 
@@ -241,12 +254,16 @@ test('importing a 1.0 file: dry run, import, and a second import creates nothing
   await expect(page.getByTestId('import-templates-created')).toHaveText('2')
   await expect(page.getByTestId('import-submissions-created')).toHaveText('3')
   await expect(page.getByTestId('import-submissions-unlinked')).toHaveText('0')
+  await expect(page.getByTestId('import-submissions-no-employee')).toHaveText('1')
+  await expect(page.getByTestId('import-problems')).toContainText(`Submission s9-imp-sub-2-${RUN}: employee number "${MISSING_NUMBER}" matches no active person`)
+  await expect(page.getByTestId('import-problems')).not.toContainText(`s9-imp-sub-1-${RUN}: employee number`)
   expect(await importedTemplates()).toHaveLength(0)
 
   await page.getByRole('button', { name: 'Import' }).click()
   await expect(summary).toHaveAttribute('data-dry-run', 'false', { timeout: 90000 })
   await expect(page.getByTestId('import-templates-created')).toHaveText('2')
   await expect(page.getByTestId('import-submissions-created')).toHaveText('3')
+  await expect(page.getByTestId('import-submissions-no-employee')).toHaveText('1')
 
   const templates = await importedTemplates()
   const active = templates.find(row => row.source_id === `s9-imp-tpl-${RUN}`)
@@ -264,6 +281,9 @@ test('importing a 1.0 file: dry run, import, and a second import creates nothing
 
   expect(submissions.map(row => row.status)).toEqual(['pending_signature', 'submitted', 'draft'])
   expect(submissions[0].template_version_id).toBe(versions[0].id)
+  expect(submissions[0].subject_personnel_id).toBe(fixture.personId)
+  expect(submissions[1].subject_personnel_id).toBeNull()
+  expect(submissions[2].subject_personnel_id).toBeNull()
   expect(submissions[0].answers).toMatchObject({ truck: 'T-9', horn: 'No', horn__notes: 'Quiet horn' })
   expect(submissions[1].answers.supervisorsignature).toMatchObject({ image: PNG, signedByName: 'Sam Supervisor', method: 'imported' })
 
@@ -283,6 +303,7 @@ test('importing a 1.0 file: dry run, import, and a second import creates nothing
   await expect(page.getByTestId('import-templates-skipped')).toHaveText('2')
   await expect(page.getByTestId('import-submissions-created')).toHaveText('0')
   await expect(page.getByTestId('import-submissions-skipped')).toHaveText('3')
+  await expect(page.getByTestId('import-submissions-no-employee')).toHaveText('0')
 
   expect(await importedTemplates()).toHaveLength(2)
   expect(await importedSubmissions()).toHaveLength(3)

@@ -2,6 +2,7 @@ import { createServiceRoleClient } from '@repo/supabase/server'
 
 import { formSubmissionWithinScope, formSubmissionScopeFilter } from '@/lib/forgeFormAccess'
 import type { FormSubmissionStatus } from '@/lib/forgeFormRules'
+import { employeeNumberKey } from '@/lib/forgeFormRules'
 import { getUserNames } from '@/lib/forgeLoto'
 import { getTenantScopeAssignments } from '@/lib/forgeScope'
 
@@ -26,18 +27,7 @@ export type SubjectPersonnel = {
   division_id: string | null
 }
 
-/** Same as SQL forge_employee_number_key: "EMP-0042", "emp 42" and "42" all match. */
-export const employeeNumberKey = (raw: string | null | undefined) => {
-  const value = String(raw ?? '')
-    .trim()
-    .replace(/^emp[-_\s]*/i, '')
-    .toLowerCase()
-
-  if (!value) return null
-  if (/^[0-9]+$/.test(value)) return value.replace(/^0+/, '') || '0'
-
-  return value
-}
+export { employeeNumberKey }
 
 /** The active personnel profile with this employee number in the organization, or null. */
 export const findSubjectPersonnel = async ({ organizationId, employeeNumber }: { organizationId: string; employeeNumber: string | null }) => {
