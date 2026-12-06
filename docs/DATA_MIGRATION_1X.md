@@ -39,6 +39,21 @@ Between apply and switch, the company should stop entering data in 1.0 for those
 
 One 1.0 company pairs with one 2.0 company. The database refuses a run that pairs either with a different one.
 
+## Company-specific setup
+
+Things a company needs in 2.0 that the copy tool doesn't bring across. Do them once the company's personnel are switched, since each one depends on employee numbers being in 2.0.
+
+### Producers Rice Mill (PRM): LOTO policy acknowledgment
+
+PRM's employees sign the Lockout/Tagout Disciplinary Policy (PRM-EHS-900-11) at the employee kiosk. The signed copy goes to Form Submissions and to the employee's personnel profile.
+
+1. **Check the kiosk migration is applied** (`20261211100000_forms_kiosk_acknowledgments.sql`): `forge_form_templates` has a `kiosk_enabled` column.
+2. **Create the form** under PRM from [forms/loto-disciplinary-policy-acknowledgment.json](forms/loto-disciplinary-policy-acknowledgment.json): the title, description and category, `kiosk_enabled` on, the schema, and status active with version 1 in `forge_form_template_versions`. Or build it in **Forms → New form** with the same fields, tick **Offer on the employee kiosk** and **Publish**.
+3. **Check the form** in **Forms**: Published, version 1, **Offer on the employee kiosk** ticked.
+4. **Make a kiosk link** in **Training → Kiosk** (one per break room or tablet), and give PRM the link. It's shown once.
+5. **Try it** with one employee number: the form is under **Policies to sign**, the signed copy shows on that person's profile under **Forms & Acknowledgments**, and it waits for a supervisor signature.
+6. **Paper copies.** 2.0 has no place to attach a document to a personnel profile. To get everyone's acknowledgment on file in 2.0, including employees who signed the paper form while PRM was on 1.0, have them sign at the kiosk. Otherwise keep the paper copies on file at PRM.
+
 ## The mapping file
 
 ```json
