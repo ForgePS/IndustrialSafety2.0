@@ -226,3 +226,40 @@ test('status mapping and payload shapes', () => {
   assert.equal(rules.parseFormCatalog({}).problems.length, 1)
   assert.equal(rules.parseFormCatalog([{ id: 't', title: 'Array of templates', schemaJson: '{"fields":[{"id":"a","label":"A"}]}' }]).templates[0].schema.fields.length, 1)
 })
+
+test('the 1.0 LOTO acknowledgment (PRM) imports as a kiosk-ready form linked by employee number', () => {
+  const file = require(path.join(__dirname, '../../../docs/forms/loto-disciplinary-policy-acknowledgment-1x.json'))
+  const catalog = rules.parseFormCatalog(file)
+
+  assert.deepEqual(catalog.problems, [])
+  assert.equal(catalog.templates.length, 1)
+
+  const template = catalog.templates[0]
+  const byId = Object.fromEntries(template.schema.fields.map(field => [field.id, field]))
+  const employeeNumberId = template.idMap.employeeNumber
+
+  assert.equal(template.status, 'active')
+  assert.equal(template.publish, true)
+  assert.equal(byId[employeeNumberId].type, 'employee_number')
+  assert.equal(byId['employee-signature'].signatory, 'any')
+  assert.equal(byId['supervisor-signature'].signatory, 'supervisor')
+  assert.equal(byId.agree.type, 'checkbox')
+  assert.equal(template.schema.fields.filter(field => field.type === 'content').length, 7)
+  assert.ok(!template.schema.fields.some(field => field.type === 'photo'), 'the kiosk cannot open forms with photo fields')
+
+  const mapped = rules.mapLegacyAnswers(
+    template.schema.fields,
+    template.idMap,
+    {
+      agree: true,
+      employeeNumber: 'CB-1002',
+      'employee-printed-name': 'Marcus Bell',
+      'employee-signature': { image: 'data:image/png;base64,AAAA', signedAt: '2026-12-08T15:00:00.000Z', signedByName: 'Marcus Bell' }
+    },
+    '2026-12-08T15:00:00.000Z'
+  )
+
+  assert.equal(mapped.employeeNumber, 'CB-1002')
+  assert.equal(mapped.answers['employee-signature'].method, 'imported')
+  assert.equal(mapped.answers.agree, true)
+})
