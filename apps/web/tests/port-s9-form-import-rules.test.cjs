@@ -240,6 +240,8 @@ test('the 1.0 LOTO acknowledgment (PRM) imports as a kiosk-ready form linked by 
 
   assert.equal(template.status, 'active')
   assert.equal(template.publish, true)
+  // docs/DATA_MIGRATION_1X.md reads answers->>'employeenumber' to find submissions with no employee.
+  assert.equal(employeeNumberId, 'employeenumber')
   assert.equal(byId[employeeNumberId].type, 'employee_number')
   assert.equal(byId['employee-signature'].signatory, 'any')
   assert.equal(byId['supervisor-signature'].signatory, 'supervisor')

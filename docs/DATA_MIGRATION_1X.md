@@ -72,13 +72,24 @@ Don't change the form's fields in 1.0 once employees have started signing. 2.0 b
    ```
 
    Save the result as a `.json` file. **It holds personal data** (names, employee numbers and signatures), so handle it like the copy tool's output.
-3. **Import it into 2.0.** In **Forms → Import** (`/forms/import`), run a dry run first. It should show 1 form and every submission, with 0 unlinked. An unlinked submission has an employee number that isn't in 2.0: fix the person in 2.0, then run it again. Then **Import**.
-4. **Offer it on the kiosk.** Open the imported form in **Forms**, tick **Offer on the employee kiosk** and **Save draft**. Don't publish a new version: that would ask every employee to sign again.
-5. **Make a kiosk link** in **Training → Kiosk** (one per break room or tablet), and give PRM the link. It's shown once.
-6. **Try it.** An employee who signed in 1.0 sees the policy as **Signed** with the 1.0 date, and their signed copy is on their profile under **Forms & Acknowledgments**. An employee who hasn't signed sees **Not signed yet**, and their kiosk submission waits for a supervisor signature.
-7. **Paper copies.** 2.0 has no place to attach a document to a personnel profile. Employees who signed only on paper need to sign at the kiosk to have it on file in 2.0. Otherwise keep the paper copies on file at PRM.
+3. **Import it into 2.0.** In **Forms → Import** (`/forms/import`), run a dry run first. It should show 1 form and every submission, with 0 unlinked. Here "unlinked" means a submission whose form isn't in the file. The dry run doesn't check employees. Then **Import**.
+4. **Check every signature reached its employee.** The import links a submission to an employee only when the 1.0 employee number matches the 2.0 one exactly. A submission that matches nobody is imported without an employee, with no warning, and the kiosk won't count it. List those:
 
-If PRM never used the form in 1.0, skip steps 2 to 4 and create it in 2.0 from [forms/loto-disciplinary-policy-acknowledgment.json](forms/loto-disciplinary-policy-acknowledgment.json) instead: in **Forms → New form**, with the same fields, tick **Offer on the employee kiosk** and **Publish**.
+   ```sql
+   select s.submission_number, s.answers->>'employeenumber' as employee_number, s.title
+   from forge_form_submissions s
+   join forge_form_templates t on t.id = s.template_id
+   where t.organization_id = :'org' and t.title = 'Lockout/Tagout Disciplinary Policy Acknowledgment (PRM-EHS-900-11)'
+     and s.source_system = 'forge_1x' and s.subject_personnel_id is null;
+   ```
+
+   Expect no rows. For each row, find the person in 2.0, then open the submission in **Form Submissions**, choose **Edit**, enter the employee number exactly as 2.0 has it and save. Saving links it to that person.
+5. **Offer it on the kiosk.** Open the imported form in **Forms**, tick **Offer on the employee kiosk** and **Save draft**. Don't publish a new version: that would ask every employee to sign again.
+6. **Make a kiosk link** in **Training → Kiosk** (one per break room or tablet), and give PRM the link. It's shown once.
+7. **Try it.** An employee who signed in 1.0 sees the policy as **Signed** with the 1.0 date, and their signed copy is on their profile under **Forms & Acknowledgments**. An employee who hasn't signed sees **Not signed yet**, and their kiosk submission waits for a supervisor signature.
+8. **Paper copies.** 2.0 has no place to attach a document to a personnel profile. Employees who signed only on paper need to sign at the kiosk to have it on file in 2.0. Otherwise keep the paper copies on file at PRM.
+
+If PRM never used the form in 1.0, skip steps 2 to 5 and create it in 2.0 from [forms/loto-disciplinary-policy-acknowledgment.json](forms/loto-disciplinary-policy-acknowledgment.json) instead: in **Forms → New form**, with the same fields, tick **Offer on the employee kiosk** and **Publish**.
 
 ## The mapping file
 
