@@ -67,6 +67,7 @@ const FormBuilder = ({
   const [category, setCategory] = useState(initial.category)
   const [locationId, setLocationId] = useState(initial.locationId)
   const [divisionId, setDivisionId] = useState(initial.divisionId)
+  const [kioskEnabled, setKioskEnabled] = useState(initial.kioskEnabled)
   const [fields, setFields] = useState<BuilderField[]>(() => withKeys(initial.fields))
 
   // Ids saved before keep their id (answers are stored under it); new fields take their id from the label.
@@ -132,7 +133,7 @@ const FormBuilder = ({
     setMode(next)
   }
 
-  const details = (list: FormField[]): TemplateDetails => ({ id, title, description, category, locationId, divisionId, schema: { fields: list } })
+  const details = (list: FormField[]): TemplateDetails => ({ id, title, description, category, locationId, divisionId, kioskEnabled, schema: { fields: list } })
 
   const afterSave = (result: TemplateActionResult & { ok: true }) => {
     if (result.schema) {
@@ -320,6 +321,23 @@ const FormBuilder = ({
                     </option>
                   ))}
                 </select>
+              </label>
+              <label className='flex items-start gap-2 md:col-span-2'>
+                <input
+                  type='checkbox'
+                  name='kioskEnabled'
+                  className='mt-1 h-4 w-4'
+                  checked={kioskEnabled}
+                  onChange={event => setKioskEnabled(event.target.checked)}
+                  data-testid='form-builder-kiosk'
+                />
+                <span className='flex flex-col'>
+                  <span className='text-sm font-medium'>Offer on the employee kiosk</span>
+                  <span className='text-textSecondary text-xs'>
+                    For policy acknowledgments. Once published, employees who sign in to the kiosk with their employee number can read and sign
+                    this form; the signed copy is filed on their personnel profile. Publishing a new version asks them to sign again.
+                  </span>
+                </span>
               </label>
             </CardContent>
           </Card>

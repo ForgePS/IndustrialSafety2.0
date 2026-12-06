@@ -45,6 +45,7 @@ export const loadBuilderTemplate = async (organizationId: string, id: string): P
     category: template.category || '',
     locationId: template.location_id || '',
     divisionId: template.division_id || '',
+    kioskEnabled: template.kiosk_enabled === true,
     status: template.status,
     currentVersion: Number(template.current_version) || 0,
     publishedAt: latest?.published_at || null,

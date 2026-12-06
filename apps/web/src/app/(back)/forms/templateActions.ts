@@ -23,6 +23,9 @@ export type TemplateDetails = {
   category?: string | null
   locationId?: string | null
   divisionId?: string | null
+
+  /** Offer the published form to employees on the employee kiosk (policy acknowledgments). */
+  kioskEnabled?: boolean
   schema: unknown
 }
 
@@ -125,6 +128,7 @@ const prepare = async (supabase: any, organizationId: string, details: TemplateD
       category: clean(details.category, 100),
       location_id: locationId,
       division_id: divisionId,
+      kiosk_enabled: details.kioskEnabled === true,
       schema
     },
     schema,

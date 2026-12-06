@@ -20,6 +20,7 @@ import ForgeAiContextButton from '@/components/forge-ai/ForgeAiContextButton'
 import PersonnelTrainingCard from '@/components/training/PersonnelTrainingCard'
 import PersonnelForkliftCard from '@/components/forklifts/PersonnelForkliftCard'
 import PersonnelCraneCard from '@/components/cranes/PersonnelCraneCard'
+import PersonnelFormsCard from '@/components/forms/PersonnelFormsCard'
 
 export const metadata: Metadata = { title: 'Personnel Profile' }
 
@@ -153,6 +154,9 @@ const PersonnelDetailPage = async ({ params }: { params: Promise<{ id: string }>
 
   const canAttachTraining = await trainingInScope('training.record_completion')
   const canSeeTraining = canAttachTraining || (await trainingInScope('training.view'))
+
+  // Forms on file (policy acknowledgments and forms about this person): Forms View, rows filtered to its scope.
+  const formsView = context.access.effective.find(item => item.permissionKey === 'forms.view' && item.allowed)
 
   const [sensitiveResult, contactsResult, sexLookup, eventsResult] = await Promise.all([
     canViewSensitive
@@ -297,6 +301,10 @@ const PersonnelDetailPage = async ({ params }: { params: Promise<{ id: string }>
       ) : null}
 
       {canSeeTraining ? <PersonnelTrainingCard organizationId={organizationId} personnelId={record.id} canAttach={canAttachTraining} /> : null}
+
+      {formsView ? (
+        <PersonnelFormsCard organizationId={organizationId} userId={context.user.id} scope={formsView.scope ?? null} personnelId={record.id} />
+      ) : null}
 
       <PersonnelForkliftCard organizationId={organizationId} userId={context.user.id} access={context.access} personnelId={record.id} locationId={record.location_id || null} />
 

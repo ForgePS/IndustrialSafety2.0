@@ -11,6 +11,7 @@ export type FormBuilderInitial = {
   category: string
   locationId: string
   divisionId: string
+  kioskEnabled: boolean
   status: 'draft' | 'active' | 'archived'
   currentVersion: number
   publishedAt: string | null

@@ -20,6 +20,7 @@ const NewFormTemplatePage = async () => {
         category: '',
         locationId: '',
         divisionId: '',
+        kioskEnabled: false,
         status: 'draft',
         currentVersion: 0,
         publishedAt: null,

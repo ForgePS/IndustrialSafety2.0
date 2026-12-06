@@ -256,3 +256,33 @@ test('employeeNumberFromAnswers and normalizeYesNoAnswer', () => {
   assert.equal(rules.normalizeYesNoAnswer('maybe'), null)
   assert.equal(rules.yesNoNotesFieldId('guard'), 'guard__notes')
 })
+
+test('a required checkbox (policy agreement) asks to be checked', () => {
+  const fields = schema([
+    { id: 'agree', label: 'I have read and agree to this policy.', type: 'checkbox', required: true },
+    { id: 'name', label: 'Employee printed name', type: 'text', required: true }
+  ])
+
+  const errors = rules.validateAnswers(fields, rules.normalizeAnswers(fields, {}), { final: true })
+
+  assert.deepEqual(errors, [
+    { fieldId: 'agree', message: 'Check this box to continue.' },
+    { fieldId: 'name', message: 'Employee printed name is required.' }
+  ])
+
+  assert.deepEqual(rules.validateAnswers(fields, rules.normalizeAnswers(fields, { agree: true, name: 'Pat' }), { final: true }), [])
+})
+
+test('the LOTO acknowledgment definition normalizes cleanly and waits for the supervisor at submit', () => {
+  const definition = require(path.join(__dirname, '../../../docs/forms/loto-disciplinary-policy-acknowledgment.json'))
+  const { schema: normalized, errors } = rules.normalizeFormSchema(definition.schema)
+
+  assert.deepEqual(errors, [])
+  assert.equal(normalized.fields.find(field => field.id === 'supervisor-signature').signatory, 'supervisor')
+  assert.equal(normalized.fields.find(field => field.id === 'employee-signature').signatory, 'any')
+
+  const answers = rules.normalizeAnswers(normalized.fields, { agree: true, 'employee-printed-name': 'Pat Doe', 'employee-signature': SIG })
+
+  assert.deepEqual(rules.validateAnswers(normalized.fields, answers, { final: true }), [])
+  assert.equal(rules.resolveSubmissionStatus(normalized.fields, answers, 'submit'), 'pending_signature')
+})

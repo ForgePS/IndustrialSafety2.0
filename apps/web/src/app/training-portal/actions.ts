@@ -4,6 +4,7 @@ import { cookies, headers } from 'next/headers'
 import { createServiceRoleClient } from '@repo/supabase/server'
 
 import { writeForgeAudit } from '@/lib/forgeAudit'
+import { submitKioskForm, type KioskSubmitResult } from '@/lib/forgeFormKiosk'
 import {
   PORTAL_COOKIE,
   PORTAL_SESSION_MINUTES,
@@ -208,4 +209,25 @@ export const portalOpenMaterial = async (token: string, assignmentId: string, ma
   if ('error' in target) return { error: target.error }
 
   return materialSignedUrl(target.link.organization_id, target.assignment.course_id, materialId)
+}
+
+/** Submits a kiosk form (policy acknowledgment) for the signed-in employee. */
+export const portalSubmitForm = async (token: string, templateId: string, answers: Record<string, unknown>): Promise<KioskSubmitResult> => {
+  const link = await resolvePortalLink(token)
+
+  if (!link) return { ok: false, error: 'This kiosk link is no longer active.' }
+
+  const store = await cookies()
+  const session = await resolvePortalSession(link, store.get(PORTAL_COOKIE)?.value)
+
+  if (!session) return { ok: false, error: 'Your kiosk session ended. Sign in again with your employee number.' }
+
+  return submitKioskForm({
+    organizationId: link.organization_id,
+    linkId: link.id,
+    linkLocationId: link.location_id || null,
+    person: session.forge_personnel,
+    templateId,
+    answers
+  })
 }

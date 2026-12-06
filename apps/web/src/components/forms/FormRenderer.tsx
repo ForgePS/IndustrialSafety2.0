@@ -53,7 +53,7 @@ const SignatureView = ({ value }: { value: SignatureAnswer }) => (
     <span className='text-textSecondary text-xs'>
       Signed by {value.signedByName || 'unknown'}
       {value.signedAt ? ` on ${new Date(value.signedAt).toLocaleString()}` : ''}
-      {value.method === 'remote_link' ? ' (by link)' : value.method === 'imported' ? ' (imported)' : ''}
+      {value.method === 'remote_link' ? ' (by link)' : value.method === 'imported' ? ' (imported)' : value.method === 'kiosk' ? ' (at the employee kiosk)' : ''}
     </span>
   </div>
 )

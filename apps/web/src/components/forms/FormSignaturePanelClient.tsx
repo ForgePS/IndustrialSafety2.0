@@ -23,7 +23,7 @@ import {
 const day = (value: string) => (value ? new Date(value).toLocaleDateString() : '')
 const when = (value: string) => (value ? new Date(value).toLocaleString() : '')
 
-const METHOD_LABELS: Record<string, string> = { in_app: 'in the app', remote_link: 'through a sign link', imported: 'imported' }
+const METHOD_LABELS: Record<string, string> = { in_app: 'in the app', remote_link: 'through a sign link', imported: 'imported', kiosk: 'at the employee kiosk' }
 
 const SignatureFieldRow = ({ submissionId, field, viewerName }: { submissionId: string; field: SignaturePanelField; viewerName: string }) => {
   const router = useRouter()
