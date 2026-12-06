@@ -63,7 +63,9 @@ git subtree pull --prefix=legacy/forge-platform https://github.com/ForgePS/Forge
 4. **Data migration (in progress).** Per tenant: copy each module's 1.0 records into 2.0 tables, check counts and spot-check them, then switch that tenant's module to 2.0. The procedure and tool are in [DATA_MIGRATION_1X.md](DATA_MIGRATION_1X.md).
    - Done: the copy tool (inventory, plan, apply, verify, switch), with run, link and cutover records in 2.0, for structure, users, personnel, incidents and OSHA (cases and Form 300A). OSHA logs move from 1.0 divisions to 2.0 locations through a reviewed mapping file.
    - Done: incident files. 2.0 keeps 1.0's file storage (S3), so files stay where 1.0 stored them and are recorded as evidence on the 2.0 incident.
-   - Next: 2.0's S3 storage driver (needed to open those files), then the other modules and their files, in parity-matrix order.
+   - Done: 2.0's S3 storage driver, which opens those files.
+   - Done: corrective actions. 1.0's statuses, priorities and sources are mapped onto 2.0's CAPAs. Photos stored inline in 1.0 records and incident root-cause actions aren't copied yet.
+   - Next: the other modules and their files, in parity-matrix order (Forms, then Scan).
    - No real company has been copied yet.
 5. **Non-industrial products.** RMS, portals and academy, according to the open questions above.
 6. **Retire legacy.** Once no tenant uses a 1.0 module, delete `legacy/forge-platform` and archive the Forge-Platform repository.

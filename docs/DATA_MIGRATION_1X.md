@@ -2,7 +2,7 @@
 
 Phase 4 of [CONSOLIDATION_1X_INTO_2X_PLAN.md](CONSOLIDATION_1X_INTO_2X_PLAN.md). One 1.0 company (tenant) is copied into one 2.0 company (organization), then switched to 2.0 one module at a time.
 
-Covered so far: **structure** (sites, divisions, departments, positions), **users**, **personnel**, **incidents** (with their files) and **OSHA** (cases and Form 300A). Other modules come later.
+Covered so far: **structure** (sites, divisions, departments, positions), **users**, **personnel**, **incidents** (with their files), **OSHA** (cases and Form 300A) and **corrective actions**. Other modules come later.
 
 ## The tool
 
@@ -31,13 +31,28 @@ Output goes to `.legacy-migration/` (git-ignored), or `--out <dir>`. **It holds 
 3. **Review the mapping file** (below). Every OSHA division needs a location; `plan` refuses a file with a mistake in it and lists each one.
 4. **Plan.** Read the counts and the notes in the report. Notes say what was changed or left out and why (for example "No severity in 1.0; set to Minor. Review it.").
 5. **Apply.** Running it again later copies only what isn't copied yet, so it can be re-run after fixing 1.0 data or the mapping. The counts list files on their own line; they're switched with `incidents`.
-6. **Spot-check in 2.0.** A few people, incidents and OSHA logs, side by side with 1.0. Fix anything a note asked you to review.
+6. **Spot-check in 2.0.** A few people, incidents, OSHA logs and corrective actions, side by side with 1.0. Fix anything a note asked you to review.
 7. **Verify.** It must pass before anything is switched.
-8. **Switch** each module (`structure`, `users`, `personnel`, `incidents`, `osha`), after checking it with the company. Then point the company's users at 2.0 for that module.
+8. **Switch** each module (`structure`, `users`, `personnel`, `incidents`, `osha`, `corrective_actions`), after checking it with the company. Then point the company's users at 2.0 for that module.
 
 Between apply and switch, the company should stop entering data in 1.0 for those modules. If they don't, verify reports each record changed in 1.0 after it was copied. For most records it goes by 1.0's last-changed time. For users it compares their access and roles, and for Form 300A the details, because those can change without that time moving. **Records are copied once.** Bring the change across in 2.0 by hand, then run `verify --accept-changed yes`.
 
 One 1.0 company pairs with one 2.0 company. The database refuses a run that pairs either with a different one.
+
+## Company-specific setup
+
+Things a company needs in 2.0 that the copy tool doesn't bring across. Do them once the company's personnel are switched, since each one depends on employee numbers being in 2.0.
+
+### Producers Rice Mill (PRM): LOTO policy acknowledgment
+
+PRM's employees sign the Lockout/Tagout Disciplinary Policy (PRM-EHS-900-11) at the employee kiosk. The signed copy goes to Form Submissions and to the employee's personnel profile.
+
+1. **Check the kiosk migration is applied** (`20261211100000_forms_kiosk_acknowledgments.sql`): `forge_form_templates` has a `kiosk_enabled` column.
+2. **Create the form** under PRM from [forms/loto-disciplinary-policy-acknowledgment.json](forms/loto-disciplinary-policy-acknowledgment.json): the title, description and category, `kiosk_enabled` on, the schema, and status active with version 1 in `forge_form_template_versions`. Or build it in **Forms → New form** with the same fields, tick **Offer on the employee kiosk** and **Publish**.
+3. **Check the form** in **Forms**: Published, version 1, **Offer on the employee kiosk** ticked.
+4. **Make a kiosk link** in **Training → Kiosk** (one per break room or tablet), and give PRM the link. It's shown once.
+5. **Try it** with one employee number: the form is under **Policies to sign**, the signed copy shows on that person's profile under **Forms & Acknowledgments**, and it waits for a supervisor signature.
+6. **Paper copies.** 2.0 has no place to attach a document to a personnel profile. To get everyone's acknowledgment on file in 2.0, including employees who signed the paper form while PRM was on 1.0, have them sign at the kiosk. Otherwise keep the paper copies on file at PRM.
 
 ## The mapping file
 
@@ -71,6 +86,20 @@ One 1.0 company pairs with one 2.0 company. The database refuses a run that pair
 **Form 300A.** From the company's division settings, then the older per-site copies (the first for a location and year wins). A 300A that 1.0 shows as certified is certified again in 2.0, through 2.0's own certification, so the totals are 2.0's count of the copied cases. One missing details 2.0 needs is copied as a draft, with a note.
 
 **Incident files.** 2.0 keeps 1.0's file storage, so files aren't copied: each file 1.0 shows on an incident is recorded as evidence on the 2.0 incident, pointing at the object 1.0 stored (`storage_bucket` `forge-1x-documents`, `storage_path` 1.0's object key). 2.0 only reads those objects; archiving the evidence in 2.0 leaves the object alone. The uploader is kept when they have a 2.0 login. Files 1.0 deleted, never finished uploading or flagged as malware aren't recorded, nor documents from another part of 1.0 that an incident names (1.0 serves only incident attachments from an incident), and neither are attachments older imports kept only by name or link; each gets a note. A file attached in 1.0 after the copy fails verify until `apply` is run again, which records just that file. 2.0 opens these files with the S3 storage driver (`FORGE_STORAGE_PROVIDER=s3`, `apps/web/src/lib/platform/storageS3.ts`), which reads them from `FORGE_1X_DOCUMENT_BUCKET`, 1.0's `S3_DOCUMENT_BUCKET`; with Supabase Storage they are listed but can't be downloaded.
+
+**Corrective actions.** 1.0 wrote these from several places (the manual form, inspection completion, QR issue reports, sanitation, the Firebase import), each with its own words, all read as 1.0's own reports read them:
+- **Status:** open words (`OPEN`, `ACTIVE`, which the manual form writes, `SUBMITTED`, `APPROVED` and so on) become open, `IN_PROGRESS` in progress, and cancelled ones canceled. `COMPLETED` (or `CLOSED`, `RESOLVED`, `VERIFIED`), or an unknown status with a completion date, becomes **closed**, dated when 1.0 completed it. 1.0 has no verification step, so copies aren't sent to 2.0's verifiers; the closure note says so and keeps 1.0's close-out notes and who closed it out. Any other status is copied as open, with a note.
+- **Severity** comes from 1.0's priority: LOW, MEDIUM, HIGH, CRITICAL, and sanitation's MAJOR (high). Inspection CAPAs have none in 1.0 and become moderate, as 2.0's own inspection CAPAs do. An unknown priority becomes moderate, with a note.
+- **Source:** inspection CAPAs show "Inspection in 1.0: <inspection title>". QR issue reports, sanitation and other 1.0 sources are recorded as Other, named the same way, and manual ones as Manual. 1.0 inspections aren't copied yet, so there's no link to the inspection itself.
+- **Owner:** the 1.0 person's 2.0 record, with their login when they have one (reminders and "assigned to me" go by it). When they have no 2.0 record, their name is written into the description. A QR report's person is the one who reported it, so it's recorded as "Reported by", not as the owner.
+- **Location** comes from the site, and the **division** from the department.
+- **Due date:** the end of the due day, as for 2.0's inspection CAPAs. The required action becomes the action plan, and the finding goes in the description.
+- **Numbering** goes in the order the CAPAs were raised (`CA-000001`…), skipping numbers 2.0 already uses, and 2.0's own numbering carries on after them.
+- No linked Task is made. 1.0 had none, and the CAPA works without one; its workflow is started the first time it's opened.
+- Archived (deleted) CAPAs aren't copied.
+- Photos 1.0 kept inside the CAPA (inspection, QR and close-out photos) aren't copied: 1.0 stored them inline in the record, not as files. Each CAPA with photos gets a note, and they stay in the copied snapshot.
+- After the copy, **2.0's hourly reminder sends one overdue notice** for each open copied CAPA that is past due and whose owner has a 2.0 login. Tell the company before switching, or close out stale ones in 1.0 first.
+- Corrective actions inside a 1.0 incident's root-cause analysis are part of the incident record in 1.0, not CAPAs, and aren't copied yet.
 
 **Not copied yet:** the other modules, and their files (inspection photos, discipline documents, messaging attachments). Every copied 1.0 row is kept whole in `forge_legacy_links.snapshot`, so nothing 2.0 has no field for is lost. That table, the runs and the cutover records are readable only by the server.
 

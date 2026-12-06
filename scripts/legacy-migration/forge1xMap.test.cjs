@@ -209,3 +209,69 @@ test('incident files: the stored documents 1.0 lists, once each; names 2.0 can k
   assert.equal(map.evidenceType('image/heic'), 'photo')
   assert.equal(map.evidenceType('application/pdf'), 'document')
 })
+
+test('corrective actions: status, severity, source and owner as 1.0 meant them', () => {
+  const context = { locationId: 'loc', divisionId: null, personnelId: 'p2' }
+
+  assert.equal(map.capaStatus('ACTIVE', null), 'open', "1.0's manual create writes ACTIVE")
+  assert.equal(map.capaStatus('in progress', null), 'in_progress', 'the import kept spaces')
+  assert.equal(map.capaStatus('COMPLETED', '2025-08-01'), 'closed')
+  assert.equal(map.capaStatus('Cancelled', null), 'canceled')
+  assert.equal(map.capaStatus('OPEN', '2025-08-01'), 'open', 'reopened: completed_at is never cleared in 1.0')
+  assert.equal(map.capaStatus('WAITING_PARTS', '2025-08-01'), 'closed', 'an unknown status with a completion date is done')
+  assert.equal(map.capaStatus('WAITING_PARTS', null), null)
+  assert.equal(map.capaStatus('', '2025-08-01'), 'closed', 'no status, but completed')
+  assert.equal(map.capaStatus(null, null), 'open')
+
+  const inspection = map.mapCorrectiveAction(
+    {
+      title: 'Guard missing on conveyor',
+      status: 'COMPLETED',
+      priority: null,
+      parent_entity_type: 'INSPECTION',
+      finding: 'No guard on the tail pulley',
+      required_action: 'Fit a guard',
+      owner_name: 'Pat Lee',
+      due_date: '2025-08-15',
+      completed_at: '2025-08-10T15:00:00Z',
+      closeout_completed_by_name: 'Close-out link',
+      evidence_notes: 'Guard fitted',
+      source_payload: JSON.stringify({ inspectionTitle: 'Weekly walk', photos: [{ id: 'a', dataUrl: 'data:x' }], closeoutPhotos: [{ id: 'a', dataUrl: 'data:x' }, { id: 'b' }] }),
+      created_at: '2025-08-01T12:00:00Z',
+      updated_at: '2025-08-10T15:00:00Z'
+    },
+    context
+  )
+
+  assert.equal(inspection.capa.status, 'closed')
+  assert.equal(inspection.capa.severity, 'moderate', 'inspection CAPAs have no priority in 1.0; no note for that')
+  assert.equal(inspection.capa.source_type, 'inspection')
+  assert.equal(inspection.capa.source_reference, 'Inspection in 1.0: Weekly walk')
+  assert.equal(inspection.capa.assigned_personnel_id, 'p2')
+  assert.equal(inspection.capa.due_at, '2025-08-15T23:59:00.000Z', 'end of the due day, as 2.0 does for inspection findings')
+  assert.equal(inspection.capa.closed_at, '2025-08-10T15:00:00.000Z')
+  assert.equal(inspection.capa.action_plan, 'Fit a guard')
+  assert.match(inspection.capa.description, /Finding: No guard/)
+  assert.doesNotMatch(inspection.capa.description, /Owner in 1\.0/, 'the owner has a 2.0 record')
+  assert.match(inspection.capa.closure_notes, /Completed in Forge 1\.0 by Close-out link[\s\S]*Guard fitted/)
+  assert.deepEqual(inspection.problems, ["2 photo(s) are kept inside 1.0's record (not as files); not copied. They stay in the copied snapshot."])
+
+  const qr = map.mapCorrectiveAction(
+    { title: 'x'.repeat(250), status: 'OPEN', priority: 'HIGH', parent_entity_type: 'QR_ISSUE', owner_name: 'Anonymous scanner', source_payload: { category: 'Leak', immediateHazard: true }, created_at: '2025-08-01T12:00:00Z' },
+    context
+  )
+
+  assert.equal(qr.capa.severity, 'high')
+  assert.equal(qr.capa.assigned_personnel_id, null, "a QR report's person is the reporter, not the owner")
+  assert.equal(qr.capa.title.length, 200)
+  assert.match(qr.capa.description, /^x{250}\n\nReported by: Anonymous scanner \(immediate hazard\)\n\nCategory: Leak$/)
+  assert.equal(qr.capa.source_reference, 'QR issue report in 1.0')
+
+  const odd = map.mapCorrectiveAction({ title: 'Odd', status: 'WAITING', priority: 'P1', parent_entity_type: '', created_at: '2025-08-01T12:00:00Z' }, { locationId: null, divisionId: null, personnelId: null, personnelName: 'Sam Ortiz' })
+
+  assert.equal(odd.capa.status, 'open')
+  assert.equal(odd.capa.source_type, 'manual')
+  assert.equal(odd.capa.source_reference, null)
+  assert.match(odd.capa.description, /Owner in 1\.0: Sam Ortiz/)
+  assert.deepEqual(odd.problems, ['Status "WAITING" isn\'t a 2.0 status; copied as Open. Review it.', 'Priority "P1" isn\'t a 2.0 severity; set to Moderate. Review it.'])
+})
