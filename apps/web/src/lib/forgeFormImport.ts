@@ -2,8 +2,8 @@ import { createServiceRoleClient } from '@repo/supabase/server'
 
 import type { FormField } from '@/lib/forgeFormRules'
 import { normalizeFormSchema } from '@/lib/forgeFormRules'
-import type { ParsedImportTemplate } from '@/lib/forgeFormImportRules'
-import { FORM_IMPORT_SOURCE_SYSTEM, mapLegacyAnswers, parseFormCatalog } from '@/lib/forgeFormImportRules'
+import type { ImportSubjectPerson, ParsedImportTemplate } from '@/lib/forgeFormImportRules'
+import { FORM_IMPORT_SOURCE_SYSTEM, linkImportSubjects, mapLegacyAnswers, parseFormCatalog, subjectNumberKeys } from '@/lib/forgeFormImportRules'
 
 /**
  * Port slice 9: imports a Forge 1.0 form catalog (templates and submissions) into forge_form_templates /
@@ -13,13 +13,20 @@ import { FORM_IMPORT_SOURCE_SYSTEM, mapLegacyAnswers, parseFormCatalog } from '@
  * - a template seen before is updated (working copy, and version 1 when it was never published) only while
  *   nobody changed it in 2.0 since: it has no version after 1 and its working copy still matches version 1;
  * - a submission seen before is skipped.
- * Dry run makes the same decisions without writing.
+ * Submissions are linked to the employee they are about (subject_personnel_id, which the kiosk counts) by
+ * employee number, compared by employee_number_key like the kiosk sign-in (any employment status, not archived). Dry run makes the same decisions,
+ * employee matches included, without writing.
  */
 
 export type FormImportSummary = {
   dryRun: boolean
   templates: { inFile: number; created: number; updated: number; skipped: number }
-  submissions: { inFile: number; created: number; skipped: number; unlinked: number }
+  /**
+   * unlinked: skipped because their form is not in the file and was not imported before.
+   * noEmployee: imported (or would be) with an employee number that matches no person in 2.0 (archived people
+   * aren't matched), so no subject.
+   */
+  submissions: { inFile: number; created: number; skipped: number; unlinked: number; noEmployee: number }
   problems: string[]
 }
 
@@ -72,7 +79,7 @@ export const runFormCatalogImport = async ({
   const summary: FormImportSummary = {
     dryRun,
     templates: { inFile: catalog.templates.length, created: 0, updated: 0, skipped: 0 },
-    submissions: { inFile: catalog.submissions.length, created: 0, skipped: 0, unlinked: 0 },
+    submissions: { inFile: catalog.submissions.length, created: 0, skipped: 0, unlinked: 0, noEmployee: 0 },
     problems
   }
 
@@ -288,22 +295,36 @@ export const runFormCatalogImport = async ({
 
   summary.submissions.created = prepared.length
 
-  if (dryRun || !prepared.length) return summary
+  // Subjects by employee number, with the same key as the kiosk sign-in. Before the dry-run return, so a dry
+  // run shows the misses too. Any employment status: these are historical records, and someone who signed in
+  // 1.0 and has since left or gone inactive still belongs on their own file. Archived people aren't matched.
+  // (employee_number_key is unique among non-archived personnel, so each key finds at most one person.)
+  const people: ImportSubjectPerson[] = []
 
-  // Subjects by employee number.
-  const numbers = [...new Set(prepared.map(item => item.employeeNumber).filter(Boolean))] as string[]
-  const personnelByNumber = new Map<string, string>()
-
-  for (const part of chunks(numbers)) {
-    const { data } = await supabase
+  for (const part of chunks(subjectNumberKeys(prepared))) {
+    const { data, error } = await supabase
       .from('forge_personnel')
-      .select('id, employee_number')
+      .select('id, employee_number_key')
       .eq('organization_id', organizationId)
       .is('archived_at', null)
-      .in('employee_number', part)
+      .in('employee_number_key', part)
 
-    for (const row of data || []) personnelByNumber.set(row.employee_number, row.id)
+    if (error) throw new Error('Unable to read personnel: ' + error.message)
+    people.push(...(data || []))
   }
+
+  const { subjects, misses } = linkImportSubjects(
+    prepared.map(item => ({ sourceId: item.submission.sourceId, employeeNumber: item.employeeNumber })),
+    people
+  )
+
+  summary.submissions.noEmployee = misses.length
+
+  for (const miss of misses) {
+    addProblem(`Submission ${miss.sourceId}: employee number "${miss.employeeNumber}" matches no person in 2.0 (archived people aren't matched), so it is not linked to an employee.`)
+  }
+
+  if (dryRun || !prepared.length) return summary
 
   for (const part of chunks(prepared, 50)) {
     const rows = []
@@ -324,7 +345,7 @@ export const runFormCatalogImport = async ({
         title: (submission.title === 'Form submission' ? target.title : submission.title).slice(0, 300) || 'Form submission',
         status: submission.status,
         answers: item.answers,
-        subject_personnel_id: (item.employeeNumber && personnelByNumber.get(item.employeeNumber)) || null,
+        subject_personnel_id: subjects.get(submission.sourceId) || null,
         submitted_by: null,
         submitted_at: submission.status === 'draft' ? null : submission.submittedAt || submission.createdAt || now,
         source_system: FORM_IMPORT_SOURCE_SYSTEM,

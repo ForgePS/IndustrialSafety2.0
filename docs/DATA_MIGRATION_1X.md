@@ -72,8 +72,12 @@ Don't change the form's fields in 1.0 once employees have started signing. 2.0 b
    ```
 
    Save the result as a `.json` file. **It holds personal data** (names, employee numbers and signatures), so handle it like the copy tool's output.
-3. **Import it into 2.0.** In **Forms → Import** (`/forms/import`), run a dry run first. It should show 1 form and every submission, with 0 unlinked. Here "unlinked" means a submission whose form isn't in the file. The dry run doesn't check employees. Then **Import**.
-4. **Check every signature reached its employee.** The import links a submission to an employee only when the 1.0 employee number matches the 2.0 one exactly. A submission that matches nobody is imported without an employee, with no warning, and the kiosk won't count it. List those:
+3. **Import it into 2.0.** In **Forms → Import** (`/forms/import`), run a dry run first. It should show 1 form and every submission, with 0 **Without a form** and 0 **Employee not found**.
+   - **Without a form** counts submissions whose form isn't in the file. They would be skipped.
+   - **Employee not found** counts submissions whose 1.0 employee number matches no person in PRM's 2.0 personnel (archived people aren't matched; people who have left or are inactive are, so their 1.0 signature stays on their file). They would be imported but not linked to an employee, so the kiosk wouldn't count them. **Problems** names each one with its 1.0 id and the number. Numbers are matched the way the kiosk sign-in matches them, so "EMP-0042", "emp 42" and "42" are the same number.
+
+   If **Employee not found** isn't 0, add or fix those people in **Personnel**, then run the dry run again. Import only when it shows 0: a later import skips submissions it already imported, so it won't link them afterwards. Then **Import**.
+4. **Confirm every signature reached its employee.** The import's count should already be 0; this lists any that slipped through:
 
    ```sql
    select s.submission_number, s.answers->>'employeenumber' as employee_number, s.title
@@ -83,7 +87,7 @@ Don't change the form's fields in 1.0 once employees have started signing. 2.0 b
      and s.source_system = 'forge_1x' and s.subject_personnel_id is null;
    ```
 
-   Expect no rows. For each row, find the person in 2.0, then open the submission in **Form Submissions**, choose **Edit**, enter the employee number exactly as 2.0 has it and save. Saving links it to that person.
+   Expect no rows. For each row, find the person in 2.0, then open the submission in **Form Submissions**, choose **Edit**, enter their employee number and save. Saving links it to that person. **Edit links active employees only** (the fill page looks people up with `findSubjectPersonnel`). For someone who has left or is inactive, the import is the only way their signature gets linked, which is another reason to get the dry run to 0 first.
 5. **Offer it on the kiosk.** Open the imported form in **Forms**, tick **Offer on the employee kiosk** and **Save draft**. Don't publish a new version: that would ask every employee to sign again.
 6. **Make a kiosk link** in **Training → Kiosk** (one per break room or tablet), and give PRM the link. It's shown once.
 7. **Try it.** An employee who signed in 1.0 sees the policy as **Signed** with the 1.0 date, and their signed copy is on their profile under **Forms & Acknowledgments**. An employee who hasn't signed sees **Not signed yet**, and their kiosk submission waits for a supervisor signature.

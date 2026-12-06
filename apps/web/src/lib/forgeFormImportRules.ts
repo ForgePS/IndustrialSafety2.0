@@ -12,6 +12,7 @@
 import type { FormField, FormSchema, FormSubmissionStatus, SignatureAnswer } from './forgeFormRules.ts'
 import {
   employeeNumberFromAnswers,
+  employeeNumberKey,
   isSignatureLabel,
   normalizeAnswers,
   normalizeFieldType,
@@ -559,4 +560,38 @@ export const mapLegacyAnswers = (
   if (JSON.stringify(answers).length > MAX_IMPORTED_ANSWERS_CHARS) problems.push('The answers are too large to import.')
 
   return { answers, employeeNumber, problems }
+}
+
+export type ImportSubjectPerson = { id: string; employee_number_key: string | null }
+
+/** The distinct employee number keys to look up in forge_personnel.employee_number_key. */
+export const subjectNumberKeys = (items: Array<{ employeeNumber: string | null }>) =>
+  [...new Set(items.map(item => employeeNumberKey(item.employeeNumber)).filter(Boolean))] as string[]
+
+/**
+ * Links imported submissions to personnel by employee number, the way the kiosk and the fill page do:
+ * both sides compared by employeeNumberKey, so "EMP-0042" in 1.0 finds "42" in 2.0. `people` are the
+ * non-archived personnel (any employment status) the caller found for `subjectNumberKeys`. A submission with an employee number that
+ * matches nobody is a miss; one with no employee number is neither linked nor a miss.
+ */
+export const linkImportSubjects = <T extends { sourceId: string; employeeNumber: string | null }>(items: T[], people: ImportSubjectPerson[]) => {
+  const byKey = new Map<string, string>()
+
+  for (const person of people) if (person.employee_number_key && !byKey.has(person.employee_number_key)) byKey.set(person.employee_number_key, person.id)
+
+  const subjects = new Map<string, string>()
+  const misses: Array<{ sourceId: string; employeeNumber: string }> = []
+
+  for (const item of items) {
+    const key = employeeNumberKey(item.employeeNumber)
+
+    if (!key) continue
+
+    const id = byKey.get(key)
+
+    if (id) subjects.set(item.sourceId, id)
+    else misses.push({ sourceId: item.sourceId, employeeNumber: String(item.employeeNumber).trim() })
+  }
+
+  return { subjects, misses }
 }

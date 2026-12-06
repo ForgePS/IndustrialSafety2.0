@@ -12,7 +12,7 @@ const MAX_BYTES = 20 * 1024 * 1024
 type Summary = {
   dryRun: boolean
   templates: { inFile: number; created: number; updated: number; skipped: number }
-  submissions: { inFile: number; created: number; skipped: number; unlinked: number }
+  submissions: { inFile: number; created: number; skipped: number; unlinked: number; noEmployee: number }
   problems: string[]
 }
 
@@ -118,7 +118,22 @@ const FormCatalogImportPanel = () => {
               <Count label={summary.dryRun ? 'Submissions to create' : 'Submissions created'} value={summary.submissions.created} testId='import-submissions-created' />
               <Count label='Submissions skipped' value={summary.submissions.skipped} testId='import-submissions-skipped' />
               <Count label='Without a form' value={summary.submissions.unlinked} testId='import-submissions-unlinked' />
+              <Count label='Employee not found' value={summary.submissions.noEmployee} testId='import-submissions-no-employee' />
             </div>
+            <ul className='text-textSecondary list-disc ps-5 text-sm' data-testid='import-count-help'>
+              <li>
+                <span className='font-medium'>Without a form</span>: submissions whose form is not in the file and was not imported before. They are skipped
+                (and counted in Submissions skipped).
+              </li>
+              <li>
+                <span className='font-medium'>Employee not found</span>: submissions {summary.dryRun ? 'that will be' : 'that were'} imported with an employee number
+                that matches no person in 2.0 (archived people aren&apos;t matched; EMP-0042, emp 42 and 42 count as the same number). They are not linked to an employee, so the kiosk does
+                not count them as that employee&apos;s signed forms. Each one is listed under Problems.{' '}
+                {summary.dryRun
+                  ? 'Add or fix the person in Personnel before you import, then run the dry run again.'
+                  : 'A later import skips submissions already imported, so it will not link these.'}
+              </li>
+            </ul>
             {summary.problems.length ? (
               <div>
                 <p className='text-sm font-medium'>Problems ({summary.problems.length})</p>
