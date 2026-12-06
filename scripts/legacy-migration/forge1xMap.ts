@@ -865,6 +865,8 @@ export const capaStatus = (status: unknown, completedAt: unknown): string | null
 
   if (/^(CANCEL|VOID|DENIED|RESCIND|REJECT)/.test(word)) return 'canceled'
   if (/^(COMPLET|CLOS|RESOLV|DONE|VERIF|PASSED)/.test(word)) return 'closed'
+  // No status but a completion date: 1.0's reports count it as done.
+  if (!word && completedAt) return 'closed'
   if (CAPA_IN_PROGRESS_WORDS.includes(word)) return 'in_progress'
   if (CAPA_OPEN_WORDS.includes(word)) return 'open'
 

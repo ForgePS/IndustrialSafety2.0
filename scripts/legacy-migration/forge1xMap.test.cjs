@@ -220,6 +220,8 @@ test('corrective actions: status, severity, source and owner as 1.0 meant them',
   assert.equal(map.capaStatus('OPEN', '2025-08-01'), 'open', 'reopened: completed_at is never cleared in 1.0')
   assert.equal(map.capaStatus('WAITING_PARTS', '2025-08-01'), 'closed', 'an unknown status with a completion date is done')
   assert.equal(map.capaStatus('WAITING_PARTS', null), null)
+  assert.equal(map.capaStatus('', '2025-08-01'), 'closed', 'no status, but completed')
+  assert.equal(map.capaStatus(null, null), 'open')
 
   const inspection = map.mapCorrectiveAction(
     {
