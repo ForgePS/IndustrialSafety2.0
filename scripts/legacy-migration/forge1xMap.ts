@@ -846,3 +846,156 @@ export const checkMapping = (mapping: MappingFile, known: { locationIds: string[
 
   return problems
 }
+
+// ---------------------------------------------------------------------------
+// Corrective actions
+// ---------------------------------------------------------------------------
+//
+// 1.0 writes industrial_corrective_actions from six places (manual create, inspection completion, QR issue reports,
+// sanitation, an older API route, the Firebase import), each with its own status and priority words. The readers
+// below follow legacy/forge-platform/apps/platform-api/src/modules/industrial/industrial-domain.service.ts and its
+// reports, which count OPEN / ACTIVE / IN_PROGRESS as open and COMPLETED (or any completed_at) as done.
+
+const CAPA_OPEN_WORDS = ['', 'OPEN', 'ACTIVE', 'NEW', 'ACKNOWLEDGED', 'SUBMITTED', 'APPROVED', 'ASSIGNED', 'DUE', 'PENDING', 'DRAFT', 'PUBLISHED', 'REOPENED']
+const CAPA_IN_PROGRESS_WORDS = ['IN_PROGRESS', 'STARTED', 'WORKING', 'UNDERWAY']
+
+/** 1.0 status → 2.0 status, or null for a status 2.0 has no match for. 1.0 has no verification step, so done is closed. */
+export const capaStatus = (status: unknown, completedAt: unknown): string | null => {
+  const word = text(status).toUpperCase().replace(/[\s-]+/g, '_')
+
+  if (/^(CANCEL|VOID|DENIED|RESCIND|REJECT)/.test(word)) return 'canceled'
+  if (/^(COMPLET|CLOS|RESOLV|DONE|VERIF|PASSED)/.test(word)) return 'closed'
+  if (CAPA_IN_PROGRESS_WORDS.includes(word)) return 'in_progress'
+  if (CAPA_OPEN_WORDS.includes(word)) return 'open'
+
+  return completedAt ? 'closed' : null
+}
+
+const CAPA_SEVERITIES: Record<string, string> = {
+  LOW: 'low',
+  MINOR: 'low',
+  MEDIUM: 'moderate',
+  MODERATE: 'moderate',
+  NORMAL: 'moderate',
+  HIGH: 'high',
+  MAJOR: 'high',
+  SERIOUS: 'high',
+  CRITICAL: 'critical',
+  SEVERE: 'critical',
+  URGENT: 'critical'
+}
+
+const CAPA_SOURCES: Record<string, { type: string; label: string }> = {
+  INSPECTION: { type: 'inspection', label: 'Inspection' },
+  INCIDENT: { type: 'incident', label: 'Incident' },
+  QR_ISSUE: { type: 'other', label: 'QR issue report' },
+  SANITATION_FINDING: { type: 'other', label: 'Sanitation finding' },
+  SANITATION_ENV_SAMPLE: { type: 'other', label: 'Sanitation environmental sample' }
+}
+
+/** Inline photos 1.0 keeps in the CAPA's payload (inspection, QR report and close-out photos), counted once each. */
+export const capaPhotoCount = (payload: Row) => {
+  const seen = new Set<string>()
+  let count = 0
+
+  for (const list of [payload.photos, payload.closeoutPhotos]) {
+    for (const entry of Array.isArray(list) ? list : []) {
+      const item = record(entry)
+
+      if (!item) continue
+      const key = text(item.id) || text(item.dataUrl).slice(-64)
+
+      if (key && seen.has(key)) continue
+      if (key) seen.add(key)
+      count += 1
+    }
+  }
+
+  return count
+}
+
+/** personnelName: the 1.0 person the CAPA is assigned to, used when they have no 2.0 record. */
+export type CapaContext = { locationId: string | null; divisionId: string | null; personnelId: string | null; personnelName?: string | null }
+
+export const mapCorrectiveAction = (row: Row, context: CapaContext) => {
+  const payload = unwrapPayload(row.source_payload)
+  const problems: string[] = []
+  const rawStatus = text(row.status)
+  let status = capaStatus(rawStatus, row.completed_at)
+
+  if (!status) {
+    status = 'open'
+    problems.push(`Status "${rawStatus}" isn't a 2.0 status; copied as Open. Review it.`)
+  }
+
+  const priority = text(row.priority) || text(row.risk_level) || text(payload.priority)
+  let severity = CAPA_SEVERITIES[priority.toUpperCase()]
+
+  if (!severity) {
+    severity = 'moderate'
+    if (priority) problems.push(`Priority "${priority}" isn't a 2.0 severity; set to Moderate. Review it.`)
+  }
+
+  const parent = text(row.parent_entity_type).toUpperCase().replace(/[\s-]+/g, '_')
+  const known = CAPA_SOURCES[parent]
+  const source = known || (['', 'MANUAL', 'UNKNOWN'].includes(parent) ? { type: 'manual', label: '' } : { type: 'other', label: text(row.parent_entity_type) })
+  const inspectionTitle = text(payload.inspectionTitle)
+  const sourceReference = source.label ? `${source.label} in 1.0${parent === 'INSPECTION' && inspectionTitle ? `: ${inspectionTitle}` : ''}`.slice(0, 500) : null
+
+  // A QR report's "owner" is the person who reported it, not someone assigned to fix it.
+  const reporter = parent === 'QR_ISSUE'
+  const fullTitle = cleanName(row.title) || cleanName(payload.title) || 'Corrective action'
+  const title = fullTitle.length > 200 ? fullTitle.slice(0, 199) + '…' : fullTitle
+  const ownerName = cleanName(row.owner_name) || (reporter ? '' : cleanName(context.personnelName))
+
+  const details = [
+    fullTitle !== title ? fullTitle : '',
+    text(row.description),
+    text(row.finding) ? `Finding: ${text(row.finding)}` : '',
+    reporter && ownerName ? `Reported by: ${ownerName}${payload.immediateHazard === true ? ' (immediate hazard)' : ''}` : '',
+    reporter && text(payload.category) ? `Category: ${text(payload.category)}` : '',
+    !reporter && ownerName && !context.personnelId ? `Owner in 1.0: ${ownerName}` : ''
+  ].filter(Boolean)
+
+  const dueDate = asDate(row.due_date) || asDate(payload.dueDate)
+  const updatedAt = new Date(String(row.updated_at || row.created_at)).toISOString()
+  const completedAt = row.completed_at ? new Date(String(row.completed_at)).toISOString() : null
+  const done = status === 'closed' ? completedAt || updatedAt : null
+  const by = cleanName(row.closeout_completed_by_name)
+  const evidence = text(row.evidence_notes)
+
+  const closure =
+    status === 'closed'
+      ? [`Completed in Forge 1.0${by ? ` by ${by}` : ''}. 1.0 has no verification step.`, evidence].filter(Boolean).join('\n\n')
+      : status === 'canceled'
+        ? 'Canceled in Forge 1.0.'
+        : null
+
+  const photos = capaPhotoCount(payload)
+
+  if (photos) problems.push(`${photos} photo(s) are kept inside 1.0's record (not as files); not copied. They stay in the copied snapshot.`)
+
+  return {
+    capa: {
+      title,
+      description: details.join('\n\n') || fullTitle,
+      action_type: 'corrective',
+      severity,
+      status,
+      source_type: source.type,
+      source_id: null,
+      source_reference: sourceReference,
+      location_id: context.locationId,
+      division_id: context.divisionId,
+      assigned_personnel_id: reporter ? null : context.personnelId,
+      action_plan: text(row.required_action) || null,
+      due_at: dueDate ? `${dueDate}T23:59:00.000Z` : null,
+      completed_at: done,
+      closed_at: done,
+      closure_notes: closure,
+      created_at: new Date(String(row.created_at)).toISOString(),
+      updated_at: updatedAt
+    },
+    problems
+  }
+}

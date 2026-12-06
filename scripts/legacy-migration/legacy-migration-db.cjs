@@ -61,6 +61,11 @@ const D_INFECTED = id()
 const D_GONE = id()
 const D_LATER = id()
 const D_FOREIGN = id()
+const CA_INSPECTION = id()
+const CA_MANUAL = id()
+const CA_QR = id()
+const CA_ODD = id()
+const CA_ARCHIVED = id()
 const SUBJECT = `pw-legacy-sub-${RUN}`
 const DOMAIN = `pw-legacy-${RUN}.test`
 
@@ -199,6 +204,25 @@ const seedSource = () => {
       ]
         .map(([doc, name, mime, size, scan, user, origin = 'INDUSTRIAL_INCIDENT']) => `(${q(doc)}, ${q(T)}, ${q(name)}, ${q(doc + '-' + name)}, ${q(`tenants/${T}/incidents/${I_APP}/attachments/${doc}-${name}`)}, 'forge-docs-test', ${q(mime)}, ${size}, ${q(scan)}, 'COMPLETE', '2025-07-22 09:00+00', ${q(user)}, ${q(origin)})`)
         .join(',\n      ')};
+
+    -- Corrective actions as 1.0's different writers leave them: inspection completion (no priority, inline photos,
+    -- closed out by link), the manual form (ACTIVE, typed priority), a QR issue report (the person is the reporter),
+    -- an import with words 2.0 doesn't know, and one deleted in 1.0.
+    insert into industrial_corrective_actions (id, tenant_id, site_id, department_id, parent_entity_type, title, finding, required_action, priority, status,
+                                               assigned_personnel_id, owner_name, due_date, completed_at, closeout_completed_by_name, evidence_notes,
+                                               source_payload, created_at, updated_at, archived_at) values
+      (${q(CA_INSPECTION)}, ${q(T)}, ${q(SITE_MILL)}, ${q(DEPT_PACK)}, 'INSPECTION', 'Guard missing on conveyor', 'No guard on the tail pulley', 'Fit a guard', null, 'COMPLETED',
+       ${q(P_PAT)}, 'Pat Lee', '2025-08-15', '2025-08-10 15:00+00', 'Close-out link', 'Guard fitted',
+       ${json({ inspectionTitle: 'Weekly walk', photos: [{ id: 'p1', dataUrl: 'data:image/jpeg;base64,AAAA' }], closeoutPhotos: [{ id: 'p1', dataUrl: 'data:image/jpeg;base64,AAAA' }] })},
+       '2025-08-01 12:00+00', '2025-08-10 15:00+00', null),
+      (${q(CA_MANUAL)}, ${q(T)}, null, null, 'MANUAL', 'Repaint walkway lines', null, null, 'High', 'ACTIVE',
+       null, 'Jo Who', '2025-09-01', null, null, null, ${json({ title: 'Repaint walkway lines' })}, '2025-08-02 12:00+00', '2025-08-02 12:00+00', null),
+      (${q(CA_QR)}, ${q(T)}, ${q(SITE_YARD)}, null, 'QR_ISSUE', 'Leak at pump 3', null, null, 'MEDIUM', 'OPEN',
+       ${q(P_SAM)}, 'Sam Ortiz', null, null, null, null, ${json({ source: 'QR_ISSUE', category: 'Leak', immediateHazard: true })}, '2025-08-03 12:00+00', '2025-08-03 12:00+00', null),
+      (${q(CA_ODD)}, ${q(T)}, null, null, 'auditFinding', 'Imported action', null, null, 'P1', 'WAITING',
+       null, null, null, null, null, null, '{}'::jsonb, '2025-08-04 12:00+00', '2025-08-04 12:00+00', null),
+      (${q(CA_ARCHIVED)}, ${q(T)}, null, null, 'MANUAL', 'Deleted one', null, null, null, 'ARCHIVED',
+       null, null, null, null, null, null, '{}'::jsonb, '2025-08-05 12:00+00', '2025-08-05 12:00+00', '2025-08-06 12:00+00');
   `)
 }
 
@@ -214,6 +238,8 @@ const seedTarget = () => {
     from unnest(array['company-owner','company-administrator','location-administrator','supervisor','employee','read-only']) k;
     -- An existing location named like a 1.0 site, and an employee number already used in 2.0.
     insert into public.locations (organization_id, name, code) values (${q(ORG)}, 'North Yard', null);
+    -- A corrective action 2.0 already has, numbered without the sequence (as an older import might): copies skip it.
+    insert into public.forge_corrective_actions (organization_id, action_number, title) values (${q(ORG)}, 'CA-000002', 'Already in 2.0');
   `)
 }
 
@@ -236,7 +262,7 @@ const cleanup = () => {
 
   try {
     asSuperuser(`begin; set local session_replication_role = replica;
-      ${['forge_documents', 'industrial_osha_cases', 'industrial_incidents', 'industrial_personnel', 'industrial_positions', 'industrial_employment_types', 'industrial_departments', 'industrial_sites', 'membership_role_assignments', 'roles', 'user_tenant_memberships', 'authentication_identities', 'users', 'persons', 'tenant_settings']
+      ${['industrial_corrective_actions', 'forge_documents', 'industrial_osha_cases', 'industrial_incidents', 'industrial_personnel', 'industrial_positions', 'industrial_employment_types', 'industrial_departments', 'industrial_sites', 'membership_role_assignments', 'roles', 'user_tenant_memberships', 'authentication_identities', 'users', 'persons', 'tenant_settings']
         .map(table => `delete from ${table} where tenant_id in (${q(T)}, ${q(OTHER_T)});`)
         .join('\n')}
       delete from tenants where id in (${q(T)}, ${q(OTHER_T)});
@@ -420,19 +446,41 @@ const main = () => {
   const report = JSON.parse(fs.readFileSync(fs.readdirSync(OUT).filter(name => name.includes('-apply-') && name.endsWith('.json')).map(name => path.join(OUT, name))[0], 'utf8'))
   const notes = report.problems.map(item => item.message).join('\n')
 
-  for (const expected of [/never signed in to 1\.0/, /access to this company is suspended/, /already used in 2\.0; copied without it/, /Supervisor "Nobody Known"/, /deleted \(archived\) in 1\.0/, /bad\.pdf.*malware scan flagged it/, /lost\.jpg.*no stored file with that id/, /payroll\.xlsx.*isn't an incident attachment/, /1 attachment\(s\) are listed in 1\.0 without a stored file/, /No date it happened/, /copied as pending/, /renumbered 2025-010/, /already has a summary for the year/, /Form 300A for Shipping 2025 was missing details/]) {
+  for (const expected of [/never signed in to 1\.0/, /access to this company is suspended/, /already used in 2\.0; copied without it/, /Supervisor "Nobody Known"/, /deleted \(archived\) in 1\.0/, /bad\.pdf.*malware scan flagged it/, /lost\.jpg.*no stored file with that id/, /payroll\.xlsx.*isn't an incident attachment/, /1 attachment\(s\) are listed in 1\.0 without a stored file/, /No date it happened/, /1 photo\(s\) are kept inside 1\.0's record/, /Status "WAITING" isn't a 2\.0 status/, /Priority "P1" isn't a 2\.0 severity/, /copied as pending/, /renumbered 2025-010/, /already has a summary for the year/, /Form 300A for Shipping 2025 was missing details/]) {
     assert.match(notes, expected)
   }
 
   assert.deepEqual(report.counts.users, { source: 3, copied: 0, toCopy: 1, skipped: 2 })
   assert.deepEqual(report.counts.incidents, { source: 3, copied: 0, toCopy: 3, skipped: 1 })
   assert.deepEqual(report.counts.files, { source: 5, copied: 0, toCopy: 2, skipped: 3 })
+  assert.deepEqual(report.counts.corrective_actions, { source: 4, copied: 0, toCopy: 4, skipped: 1 })
+
+  // corrective actions: numbered in the order raised, around the number 2.0 already used
+  const capa = (sourceId, columns) => one(`select concat_ws('|', ${columns}) from forge_corrective_actions where id = ${q(linkOf('industrial_corrective_actions', sourceId))}`)
+  const milling = one(`select id from divisions where organization_id = ${q(ORG)} and name = 'Milling'`)
+
+  assert.equal(
+    capa(CA_INSPECTION, `action_number, status, severity, source_type, source_reference, location_id = ${q(mill)}, division_id = ${q(milling)}, assigned_personnel_id = ${q(pat)}, assigned_user_id = ${q(dana)}, due_at = '2025-08-15T23:59:00Z', closed_at = '2025-08-10T15:00:00Z', action_plan`),
+    `CA-000001|closed|moderate|inspection|Inspection in 1.0: Weekly walk|t|t|t|t|t|t|Fit a guard`,
+    'inspection CAPA: closed as completed in 1.0, owner and their login, place from the site and department'
+  )
+  assert.match(capa(CA_INSPECTION, 'closure_notes'), /Completed in Forge 1\.0 by Close-out link[\s\S]*Guard fitted/)
+  assert.equal(capa(CA_MANUAL, 'action_number, status, severity, source_type, assigned_personnel_id is null'), 'CA-000003|open|high|manual|t', 'ACTIVE is open; CA-000002 was taken')
+  assert.match(capa(CA_MANUAL, 'description'), /Owner in 1\.0: Jo Who/)
+  assert.equal(capa(CA_QR, `action_number, severity, source_type, assigned_personnel_id is null, location_id = ${q(northYard)}`), 'CA-000004|moderate|other|t|t', "a QR report's person is the reporter, not an owner")
+  assert.match(capa(CA_QR, 'description'), /Reported by: Sam Ortiz \(immediate hazard\)/)
+  assert.equal(capa(CA_ODD, 'action_number, status, source_type, source_reference'), 'CA-000005|open|other|auditFinding in 1.0')
+  assert.equal(linkOf('industrial_corrective_actions', CA_ARCHIVED), '', 'deleted in 1.0: not copied')
+  assert.equal(one(`select next_value from forge_corrective_action_sequences where organization_id = ${q(ORG)}`), '6', "2.0's next new CAPA follows the copies")
+  assert.equal(one(`select count(*) from forge_corrective_action_activity where organization_id = ${q(ORG)} and message like 'Copied from Forge 1.0%'`), '4')
 
   // apply again: nothing new
   const again = cli(['apply', '--operator', 'Test Operator'])
 
   assert.match(again, /incidents\s+3\s+3\s+0\s+1/)
   assert.match(again, /files\s+5\s+2\s+0\s+3/)
+  assert.match(again, /corrective_actions\s+4\s+4\s+0\s+1/)
+  assert.equal(one(`select count(*) from forge_corrective_actions where organization_id = ${q(ORG)}`), '5')
   assert.equal(one(`select count(*) from forge_incidents where organization_id = ${q(ORG)}`), '3')
   assert.equal(one(`select count(*) from forge_personnel where organization_id = ${q(ORG)}`), '4')
 
@@ -443,6 +491,7 @@ const main = () => {
   assert.match(cli(['verify', '--operator', 'Test Operator']), /Verified/)
   assert.match(cli(['switch', '--module', 'incidents', '--operator', 'Test Operator']), /moved to 2\.0/)
   assert.equal(one(`select switched_by from forge_legacy_module_cutover where organization_id = ${q(ORG)} and module = 'incidents'`), 'Test Operator')
+  assert.match(cli(['switch', '--module', 'corrective_actions', '--operator', 'Test Operator']), /moved to 2\.0/)
 
   // A change in 1.0 after the copy fails verify, and then switching is refused, until it's accepted.
   source(`update industrial_personnel set phone = '555-0199', updated_at = now() + interval '1 minute' where id = ${q(P_SAM)}`)

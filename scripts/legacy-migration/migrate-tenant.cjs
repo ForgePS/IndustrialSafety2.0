@@ -16,7 +16,7 @@
  *   --map <file>        The reviewed mapping file (plan, apply, verify). Default: <out>/<tenant>-map.json
  *   --out <dir>         Where reports, SQL and the draft mapping go. Default: .legacy-migration/ (git-ignored)
  *   --operator <name>   Who is running it, recorded on each run (apply, verify, switch).
- *   --module <name>     For switch: structure, users, personnel, incidents or osha.
+ *   --module <name>     For switch: structure, users, personnel, incidents, osha or corrective_actions.
  *   --accept-changed yes  For verify: accept records changed in 1.0 since they were copied (after bringing the changes across).
  *   --source-db <name>  Local only: the 1.0 database inside the local Supabase container (e.g. forge1x_source).
  *
@@ -30,7 +30,7 @@ const { execFileSync } = require('child_process')
 
 const map = require('./forge1xMap.ts')
 
-const MODULES = ['structure', 'users', 'personnel', 'incidents', 'osha']
+const MODULES = ['structure', 'users', 'personnel', 'incidents', 'osha', 'corrective_actions']
 
 /** Counted apart in reports; files belong to the incidents module when it's switched. */
 const COUNTED = [...MODULES, 'files']
@@ -126,6 +126,7 @@ const loadSource = (db, tenantId) => {
       ? db.rows(`select * from forge_documents where tenant_id = ${t} and id in (${documentIds.map(lit).join(', ')}) order by created_at, id`)
       : [],
     oshaCases: db.rows(`select * from industrial_osha_cases where tenant_id = ${t} order by created_at, id`),
+    correctiveActions: db.rows(`select * from industrial_corrective_actions where tenant_id = ${t} order by created_at, id`),
     users: db.rows(`
       select u.id, u.primary_email::text as email, coalesce(nullif(p.display_name, ''), u.username, u.primary_email::text) as name,
              u.status as user_status, m.status as membership_status, m.updated_at, ai.provider_subject as subject,
@@ -165,6 +166,8 @@ const loadTarget = (db, organizationId) => {
     incidentNumbers: db.rows(`select incident_number from forge_incidents where organization_id = ${o}`).map(row => row.incident_number),
     caseNumbers: db.rows(`select location_id, calendar_year, case_number from forge_osha_cases where organization_id = ${o}`),
     caseSequences: db.rows(`select location_id, case_year, next_value from forge_osha_case_sequences where organization_id = ${o}`),
+    capaNumbers: db.rows(`select action_number from forge_corrective_actions where organization_id = ${o}`).map(row => row.action_number),
+    capaSequence: Number(db.rows(`select next_value from forge_corrective_action_sequences where organization_id = ${o}`)[0]?.next_value || 1),
     establishmentYears: db.rows(`select location_id, year from forge_osha_establishment_years where organization_id = ${o}`)
   }
 }
@@ -660,6 +663,85 @@ const buildPlan = ({ source, target, mapping, runId, operator, today }) => {
     }
   }
 
+  // ---- corrective actions ------------------------------------------------------------------------------------------
+  // Numbered CA-000001… in the order they were raised, after any 2.0 already has.
+  const capaIds = new Map(target.links.filter(row => row.source_table === 'industrial_corrective_actions').map(row => [row.source_id, row.target_id]))
+  const usedCapaNumbers = new Set(target.capaNumbers)
+  const departmentDivision = new Map(source.departments.map(row => [row.id, divisionOf(row.division_name)]))
+  let capaNext = target.capaSequence
+  const capaOwnerName = new Map(source.personnel.map(row => [row.id, row.display_name || [row.first_name, row.last_name].filter(Boolean).join(' ')]))
+  const newCapas = []
+
+  for (const row of source.correctiveActions) {
+    if (row.archived_at || map.text(row.status).toUpperCase() === 'ARCHIVED') {
+      if (!capaIds.has(row.id)) {
+        problem('corrective_actions', 'industrial_corrective_actions', row.id, 'Not copied: deleted (archived) in 1.0.')
+        counts.corrective_actions.skipped += 1
+      }
+      continue
+    }
+
+    counts.corrective_actions.source += 1
+    if (capaIds.has(row.id)) {
+      counts.corrective_actions.copied += 1
+      continue
+    }
+
+    const payload = map.unwrapPayload(row.source_payload)
+    const siteId = row.site_id || (UUID.test(map.text(payload.siteId)) ? map.text(payload.siteId) : null)
+    const personnelId = row.assigned_personnel_id ? personnelIds.get(row.assigned_personnel_id) || null : null
+    const mapped = map.mapCorrectiveAction(row, {
+      locationId: siteId ? siteLocation.get(siteId) || null : null,
+      divisionId: row.department_id ? departmentDivision.get(row.department_id) || null : null,
+      personnelId,
+      personnelName: row.assigned_personnel_id ? capaOwnerName.get(row.assigned_personnel_id) || null : null
+    })
+
+    for (const message of mapped.problems) problem('corrective_actions', 'industrial_corrective_actions', row.id, message)
+
+    let number
+
+    do {
+      number = `CA-${String(capaNext).padStart(6, '0')}`
+      capaNext += 1
+    } while (usedCapaNumbers.has(number))
+
+    usedCapaNumbers.add(number)
+    const id = crypto.randomUUID()
+    const assignee = mapped.capa.assigned_personnel_id
+
+    sql.push(
+      insert('public.forge_corrective_actions', {
+        id,
+        organization_id: org,
+        action_number: number,
+        ...mapped.capa,
+        // The owner's 2.0 login, as 2.0 sets it when a CAPA is assigned (reminders and "assigned to me" go by it).
+        assigned_user_id: assignee ? raw(`(select auth_user_id from public.forge_personnel where id = ${lit(assignee)})`) : null
+      })
+    )
+    sql.push(
+      insert('public.forge_corrective_action_activity', {
+        organization_id: org,
+        corrective_action_id: id,
+        activity_type: 'created',
+        message: `Copied from Forge 1.0 (status there: ${map.text(row.status) || 'none'}).`,
+        metadata: { source_system: 'forge_1x', source_id: row.id }
+      })
+    )
+    capaIds.set(row.id, id)
+    newCapas.push(id)
+    link('industrial_corrective_actions', row, 'forge_corrective_actions', id)
+    counts.corrective_actions.toCopy += 1
+  }
+
+  if (newCapas.length) {
+    sql.push(
+      `insert into public.forge_corrective_action_sequences (organization_id, next_value) values (${lit(org)}, ${capaNext})` +
+        ' on conflict (organization_id) do update set next_value = greatest(public.forge_corrective_action_sequences.next_value, excluded.next_value);'
+    )
+  }
+
   // ---- OSHA cases, then each establishment's Form 300A -------------------------------------------------------------
   const caseKeys = new Set(target.caseNumbers.map(row => `${row.location_id}|${row.calendar_year}|${row.case_number}`))
   const caseNext = new Map(target.caseSequences.map(row => [`${row.location_id}|${row.case_year}`, Number(row.next_value)]))
@@ -860,10 +942,11 @@ const TARGET_TABLES = {
   forge_incidents: 'public.forge_incidents',
   forge_osha_cases: 'public.forge_osha_cases',
   forge_osha_establishment_years: 'public.forge_osha_establishment_years',
-  forge_record_evidence: 'public.forge_record_evidence'
+  forge_record_evidence: 'public.forge_record_evidence',
+  forge_corrective_actions: 'public.forge_corrective_actions'
 }
 
-const MODULE_OF = { industrial_sites: 'structure', industrial_departments: 'structure', industrial_positions: 'structure', users: 'users', industrial_personnel: 'personnel', industrial_incidents: 'incidents', industrial_osha_cases: 'osha', osha_form300a: 'osha', forge_documents: 'files' }
+const MODULE_OF = { industrial_sites: 'structure', industrial_departments: 'structure', industrial_positions: 'structure', users: 'users', industrial_personnel: 'personnel', industrial_incidents: 'incidents', industrial_osha_cases: 'osha', osha_form300a: 'osha', forge_documents: 'files', industrial_corrective_actions: 'corrective_actions' }
 
 const verify = ({ source, targetDb, organizationId, plan, acceptChanged }) => {
   const failures = []
@@ -880,7 +963,7 @@ const verify = ({ source, targetDb, organizationId, plan, acceptChanged }) => {
 
   const current = new Map()
 
-  for (const [table, rows] of [['industrial_sites', source.sites], ['industrial_departments', source.departments], ['industrial_positions', source.positions], ['industrial_personnel', source.personnel], ['industrial_incidents', source.incidents], ['industrial_osha_cases', source.oshaCases], ['users', source.users], ['forge_documents', source.documents]]) {
+  for (const [table, rows] of [['industrial_sites', source.sites], ['industrial_departments', source.departments], ['industrial_positions', source.positions], ['industrial_personnel', source.personnel], ['industrial_incidents', source.incidents], ['industrial_osha_cases', source.oshaCases], ['users', source.users], ['forge_documents', source.documents], ['industrial_corrective_actions', source.correctiveActions]]) {
     for (const row of rows) current.set(`${table}|${row.id}`, row.updated_at)
   }
 
@@ -924,9 +1007,9 @@ const verify = ({ source, targetDb, organizationId, plan, acceptChanged }) => {
 // ---------------------------------------------------------------------------
 
 const printCounts = counts => {
-  console.log('module      in 1.0  copied  to copy  not copied')
+  console.log('module              in 1.0  copied  to copy  not copied')
   for (const [module, count] of Object.entries(counts)) {
-    console.log(`${module.padEnd(10)} ${String(count.source).padStart(7)} ${String(count.copied).padStart(7)} ${String(count.toCopy).padStart(8)} ${String(count.skipped).padStart(11)}`)
+    console.log(`${module.padEnd(18)} ${String(count.source).padStart(7)} ${String(count.copied).padStart(7)} ${String(count.toCopy).padStart(8)} ${String(count.skipped).padStart(11)}`)
   }
 }
 
@@ -982,7 +1065,7 @@ const main = () => {
     fs.writeFileSync(mapPath, JSON.stringify(draft, null, 2) + '\n')
     console.log(`1.0 company: ${source.tenant.display_name} (${source.tenant.id})`)
     console.log(`2.0 company: ${target.organization.name} (${target.organization.id})`)
-    console.log(`sites ${source.sites.length}, departments ${source.departments.length}, positions ${source.positions.length}, people ${source.personnel.length}, users ${source.users.length}, incidents ${source.incidents.length}, OSHA cases ${source.oshaCases.length}`)
+    console.log(`sites ${source.sites.length}, departments ${source.departments.length}, positions ${source.positions.length}, people ${source.personnel.length}, users ${source.users.length}, incidents ${source.incidents.length}, OSHA cases ${source.oshaCases.length}, corrective actions ${source.correctiveActions.length}`)
     console.log(`Draft mapping written to ${mapPath}. Review the sites, OSHA divisions and roles before running plan.`)
 
     return
