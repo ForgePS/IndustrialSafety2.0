@@ -332,7 +332,7 @@ export const resolvePortalSession = async (link: any, sessionToken: string | und
 
   const { data: session } = await supabase
     .from('forge_training_portal_sessions')
-    .select('*, forge_personnel(id, first_name, last_name, employee_number, location_id, archived_at, employment_status)')
+    .select('*, forge_personnel(id, first_name, last_name, employee_number, location_id, division_id, archived_at, employment_status)')
     .eq('session_token_hash', hashToken(sessionToken))
     .eq('link_id', link.id)
     .maybeSingle()

@@ -204,12 +204,12 @@ test('kiosk: employee-number sign-in, failed then passed quiz', async ({ page, b
 
   await open(kiosk, portalUrl)
   await kiosk.locator('#portal-employee-number').fill('NOPE-404')
-  await kiosk.getByRole('button', { name: 'Start Training' }).click()
+  await kiosk.getByRole('button', { name: 'Continue' }).click()
   await expect(kiosk.getByText('That employee number was not recognized for this training kiosk.')).toBeVisible({ timeout: 30000 })
 
   // Any accepted spelling of the employee number works (slice 0 matching).
   await kiosk.locator('#portal-employee-number').fill(`emp ${Number(RUN)}`)
-  await kiosk.getByRole('button', { name: 'Start Training' }).click()
+  await kiosk.getByRole('button', { name: 'Continue' }).click()
   await expect(kiosk.getByTestId('portal-welcome')).toContainText(`Kiosk Learner ${RUN}`, { timeout: 30000 })
 
   await kiosk.getByTestId('portal-assignments').getByRole('link', { name: 'Open' }).click()
@@ -243,7 +243,7 @@ test('kiosk: employee-number sign-in, failed then passed quiz', async ({ page, b
 
   // Someone terminated after signing in loses the kiosk session on their next request.
   await kiosk.locator('#portal-employee-number').fill(`EMP-00${Number(RUN)}`)
-  await kiosk.getByRole('button', { name: 'Start Training' }).click()
+  await kiosk.getByRole('button', { name: 'Continue' }).click()
   await expect(kiosk.getByTestId('portal-welcome')).toBeVisible({ timeout: 30000 })
   await rest(`/rest/v1/forge_personnel?id=eq.${fx.kiosk.id}`, { method: 'PATCH', body: { employment_status: 'terminated' } })
   try {

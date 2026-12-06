@@ -71,7 +71,8 @@ const FormSubmissionPrintPage = async ({ params }: { params: Promise<{ id: strin
   const subjectName = subject ? `${subject.first_name} ${subject.last_name}`.trim() + (subject.employee_number ? ` (#${subject.employee_number})` : '') : ''
 
   const submittedBy =
-    (submission.submitted_by && names[submission.submitted_by]) || (submission.source_system === 'forge_1x' ? 'Imported from Forge 1.0' : '')
+    (submission.submitted_by && names[submission.submitted_by]) ||
+    (submission.source_system === 'forge_1x' ? 'Imported from Forge 1.0' : submission.source_system === 'employee_kiosk' ? `${subjectName || 'Employee'} at the employee kiosk` : '')
 
   return (
     <FormPrintSheet

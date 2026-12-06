@@ -78,7 +78,7 @@ export type SignatureAnswer = {
   signedAt: string
   signedByName: string
   signedByUserId: string | null
-  method: 'in_app' | 'remote_link' | 'imported'
+  method: 'in_app' | 'remote_link' | 'imported' | 'kiosk'
 }
 
 export type FormSubmissionStatus = 'draft' | 'pending_signature' | 'submitted' | 'archived'
@@ -429,7 +429,10 @@ export const validateAnswers = (fields: FormField[], answers: Record<string, unk
     }
 
     if (final && field.required && isEmpty(value)) {
-      errors.push({ fieldId: field.id, message: `${field.label} is required.` })
+      // A required checkbox is usually an agreement ("I have read and agree..."), so ask for the check.
+      const message = field.type === 'checkbox' ? 'Check this box to continue.' : `${field.label} is required.`
+
+      errors.push({ fieldId: field.id, message })
       continue
     }
 

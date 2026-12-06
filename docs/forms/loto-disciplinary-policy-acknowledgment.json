@@ -1,0 +1,25 @@
+{
+  "title": "Lockout/Tagout Disciplinary Policy Acknowledgment (PRM-EHS-900-11)",
+  "description": "Read the policy, agree to its terms, print your name and sign.",
+  "category": "Policy Acknowledgments",
+  "kiosk_enabled": true,
+  "schema": {
+    "fields": [
+      { "id": "policy", "label": "Lockout/Tagout Disciplinary Policy", "type": "section" },
+      { "id": "policy-purpose", "type": "content", "content": "At Producers Rice Mill, Inc. (PRM), the safety of our employees, contractors, and visitors is paramount. As part of our commitment to maintaining a safe working environment, PRM enforces strict compliance with Lockout/tagout (LOTO) procedures in accordance with OSHA Standard 29 CFR 1910.147. These procedures are designed to prevent the unexpected energization or startup of machinery and equipment during maintenance or servicing, thereby protecting employees from serious injury or death." },
+      { "id": "policy-training", "type": "content", "content": "All employees who operate, maintain, or service equipment with energy sources are required to complete LOTO training and demonstrate competency in applying and removing lockout/tagout devices. Failure to follow LOTO procedures is considered a serious violation of PRM's safety policies and will result in disciplinary action, up to and including termination of employment." },
+      { "id": "policy-supervisors", "type": "content", "content": "Supervisors and managers are responsible for enforcing LOTO compliance and must report any observed or suspected violations to the Environmental Health and Safety (EHS) department immediately. Failure to report known violations may result in disciplinary action for supervisory personnel." },
+      { "id": "policy-reporting", "type": "content", "content": "PRM encourages all employees to speak up if they witness unsafe practices or LOTO violations. Reports can be made anonymously through the Safety Hotline or directly to the EHS department. Retaliation against employees who report safety concerns is strictly prohibited and will be treated as a separate disciplinary matter." },
+      { "id": "policy-review", "type": "content", "content": "This policy is reviewed annually and may be updated to reflect changes in regulatory requirements, operational procedures, or risk assessments. Employees will be notified of any revisions and may be required to re-sign the acknowledgment form." },
+      { "id": "acknowledgment", "label": "Employee Acknowledgment of Lockout/Tagout Disciplinary Policy", "type": "section" },
+      { "id": "acknowledgment-text", "type": "content", "content": "I, the undersigned, acknowledge that I have received, read, and understood the Producers Rice Mill, Inc. (PRM) Disciplinary Policy for Failure to Follow Lockout/Tagout Procedures. I understand the importance of adhering to LOTO protocols and the consequences of non-compliance. I agree to follow all safety procedures and participate in required training as directed by PRM." },
+      { "id": "acknowledgment-consequences", "type": "content", "content": "I understand that failure to comply with LOTO procedures may result in disciplinary action, up to and including termination of employment. I further acknowledge that I have had the opportunity to ask questions and seek clarification regarding this policy." },
+      { "id": "agree", "label": "I have read and understand this policy and agree to its terms.", "type": "checkbox", "required": true },
+      { "id": "employee-number", "label": "Employee number", "type": "employee_number" },
+      { "id": "employee-printed-name", "label": "Employee printed name", "type": "text", "required": true },
+      { "id": "employee-signature", "label": "Employee signature", "type": "signature", "signatory": "any", "required": true },
+      { "id": "department", "label": "Department", "type": "text" },
+      { "id": "supervisor-signature", "label": "Supervisor signature", "type": "signature", "signatory": "supervisor" }
+    ]
+  }
+}

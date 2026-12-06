@@ -48,7 +48,7 @@ export const PortalSignIn = ({ token }: { token: string }) => {
         />
       </div>
       {error ? <div role='alert' className='border-destructive text-destructive rounded-md border p-3 text-sm'>{error}</div> : null}
-      <Button type='submit' size='lg' disabled={pending || !employeeNumber.trim()}>{pending ? 'Checking...' : 'Start Training'}</Button>
+      <Button type='submit' size='lg' disabled={pending || !employeeNumber.trim()}>{pending ? 'Checking...' : 'Continue'}</Button>
     </form>
   )
 }
