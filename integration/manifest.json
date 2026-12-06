@@ -2,7 +2,7 @@
   "product": "forge-industrial-safety-2.0",
   "version": "2.0.0",
   "basePath": "/v2",
-  "schemaVersion": "20261209100000",
+  "schemaVersion": "20261211100000",
   "database": {
     "schema": "forge2",
     "ledger": "forge2.schema_migrations"
@@ -6136,6 +6136,7 @@
       "/training-portal/[token]",
       "/training-portal/[token]/certificate/[completionId]",
       "/training-portal/[token]/course/[assignmentId]",
+      "/training-portal/[token]/form/[templateId]",
       "/training/assign",
       "/training/certificates/[completionId]",
       "/training/completions/create",

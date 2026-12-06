@@ -11,6 +11,7 @@ import {
   isSignatureAnswerPresent,
   isValidSignatureImage,
   normalizeAnswers,
+  normalizeFormSchema,
   resolveSubmissionStatus,
   validateAnswers
 } from '@/lib/forgeFormRules'
@@ -89,7 +90,20 @@ export const listKioskForms = async (organizationId: string, person: KioskPerson
     .in('status', ['submitted', 'pending_signature'])
     .order('created_at', { ascending: false })
 
-  return templates.map(template => {
+  // Only forms the kiosk can open: a published version without photo fields.
+  const { data: versions } = await db()
+    .from('forge_form_template_versions')
+    .select('template_id, version, schema')
+    .eq('organization_id', organizationId)
+    .in('template_id', templates.map(row => row.id))
+
+  const openable = templates.filter(template => {
+    const latest = ((versions || []) as any[]).find(row => row.template_id === template.id && Number(row.version) === Number(template.current_version))
+
+    return latest && !unsupportedOnKiosk(normalizeFormSchema(latest.schema).schema.fields)
+  })
+
+  return openable.map(template => {
     const last = ((submissions || []) as any[]).find(row => row.template_id === template.id) || null
     const signedVersion = Number(last?.forge_form_template_versions?.version) || 0
 
