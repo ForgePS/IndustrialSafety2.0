@@ -156,7 +156,7 @@ The **signature panel** on a submission lists the supervisor and EHS Director fi
 
 - **Fields:** 1.0 type names and aliases map to 2.0 types. "… Signature" labels become signature fields. Ids become 2.0 slugs, and answers are re-keyed to them.
 - **Signatures** carry over with method `imported`.
-- **The subject** (`subject_personnel_id`, which the employee kiosk counts as signed) is found by employee number: from an employee number field, or else an `employeeNumber`-style key in the 1.0 answers. It is matched on `forge_personnel.employee_number_key` (`employeeNumberKey` in `forgeFormRules.ts`, the same as SQL `forge_employee_number_key` and the kiosk sign-in), so "EMP-0042", "emp 42" and "42" match. Only active, non-archived personnel count.
+- **The subject** (`subject_personnel_id`, which the employee kiosk counts as signed) is found by employee number: from an employee number field, or else an `employeeNumber`-style key in the 1.0 answers. It is matched on `forge_personnel.employee_number_key` (`employeeNumberKey` in `forgeFormRules.ts`, the same as SQL `forge_employee_number_key` and the kiosk sign-in), so "EMP-0042", "emp 42" and "42" match. Any employment status counts (these are historical records: someone who has since left still belongs on their file); archived people aren't matched. (Editing a submission on the fill page links active employees only, through `findSubjectPersonnel`.)
 - **Photos are not carried over.** 1.0 embedded them or linked to its own storage. Each one dropped is listed as a problem.
 - **Re-import** uses the 1.0 id:
   - A form is updated only if nobody changed it in 2.0.
@@ -165,7 +165,7 @@ The **signature panel** on a submission lists the supervisor and EHS Director fi
 
 **Counts** (`FormImportSummary.submissions`):
 - **Without a form** (`unlinked`): the submission's form isn't in the file and wasn't imported before. Skipped.
-- **Employee not found** (`noEmployee`): the submission has an employee number that matches no active person. It is imported (or would be) with no subject, and **Problems** names its 1.0 id and the number. A submission with no employee number isn't counted. Fix the person before importing: a re-import skips submissions already imported, so it won't link them later.
+- **Employee not found** (`noEmployee`): the submission has an employee number that matches no person in 2.0 (archived people aren't matched). It is imported (or would be) with no subject, and **Problems** names its 1.0 id and the number. A submission with no employee number isn't counted. Fix the person before importing: a re-import skips submissions already imported, so it won't link them later.
 
 ## Changes from 1.0
 

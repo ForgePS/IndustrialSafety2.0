@@ -570,8 +570,8 @@ export const subjectNumberKeys = (items: Array<{ employeeNumber: string | null }
 
 /**
  * Links imported submissions to personnel by employee number, the way the kiosk and the fill page do:
- * both sides compared by employeeNumberKey, so "EMP-0042" in 1.0 finds "42" in 2.0. `people` are the active,
- * non-archived personnel the caller found for `subjectNumberKeys`. A submission with an employee number that
+ * both sides compared by employeeNumberKey, so "EMP-0042" in 1.0 finds "42" in 2.0. `people` are the
+ * non-archived personnel (any employment status) the caller found for `subjectNumberKeys`. A submission with an employee number that
  * matches nobody is a miss; one with no employee number is neither linked nor a miss.
  */
 export const linkImportSubjects = <T extends { sourceId: string; employeeNumber: string | null }>(items: T[], people: ImportSubjectPerson[]) => {

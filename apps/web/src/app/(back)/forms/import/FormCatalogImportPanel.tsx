@@ -127,7 +127,7 @@ const FormCatalogImportPanel = () => {
               </li>
               <li>
                 <span className='font-medium'>Employee not found</span>: submissions {summary.dryRun ? 'that will be' : 'that were'} imported with an employee number
-                that matches no active person in 2.0 (EMP-0042, emp 42 and 42 count as the same number). They are not linked to an employee, so the kiosk does
+                that matches no person in 2.0 (archived people aren&apos;t matched; EMP-0042, emp 42 and 42 count as the same number). They are not linked to an employee, so the kiosk does
                 not count them as that employee&apos;s signed forms. Each one is listed under Problems.{' '}
                 {summary.dryRun
                   ? 'Add or fix the person in Personnel before you import, then run the dry run again.'
