@@ -69,7 +69,9 @@ git subtree pull --prefix=legacy/forge-platform https://github.com/ForgePS/Forge
    - Done: incident files. 2.0 keeps 1.0's file storage (S3), so files stay where 1.0 stored them and are recorded as evidence on the 2.0 incident.
    - Done: 2.0's S3 storage driver, which opens those files.
    - Done: corrective actions. 1.0's statuses, priorities and sources are mapped onto 2.0's CAPAs. Photos stored inline in 1.0 records and incident root-cause actions aren't copied yet.
-   - Next: the other modules and their files, in parity-matrix order (Forms, then Scan).
+   - Done: forms and their submissions, with the same mapping as 2.0's own forms import, recognising forms already imported that way.
+   - To do before switching those modules: photos that 1.0 kept inside records (CAPAs and form submissions) need storing as 2.0 evidence files, and the Producers MVR consent policy text needs adding to that form.
+   - Next: the other modules and their files, in parity-matrix order (Scan next).
    - No real company has been copied yet.
 5. **Non-industrial products.** Port RMS, the department and public-registration portals, and the academy and student portal into 2.0.
 6. **Retire legacy.** Once no tenant uses a 1.0 module, delete `legacy/forge-platform` and archive the Forge-Platform repository.
