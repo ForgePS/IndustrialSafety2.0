@@ -82,6 +82,8 @@ const open = async (page, url) => {
 }
 
 async function login(page, email = 'admin@forge2.local') {
+  // Signing in as someone else on the same page: drop the current session first (the login page sends a signed-in user on).
+  await page.context().clearCookies()
   await page.goto(baseURL + '/auth/login', { timeout: 240000 })
   await page.locator('input[name="email"]').fill(email)
   await page.locator('input[name="password"]').fill('ForgeDev2!')
@@ -320,7 +322,7 @@ test('a signed-in employee asks for gloves; the supplies team is told', async ({
   await choose(form.locator('[data-field="supply_location_id"]'), ROOM)
   await addLine(form, 0, GLOVES, 12)
   await form.locator('[data-submit-request]').click()
-  await expect(page.getByText('at most 10')).toBeVisible()
+  await expect(page.getByText(`You can request at most 10 of ${GLOVES} at a time.`)).toBeVisible()
   await form.locator('[data-request-line="0"] [data-field="quantity"]').fill('3')
   await form.locator('[data-field="priority"]').selectOption('urgent')
   await form.locator('[data-submit-request]').click()
@@ -402,7 +404,7 @@ test('a request is denied and another cancelled by its requester', async ({ page
 
   // Another person's request isn't theirs to see.
   await open(page, '/supplies/my-requests/' + fixture.employeeRequest)
-  await expect(page.getByText('This page could not be found')).toBeVisible()
+  await expect(page.getByRole('heading', { name: 'Page Not Found' })).toBeVisible()
 })
 
 test('archiving the station archives its QR code', async ({ page }) => {
