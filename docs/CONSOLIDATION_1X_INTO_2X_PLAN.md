@@ -1,10 +1,14 @@
 # Consolidating Forge Platform 1.0 into Industrial Safety 2.0
 
-Status: phases 1 and 3 done (1.0 imported; every industrial module at parity). Phase 4, data migration, in progress. This plan replaces `INTEGRATION_2X_INTO_1X_PLAN.md`, which went the other way.
+Status: phase 1 done (1.0 imported). Phase 3: every industrial module in the original matrix runs in 2.0, and six 1.0 features found on 2026-12-07 are still MISSING. Phase 4, data migration, in progress. This plan replaces `INTEGRATION_2X_INTO_1X_PLAN.md`, which went the other way.
 
 ## Decision (2026-11-15)
 
 2.0 becomes the main platform. 1.0 comes into this repository and keeps running as it does today. Its modules are then rebuilt natively in 2.0, one at a time, until nothing depends on the legacy tree.
+
+## Scope (2026-12-07)
+
+Everything in 1.0 comes to 2.0. 2.0 may update how a feature works and adds features of its own, but no 1.0 feature is dropped or left running as a legacy app. A 1.0 feature with no 2.0 equivalent blocks retiring 1.0.
 
 ## Where things are
 
@@ -43,8 +47,8 @@ git subtree pull --prefix=legacy/forge-platform https://github.com/ForgePS/Forge
 | industrial-web, field-web | Industrial Safety desktop + field PWA | Native 2.0 modules (parity matrix) |
 | creator-console, tenant-admin | Configuration and tenant administration | Creator 2.0 + 2.0 admin |
 | platform-api, worker-service, ai-narrative-api | NestJS API, SQS worker, AI service | 2.0 server actions/routes, a 2.0 job runner, 2.0 Forge AI |
-| rms-web, department-portal, public-registration | Records management and public-safety portals | **Open question:** port into 2.0 or keep as legacy apps |
-| academy-web, student-portal | Academy/LMS for public safety | **Open question:** fold into 2.0 Training LMS (slice 3) or keep |
+| rms-web, department-portal, public-registration | Records management and public-safety portals | Port into 2.0 |
+| academy-web, student-portal | Academy/LMS for public safety | Port into 2.0 (on the Training LMS from slice 3, or alongside it) |
 | forge-printer-bridge | Local printer/Bluetooth bridge | Keep as-is; point it at 2.0 endpoints |
 | infrastructure/cdk | AWS (ECS, Aurora, Cognito, S3, CloudFront) | Decide 2.0's hosting (below) |
 
@@ -52,7 +56,7 @@ git subtree pull --prefix=legacy/forge-platform https://github.com/ForgePS/Forge
 
 1. **Import (done).** 1.0 lives in `legacy/forge-platform` and builds and runs from there.
 2. **Pick the shared foundation.** Decide hosting, identity and database for the combined product. Today 2.0 runs on Supabase (Auth, Postgres, Storage) and 1.0 on AWS (Cognito, Aurora, S3). The portability work already on this branch (phase 0, and phase 1's Cognito sign-in) is still useful if 2.0 is to run on AWS.
-3. **Industrial parity, slice by slice (done).** Every row of `INDUSTRIAL_1X_2X_PARITY_MATRIX.md` is FUNCTIONAL or COMPLETE, through slice 27 (Analytics). The order it went in:
+3. **Industrial parity, slice by slice.** Every original row of `INDUSTRIAL_1X_2X_PARITY_MATRIX.md` is FUNCTIONAL or COMPLETE, through slice 27 (Analytics). Still MISSING: Safety Supplies, Disciplinary Actions, Labels & Printing, Calendar, Executive Walkthrough and Grain Facilities Sanitation, added to the matrix on 2026-12-07. The order the original rows went in:
    - P0/P1 FOUNDATION: Corrective Actions, Forms, Scan
    - P2: Document Control, Reporting, Emergency Response, Contractor Safety, DOT, Process Safety, Environmental
    - P2 high-risk work, on a shared Permit-to-Work engine: Confined Space, Hot Work, Heights, Electrical
@@ -67,7 +71,7 @@ git subtree pull --prefix=legacy/forge-platform https://github.com/ForgePS/Forge
    - Done: corrective actions. 1.0's statuses, priorities and sources are mapped onto 2.0's CAPAs. Photos stored inline in 1.0 records and incident root-cause actions aren't copied yet.
    - Next: the other modules and their files, in parity-matrix order (Forms, then Scan).
    - No real company has been copied yet.
-5. **Non-industrial products.** RMS, portals and academy, according to the open questions above.
+5. **Non-industrial products.** Port RMS, the department and public-registration portals, and the academy and student portal into 2.0.
 6. **Retire legacy.** Once no tenant uses a 1.0 module, delete `legacy/forge-platform` and archive the Forge-Platform repository.
 
 ## Done means
