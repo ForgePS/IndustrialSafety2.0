@@ -1,17 +1,26 @@
 import Link from 'next/link'
 import { Badge } from '@repo/ui/components/ui/badge'
 
-import type { ExpiryState, SerialStatus, StockState } from '@/lib/forgeSupplyRules'
-import { EXPIRY_STATE_LABELS, SERIAL_STATUS_LABELS, STOCK_STATE_LABELS } from '@/lib/forgeSupplyRules'
+import type { ExpiryState, RequestPriority, RequestStatus, SerialStatus, StockState } from '@/lib/forgeSupplyRules'
+import {
+  EXPIRY_STATE_LABELS,
+  REQUEST_LINE_STATUS_LABELS,
+  REQUEST_PRIORITY_LABELS,
+  REQUEST_STATUS_LABELS,
+  SERIAL_STATUS_LABELS,
+  STOCK_STATE_LABELS
+} from '@/lib/forgeSupplyRules'
 
 /** Port slice 28: tabs and badges for the Safety Supplies section. */
 const TABS = [
   { key: 'overview', label: 'Overview', href: '/supplies' },
   { key: 'items', label: 'Items', href: '/supplies/items' },
   { key: 'rooms', label: 'Supply rooms', href: '/supplies/rooms' },
+  { key: 'requests', label: 'Requests', href: '/supplies/requests' },
   { key: 'issues', label: 'Issues', href: '/supplies/issues' },
   { key: 'assignments', label: 'PPE assigned', href: '/supplies/assignments' },
   { key: 'movements', label: 'Movements', href: '/supplies/movements' },
+  { key: 'stations', label: 'Request stations', href: '/supplies/stations' },
   { key: 'settings', label: 'Settings', href: '/supplies/settings', manage: true }
 ]
 
@@ -101,3 +110,44 @@ export const SupplyHeader = ({
     {children ? <div className='flex flex-wrap gap-2 print:hidden'>{children}</div> : null}
   </div>
 )
+
+// Port slice 28b: requests
+
+const REQUEST_CLASSES: Record<RequestStatus, string> = {
+  submitted: AMBER,
+  in_review: AMBER,
+  backordered: AMBER,
+  approved: 'bg-primary/15 text-primary',
+  ready: 'bg-primary/15 text-primary',
+  partially_fulfilled: 'bg-primary/15 text-primary',
+  fulfilled: 'bg-success/20 text-success',
+  denied: 'bg-destructive text-destructive-foreground',
+  cancelled: 'bg-muted text-textSecondary'
+}
+
+export const RequestStatusBadge = ({ status }: { status: string }) => (
+  <Badge size='sm' className={REQUEST_CLASSES[status as RequestStatus] || 'bg-muted'} data-request-status={status}>
+    {REQUEST_STATUS_LABELS[status as RequestStatus] || status}
+  </Badge>
+)
+
+export const RequestLineStatusBadge = ({ status }: { status: string }) => (
+  <Badge
+    size='sm'
+    className={REQUEST_CLASSES[(status === 'pending' ? 'submitted' : status) as RequestStatus] || 'bg-muted'}
+    data-line-status={status}
+  >
+    {REQUEST_LINE_STATUS_LABELS[status] || status}
+  </Badge>
+)
+
+export const PriorityBadge = ({ priority }: { priority: string }) =>
+  priority === 'routine' ? null : (
+    <Badge
+      size='sm'
+      className={priority === 'urgent' ? 'bg-destructive text-destructive-foreground' : AMBER}
+      data-priority={priority}
+    >
+      {REQUEST_PRIORITY_LABELS[priority as RequestPriority] || priority}
+    </Badge>
+  )

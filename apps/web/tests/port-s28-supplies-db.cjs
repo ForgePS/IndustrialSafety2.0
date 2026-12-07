@@ -924,7 +924,11 @@ async function main() {
     // Permissions, grants, menu
     // -----------------------------------------------------------------------
     const permissions = await ok(
-      rest('forge_permission_registry', 'feature_key=eq.safety_supplies&select=id,permission_key'),
+      // supplies.request (slice 28b) is checked by the 28b test.
+      rest(
+        'forge_permission_registry',
+        'feature_key=eq.safety_supplies&permission_key=neq.supplies.request&select=id,permission_key'
+      ),
       'permissions'
     )
 

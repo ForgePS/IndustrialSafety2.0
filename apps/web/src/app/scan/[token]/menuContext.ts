@@ -123,7 +123,9 @@ export const SCAN_NEXT_PATHS: Record<string, string> = {
   'warehouse-inspect': 'warehouse/inspect',
   'warehouse-dock': 'warehouse/dock',
   'mfg-startup': 'manufacturing/startup',
-  'mfg-stop': 'manufacturing/stop'
+  'mfg-stop': 'manufacturing/stop',
+  'supply-request': 'supplies',
+  'supply-mine': 'supplies/mine'
 }
 
 export const scanNextPath = (token: string, next: string | null | undefined) => {

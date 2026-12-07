@@ -65,9 +65,11 @@ const ScanPageShell = ({
                   ? [target.type === 'warehouse_rack' ? 'Rack' : 'Dock door', target.locationName].filter(Boolean).join(' · ')
                   : line
                     ? ['Production line', target.locationName].filter(Boolean).join(' · ')
-                    : target.type === 'area'
-                      ? ['Area', target.code, target.locationName].filter(Boolean).join(' · ')
-                      : 'Form'}
+                    : target.type === 'supply_station'
+                      ? ['Safety supply requests', target.roomName, target.locationName].filter(Boolean).join(' · ')
+                      : target.type === 'area'
+                        ? ['Area', target.code, target.locationName].filter(Boolean).join(' · ')
+                        : 'Form'}
             {' · '}
             {qr.qrNumber}
           </p>
