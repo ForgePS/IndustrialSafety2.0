@@ -2,7 +2,7 @@
   "product": "forge-industrial-safety-2.0",
   "version": "2.0.0",
   "basePath": "/v2",
-  "schemaVersion": "20261212100000",
+  "schemaVersion": "20261213100000",
   "database": {
     "schema": "forge2",
     "ledger": "forge2.schema_migrations"
@@ -4443,6 +4443,70 @@
       "sensitive": false
     },
     {
+      "key": "supplies.issue",
+      "feature": "safety_supplies",
+      "group": "Safety Supplies",
+      "action": "issue",
+      "scopes": [
+        "own",
+        "assigned",
+        "location",
+        "division",
+        "organization"
+      ],
+      "defaultScope": "location",
+      "tenantAssignable": true,
+      "sensitive": false
+    },
+    {
+      "key": "supplies.manage",
+      "feature": "safety_supplies",
+      "group": "Safety Supplies",
+      "action": "manage",
+      "scopes": [
+        "own",
+        "assigned",
+        "location",
+        "division",
+        "organization"
+      ],
+      "defaultScope": "location",
+      "tenantAssignable": true,
+      "sensitive": true
+    },
+    {
+      "key": "supplies.stock",
+      "feature": "safety_supplies",
+      "group": "Safety Supplies",
+      "action": "stock",
+      "scopes": [
+        "own",
+        "assigned",
+        "location",
+        "division",
+        "organization"
+      ],
+      "defaultScope": "location",
+      "tenantAssignable": true,
+      "sensitive": false
+    },
+    {
+      "key": "supplies.view",
+      "feature": "safety_supplies",
+      "group": "Safety Supplies",
+      "action": "view",
+      "scopes": [
+        "own",
+        "assigned",
+        "location",
+        "division",
+        "organization"
+      ],
+      "defaultScope": "location",
+      "tenantAssignable": true,
+      "sensitive": false
+    },
+    {
       "key": "tasks.archive",
       "feature": "tasks",
       "group": "Tasks",
@@ -5649,6 +5713,17 @@
       "routeLive": true
     },
     {
+      "key": "nav.supplies",
+      "parent": null,
+      "label": "Safety Supplies",
+      "route": "/supplies",
+      "feature": "safety_supplies",
+      "category": "Equipment & Operations",
+      "sortOrder": 188,
+      "enabled": true,
+      "routeLive": true
+    },
+    {
       "key": "nav.tasks",
       "parent": null,
       "label": "Tasks",
@@ -6127,6 +6202,25 @@
       "/scan/[token]/warehouse/inspect",
       "/scan/[token]/warehouse/photos",
       "/sign/[token]",
+      "/supplies",
+      "/supplies/adjust",
+      "/supplies/assignments",
+      "/supplies/issue",
+      "/supplies/issues",
+      "/supplies/issues/[id]",
+      "/supplies/items",
+      "/supplies/items/[id]",
+      "/supplies/items/[id]/edit",
+      "/supplies/items/new",
+      "/supplies/movements",
+      "/supplies/receive",
+      "/supplies/return",
+      "/supplies/rooms",
+      "/supplies/rooms/[id]",
+      "/supplies/rooms/[id]/edit",
+      "/supplies/rooms/new",
+      "/supplies/settings",
+      "/supplies/transfer",
       "/support",
       "/support/[id]",
       "/tasks",
