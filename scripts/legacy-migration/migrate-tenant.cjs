@@ -41,6 +41,8 @@ const COUNTED = [...MODULES, 'files']
 /** 1.0's document storage, which 2.0 keeps: files are recorded in 2.0 where 1.0 stored them (see storage.ts). */
 const LEGACY_DOCUMENTS_BUCKET = 'forge-1x-documents'
 const DB_CONTAINER = process.env.FORGE_DB_CONTAINER || 'supabase_db_forge-industrial-safety-2-0'
+// The keys 1.0 reads a form's subject person from (platform-api industrial/form-subject.ts).
+const SUBJECT_PERSONNEL_ID_KEYS = ['personnelId', 'personnel_id', 'employeeId', 'employee_id', 'workerId', 'worker_id']
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 
 // ---------------------------------------------------------------------------
@@ -876,8 +878,11 @@ const buildPlan = ({ source, target, mapping, runId, operator, today }) => {
     counts.forms.source += 1
 
     // Who it's about: 1.0's own link to the person first, then the employee number, matched as 2.0's kiosk and import do.
-    const answers = map.unwrapPayload(row.answers)
-    const personnelSource = [answers.personnelId, payload.personnelId].map(map.text).find(value => UUID.test(value))
+    // Read as 1.0's form-subject.ts reads it: these keys, in the answers, the payload and the payload's nested records.
+    const subjectBags = [map.unwrapPayload(row.answers), payload, ...['answers', 'responses', 'fields', 'data'].map(key => map.record(payload[key])).filter(Boolean)]
+    const personnelSource = subjectBags
+      .flatMap(bag => SUBJECT_PERSONNEL_ID_KEYS.map(key => map.text(bag[key])))
+      .find(value => UUID.test(value))
     let subject = personnelSource ? personnelIds.get(personnelSource) || null : null
 
     if (!subject && mapped.employeeNumber) {

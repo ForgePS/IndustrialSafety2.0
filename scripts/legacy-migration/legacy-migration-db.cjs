@@ -253,9 +253,9 @@ const seedSource = () => {
     -- employee number; one whose form is gone; and one on the form imported into 2.0 earlier.
     insert into industrial_form_submissions (id, tenant_id, form_definition_id, site_id, title, status, answers, source_document_id, source_payload, submitted_at, created_at, updated_at) values
       (${q(S_SIGN)}, ${q(T)}, ${q(F_CHECK)}, ${q(SITE_MILL)}, 'Guarding check', 'PENDING_SIGNATURE',
-       ${json({ employee: 'EMP-0042', guards: 'NO', guards__notes: 'Missing on line 2', photos: [{ id: 'p1', fileName: 'a.jpg', contentType: 'image/jpeg', dataUrl: 'data:image/jpeg;base64,AAAA' }] })},
+       ${json({ employee: 'EMP-0007', guards: 'NO', guards__notes: 'Missing on line 2', photos: [{ id: 'p1', fileName: 'a.jpg', contentType: 'image/jpeg', dataUrl: 'data:image/jpeg;base64,AAAA' }] })},
        null, '{}'::jsonb, '2025-03-01 15:00+00', '2025-03-01 15:00+00', '2025-03-01 15:00+00'),
-      (${q(S_PERSON)}, ${q(T)}, ${q(F_CHECK)}, null, null, 'SUBMITTED', ${json({ personnelId: P_SAM, guards: 'YES' })}, null, '{}'::jsonb, '2025-02-01 15:00+00', '2025-02-01 15:00+00', '2025-02-01 15:00+00'),
+      (${q(S_PERSON)}, ${q(T)}, ${q(F_CHECK)}, null, null, 'SUBMITTED', ${json({ personnel_id: P_PAT, guards: 'YES' })}, null, '{}'::jsonb, '2025-02-01 15:00+00', '2025-02-01 15:00+00', '2025-02-01 15:00+00'),
       (${q(S_FIREBASE)}, ${q(T)}, null, null, 'Toolbox talk', 'SUBMITTED', '{}'::jsonb, 'fb-sub-1',
        ${json({ templateId: 'fb-form-1', responses: { q1: 'Ladders' } })}, '2025-04-01 15:00+00', '2025-04-01 15:00+00', '2025-04-01 15:00+00'),
       (${q(S_DRAFT)}, ${q(T)}, ${q(F_CHECK)}, null, null, 'DRAFT', ${json({ employee: '9999' })}, null, '{}'::jsonb, '2024-12-01 15:00+00', '2024-12-01 15:00+00', '2024-12-01 15:00+00'),
@@ -537,12 +537,12 @@ const main = () => {
 
   // submissions: numbered by year in the order submitted, around FRM-2025-000002; who it's about; signatures waiting
   assert.equal(
-    submission(S_SIGN, `submission_number, status, subject_personnel_id = ${q(pat)}, location_id = ${q(mill)}, answers->>'employee', coalesce(jsonb_array_length(answers->'photos'), 0)`),
-    'FRM-2025-000003|pending_signature|t|t|EMP-0042|0',
-    'found by employee number; the inline photo is not kept'
+    submission(S_SIGN, `submission_number, status, subject_personnel_id = ${q(sam)}, location_id = ${q(mill)}, answers->>'employee', coalesce(jsonb_array_length(answers->'photos'), 0)`),
+    'FRM-2025-000003|pending_signature|t|t|EMP-0007|0',
+    'found by employee number (EMP-0007 is Sam, number 7); the inline photo is not kept'
   )
   assert.match(submission(S_SIGN, 'answers::text'), /Missing on line 2/)
-  assert.equal(submission(S_PERSON, `submission_number, status, subject_personnel_id = ${q(sam)}, title`), 'FRM-2025-000001|submitted|t|Guarding check', "1.0's own person link")
+  assert.equal(submission(S_PERSON, `submission_number, status, subject_personnel_id = ${q(pat)}, title`), 'FRM-2025-000001|submitted|t|Guarding check', "1.0's own person link, spelled personnel_id")
   assert.equal(submission(S_FIREBASE, `submission_number, answers->>'q1', template_id = ${q(linkOf('industrial_form_definitions', F_FIREBASE))}`), 'FRM-2025-000004|Ladders|t', 'Firebase submission found by its Firestore form id')
   assert.equal(submission(S_DRAFT, 'submission_number, status, submitted_at is null, subject_personnel_id is null'), 'FRM-2024-000001|draft|t|t')
   assert.equal(submission(S_ON_IMPORTED, `submission_number, template_version_id = ${q(IMPORTED_VERSION)}, answers->>'ack'`), 'FRM-2025-000005|t|true', 'pinned to the version 2.0 already has')
