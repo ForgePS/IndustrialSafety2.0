@@ -66,6 +66,18 @@ const CA_MANUAL = id()
 const CA_QR = id()
 const CA_ODD = id()
 const CA_ARCHIVED = id()
+const F_CHECK = id()
+const F_FIREBASE = id()
+const F_EMPTY = id()
+const F_IMPORTED = id()
+const S_SIGN = id()
+const S_PERSON = id()
+const S_FIREBASE = id()
+const S_DRAFT = id()
+const S_ORPHAN = id()
+const S_ON_IMPORTED = id()
+const IMPORTED_TEMPLATE = id()
+const IMPORTED_VERSION = id()
 const SUBJECT = `pw-legacy-sub-${RUN}`
 const DOMAIN = `pw-legacy-${RUN}.test`
 
@@ -223,6 +235,32 @@ const seedSource = () => {
        null, null, null, null, null, null, '{}'::jsonb, '2025-08-04 12:00+00', '2025-08-04 12:00+00', null),
       (${q(CA_ARCHIVED)}, ${q(T)}, null, null, 'MANUAL', 'Deleted one', null, null, null, 'ARCHIVED',
        null, null, null, null, null, null, '{}'::jsonb, '2025-08-05 12:00+00', '2025-08-05 12:00+00', '2025-08-06 12:00+00');
+
+    -- Forms as 1.0 keeps them: one built in 1.0 (fields in schema_json, on the Main Mill site), one from the Firebase
+    -- import (fields only in the payload, as JSON text, named by its Firestore id), one with no fields, and one the
+    -- company already brought into 2.0 through Forms → Import from 1.0.
+    insert into industrial_form_definitions (id, tenant_id, site_id, title, status, version, schema_json, source_system, source_collection, source_document_id, source_payload, created_at, updated_at) values
+      (${q(F_CHECK)}, ${q(T)}, ${q(SITE_MILL)}, 'Guarding check', 'ACTIVE', '1',
+       ${json({ category: 'Safety', fields: [{ id: 'employee', label: 'Employee Number', type: 'employeeNumber' }, { id: 'guards', label: 'Guards in place', type: 'yesno', required: true }, { id: 'Supervisor Sig', label: 'Supervisor Signature', type: 'signature' }, { id: 'photos', label: 'Photos', type: 'photo' }] })},
+       'FORGE', null, null, '{}'::jsonb, '2025-01-05 12:00+00', '2025-01-05 12:00+00'),
+      (${q(F_FIREBASE)}, ${q(T)}, null, 'Toolbox talk', 'ACTIVE', '1', '{}'::jsonb, 'FIREBASE', 'formTemplates', 'fb-form-1',
+       ${json(JSON.stringify({ name: 'Toolbox talk', fields: [{ id: 'q1', label: 'Topic', type: 'text' }] }))}, '2024-06-01 12:00+00', '2024-06-01 12:00+00'),
+      (${q(F_EMPTY)}, ${q(T)}, null, 'Blank', 'ACTIVE', '1', ${json({ fields: [] })}, 'FORGE', null, null, '{}'::jsonb, '2025-01-06 12:00+00', '2025-01-06 12:00+00'),
+      (${q(F_IMPORTED)}, ${q(T)}, null, 'LOTO acknowledgment', 'ACTIVE', '1', ${json({ fields: [{ id: 'ack', label: 'I have read the policy', type: 'checkbox' }] })}, 'FORGE', null, null, '{}'::jsonb, '2025-01-07 12:00+00', '2025-01-07 12:00+00');
+
+    -- Submissions: waiting for a supervisor, found by employee number, with a photo kept inline; linked by 1.0's own
+    -- person id; a Firebase one keyed by Firestore form id with answers only in the payload; a draft with an unknown
+    -- employee number; one whose form is gone; and one on the form imported into 2.0 earlier.
+    insert into industrial_form_submissions (id, tenant_id, form_definition_id, site_id, title, status, answers, source_document_id, source_payload, submitted_at, created_at, updated_at) values
+      (${q(S_SIGN)}, ${q(T)}, ${q(F_CHECK)}, ${q(SITE_MILL)}, 'Guarding check', 'PENDING_SIGNATURE',
+       ${json({ employee: 'EMP-0007', guards: 'NO', guards__notes: 'Missing on line 2', photos: [{ id: 'p1', fileName: 'a.jpg', contentType: 'image/jpeg', dataUrl: 'data:image/jpeg;base64,AAAA' }] })},
+       null, '{}'::jsonb, '2025-03-01 15:00+00', '2025-03-01 15:00+00', '2025-03-01 15:00+00'),
+      (${q(S_PERSON)}, ${q(T)}, ${q(F_CHECK)}, null, null, 'SUBMITTED', ${json({ personnel_id: P_PAT, guards: 'YES' })}, null, '{}'::jsonb, '2025-02-01 15:00+00', '2025-02-01 15:00+00', '2025-02-01 15:00+00'),
+      (${q(S_FIREBASE)}, ${q(T)}, null, null, 'Toolbox talk', 'SUBMITTED', '{}'::jsonb, 'fb-sub-1',
+       ${json({ templateId: 'fb-form-1', responses: { q1: 'Ladders' } })}, '2025-04-01 15:00+00', '2025-04-01 15:00+00', '2025-04-01 15:00+00'),
+      (${q(S_DRAFT)}, ${q(T)}, ${q(F_CHECK)}, null, null, 'DRAFT', ${json({ employee: '9999' })}, null, '{}'::jsonb, '2024-12-01 15:00+00', '2024-12-01 15:00+00', '2024-12-01 15:00+00'),
+      (${q(S_ORPHAN)}, ${q(T)}, null, null, 'Lost', 'SUBMITTED', ${json({ a: 1 })}, null, ${json({ templateId: 'no-such-form' })}, '2025-05-01 15:00+00', '2025-05-01 15:00+00', '2025-05-01 15:00+00'),
+      (${q(S_ON_IMPORTED)}, ${q(T)}, ${q(F_IMPORTED)}, null, null, 'SUBMITTED', ${json({ ack: true })}, null, '{}'::jsonb, '2025-05-02 15:00+00', '2025-05-02 15:00+00', '2025-05-02 15:00+00');
   `)
 }
 
@@ -240,6 +278,13 @@ const seedTarget = () => {
     insert into public.locations (organization_id, name, code) values (${q(ORG)}, 'North Yard', null);
     -- A corrective action 2.0 already has, numbered without the sequence (as an older import might): copies skip it.
     insert into public.forge_corrective_actions (organization_id, action_number, title) values (${q(ORG)}, 'CA-000002', 'Already in 2.0');
+    -- A 1.0 form the company brought in through Forms → Import from 1.0, with a submission numbered in 2.0.
+    insert into public.forge_form_templates (id, organization_id, title, status, schema, current_version, source_system, source_id) values
+      (${q(IMPORTED_TEMPLATE)}, ${q(ORG)}, 'LOTO acknowledgment', 'active', ${json({ fields: [{ id: 'ack', label: 'I have read the policy', type: 'checkbox' }] })}, 1, 'forge_1x', ${q(F_IMPORTED)});
+    insert into public.forge_form_template_versions (id, organization_id, template_id, version, title, schema, published_at) values
+      (${q(IMPORTED_VERSION)}, ${q(ORG)}, ${q(IMPORTED_TEMPLATE)}, 1, 'LOTO acknowledgment', ${json({ fields: [{ id: 'ack', label: 'I have read the policy', type: 'checkbox' }] })}, now());
+    insert into public.forge_form_submissions (organization_id, submission_number, template_id, template_version_id, title, status, answers, submitted_at) values
+      (${q(ORG)}, 'FRM-2025-000002', ${q(IMPORTED_TEMPLATE)}, ${q(IMPORTED_VERSION)}, 'LOTO acknowledgment', 'submitted', ${json({ ack: true })}, now());
   `)
 }
 
@@ -262,7 +307,7 @@ const cleanup = () => {
 
   try {
     asSuperuser(`begin; set local session_replication_role = replica;
-      ${['industrial_corrective_actions', 'forge_documents', 'industrial_osha_cases', 'industrial_incidents', 'industrial_personnel', 'industrial_positions', 'industrial_employment_types', 'industrial_departments', 'industrial_sites', 'membership_role_assignments', 'roles', 'user_tenant_memberships', 'authentication_identities', 'users', 'persons', 'tenant_settings']
+      ${['industrial_form_submissions', 'industrial_form_definitions', 'industrial_corrective_actions', 'forge_documents', 'industrial_osha_cases', 'industrial_incidents', 'industrial_personnel', 'industrial_positions', 'industrial_employment_types', 'industrial_departments', 'industrial_sites', 'membership_role_assignments', 'roles', 'user_tenant_memberships', 'authentication_identities', 'users', 'persons', 'tenant_settings']
         .map(table => `delete from ${table} where tenant_id in (${q(T)}, ${q(OTHER_T)});`)
         .join('\n')}
       delete from tenants where id in (${q(T)}, ${q(OTHER_T)});
@@ -446,7 +491,7 @@ const main = () => {
   const report = JSON.parse(fs.readFileSync(fs.readdirSync(OUT).filter(name => name.includes('-apply-') && name.endsWith('.json')).map(name => path.join(OUT, name))[0], 'utf8'))
   const notes = report.problems.map(item => item.message).join('\n')
 
-  for (const expected of [/never signed in to 1\.0/, /access to this company is suspended/, /already used in 2\.0; copied without it/, /Supervisor "Nobody Known"/, /deleted \(archived\) in 1\.0/, /bad\.pdf.*malware scan flagged it/, /lost\.jpg.*no stored file with that id/, /payroll\.xlsx.*isn't an incident attachment/, /1 attachment\(s\) are listed in 1\.0 without a stored file/, /No date it happened/, /1 photo\(s\) are kept inside 1\.0's record/, /Status "WAITING" isn't a 2\.0 status/, /Priority "P1" isn't a 2\.0 severity/, /copied as pending/, /renumbered 2025-010/, /already has a summary for the year/, /Form 300A for Shipping 2025 was missing details/]) {
+  for (const expected of [/never signed in to 1\.0/, /access to this company is suspended/, /already used in 2\.0; copied without it/, /Supervisor "Nobody Known"/, /deleted \(archived\) in 1\.0/, /bad\.pdf.*malware scan flagged it/, /lost\.jpg.*no stored file with that id/, /payroll\.xlsx.*isn't an incident attachment/, /1 attachment\(s\) are listed in 1\.0 without a stored file/, /No date it happened/, /1 photo\(s\) are kept inside 1\.0's record/, /Status "WAITING" isn't a 2\.0 status/, /Priority "P1" isn't a 2\.0 severity/, /embedded photo not carried over/, /"9999" matches no person in 2\.0/, /Form "Blank" not copied: it has no fields/, /its form \(no-such-form\) isn't one of this company's 1\.0 forms/, /copied as pending/, /renumbered 2025-010/, /already has a summary for the year/, /Form 300A for Shipping 2025 was missing details/]) {
     assert.match(notes, expected)
   }
 
@@ -474,6 +519,36 @@ const main = () => {
   assert.equal(one(`select next_value from forge_corrective_action_sequences where organization_id = ${q(ORG)}`), '6', "2.0's next new CAPA follows the copies")
   assert.equal(one(`select count(*) from forge_corrective_action_activity where organization_id = ${q(ORG)} and message like 'Copied from Forge 1.0%'`), '4')
 
+  // forms: published as version 1, at the site's location; the one imported earlier is linked, not copied again
+  assert.deepEqual(report.counts.forms, { source: 8, copied: 1, toCopy: 7, skipped: 2 })
+  const form = (sourceId, columns) => one(`select concat_ws('|', ${columns}) from forge_form_templates where id = ${q(linkOf('industrial_form_definitions', sourceId))}`)
+  const submission = (sourceId, columns) => one(`select concat_ws('|', ${columns}) from forge_form_submissions where id = ${q(linkOf('industrial_form_submissions', sourceId))}`)
+
+  assert.equal(form(F_CHECK, `title, status, category, current_version, location_id = ${q(mill)}, source_system`), 'Guarding check|active|Safety|1|t|forge_1x')
+  assert.equal(
+    one(`select string_agg(f->>'id' || ':' || (f->>'type'), ',' order by ord) from forge_form_template_versions v, jsonb_array_elements(v.schema->'fields') with ordinality as x(f, ord) where v.template_id = ${q(linkOf('industrial_form_definitions', F_CHECK))} and v.version = 1`),
+    'employee:employee_number,guards:yesno,supervisor-sig:signature,photos:photo',
+    "1.0's field types and ids as 2.0 has them"
+  )
+  assert.equal(form(F_FIREBASE, 'title, current_version'), 'Toolbox talk|1', 'fields read from the Firebase payload')
+  assert.equal(linkOf('industrial_form_definitions', F_EMPTY), '', 'a form with no fields is not copied')
+  assert.equal(linkOf('industrial_form_definitions', F_IMPORTED), IMPORTED_TEMPLATE, 'the form imported earlier is the copy')
+  assert.equal(one(`select count(*) from forge_form_templates where organization_id = ${q(ORG)}`), '3')
+
+  // submissions: numbered by year in the order submitted, around FRM-2025-000002; who it's about; signatures waiting
+  assert.equal(
+    submission(S_SIGN, `submission_number, status, subject_personnel_id = ${q(sam)}, location_id = ${q(mill)}, answers->>'employee', coalesce(jsonb_array_length(answers->'photos'), 0)`),
+    'FRM-2025-000003|pending_signature|t|t|EMP-0007|0',
+    'found by employee number (EMP-0007 is Sam, number 7); the inline photo is not kept'
+  )
+  assert.match(submission(S_SIGN, 'answers::text'), /Missing on line 2/)
+  assert.equal(submission(S_PERSON, `submission_number, status, subject_personnel_id = ${q(pat)}, title`), 'FRM-2025-000001|submitted|t|Guarding check', "1.0's own person link, spelled personnel_id")
+  assert.equal(submission(S_FIREBASE, `submission_number, answers->>'q1', template_id = ${q(linkOf('industrial_form_definitions', F_FIREBASE))}`), 'FRM-2025-000004|Ladders|t', 'Firebase submission found by its Firestore form id')
+  assert.equal(submission(S_DRAFT, 'submission_number, status, submitted_at is null, subject_personnel_id is null'), 'FRM-2024-000001|draft|t|t')
+  assert.equal(submission(S_ON_IMPORTED, `submission_number, template_version_id = ${q(IMPORTED_VERSION)}, answers->>'ack'`), 'FRM-2025-000005|t|true', 'pinned to the version 2.0 already has')
+  assert.equal(linkOf('industrial_form_submissions', S_ORPHAN), '', 'no form to file it under')
+  assert.equal(one(`select next_value from forge_form_submission_sequences where organization_id = ${q(ORG)} and submission_year = 2025`), '6')
+
   // apply again: nothing new
   const again = cli(['apply', '--operator', 'Test Operator'])
 
@@ -481,6 +556,8 @@ const main = () => {
   assert.match(again, /files\s+5\s+2\s+0\s+3/)
   assert.match(again, /corrective_actions\s+4\s+4\s+0\s+1/)
   assert.equal(one(`select count(*) from forge_corrective_actions where organization_id = ${q(ORG)}`), '5')
+  assert.match(again, /forms\s+8\s+8\s+0\s+2/)
+  assert.equal(one(`select count(*) from forge_form_submissions where organization_id = ${q(ORG)}`), '6')
   assert.equal(one(`select count(*) from forge_incidents where organization_id = ${q(ORG)}`), '3')
   assert.equal(one(`select count(*) from forge_personnel where organization_id = ${q(ORG)}`), '4')
 
@@ -492,6 +569,7 @@ const main = () => {
   assert.match(cli(['switch', '--module', 'incidents', '--operator', 'Test Operator']), /moved to 2\.0/)
   assert.equal(one(`select switched_by from forge_legacy_module_cutover where organization_id = ${q(ORG)} and module = 'incidents'`), 'Test Operator')
   assert.match(cli(['switch', '--module', 'corrective_actions', '--operator', 'Test Operator']), /moved to 2\.0/)
+  assert.match(cli(['switch', '--module', 'forms', '--operator', 'Test Operator']), /moved to 2\.0/)
 
   // A change in 1.0 after the copy fails verify, and then switching is refused, until it's accepted.
   source(`update industrial_personnel set phone = '555-0199', updated_at = now() + interval '1 minute' where id = ${q(P_SAM)}`)

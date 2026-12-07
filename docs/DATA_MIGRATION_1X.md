@@ -2,7 +2,7 @@
 
 Phase 4 of [CONSOLIDATION_1X_INTO_2X_PLAN.md](CONSOLIDATION_1X_INTO_2X_PLAN.md). One 1.0 company (tenant) is copied into one 2.0 company (organization), then switched to 2.0 one module at a time.
 
-Covered so far: **structure** (sites, divisions, departments, positions), **users**, **personnel**, **incidents** (with their files), **OSHA** (cases and Form 300A) and **corrective actions**. Other modules come later.
+Covered so far: **structure** (sites, divisions, departments, positions), **users**, **personnel**, **incidents** (with their files), **OSHA** (cases and Form 300A), **corrective actions** and **forms** (with their submissions). Other modules come later.
 
 ## The tool
 
@@ -31,9 +31,9 @@ Output goes to `.legacy-migration/` (git-ignored), or `--out <dir>`. **It holds 
 3. **Review the mapping file** (below). Every OSHA division needs a location; `plan` refuses a file with a mistake in it and lists each one.
 4. **Plan.** Read the counts and the notes in the report. Notes say what was changed or left out and why (for example "No severity in 1.0; set to Minor. Review it.").
 5. **Apply.** Running it again later copies only what isn't copied yet, so it can be re-run after fixing 1.0 data or the mapping. The counts list files on their own line; they're switched with `incidents`.
-6. **Spot-check in 2.0.** A few people, incidents, OSHA logs and corrective actions, side by side with 1.0. Fix anything a note asked you to review.
+6. **Spot-check in 2.0.** A few people, incidents, OSHA logs, corrective actions and form submissions, side by side with 1.0. Fix anything a note asked you to review.
 7. **Verify.** It must pass before anything is switched.
-8. **Switch** each module (`structure`, `users`, `personnel`, `incidents`, `osha`, `corrective_actions`), after checking it with the company. Then point the company's users at 2.0 for that module.
+8. **Switch** each module (`structure`, `users`, `personnel`, `incidents`, `osha`, `corrective_actions`, `forms`), after checking it with the company. Then point the company's users at 2.0 for that module.
 
 Between apply and switch, the company should stop entering data in 1.0 for those modules. If they don't, verify reports each record changed in 1.0 after it was copied. For most records it goes by 1.0's last-changed time. For users it compares their access and roles, and for Form 300A the details, because those can change without that time moving. **Records are copied once.** Bring the change across in 2.0 by hand, then run `verify --accept-changed yes`.
 
@@ -141,6 +141,22 @@ If PRM never used the form in 1.0, skip steps 2 to 5 and create it in 2.0 from [
 - Photos 1.0 kept inside the CAPA (inspection, QR and close-out photos) aren't copied: 1.0 stored them inline in the record, not as files. Each CAPA with photos gets a note, and they stay in the copied snapshot.
 - After the copy, **2.0's hourly reminder sends one overdue notice** for each open copied CAPA that is past due and whose owner has a 2.0 login. Tell the company before switching, or close out stale ones in 1.0 first.
 - Corrective actions inside a 1.0 incident's root-cause analysis are part of the incident record in 1.0, not CAPAs, and aren't copied yet.
+
+**Forms.** Copied with the same mapping as 2.0's own import (Forms → Import from 1.0, `apps/web/src/lib/forgeFormImportRules.ts`), so a form comes out the same either way. It reads 1.0's tables directly instead of an export file, which adds what an export doesn't carry:
+- **Forms** come over with their fields turned into 2.0 field types. Field ids stay the same, so answers still match. Labels like "Supervisor Signature" become supervisor signature fields.
+- Active and archived forms are published as version 1, and each submission is pinned to that version. 1.0 had no versions: a submission showed the form as it is now. Draft forms stay drafts.
+- A form 1.0 put on a site gets that site's location. A form with no fields, or one too large for 2.0, isn't copied, with a note.
+- Forms built in 1.0 keep their fields in the form. Forms from the Firebase import keep them in the record's payload, which is read too.
+- **Already imported:** a form or submission the company brought in earlier through Forms → Import from 1.0 is recognised by its 1.0 id (or Firestore id) and linked, not copied twice. Its submissions are filed under the form 2.0 already has, pinned to its latest version.
+- **Submissions** are numbered `FRM-<year>-000001` in the order they were submitted, by the year submitted, skipping numbers 2.0 already uses. 2.0's numbering carries on after them.
+- **Status:** 1.0's pending signature stays waiting for a signature, draft stays a draft, and the rest are submitted. Supervisor and EHS Director signatures still missing can be signed in 2.0 as usual.
+- **Signatures** carry over in the answers, marked imported, with who signed and when.
+- **Location:** a submission takes its site's location, or its form's.
+- **Who it's about:** 1.0's own link to the person when it has one. Otherwise the employee number in the answers, matched as 2.0's kiosk and import match it ("EMP-0042" is 42). A number that matches nobody in 2.0 gets a note, and the submission is copied without a person.
+- 1.0 didn't record who submitted a form (only a typed name, which stays in the answers), so 2.0 shows no submitter.
+- Firebase submissions that name their form by its Firestore id are matched to it. A submission whose form isn't there isn't copied, with a note.
+- **Photos aren't copied yet.** 1.0 kept them inside the answers, not as files, and 2.0 keeps photos as evidence files. Each submission with photos gets a note, and they stay in the copied snapshot.
+- **Not carried over yet:** the policy text 1.0 adds to Producers Rice Mill's MVR consent form by code (`producers-mvr-policy.ts`). It is not part of the form in 1.0, so it has to be added to that form in 2.0 by hand.
 
 **Not copied yet:** the other modules, and their files (inspection photos, discipline documents, messaging attachments). Every copied 1.0 row is kept whole in `forge_legacy_links.snapshot`, so nothing 2.0 has no field for is lost. That table, the runs and the cutover records are readable only by the server.
 

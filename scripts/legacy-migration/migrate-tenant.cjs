@@ -16,7 +16,7 @@
  *   --map <file>        The reviewed mapping file (plan, apply, verify). Default: <out>/<tenant>-map.json
  *   --out <dir>         Where reports, SQL and the draft mapping go. Default: .legacy-migration/ (git-ignored)
  *   --operator <name>   Who is running it, recorded on each run (apply, verify, switch).
- *   --module <name>     For switch: structure, users, personnel, incidents, osha or corrective_actions.
+ *   --module <name>     For switch: structure, users, personnel, incidents, osha, corrective_actions or forms.
  *   --accept-changed yes  For verify: accept records changed in 1.0 since they were copied (after bringing the changes across).
  *   --source-db <name>  Local only: the 1.0 database inside the local Supabase container (e.g. forge1x_source).
  *
@@ -29,8 +29,11 @@ const crypto = require('crypto')
 const { execFileSync } = require('child_process')
 
 const map = require('./forge1xMap.ts')
+// The same mapping 2.0's own forms import uses (Forms → Import from 1.0), so a form means the same either way.
+const formRules = require('../../apps/web/src/lib/forgeFormImportRules.ts')
+const formSchema = require('../../apps/web/src/lib/forgeFormRules.ts')
 
-const MODULES = ['structure', 'users', 'personnel', 'incidents', 'osha', 'corrective_actions']
+const MODULES = ['structure', 'users', 'personnel', 'incidents', 'osha', 'corrective_actions', 'forms']
 
 /** Counted apart in reports; files belong to the incidents module when it's switched. */
 const COUNTED = [...MODULES, 'files']
@@ -38,6 +41,8 @@ const COUNTED = [...MODULES, 'files']
 /** 1.0's document storage, which 2.0 keeps: files are recorded in 2.0 where 1.0 stored them (see storage.ts). */
 const LEGACY_DOCUMENTS_BUCKET = 'forge-1x-documents'
 const DB_CONTAINER = process.env.FORGE_DB_CONTAINER || 'supabase_db_forge-industrial-safety-2-0'
+// The keys 1.0 reads a form's subject person from (platform-api industrial/form-subject.ts).
+const SUBJECT_PERSONNEL_ID_KEYS = ['personnelId', 'personnel_id', 'employeeId', 'employee_id', 'workerId', 'worker_id']
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 
 // ---------------------------------------------------------------------------
@@ -127,6 +132,8 @@ const loadSource = (db, tenantId) => {
       : [],
     oshaCases: db.rows(`select * from industrial_osha_cases where tenant_id = ${t} order by created_at, id`),
     correctiveActions: db.rows(`select * from industrial_corrective_actions where tenant_id = ${t} order by created_at, id`),
+    formDefinitions: db.rows(`select * from industrial_form_definitions where tenant_id = ${t} order by created_at, id`),
+    formSubmissions: db.rows(`select * from industrial_form_submissions where tenant_id = ${t} order by created_at, id`),
     users: db.rows(`
       select u.id, u.primary_email::text as email, coalesce(nullif(p.display_name, ''), u.username, u.primary_email::text) as name,
              u.status as user_status, m.status as membership_status, m.updated_at, ai.provider_subject as subject,
@@ -167,6 +174,12 @@ const loadTarget = (db, organizationId) => {
     caseNumbers: db.rows(`select location_id, calendar_year, case_number from forge_osha_cases where organization_id = ${o}`),
     caseSequences: db.rows(`select location_id, case_year, next_value from forge_osha_case_sequences where organization_id = ${o}`),
     capaNumbers: db.rows(`select action_number from forge_corrective_actions where organization_id = ${o}`).map(row => row.action_number),
+    // Forms already brought in, by this tool or by 2.0's own import (Forms → Import from 1.0): both mark them forge_1x.
+    importedForms: db.rows(`select id, source_id from forge_form_templates where organization_id = ${o} and source_system = 'forge_1x' and source_id is not null`),
+    importedFormVersions: db.rows(`select distinct on (v.template_id) v.template_id, v.id, v.schema from forge_form_template_versions v join forge_form_templates t on t.id = v.template_id where t.organization_id = ${o} and t.source_system = 'forge_1x' order by v.template_id, v.version desc`),
+    importedSubmissions: db.rows(`select id, source_id from forge_form_submissions where organization_id = ${o} and source_system = 'forge_1x' and source_id is not null`),
+    formNumbers: db.rows(`select submission_number from forge_form_submissions where organization_id = ${o}`).map(row => row.submission_number),
+    formSequences: Object.fromEntries(db.rows(`select submission_year, next_value from forge_form_submission_sequences where organization_id = ${o}`).map(row => [row.submission_year, row.next_value])),
     capaSequence: Number(db.rows(`select next_value from forge_corrective_action_sequences where organization_id = ${o}`)[0]?.next_value || 1),
     establishmentYears: db.rows(`select location_id, year from forge_osha_establishment_years where organization_id = ${o}`)
   }
@@ -742,6 +755,211 @@ const buildPlan = ({ source, target, mapping, runId, operator, today }) => {
     )
   }
 
+  // ---- forms: each form (published as version 1, as 2.0's own import does), then its submissions -------------------
+  const formTemplateIds = new Map(target.links.filter(row => row.source_table === 'industrial_form_definitions').map(row => [row.source_id, row.target_id]))
+  const importedForm = new Map(target.importedForms.map(row => [row.source_id, row.id]))
+  const importedVersion = new Map(target.importedFormVersions.map(row => [row.template_id, row]))
+  // Firebase-imported submissions name their form by its Firestore id, which 1.0 keeps as the form's source_document_id.
+  const definitionByAnyId = new Map()
+
+  for (const row of source.formDefinitions) {
+    definitionByAnyId.set(String(row.id), row)
+    if (row.source_document_id) definitionByAnyId.set(String(row.source_document_id), row)
+  }
+
+  /** What a submission needs from its 2.0 form: the form, the version to pin, and the fields to key answers to. */
+  const formTargets = new Map()
+
+  for (const row of source.formDefinitions) {
+    const payload = map.unwrapPayload(row.source_payload)
+    const parsed = formRules.parseFormCatalog({
+      formTemplates: [{ ...payload, id: row.id, title: map.text(row.title) || payload.title || payload.name, status: row.status, schema_json: row.schema_json, archived_at: row.archived_at }]
+    }).templates[0]
+    const done = formTemplateIds.get(row.id) || importedForm.get(String(row.id)) || (row.source_document_id ? importedForm.get(String(row.source_document_id)) : null)
+
+    if (done) {
+      // Answers are keyed to the fields of the version 2.0 has now. 1.0 field ids become the same 2.0 ids every time.
+      const version = importedVersion.get(done)
+
+      formTargets.set(row.id, {
+        id: done,
+        versionId: version ? version.id : null,
+        fields: version ? formSchema.normalizeFormSchema(version.schema).schema.fields : parsed ? parsed.schema.fields : [],
+        idMap: parsed ? parsed.idMap : {},
+        title: parsed ? parsed.title : 'Form'
+      })
+      if (!formTemplateIds.has(row.id)) link('industrial_form_definitions', row, 'forge_form_templates', done)
+      counts.forms.source += 1
+      counts.forms.copied += 1
+      continue
+    }
+
+    if (!parsed || !parsed.schema.fields.length || parsed.problems.some(message => /too large/.test(message))) {
+      problem('forms', 'industrial_form_definitions', row.id, `Form "${map.cleanName(row.title) || row.id}" not copied: ${parsed && parsed.schema.fields.length ? 'it is too large for 2.0' : 'it has no fields'}.`)
+      counts.forms.skipped += 1
+      continue
+    }
+
+    for (const message of parsed.problems) problem('forms', 'industrial_form_definitions', row.id, message)
+
+    const id = crypto.randomUUID()
+    const versionId = crypto.randomUUID()
+    const updated = new Date(String(row.updated_at || row.created_at)).toISOString()
+    const archived = parsed.status === 'archived'
+
+    sql.push(
+      insert('public.forge_form_templates', {
+        id,
+        organization_id: org,
+        title: parsed.title,
+        description: parsed.description,
+        category: parsed.category,
+        status: parsed.status,
+        schema: parsed.schema,
+        current_version: parsed.publish ? 1 : 0,
+        location_id: row.site_id ? siteLocation.get(row.site_id) || null : null,
+        division_id: row.department_id ? departmentDivision.get(row.department_id) || null : null,
+        source_system: formRules.FORM_IMPORT_SOURCE_SYSTEM,
+        source_id: String(row.id),
+        created_at: new Date(String(row.created_at)).toISOString(),
+        updated_at: updated,
+        archived_at: archived ? (row.archived_at ? new Date(String(row.archived_at)).toISOString() : updated) : null
+      })
+    )
+    if (parsed.publish) sql.push(insert('public.forge_form_template_versions', { id: versionId, organization_id: org, template_id: id, version: 1, title: parsed.title, schema: parsed.schema, published_at: updated }))
+
+    formTargets.set(row.id, { id, versionId: parsed.publish ? versionId : null, fields: parsed.schema.fields, idMap: parsed.idMap, title: parsed.title })
+    link('industrial_form_definitions', row, 'forge_form_templates', id)
+    counts.forms.source += 1
+    counts.forms.toCopy += 1
+  }
+
+  const submissionIds = new Map(target.links.filter(row => row.source_table === 'industrial_form_submissions').map(row => [row.source_id, row.target_id]))
+  const importedSubmission = new Map(target.importedSubmissions.map(row => [row.source_id, row.id]))
+  const usedFormNumbers = new Set(target.formNumbers)
+  const formNext = { ...target.formSequences }
+  const pendingSubmissions = []
+
+  for (const row of source.formSubmissions) {
+    const done = submissionIds.get(row.id) || importedSubmission.get(String(row.id)) || (row.source_document_id ? importedSubmission.get(String(row.source_document_id)) : null)
+
+    if (done) {
+      if (!submissionIds.has(row.id)) link('industrial_form_submissions', row, 'forge_form_submissions', done)
+      counts.forms.source += 1
+      counts.forms.copied += 1
+      continue
+    }
+
+    const payload = map.unwrapPayload(row.source_payload)
+    const formId = row.form_definition_id || [payload.templateId, payload.formTemplateId, payload.formDefinitionId].map(map.text).find(Boolean)
+    const definition = formId ? definitionByAnyId.get(String(formId)) : null
+    const form = definition ? formTargets.get(definition.id) : null
+
+    if (!form) {
+      problem('forms', 'industrial_form_submissions', row.id, `Submission not copied: its form (${formId || 'none named'}) isn't one of this company's 1.0 forms that could be copied.`)
+      counts.forms.skipped += 1
+      continue
+    }
+
+    const parsed = formRules.parseFormCatalog({
+      formSubmissions: [
+        { id: row.id, form_definition_id: definition.id, title: map.text(row.title) || map.text(payload.formTitle) || map.text(payload.templateName), status: row.status, answers: row.answers, source_payload: row.source_payload, submitted_at: row.submitted_at, created_at: row.created_at, archived_at: row.archived_at }
+      ]
+    }).submissions[0]
+    const mapped = formRules.mapLegacyAnswers(form.fields, form.idMap, parsed.rawAnswers, parsed.submittedAt)
+
+    if (mapped.problems.some(message => /too large/.test(message))) {
+      problem('forms', 'industrial_form_submissions', row.id, 'Submission not copied: its answers are too large for 2.0.')
+      counts.forms.skipped += 1
+      continue
+    }
+
+    for (const message of mapped.problems) problem('forms', 'industrial_form_submissions', row.id, message)
+    counts.forms.source += 1
+
+    // Who it's about: 1.0's own link to the person first, then the employee number, matched as 2.0's kiosk and import do.
+    // Read as 1.0's form-subject.ts reads it: these keys, in the answers, the payload and the payload's nested records.
+    const subjectBags = [map.unwrapPayload(row.answers), payload, ...['answers', 'responses', 'fields', 'data'].map(key => map.record(payload[key])).filter(Boolean)]
+    const personnelSource = subjectBags
+      .flatMap(bag => SUBJECT_PERSONNEL_ID_KEYS.map(key => map.text(bag[key])))
+      .find(value => UUID.test(value))
+    let subject = personnelSource ? personnelIds.get(personnelSource) || null : null
+
+    if (!subject && mapped.employeeNumber) {
+      const key = map.employeeNumberKey(mapped.employeeNumber)
+
+      if (key && numberKeys.has(key)) subject = raw(`(select id from public.forge_personnel where organization_id = ${lit(org)} and archived_at is null and employee_number_key = ${lit(key)} limit 1)`)
+      else problem('forms', 'industrial_form_submissions', row.id, `Employee number "${mapped.employeeNumber}" matches no person in 2.0, so the submission isn't linked to anyone.`)
+    }
+
+    const createdAt = parsed.createdAt || new Date(String(row.created_at)).toISOString()
+    const submittedAt = parsed.status === 'draft' ? null : parsed.submittedAt || createdAt
+    const updatedAt = new Date(String(row.updated_at || row.created_at)).toISOString()
+    const siteId = row.site_id || definition.site_id
+    const departmentId = row.department_id || definition.department_id
+
+    pendingSubmissions.push({
+      row,
+      sortAt: submittedAt || createdAt,
+      values: {
+        template_id: form.id,
+        template_version_id: form.versionId,
+        title: (parsed.title === 'Form submission' ? form.title : parsed.title).slice(0, 300) || 'Form submission',
+        status: parsed.status,
+        answers: mapped.answers,
+        subject_personnel_id: subject,
+        location_id: siteId ? siteLocation.get(siteId) || null : null,
+        division_id: departmentId ? departmentDivision.get(departmentId) || null : null,
+        submitted_at: submittedAt,
+        source_system: formRules.FORM_IMPORT_SOURCE_SYSTEM,
+        source_id: String(row.id),
+        created_at: createdAt,
+        updated_at: updatedAt,
+        archived_at: parsed.status === 'archived' ? (row.archived_at ? new Date(String(row.archived_at)).toISOString() : updatedAt) : null
+      }
+    })
+  }
+
+  // Numbered FRM-<year>-000001 by the year each was submitted, in that order, after any 2.0 already has.
+  pendingSubmissions.sort((a, b) => a.sortAt.localeCompare(b.sortAt))
+
+  for (const item of pendingSubmissions) {
+    const year = Number(item.sortAt.slice(0, 4))
+    let value = Number(formNext[year] || 1)
+    let number
+
+    do {
+      number = `FRM-${year}-${String(value).padStart(6, '0')}`
+      value += 1
+    } while (usedFormNumbers.has(number))
+
+    usedFormNumbers.add(number)
+    formNext[year] = value
+    const id = crypto.randomUUID()
+
+    sql.push(insert('public.forge_form_submissions', { id, organization_id: org, submission_number: number, ...item.values }))
+    sql.push(
+      insert('public.forge_form_submission_activity', {
+        organization_id: org,
+        submission_id: id,
+        activity_type: 'imported',
+        message: 'Copied from Forge 1.0.',
+        metadata: { source_system: formRules.FORM_IMPORT_SOURCE_SYSTEM, source_id: String(item.row.id) }
+      })
+    )
+    link('industrial_form_submissions', item.row, 'forge_form_submissions', id)
+    counts.forms.toCopy += 1
+  }
+
+  for (const [year, value] of Object.entries(formNext)) {
+    if (Number(value) !== Number(target.formSequences[year] || 0)) {
+      sql.push(
+        `insert into public.forge_form_submission_sequences (organization_id, submission_year, next_value) values (${lit(org)}, ${Number(year)}, ${Number(value)})` +
+          ' on conflict (organization_id, submission_year) do update set next_value = greatest(public.forge_form_submission_sequences.next_value, excluded.next_value);'
+      )
+    }
+  }
+
   // ---- OSHA cases, then each establishment's Form 300A -------------------------------------------------------------
   const caseKeys = new Set(target.caseNumbers.map(row => `${row.location_id}|${row.calendar_year}|${row.case_number}`))
   const caseNext = new Map(target.caseSequences.map(row => [`${row.location_id}|${row.case_year}`, Number(row.next_value)]))
@@ -943,10 +1161,12 @@ const TARGET_TABLES = {
   forge_osha_cases: 'public.forge_osha_cases',
   forge_osha_establishment_years: 'public.forge_osha_establishment_years',
   forge_record_evidence: 'public.forge_record_evidence',
-  forge_corrective_actions: 'public.forge_corrective_actions'
+  forge_corrective_actions: 'public.forge_corrective_actions',
+  forge_form_templates: 'public.forge_form_templates',
+  forge_form_submissions: 'public.forge_form_submissions'
 }
 
-const MODULE_OF = { industrial_sites: 'structure', industrial_departments: 'structure', industrial_positions: 'structure', users: 'users', industrial_personnel: 'personnel', industrial_incidents: 'incidents', industrial_osha_cases: 'osha', osha_form300a: 'osha', forge_documents: 'files', industrial_corrective_actions: 'corrective_actions' }
+const MODULE_OF = { industrial_sites: 'structure', industrial_departments: 'structure', industrial_positions: 'structure', users: 'users', industrial_personnel: 'personnel', industrial_incidents: 'incidents', industrial_osha_cases: 'osha', osha_form300a: 'osha', forge_documents: 'files', industrial_corrective_actions: 'corrective_actions', industrial_form_definitions: 'forms', industrial_form_submissions: 'forms' }
 
 const verify = ({ source, targetDb, organizationId, plan, acceptChanged }) => {
   const failures = []
@@ -963,7 +1183,7 @@ const verify = ({ source, targetDb, organizationId, plan, acceptChanged }) => {
 
   const current = new Map()
 
-  for (const [table, rows] of [['industrial_sites', source.sites], ['industrial_departments', source.departments], ['industrial_positions', source.positions], ['industrial_personnel', source.personnel], ['industrial_incidents', source.incidents], ['industrial_osha_cases', source.oshaCases], ['users', source.users], ['forge_documents', source.documents], ['industrial_corrective_actions', source.correctiveActions]]) {
+  for (const [table, rows] of [['industrial_sites', source.sites], ['industrial_departments', source.departments], ['industrial_positions', source.positions], ['industrial_personnel', source.personnel], ['industrial_incidents', source.incidents], ['industrial_osha_cases', source.oshaCases], ['users', source.users], ['forge_documents', source.documents], ['industrial_corrective_actions', source.correctiveActions], ['industrial_form_definitions', source.formDefinitions], ['industrial_form_submissions', source.formSubmissions]]) {
     for (const row of rows) current.set(`${table}|${row.id}`, row.updated_at)
   }
 
@@ -1065,7 +1285,7 @@ const main = () => {
     fs.writeFileSync(mapPath, JSON.stringify(draft, null, 2) + '\n')
     console.log(`1.0 company: ${source.tenant.display_name} (${source.tenant.id})`)
     console.log(`2.0 company: ${target.organization.name} (${target.organization.id})`)
-    console.log(`sites ${source.sites.length}, departments ${source.departments.length}, positions ${source.positions.length}, people ${source.personnel.length}, users ${source.users.length}, incidents ${source.incidents.length}, OSHA cases ${source.oshaCases.length}, corrective actions ${source.correctiveActions.length}`)
+    console.log(`sites ${source.sites.length}, departments ${source.departments.length}, positions ${source.positions.length}, people ${source.personnel.length}, users ${source.users.length}, incidents ${source.incidents.length}, OSHA cases ${source.oshaCases.length}, corrective actions ${source.correctiveActions.length}, forms ${source.formDefinitions.length}, form submissions ${source.formSubmissions.length}`)
     console.log(`Draft mapping written to ${mapPath}. Review the sites, OSHA divisions and roles before running plan.`)
 
     return
