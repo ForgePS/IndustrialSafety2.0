@@ -56,7 +56,7 @@ git subtree pull --prefix=legacy/forge-platform https://github.com/ForgePS/Forge
 
 1. **Import (done).** 1.0 lives in `legacy/forge-platform` and builds and runs from there.
 2. **Pick the shared foundation.** Decide hosting, identity and database for the combined product. Today 2.0 runs on Supabase (Auth, Postgres, Storage) and 1.0 on AWS (Cognito, Aurora, S3). The portability work already on this branch (phase 0, and phase 1's Cognito sign-in) is still useful if 2.0 is to run on AWS.
-3. **Industrial parity, slice by slice.** Every original row of `INDUSTRIAL_1X_2X_PARITY_MATRIX.md` is FUNCTIONAL or COMPLETE, through slice 27 (Analytics). Safety Supplies is FUNCTIONAL from slice 28a (docs/PORT_S28_SAFETY_SUPPLIES.md; 28b–28d to come). Still MISSING: Disciplinary Actions, Labels & Printing, Calendar, Executive Walkthrough and Grain Facilities Sanitation, added to the matrix on 2026-12-07. The order the original rows went in:
+3. **Industrial parity, slice by slice.** Every original row of `INDUSTRIAL_1X_2X_PARITY_MATRIX.md` is FUNCTIONAL or COMPLETE, through slice 27 (Analytics). Safety Supplies is FUNCTIONAL from slices 28a and 28b (docs/PORT_S28_SAFETY_SUPPLIES.md; 28c and 28d to come). Still MISSING: Disciplinary Actions, Labels & Printing, Calendar, Executive Walkthrough and Grain Facilities Sanitation, added to the matrix on 2026-12-07. The order the original rows went in:
    - P0/P1 FOUNDATION: Corrective Actions, Forms, Scan
    - P2: Document Control, Reporting, Emergency Response, Contractor Safety, DOT, Process Safety, Environmental
    - P2 high-risk work, on a shared Permit-to-Work engine: Confined Space, Hot Work, Heights, Electrical

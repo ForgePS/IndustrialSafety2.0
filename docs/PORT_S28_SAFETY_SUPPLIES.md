@@ -1,8 +1,11 @@
 # Port slice 28: Safety Supplies
 
-1.0's Safety Supplies program (`industrial_supply_*`, `/safety-supplies`) tracked PPE and safety supplies: a catalog, supply rooms and their stock, lots and serial numbers, issues to employees, PPE assignments, requests, purchasing, counts, kits and inspections. It is coming to 2.0 in four parts. **This is part 28a**: the catalog, supply rooms, stock, receiving, issuing with training checks and signatures, returns, transfers, adjustments, PPE assignments and the movement record.
+1.0's Safety Supplies program (`industrial_supply_*`, `/safety-supplies`) tracked PPE and safety supplies: a catalog, supply rooms and their stock, lots and serial numbers, issues to employees, PPE assignments, requests, purchasing, counts, kits and inspections. It is coming to 2.0 in four parts:
 
-Menu: **Equipment & Operations** → Safety Supplies (`/supplies`).
+- **28a:** the catalog, supply rooms, stock, receiving, issuing with training checks and signatures, returns, transfers, adjustments, PPE assignments and the movement record.
+- **28b:** employee requests and QR request stations (see [Part 28b](#part-28b-requests-and-request-stations)).
+
+Menu: **Equipment & Operations** → Safety Supplies (`/supplies`), and **My supply requests** (`/supplies/my-requests`) for everyone who can request.
 
 ## What changed from 1.0
 
@@ -19,7 +22,7 @@ Menu: **Equipment & Operations** → Safety Supplies (`/supplies`).
 - **Kind of item** sets the tracking: consumable, reusable, serialized (each unit gets an FAS- asset number), lot-controlled (stock is kept per lot, optionally with expiry dates) or assigned to the person it is issued to. Serial and lot tracking can't both be on, and expiry needs lot tracking. Tracking can't change once the item has stock movements.
 - **Sizes (variants)** keep their own stock.
 - **Safety:** how long until assigned PPE should be replaced, how often serialized units are inspected, and the training courses needed before the item is issued.
-- **Employee requests:** whether employees may request the item and how many at once. The request screens come in 28b.
+- **Employee requests:** whether employees may request the item and how many at once (used by 28b).
 - **Categories:** 1.0's 11 standard categories (personal protective equipment, respiratory protection, fall protection, first aid, emergency response, lockout/tagout, confined space, welding and hot work, traffic and work zone, general safety, other), plus any the company adds.
 
 ## Supply rooms and stock
@@ -86,9 +89,77 @@ Run from `apps/web`:
   - A counted adjustment in the movements.
   - An employee refused access.
 
+## Part 28b: requests and request stations
+
+### What changed from 1.0
+
+- **Stock is reserved on approval.** In 1.0 an approved request didn't hold anything, so the same stock could be promised twice. Approving now reserves each item in the supply room; handing over or cancelling releases it.
+- **Handing over is an issue.** Fulfilling a request goes through the 28a issue, so lots (first to expire), serialized units, PPE assignment, training checks and the signature all apply. The issue is linked from the request's timeline.
+- **Contractors and visitors only where the station allows.** A station QR is open to anyone only when the station takes contractors and visitors. Otherwise the QR asks for an employee number, and the request is made in that employee's name.
+- **A status link instead of a login.** Someone who asks at a station gets a link to their request. Only a hash of the link is stored.
+- **Notices go to the right people.** A new request goes to the people the station names, or, if it names nobody, to everyone with `supplies.issue` at the supply room's location. Urgent requests say so first. The requester is told when the request is approved, backordered, ready, denied, handed over or cancelled, if their personnel record has a login.
+
+### Requests
+
+- **Who asks:** an employee in the app (My supply requests), an employee or a contractor/visitor at a station, or the supplies team on someone's behalf (a phone call, someone at the counter).
+- **What a request holds:** SSR- number, supply room, items (with sizes) or items not on the list, quantities, priority (routine, needed soon, urgent), needed-by date, work area and notes.
+- **The request form checks:** only requestable items, at most the item's maximum per request, a size where the item has sizes, and the station's rules. The database checks everything again.
+
+| Step | What it does |
+|---|---|
+| Start review | Marks it in review and takes it, if nobody has it yet |
+| Approve | Approves each item, or fewer than asked. 0 turns that item down. Stock items are reserved. |
+| Backorder | Marks items that can't be filled yet, with an expected date. Approve once they come in. |
+| Deny | Needs a reason. Only before anything is approved. |
+| Ready for pickup | Tells the requester |
+| Hand over | Issues what was approved, with a signature. It can be partial, and "close" releases the rest. |
+| Cancel | Needs a reason. Releases anything reserved. The requester can cancel their own open request. |
+| Note / message | A note goes on the timeline. A message is shown to the requester. |
+
+### Request stations
+
+- A station belongs to one supply room and gets a QR code when it is added. If the QR is lost, a new one can be made from the station page, and archiving the station archives its QR codes.
+- **What it offers:** every requestable item, items in chosen categories, chosen items only, or only what is in stock in the room.
+- **Stock shown:** none, "in stock / low / out" (5 or fewer is low, as in 1.0), or the exact number.
+- **Options:** take contractors and visitors, items not on the list, urgent requests, notes and out-of-stock items. A paused station shows on a scan but takes nothing.
+- **Scan menu:** "Request safety supplies" and "My supply requests", with every request logged on the QR's scan log.
+
+### Access
+
+`supplies.request` (own scope) lets people ask for themselves. Employees, read-only users, supervisors, location administrators, company administrators and owners have it. Reviewing and handing over needs `supplies.issue` at the request's location. Setting up stations needs `supplies.manage` there.
+
+### Files
+
+- **Database:** `20261214100000_s28b_supply_requests.sql`. It creates:
+  - Tables: stations, requests, request lines and request events.
+  - Functions: station save and archive, requestable items, submit, review, assign, approve, backorder, deny, ready, fulfil, cancel and note.
+  - The `supply_station` QR target, extended guards, RLS, the permission and the menu entry.
+- **Server:**
+  - `src/lib/forgeSupplyRequests.ts` (loaders, status links, requester session).
+  - `src/lib/forgeSupplyNotify.ts` (notices).
+  - `src/app/(back)/supplies/requestActions.ts`.
+- **Pages:**
+  - `src/app/(back)/supplies/requests/`, `stations/` and `my-requests/`.
+  - `src/app/scan/[token]/supplies/` (request form, my requests, status link).
+  - Components in `src/components/supplies/` (`RequestForm`, `RequestActions`, `FulfilForm`, `StationForm`, `RequestDetailView`).
+
+### Tests
+
+Run from `apps/web`:
+
+- **Rules:** `node --experimental-strip-types --test tests/port-s28b-supply-requests-rules.test.cjs` (7 tests).
+- **Database:** `node tests/port-s28b-supply-requests-db.cjs` (6 groups): stations, submitting, review/approve/backorder, ready and fulfil, guards, and the permission and menu.
+- **Browser:** `tests/port-s28b-supply-requests.spec.cjs` (7 tests). Covers:
+  - A station and its open QR code.
+  - A contractor asking without a login, and the status link.
+  - An employee identified by number asking for a size.
+  - A signed-in employee's urgent request, and the notice to the team.
+  - Approve, ready and hand over, with stock reserved and released, the signed issue and the requester's notices.
+  - Deny with a reason, and an employee cancelling their own request.
+  - Archiving the station and its QR code.
+
 ## Remaining
 
-- **28b:** employee requests and QR request stations (approve, pick and issue).
 - **28c:** vendors, purchase requests and orders with receipts, cycle counts, kits, inspections of serialized units, and recalls.
 - **28d:**
   - Reports in Reporting, and the monthly department usage email.

@@ -16,7 +16,8 @@ import {
   TbFileText,
   TbHistory,
   TbLock,
-  TbLockAccess
+  TbLockAccess,
+  TbPackage
 } from 'react-icons/tb'
 import { Button } from '@repo/ui/components/ui/button'
 import { Input } from '@repo/ui/components/ui/input'
@@ -55,7 +56,9 @@ const ICONS: Record<ScanActionId, IconType> = {
   warehouse_rack_inspect: TbClipboardCheck,
   warehouse_dock_check: TbClipboardList,
   mfg_startup_check: TbClipboardCheck,
-  mfg_safety_stop: TbAlertTriangle
+  mfg_safety_stop: TbAlertTriangle,
+  supply_request: TbPackage,
+  supply_request_status: TbHistory
 }
 
 /** ?next= key for actions that live on their own scan page. */

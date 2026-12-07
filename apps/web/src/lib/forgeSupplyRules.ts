@@ -355,3 +355,186 @@ export const friendly = (message: string) =>
   /violates check constraint|invalid input syntax|out of range/.test(message)
     ? 'Some values are out of range. Check the form and try again.'
     : message
+
+// ---------------------------------------------------------------------------
+// Port slice 28b: requests and request stations
+// ---------------------------------------------------------------------------
+
+export const REQUEST_STATUSES = [
+  'submitted',
+  'in_review',
+  'backordered',
+  'approved',
+  'ready',
+  'partially_fulfilled',
+  'fulfilled',
+  'denied',
+  'cancelled'
+] as const
+export type RequestStatus = (typeof REQUEST_STATUSES)[number]
+export const REQUEST_STATUS_LABELS: Record<RequestStatus, string> = {
+  submitted: 'Submitted',
+  in_review: 'In review',
+  backordered: 'Backordered',
+  approved: 'Approved',
+  ready: 'Ready for pickup',
+  partially_fulfilled: 'Partly handed over',
+  fulfilled: 'Fulfilled',
+  denied: 'Denied',
+  cancelled: 'Cancelled'
+}
+
+/** Requests still waiting on the supplies team or the requester. */
+export const OPEN_REQUEST_STATUSES: RequestStatus[] = [
+  'submitted',
+  'in_review',
+  'backordered',
+  'approved',
+  'ready',
+  'partially_fulfilled'
+]
+
+export const isOpenRequest = (status: string) => (OPEN_REQUEST_STATUSES as string[]).includes(status)
+
+export const REQUEST_LINE_STATUS_LABELS: Record<string, string> = {
+  pending: 'Waiting',
+  approved: 'Approved',
+  backordered: 'Backordered',
+  denied: 'Not approved',
+  fulfilled: 'Handed over',
+  cancelled: 'Cancelled'
+}
+
+export const REQUEST_PRIORITIES = ['routine', 'soon', 'urgent'] as const
+export type RequestPriority = (typeof REQUEST_PRIORITIES)[number]
+export const REQUEST_PRIORITY_LABELS: Record<RequestPriority, string> = {
+  routine: 'Routine',
+  soon: 'Needed soon',
+  urgent: 'Urgent'
+}
+
+export const REQUESTER_KINDS = ['employee', 'contractor', 'visitor'] as const
+export type RequesterKind = (typeof REQUESTER_KINDS)[number]
+export const REQUESTER_KIND_LABELS: Record<RequesterKind, string> = {
+  employee: 'Employee',
+  contractor: 'Contractor',
+  visitor: 'Visitor'
+}
+
+/** What a request can have done to it next, by status (mirrors the database functions' status checks). */
+export const REQUEST_ACTIONS = ['review', 'approve', 'backorder', 'deny', 'ready', 'fulfil', 'cancel'] as const
+export type RequestAction = (typeof REQUEST_ACTIONS)[number]
+
+const ACTION_STATUSES: Record<RequestAction, RequestStatus[]> = {
+  review: ['submitted'],
+  approve: ['submitted', 'in_review', 'backordered'],
+  backorder: ['submitted', 'in_review', 'backordered'],
+  deny: ['submitted', 'in_review', 'backordered'],
+  ready: ['approved', 'partially_fulfilled'],
+  fulfil: ['approved', 'ready', 'partially_fulfilled'],
+  cancel: ['submitted', 'in_review', 'backordered', 'approved', 'ready', 'partially_fulfilled']
+}
+
+export const requestAllows = (status: string, action: RequestAction) =>
+  (ACTION_STATUSES[action] as string[]).includes(status)
+
+export const STATION_CATALOG_MODES = ['requestable', 'categories', 'items', 'in_stock'] as const
+export type StationCatalogMode = (typeof STATION_CATALOG_MODES)[number]
+export const STATION_CATALOG_LABELS: Record<StationCatalogMode, string> = {
+  requestable: 'Every item employees can request',
+  categories: 'Items in chosen categories',
+  items: 'Chosen items only',
+  in_stock: 'Only what is in stock in the supply room'
+}
+
+export const STOCK_DISPLAYS = ['hidden', 'availability', 'exact'] as const
+export type StockDisplay = (typeof STOCK_DISPLAYS)[number]
+export const STOCK_DISPLAY_LABELS: Record<StockDisplay, string> = {
+  hidden: "Don't show stock",
+  availability: 'In stock, low or out',
+  exact: 'How many are in stock'
+}
+
+/** What a station shows about stock (1.0 called 5 or fewer low). */
+export const stationStockText = (available: number, display: StockDisplay) => {
+  if (display === 'hidden') return null
+  const state = available <= 0 ? 'Out of stock' : available <= 5 ? 'Low stock' : 'In stock'
+
+  return display === 'exact' ? `${state}: ${formatQuantity(Math.max(available, 0))}` : state
+}
+
+export type RequestLineInput = {
+  item_id: string | null
+  variant_id: string | null
+  custom_name: string
+  quantity: string
+}
+
+export type RequestableItem = {
+  item_id: string
+  name: string
+  max_per_request: number | null
+  available: number
+  variants: { id: string; name: string }[]
+}
+
+/** Problems with a request before it goes to the database (which checks them all again). */
+export const requestProblems = (
+  request: {
+    requester_kind: RequesterKind
+    personnel_id: string | null
+    requester_name: string
+    lines: RequestLineInput[]
+  },
+  items: Map<string, RequestableItem>,
+  station: { allow_custom_items: boolean; allow_out_of_stock: boolean } | null
+) => {
+  const problems: string[] = []
+  const lines = request.lines.filter(line => line.item_id || line.custom_name.trim())
+
+  if (!lines.length) problems.push('Add at least one item.')
+  if (lines.length > 50) problems.push('A request can have at most 50 items.')
+  if (request.requester_kind === 'employee' && !request.personnel_id) problems.push('Choose who the supplies are for.')
+  if (request.requester_kind !== 'employee' && !request.requester_name.trim()) problems.push('Enter your name.')
+
+  for (const line of lines) {
+    const quantity = numberOrNull(line.quantity)
+
+    if (!line.item_id) {
+      if (station && !station.allow_custom_items) problems.push('This station takes requests for listed items only.')
+      if (quantity === null || quantity <= 0)
+        problems.push(`Enter a quantity over zero for ${line.custom_name.trim()}.`)
+      continue
+    }
+
+    const item = items.get(line.item_id)
+
+    if (!item) {
+      problems.push("An item on the list can't be requested here.")
+      continue
+    }
+
+    if (quantity === null || quantity <= 0) problems.push(`Enter a quantity over zero for ${item.name}.`)
+    else if (item.max_per_request !== null && quantity > item.max_per_request)
+      problems.push(`You can request at most ${formatQuantity(item.max_per_request)} of ${item.name} at a time.`)
+    if (item.variants.length && !line.variant_id) problems.push(`Choose a size for ${item.name}.`)
+    if (station && !station.allow_out_of_stock && item.available <= 0)
+      problems.push(`${item.name} is out of stock here.`)
+  }
+
+  return [...new Set(problems)]
+}
+
+/** The request lines as the database takes them (blank lines dropped). */
+export const requestLinesPayload = (lines: RequestLineInput[]) =>
+  lines
+    .filter(line => line.item_id || line.custom_name.trim())
+    .map(line =>
+      line.item_id
+        ? { item_id: line.item_id, variant_id: line.variant_id || null, quantity: line.quantity }
+        : { custom_name: line.custom_name.trim(), quantity: line.quantity }
+    )
+
+/** How much of a line can still be handed over. */
+export const lineOutstanding = (line: { quantity_approved: number; quantity_issued: number }) =>
+  Math.max(Number(line.quantity_approved) - Number(line.quantity_issued), 0)

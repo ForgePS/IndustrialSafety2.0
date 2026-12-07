@@ -86,6 +86,17 @@ export type ScanTarget =
       divisionId: null
     }
   | { type: 'mfg_line'; id: string; name: string; number: string; status: string; holdReason: string | null; locationId: string; locationName: string | null; divisionId: null }
+  | {
+      type: 'supply_station'
+      id: string
+      name: string
+      status: string
+      supplyLocationId: string
+      roomName: string | null
+      locationId: string
+      locationName: string | null
+      divisionId: null
+    }
 
 /** The target fields buildScanActions needs (asset status, or vehicle status and DOT regulation). */
 export const scanMenuTargetInput = (target: ScanTarget) => ({
@@ -93,7 +104,8 @@ export const scanMenuTargetInput = (target: ScanTarget) => ({
   vehicleStatus: target.type === 'vehicle' ? target.status : null,
   vehicleDotRegulated: target.type === 'vehicle' ? target.dotRegulated : null,
   warehouseStatus: target.type === 'warehouse_rack' || target.type === 'warehouse_dock' ? target.status : null,
-  mfgStatus: target.type === 'mfg_line' ? target.status : null
+  mfgStatus: target.type === 'mfg_line' ? target.status : null,
+  supplyStationStatus: target.type === 'supply_station' ? target.status : null
 })
 
 /** The active, unexpired QR for a token, or null. */
@@ -229,6 +241,30 @@ export const loadScanTarget = async (qr: ScanQr): Promise<ScanTarget | null> => 
 
     return data && !data.archived_at
       ? { type: 'warehouse_dock', id: data.id, name: `Dock door ${data.door_number}`, number: data.door_number, status: data.status, locationId: data.location_id, locationName: data.locations?.name || null, divisionId: null }
+      : null
+  }
+
+  // Port slice 28b: a safety supply request station (archived stations are gone; inactive ones show but take nothing).
+  if (qr.targetType === 'supply_station') {
+    const { data } = await supabase
+      .from('forge_supply_stations')
+      .select('id, name, status, supply_location_id, location_id, forge_supply_locations(name), locations(name)')
+      .eq('organization_id', qr.organizationId)
+      .eq('id', qr.targetId)
+      .maybeSingle()
+
+    return data && data.status !== 'archived'
+      ? {
+          type: 'supply_station',
+          id: data.id,
+          name: data.name,
+          status: data.status,
+          supplyLocationId: data.supply_location_id,
+          roomName: data.forge_supply_locations?.name || null,
+          locationId: data.location_id,
+          locationName: data.locations?.name || null,
+          divisionId: null
+        }
       : null
   }
 

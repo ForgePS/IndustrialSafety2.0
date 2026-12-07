@@ -18,7 +18,10 @@ export const WAREHOUSE_SCAN_TARGET_TYPES = ['warehouse_rack', 'warehouse_dock'] 
 
 /** Port slice 25: production line QR codes, made from the line page (not offered in the generic QR form). */
 export const MFG_SCAN_TARGET_TYPES = ['mfg_line'] as const
-export type ScanTargetType = (typeof SCAN_TARGET_TYPES)[number] | (typeof WAREHOUSE_SCAN_TARGET_TYPES)[number] | (typeof MFG_SCAN_TARGET_TYPES)[number]
+
+/** Port slice 28b: safety supply request stations, made from the station page (not offered in the generic QR form). */
+export const SUPPLY_SCAN_TARGET_TYPES = ['supply_station'] as const
+export type ScanTargetType = (typeof SCAN_TARGET_TYPES)[number] | (typeof WAREHOUSE_SCAN_TARGET_TYPES)[number] | (typeof MFG_SCAN_TARGET_TYPES)[number] | (typeof SUPPLY_SCAN_TARGET_TYPES)[number]
 
 export const SCAN_ACCESS_MODES = ['signed_in', 'employee_number', 'public_report'] as const
 export type ScanAccessMode = (typeof SCAN_ACCESS_MODES)[number]
@@ -50,7 +53,8 @@ export const SCAN_EVENT_ACTIONS = [
   'open_record',
   'dvir_submit',
   'view_sds',
-  'open_sds'
+  'open_sds',
+  'supply_request'
 ] as const
 export type ScanEventAction = (typeof SCAN_EVENT_ACTIONS)[number]
 
@@ -69,7 +73,8 @@ export const SCAN_EVENT_LABELS: Record<ScanEventAction, string> = {
   open_record: 'Opened record',
   dvir_submit: 'DVIR submitted',
   view_sds: 'Viewed safety data sheets',
-  open_sds: 'Opened a safety data sheet'
+  open_sds: 'Opened a safety data sheet',
+  supply_request: 'Supplies requested'
 }
 
 export const ISSUE_PRIORITIES = ['low', 'medium', 'high', 'critical'] as const
@@ -188,6 +193,8 @@ export type ScanActionId =
   | 'warehouse_dock_check'
   | 'mfg_startup_check'
   | 'mfg_safety_stop'
+  | 'supply_request'
+  | 'supply_request_status'
 
 export type ScanAction = {
   id: ScanActionId
@@ -244,6 +251,9 @@ export type ScanMenuInput = {
 
   /** Port slice 25: the production line's status (retired lines offer nothing). */
   mfgStatus?: string | null
+
+  /** Port slice 28b: the request station's status (only an active station takes requests). */
+  supplyStationStatus?: string | null
 }
 
 const has = (viewer: ScanViewer, ...keys: string[]) => viewer.kind === 'user' && keys.some(key => viewer.permissions.includes(key))
@@ -360,11 +370,36 @@ const buildMfgScanActions = (input: ScanMenuInput): ScanAction[] => {
   ]
 }
 
+/**
+ * Port slice 28b: a request station QR offers "Request supplies" (an employee identified by number, a signed-in member,
+ * or, on a public QR at a station that takes them, a contractor or visitor giving their name) and "My requests" for
+ * people identified on the QR. The station page checks what it offers again.
+ */
+const buildSupplyScanActions = (input: ScanMenuInput): ScanAction[] => {
+  if (input.supplyStationStatus !== 'active') return []
+
+  return [
+    {
+      id: 'supply_request',
+      label: 'Request safety supplies',
+      description: 'Ask for PPE and safety supplies from this supply room.',
+      href: `/scan/${input.token}/supplies`
+    },
+    {
+      id: 'supply_request_status',
+      label: 'My supply requests',
+      description: 'See where your requests are.',
+      href: `/scan/${input.token}/supplies/mine`
+    }
+  ]
+}
+
 /** Every action this QR offers, before the viewer filter. */
 export const buildScanActions = (input: ScanMenuInput): ScanAction[] => {
   if (input.targetType === 'vehicle') return buildVehicleScanActions(input)
   if (input.targetType === 'warehouse_rack' || input.targetType === 'warehouse_dock') return buildWarehouseScanActions(input)
   if (input.targetType === 'mfg_line') return buildMfgScanActions(input)
+  if (input.targetType === 'supply_station') return buildSupplyScanActions(input)
 
   const { config, targetType } = input
   const isAsset = targetType === 'asset'
@@ -518,6 +553,10 @@ export const canUseScanAction = (action: ScanAction, viewer: ScanViewer, accessM
       return has(viewer, 'warehouse.inspect', 'warehouse.manage')
     case 'warehouse_dock_check':
       return has(viewer, 'warehouse.inspect')
+    case 'supply_request':
+      return viewer.kind !== 'anonymous' || accessMode === 'public_report'
+    case 'supply_request_status':
+      return viewer.kind !== 'anonymous'
     case 'mfg_startup_check':
       return has(viewer, 'manufacturing.operate', 'manufacturing.manage')
     case 'mfg_safety_stop':

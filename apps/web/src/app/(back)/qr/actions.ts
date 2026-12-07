@@ -136,6 +136,18 @@ const validateTarget = async ({
     return { target: { type: targetType, id: row.id, label: targetType === 'warehouse_rack' ? row.rack_number + ' · ' + row.label : 'Dock door ' + row.door_number } }
   }
 
+  // Port slice 28b: request station QRs are made on the station page; here they keep their target.
+  if (targetType === 'supply_station') {
+    if (!targetId || current?.target_type !== targetType || current?.target_id !== targetId) return { error: 'Make request station QR codes from the station page.' }
+
+    const { data: row } = await supabase.from('forge_supply_stations').select('id, name, location_id').eq('organization_id', organizationId).eq('id', targetId).maybeSingle()
+
+    if (!row) return { error: 'The request station was not found.' }
+    if (!(await locationWithinScope({ organizationId, userId, scope, locationId: row.location_id }))) return { error: 'This QR code is outside your QR Management scope.' }
+
+    return { target: { type: targetType, id: row.id, label: row.name } }
+  }
+
   // Port slice 25: production line QRs are made on the line page; here they keep their target.
   if (targetType === 'mfg_line') {
     if (!targetId || current?.target_type !== targetType || current?.target_id !== targetId) return { error: 'Make production line QR codes from the line page.' }
