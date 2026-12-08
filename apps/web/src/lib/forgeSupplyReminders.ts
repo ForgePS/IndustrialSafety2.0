@@ -178,9 +178,12 @@ export const syncMonthlyDepartmentReport = async ({
 
   const { data: schedule } = await supabase
     .from('forge_report_schedules')
-    .select('id')
+    .select('id, enabled')
     .eq('saved_report_id', reportId)
     .maybeSingle()
+
+  // Already on: leave its next run alone, so saving other settings never skips a run that is due.
+  if (schedule?.enabled) return { savedReportId: reportId }
 
   if (schedule) {
     const { error } = await supabase

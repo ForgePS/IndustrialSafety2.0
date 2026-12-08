@@ -1381,6 +1381,9 @@ const buildPlan = ({ source, target, mapping, runId, operator, today }) => {
 
   const heldLines = new Set(target.supplyStock.map(row => `${row.item_id}|${row.variant_id || ''}|${row.supply_location_id}`))
 
+  // Stock lines 2.0 already kept on its own: their 1.0 lots are left out too, or the lots wouldn't add up to the stock.
+  const keptLines = new Set()
+
   for (const row of source.supplyStock) {
     supplyCount('source')
     if (supplyDone('industrial_supply_location_inventory', row, 'forge_supply_stock')) {
@@ -1399,6 +1402,7 @@ const buildPlan = ({ source, target, mapping, runId, operator, today }) => {
 
     if (heldLines.has(key)) {
       problem('supplies', 'industrial_supply_location_inventory', row.id, 'Not copied: 2.0 already keeps stock of this item in this supply room.')
+      keptLines.add(key)
       supplyCount('skipped')
       continue
     }
@@ -1451,6 +1455,12 @@ const buildPlan = ({ source, target, mapping, runId, operator, today }) => {
     }
 
     if (!line || !line.room || row.archived_at) {
+      supplyCount('skipped')
+      continue
+    }
+
+    if (keptLines.has(`${line.item}|${line.variant || ''}|${line.room}`)) {
+      problem('supplies', 'industrial_supply_lots', row.id, `Not copied: lot ${lot.lot_number} is in a supply room where 2.0 already keeps this item's stock.`)
       supplyCount('skipped')
       continue
     }
