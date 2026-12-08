@@ -600,7 +600,9 @@ export const SupplySettingsForm = ({ initial }: { initial: SupplySettings }) => 
       | 'require_count_approval'
       | 'blind_counts'
       | 'require_po_approval'
-      | 'enable_purchase_requests',
+      | 'enable_purchase_requests'
+      | 'reminders_enabled'
+      | 'monthly_department_report',
     label: string,
     hint: string
   ) => (
@@ -683,6 +685,31 @@ export const SupplySettingsForm = ({ initial }: { initial: SupplySettings }) => 
           data-setting='inspection_warning_days'
         />
       </label>
+      <h3 className='mt-2 text-sm font-semibold'>Reminders and reports</h3>
+      {box(
+        'reminders_enabled',
+        'Send daily reminders',
+        'One message a day, with only what is new: low stock and expiring lots to stock keepers, PPE due for replacement to those who issue, unit inspections and kit checks to inspectors.'
+      )}
+      <label className='flex max-w-xs flex-col gap-1 text-sm font-medium'>
+        Remind about PPE replacement within (days)
+        <input
+          type='number'
+          min={1}
+          max={365}
+          value={values.ppe_replacement_warning_days}
+          onChange={event =>
+            setValues(current => ({ ...current, ppe_replacement_warning_days: Number(event.target.value) }))
+          }
+          className={field}
+          data-setting='ppe_replacement_warning_days'
+        />
+      </label>
+      {box(
+        'monthly_department_report',
+        'Email the monthly supplies-by-department report',
+        'On the 1st of each month, last month’s supplies by department go to everyone who manages supplies. Change who gets it under Reporting, Saved reports.'
+      )}
       <Button type='submit' disabled={pending} className='self-start'>
         {pending ? 'Saving…' : 'Save settings'}
       </Button>

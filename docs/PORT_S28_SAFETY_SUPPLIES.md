@@ -250,11 +250,74 @@ Run from `apps/web`:
   - A recall found, quarantined and closed.
   - The new settings on the settings page.
 
-## Remaining
+## Part 28d: reports, reminders, imports, the 1.0 copy and the personnel card
 
-- **28d:**
-  - Reports in Reporting, and the monthly department usage email.
-  - Reminders for low stock, expiring lots, PPE replacement and inspections.
-  - Catalog and stock imports through the Import Center.
-  - Copying 1.0's supply data.
-  - A supplies card on the personnel profile.
+### What changed from 1.0
+
+- **Reports are in Reporting.** 1.0's supply reports were their own pages. In 2.0 they are part of the report library, so they can be filtered, grouped, saved, shared, scheduled and exported as CSV or PDF, like every other report.
+- **The monthly department email is a scheduled report.** 1.0 emailed "Monthly Safety Supplies by Department" on the 1st. In 2.0 the setting makes a saved report of last month's usage by department and schedules it for 8:00 on the 1st in the company's time zone. It goes to whoever turned it on and to the people with `supplies.manage` (25 at most). Recipients can be changed in Reporting like any schedule. Turning the setting off pauses the schedule.
+- **Reminders come as one daily digest.** 1.0 sent a notice per item. 2.0 sends each person one digest a day with only what is new to them: low or out-of-stock items, lots expiring or expired, PPE due for replacement or overdue, units due for inspection and kits due for a check. Each person gets only the kinds their rights cover at that location. Stock that recovers and runs low again is reported again.
+- **Imports are new.** 1.0 had no supply import. The Import Center now takes a catalog file and an opening stock file, with a dry run and rollback.
+- **1.0's supply data can be copied** with the data copy tool (see `docs/DATA_MIGRATION_1X.md`).
+
+### Reports
+
+All need `supplies.view`, and show only the locations that right covers.
+
+| Report | Shows | Default period |
+|---|---|---|
+| Supplies on hand | Stock per item, size and room with min, max and status (out, low, ok) and value | None |
+| Supply movements | Every movement with kind, quantity, cost, person and department | Last 30 days |
+| Supply usage summary | Received, issued, returned, adjusted, moved and kit restocks per item and room | Last 30 days |
+| Supplies by department | Issued, returned, moved and net use with cost per department, item and room (1.0's monthly email) | Last month |
+| PPE assignments | Who holds or held what, since when, and when it is due for replacement | All time (by issue date) |
+| Supply lots and expiry | Lots with days left and expiry state | None |
+| Supply purchase orders | Orders with vendor, status and totals | Last 90 days |
+| Supply unit inspections | Inspections with result | Last 90 days |
+
+### Reminders
+
+`/api/supplies/cron` runs daily (`scripts/run-forge-crons.mjs`, with `FORGE_CRON_SECRET`) for every company with Safety Supplies on and a supply room. The warning windows are the settings already there: expiry warning days for lots, the new PPE replacement warning days, and the inspection warning days for units and kits. `forge_supply_notice_log` records what each person was told, so a subject is reported once per stage (and per due date for PPE, units and kits).
+
+### Imports
+
+| Type | Permission | Does |
+|---|---|---|
+| Safety supply items (catalog) | `supplies.manage` | Adds items, or updates them when the item number, barcode or name matches. Categories are found by name or code. |
+| Safety supply stock (opening stock) | `supplies.stock` | Receives stock into a supply room (found by code or name), with lot and expiry for lot items. Serialized items aren't imported: receive them with their serial numbers. |
+
+Rolling back removes an imported item only while nothing uses it, and reverses imported stock with an adjustment ("Import rolled back") only while nothing else has moved that item in that room since. The newest receipt goes first.
+
+### Settings
+
+Reminders on (on), PPE replacement warning (30 days), and email the monthly department report (off).
+
+### Personnel card
+
+A person's page shows the PPE they hold, with replacement dates, and their last five issues. It shows to people whose supplies rights cover the person's location, and only when there is something to show.
+
+### Files
+
+- **Database:** `20261217100000_s28d_supply_reports.sql`. It adds:
+  - The new settings and the link to the monthly saved report.
+  - `forge_supply_notice_log`.
+  - The two import types and their rollback functions.
+  - `supplies` as a module the 1.0 copy can switch over.
+- **Rules:** `src/lib/forgeSupplyReportRules.ts` (usage by department and item, reminder digests).
+- **Reports:** `src/lib/forgeSupplyReports.ts`, added to `src/lib/forgeReportCatalog.ts`.
+- **Reminders:** `src/lib/forgeSupplyReminders.ts` (also keeps the monthly report's schedule in step with the setting) and `src/app/api/supplies/cron/route.ts`.
+- **Imports:** `src/lib/forgeImportRules.ts` (fields and checks) and `src/lib/forgeImportAdapters.ts` (the two adapters).
+- **1.0 copy:** `scripts/legacy-migration/forge1xMap.ts` and `migrate-tenant.cjs` (the `supplies` module).
+- **Personnel card:** `src/components/supplies/PersonnelSupplyCard.tsx`.
+
+### Tests
+
+Run from `apps/web`:
+
+- **Rules:** `node --experimental-strip-types --test tests/port-s28d-supply-reports-rules.test.cjs` (13 tests): usage by department and item, reminder keys and digests, the settings, and the two import types.
+- **Database:** `node tests/port-s28d-supply-reports-db.cjs` (5 groups). Covers:
+  - The settings and the monthly report link.
+  - Import types and dependents.
+  - Removing imported items and reversing imported stock.
+  - The reminder log, and the cutover module.
+- **1.0 copy:** `node --experimental-strip-types scripts/legacy-migration/legacy-migration-db.cjs` (from the repository root) copies a seeded 1.0 company's supplies and checks the counts, notes, values and a second run.

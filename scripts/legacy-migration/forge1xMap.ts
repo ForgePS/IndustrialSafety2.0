@@ -1001,3 +1001,267 @@ export const mapCorrectiveAction = (row: Row, context: CapaContext) => {
     problems
   }
 }
+
+// ---------------------------------------------------------------------------
+// Safety Supplies (port slice 28d)
+// ---------------------------------------------------------------------------
+
+const lowerKey = (value: unknown) => text(value).toLowerCase().replace(/[\s-]+/g, '_')
+
+/** A positive amount, or null (1.0 keeps 0 for "not set" on several fields). */
+const positive = (value: unknown) => {
+  const amount = Number(value)
+
+  return value !== null && value !== undefined && value !== '' && Number.isFinite(amount) && amount > 0 ? amount : null
+}
+
+/** Zero or more, or null. */
+const amountOrNull = (value: unknown) => {
+  const amount = Number(value)
+
+  return value !== null && value !== undefined && value !== '' && Number.isFinite(amount) && amount >= 0 ? amount : null
+}
+
+const dayOf = (value: unknown) => (value ? asDate(value) || new Date(String(value)).toISOString().slice(0, 10) : null)
+
+const isoOf = (value: unknown) => (value ? new Date(String(value)).toISOString() : null)
+
+export const SUPPLY_INVENTORY_TYPES = ['consumable', 'reusable', 'serialized', 'lot_controlled', 'employee_assigned']
+
+/** 1.0's supply room types are 2.0's (upper case); anything else is "other". */
+export const supplyRoomKind = (raw: unknown) => {
+  const kind = lowerKey(raw)
+
+  return ['supply_room', 'warehouse', 'cabinet', 'vehicle', 'job_site', 'other'].includes(kind) ? kind : 'other'
+}
+
+export const isSupplyActive = (row: Row) => !row.archived_at && ['', 'ACTIVE'].includes(text(row.status).toUpperCase())
+
+/**
+ * A 1.0 item as a 2.0 catalog item. 1.0 let an item track lots and serial numbers at once, and expiry without lots;
+ * 2.0 keeps expiry per lot and one of the two, so those are settled here (serial numbers win) and noted.
+ */
+export const mapSupplyItem = (row: Row, context: { categoryId: string | null; courseIds: string[] }) => {
+  const problems: string[] = []
+  let type = lowerKey(row.inventory_type)
+
+  if (!SUPPLY_INVENTORY_TYPES.includes(type)) {
+    if (type) problems.push(`Tracking "${text(row.inventory_type)}" isn't a 2.0 type; copied as consumable.`)
+    type = 'consumable'
+  }
+
+  const serial = row.serial_tracking_required === true || type === 'serialized'
+  let lot = row.lot_tracking_required === true || type === 'lot_controlled'
+
+  if (serial && lot) {
+    problems.push('1.0 tracked both lots and serial numbers; 2.0 keeps serial numbers.')
+    lot = false
+  }
+
+  let expiry = row.expiration_tracking_required === true
+
+  // 2.0 keeps expiry dates on lots: an item that tracked expiry tracks lots too (a serialized one can't).
+  if (expiry && serial) {
+    problems.push('Expiry tracking dropped: 2.0 keeps expiry per lot, and the item is serialized.')
+    expiry = false
+  } else if (expiry) lot = true
+
+  if (serial) type = 'serialized'
+  else if (type === 'serialized') type = lot ? 'lot_controlled' : 'reusable'
+
+  const standards = [row.ansi_standard, row.astm_standard, row.niosh_approval, row.nfpa_standard, row.manufacturer_certification].map(text).filter(Boolean).join('; ')
+  const extra = [text(row.short_name) && `Short name: ${text(row.short_name)}`, text(row.gl_account) && `GL account: ${text(row.gl_account)}`, text(row.cost_center) && `Cost center: ${text(row.cost_center)}`]
+  const codes = Array.isArray(row.required_training_codes) ? (row.required_training_codes as unknown[]).map(text).filter(Boolean) : []
+
+  if (codes.length && codes.length !== context.courseIds.length) problems.push(`Required training ${codes.join(', ')}: only courses found in 2.0 by code are kept.`)
+
+  const min = amountOrNull(row.minimum_quantity)
+  let max = amountOrNull(row.maximum_quantity)
+
+  if (max !== null && min !== null && max < min) {
+    problems.push('The maximum was below the minimum in 1.0; the maximum is left empty.')
+    max = null
+  }
+
+  return {
+    item: {
+      item_number: text(row.item_number).slice(0, 40),
+      name: cleanName(row.name) || text(row.item_number) || 'Item',
+      description: text(row.description) || null,
+      category_id: context.categoryId,
+      inventory_type: type,
+      lot_tracking: lot,
+      expiration_tracking: expiry,
+      serial_tracking: serial,
+      assign_to_employee: row.employee_assignment_required === true || type === 'employee_assigned',
+      unit_of_measure: (text(row.unit_of_measure) || 'EA').toUpperCase().slice(0, 20),
+      package_quantity: positive(row.package_quantity),
+      sku: text(row.sku) || text(row.internal_item_number) || null,
+      barcode: text(row.barcode) || null,
+      upc: text(row.upc) || null,
+      manufacturer: text(row.manufacturer) || text(row.brand) || null,
+      model: text(row.model) || text(row.manufacturer_part_number) || null,
+      ppe_category: text(row.ppe_category) || null,
+      standards: standards || null,
+      min_quantity: min,
+      max_quantity: max,
+      reorder_point: amountOrNull(row.reorder_point),
+      reorder_quantity: positive(row.reorder_quantity),
+      lead_time_days: positive(row.lead_time_days) === null ? null : Math.round(Number(row.lead_time_days)),
+      standard_cost: amountOrNull(row.standard_cost),
+      last_cost: amountOrNull(row.last_purchase_cost),
+      average_cost: amountOrNull(row.average_unit_cost),
+      inspection_interval_days: row.inspection_required === true && positive(row.inspection_frequency_days) ? Math.round(Number(row.inspection_frequency_days)) : null,
+      required_course_ids: context.courseIds,
+      notes: extra.filter(Boolean).join('\n') || null,
+      archived_at: isSupplyActive(row) ? null : isoOf(row.archived_at || row.updated_at),
+      created_at: isoOf(row.created_at),
+      updated_at: isoOf(row.updated_at)
+    },
+    problems
+  }
+}
+
+const MOVEMENT_KINDS: Record<string, string> = {
+  RECEIVE: 'receive',
+  RECEIPT: 'receive',
+  ISSUE: 'issue',
+  PPE_ISSUE: 'issue',
+  RETURN: 'return',
+  PPE_RETURN: 'ppe_return',
+  TRANSFER_OUT: 'transfer_out',
+  TRANSFER_IN: 'transfer_in',
+  KIT_RESTOCK: 'kit_restock',
+  ADJUST: 'adjust'
+}
+
+/**
+ * A 1.0 stock transaction's 2.0 movement kind, and a reason when it becomes an adjustment (counts, scrap, damage,
+ * expiry). Reservations are left out: 2.0 keeps them on open requests, which are not copied.
+ */
+export const supplyMovement = (row: Row): { kind: string; reason: string | null } | null => {
+  const type = text(row.transaction_type).toUpperCase().replace(/[\s-]+/g, '_')
+
+  if (['RESERVE', 'RELEASE', 'UNRESERVE'].includes(type)) return null
+  const kind = MOVEMENT_KINDS[type] || 'adjust'
+  const reason = text(row.reason)
+  const label = type ? type.toLowerCase().replace(/_/g, ' ') : 'adjustment'
+
+  return { kind, reason: kind === 'adjust' && type !== 'ADJUST' ? `${label.charAt(0).toUpperCase() + label.slice(1)} in 1.0${reason ? `: ${reason}` : ''}` : reason || null }
+}
+
+/** The supply room a 1.0 transaction happened in: where stock left for a decrease, where it arrived otherwise. */
+export const supplyMovementRoom = (row: Row) => {
+  const quantity = Number(row.quantity)
+
+  return text(quantity < 0 ? row.source_location_id || row.destination_location_id : row.destination_location_id || row.source_location_id) || null
+}
+
+const UNIT_STATUSES = ['available', 'issued', 'assigned', 'out_of_service', 'lost', 'retired']
+const UNIT_CONDITIONS: Record<string, string> = { new: 'new', good: 'good', fair: 'fair', poor: 'fair', damaged: 'damaged', unsafe: 'unsafe', lost: 'lost' }
+
+/** A serialized unit. 2.0 needs a supply room for a unit on the shelf; one without becomes out of service. */
+export const mapSupplyUnit = (row: Row, context: { roomId: string | null; locationId: string | null; personnelId: string | null }) => {
+  const problems: string[] = []
+  let status = lowerKey(row.status)
+
+  if (!UNIT_STATUSES.includes(status)) {
+    problems.push(`Unit status "${text(row.status)}" isn't a 2.0 status; copied as out of service.`)
+    status = 'out_of_service'
+  }
+
+  if (row.archived_at && status !== 'retired') status = 'retired'
+  if ((status === 'assigned' || status === 'issued') && !context.personnelId) problems.push("The person holding it wasn't copied; it keeps its status without a holder.")
+
+  if (status === 'available' && !context.roomId) {
+    problems.push('On the shelf in 1.0 but in no supply room that was copied; copied as out of service.')
+    status = 'out_of_service'
+  }
+
+  return {
+    unit: {
+      asset_number: text(row.forge_asset_number),
+      manufacturer_serial: text(row.manufacturer_serial_number) || null,
+      supply_location_id: context.roomId,
+      location_id: context.locationId,
+      status,
+      condition: UNIT_CONDITIONS[lowerKey(row.condition)] || 'good',
+      assigned_personnel_id: status === 'assigned' || status === 'issued' ? context.personnelId : null,
+      received_on: dayOf(row.purchase_date),
+      last_inspected_on: dayOf(row.last_inspection_at),
+      next_inspection_on: status === 'retired' || status === 'lost' ? null : dayOf(row.next_inspection_at),
+      status_note: row.retirement_date ? `Retired ${dayOf(row.retirement_date)} in 1.0.` : null,
+      created_at: isoOf(row.created_at),
+      updated_at: isoOf(row.updated_at)
+    },
+    problems
+  }
+}
+
+const RETURN_CONDITIONS = ['good', 'fair', 'damaged', 'unsafe', 'lost']
+const DISPOSITIONS = ['return_to_stock', 'scrap', 'lost']
+
+/** A PPE assignment. 1.0's LOST becomes returned as lost, which is how 2.0 records it. */
+export const mapSupplyAssignment = (row: Row) => {
+  const status = text(row.status).toUpperCase()
+  const returned = status !== 'ASSIGNED' && status !== ''
+  const condition = status === 'LOST' ? 'lost' : lowerKey(row.return_condition)
+  const disposition = status === 'LOST' ? 'lost' : lowerKey(row.return_disposition)
+
+  return {
+    quantity: positive(row.quantity) ?? 1,
+    issued_on: dayOf(row.issue_date) || dayOf(row.created_at),
+    replacement_due_on: dayOf(row.replacement_due_date),
+    expected_return_on: dayOf(row.expected_return_date),
+    status: returned ? 'returned' : 'assigned',
+    returned_at: returned ? isoOf(row.returned_at || row.updated_at) : null,
+    return_condition: returned ? (RETURN_CONDITIONS.includes(condition) ? condition : null) : null,
+    return_disposition: returned ? (DISPOSITIONS.includes(disposition) ? disposition : null) : null,
+    return_note: [text(row.notes), text(row.size_label) && `Size in 1.0: ${text(row.size_label)}`].filter(Boolean).join('\n') || null,
+    created_at: isoOf(row.created_at)
+  }
+}
+
+/** A lot. 1.0's expired lots stay current in 2.0 (expiry is a date there, not a status). */
+export const mapSupplyLot = (row: Row) => {
+  const status = lowerKey(row.status)
+  const quantity = amountOrNull(row.quantity) ?? 0
+
+  return {
+    lot_number: text(row.lot_number) || 'LOT',
+    manufacturer_lot: text(row.manufacturer_lot) || null,
+    quantity,
+    expires_on: dayOf(row.expiration_date),
+    received_on: dayOf(row.date_received),
+    status: quantity === 0 ? 'depleted' : status === 'quarantined' ? 'quarantined' : 'current',
+    quarantine_reason: status === 'quarantined' ? 'Quarantined in 1.0.' : null,
+    created_at: isoOf(row.created_at),
+    updated_at: isoOf(row.updated_at)
+  }
+}
+
+/** A vendor; 1.0 kept the address in one box, which goes on the first line. */
+export const mapSupplyVendor = (row: Row) => {
+  const lines = text(row.address)
+    .split(/\r?\n/)
+    .map(line => line.trim())
+    .filter(Boolean)
+
+  return {
+    vendor_number: text(row.vendor_number),
+    name: cleanName(row.name) || text(row.vendor_number),
+    account_number: text(row.account_number) || null,
+    contact_name: text(row.sales_rep_name) || null,
+    phone: text(row.phone) || null,
+    email: text(row.email) || null,
+    website: text(row.website) || null,
+    address_line1: lines[0] || null,
+    address_line2: lines.slice(1).join(', ') || null,
+    payment_terms: text(row.payment_terms) || null,
+    shipping_terms: text(row.shipping_terms) || null,
+    notes: text(row.notes) || null,
+    status: isSupplyActive(row) ? 'active' : 'inactive',
+    created_at: isoOf(row.created_at),
+    updated_at: isoOf(row.updated_at)
+  }
+}

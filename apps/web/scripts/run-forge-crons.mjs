@@ -42,6 +42,7 @@ export const FORGE_CRON_JOBS = [
   { name: 'cranes', path: '/api/cranes/cron', cadence: 'daily', secret: 'FORGE_CRON_SECRET' },
   { name: 'machines', path: '/api/machines/cron', cadence: 'daily', secret: 'FORGE_CRON_SECRET' },
   { name: 'chemicals', path: '/api/chemicals/cron', cadence: 'daily', secret: 'FORGE_CRON_SECRET' },
+  { name: 'supplies', path: '/api/supplies/cron', cadence: 'daily', secret: 'FORGE_CRON_SECRET' },
   { name: 'forge-ai', path: '/api/forge-ai/watch/cron', cadence: 'daily', secret: 'FORGE_AI_CRON_SECRET' }
 ]
 

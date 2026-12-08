@@ -113,7 +113,7 @@ export const loadSupplySettings = async (organizationId: string): Promise<Supply
   const { data } = await db()
     .from('forge_supply_settings')
     .select(
-      'allow_negative_stock, require_signature, allow_training_override, expiry_warning_days, require_count_approval, blind_counts, require_po_approval, enable_purchase_requests, inspection_warning_days'
+      'allow_negative_stock, require_signature, allow_training_override, expiry_warning_days, require_count_approval, blind_counts, require_po_approval, enable_purchase_requests, inspection_warning_days, reminders_enabled, ppe_replacement_warning_days, monthly_department_report'
     )
     .eq('organization_id', organizationId)
     .maybeSingle()
@@ -881,5 +881,25 @@ export const unitAndLotLabels = async (organizationId: string, unitIds: string[]
       ])
     ),
     lots: new Map<string, string>(((lotRows.data || []) as any[]).map(row => [row.id, 'Lot ' + row.lot_number]))
+  }
+}
+
+/** Item and size names for a handful of ids (the personnel card), without loading the whole catalog. */
+export const itemLabels = async (organizationId: string, itemIds: string[], variantIds: string[]) => {
+  const items = [...new Set(itemIds.filter(Boolean))]
+  const variants = [...new Set(variantIds.filter(Boolean))]
+
+  const [itemRows, variantRows] = await Promise.all([
+    items.length
+      ? db().from('forge_supply_items').select('id, name').eq('organization_id', organizationId).in('id', items)
+      : { data: [] },
+    variants.length
+      ? db().from('forge_supply_variants').select('id, name').eq('organization_id', organizationId).in('id', variants)
+      : { data: [] }
+  ])
+
+  return {
+    items: new Map<string, string>(((itemRows.data || []) as any[]).map(row => [row.id, row.name])),
+    variants: new Map<string, string>(((variantRows.data || []) as any[]).map(row => [row.id, row.name]))
   }
 }

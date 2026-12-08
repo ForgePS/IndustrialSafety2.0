@@ -13,6 +13,7 @@ import { listDeviations, listLogs, listLots, viewRightsFor } from '@/lib/forgeFo
 import { getScopedLockouts, getScopedLotoProcedures } from '@/lib/forgeLoto'
 import { getScopedOshaCases } from '@/lib/forgeOsha'
 import { getScopedPersonnel } from '@/lib/forgePersonnel'
+import { SUPPLY_REPORTS } from '@/lib/forgeSupplyReports'
 import { getScopedTasks } from '@/lib/forgeTasks'
 import { getScopedWcCases } from '@/lib/forgeWorkersComp'
 import { daysBetween, humanizeKey, isoDay, type ReportDefinitionMeta, type ReportParams, type ReportRecord } from '@/lib/forgeReportRules'
@@ -906,7 +907,10 @@ export const REPORTS: ReportDefinition[] = [
         }
       }))
     }
-  }
+  },
+
+  // Port slice 28d: Safety Supplies (src/lib/forgeSupplyReports.ts).
+  ...SUPPLY_REPORTS
 ]
 
 const byKey = new Map(REPORTS.map(report => [report.key, report]))

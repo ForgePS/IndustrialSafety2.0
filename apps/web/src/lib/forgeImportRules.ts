@@ -12,7 +12,7 @@ import { parseCsv, parseDateText } from './forgeFleetImportRules.ts'
 
 export { parseCsv }
 
-export const IMPORT_TYPES = ['personnel', 'locations', 'departments', 'positions', 'training_completions', 'vehicles', 'chemicals', 'chemical_containers', 'warehouse_racks', 'warehouse_docks'] as const
+export const IMPORT_TYPES = ['personnel', 'locations', 'departments', 'positions', 'training_completions', 'vehicles', 'chemicals', 'chemical_containers', 'warehouse_racks', 'warehouse_docks', 'supply_items', 'supply_stock'] as const
 export type ImportType = (typeof IMPORT_TYPES)[number]
 
 export const IMPORT_TYPE_LABELS: Record<ImportType, string> = {
@@ -25,7 +25,9 @@ export const IMPORT_TYPE_LABELS: Record<ImportType, string> = {
   chemicals: 'Chemicals (catalog)',
   chemical_containers: 'Chemical containers (inventory)',
   warehouse_racks: 'Storage racks (warehouse)',
-  warehouse_docks: 'Dock doors (warehouse)'
+  warehouse_docks: 'Dock doors (warehouse)',
+  supply_items: 'Safety supply items (catalog)',
+  supply_stock: 'Safety supply stock (opening stock)'
 }
 
 /**
@@ -44,7 +46,9 @@ export const IMPORT_TYPE_PERMISSION: Record<ImportType, string> = {
   chemicals: 'chemicals.manage',
   chemical_containers: 'chemicals.inventory',
   warehouse_racks: 'warehouse.manage',
-  warehouse_docks: 'warehouse.manage'
+  warehouse_docks: 'warehouse.manage',
+  supply_items: 'supplies.manage',
+  supply_stock: 'supplies.stock'
 }
 
 /** Where updating existing records needs another permission than creating them (duplicate mode "update"). */
@@ -64,11 +68,15 @@ export const IMPORT_TARGET_TABLE: Record<ImportType, string> = {
   chemicals: 'forge_chemicals',
   chemical_containers: 'forge_chemical_containers',
   warehouse_racks: 'forge_warehouse_racks',
-  warehouse_docks: 'forge_warehouse_docks'
+  warehouse_docks: 'forge_warehouse_docks',
+  supply_items: 'forge_supply_items',
+
+  // An opening stock row is a receipt: its record is the receive movement.
+  supply_stock: 'forge_supply_movements'
 }
 
 /** Import types that take a default location for rows that name none. */
-export const DEFAULT_LOCATION_TYPES: readonly ImportType[] = ['personnel', 'departments', 'chemical_containers', 'warehouse_racks', 'warehouse_docks']
+export const DEFAULT_LOCATION_TYPES: readonly ImportType[] = ['personnel', 'departments', 'chemical_containers', 'warehouse_racks', 'warehouse_docks', 'supply_stock']
 
 export type ImportFieldKind = 'text' | 'long' | 'date' | 'number' | 'bool' | 'email' | 'list' | 'enum'
 
@@ -236,6 +244,52 @@ export const IMPORT_FIELDS: Record<Exclude<ImportType, 'vehicles'>, ImportField[
     f('has_signal_light', 'Signal light', 'bool', { aliases: ['signal', 'driversignal', 'communicationlight', 'hassignallight', 'trafficlight'] }),
     f('status', 'Status', 'enum', { options: ['in_service', 'out_of_service'], aliases: ['doorstatus'], optionAliases: { active: 'in_service', open: 'in_service', closed: 'out_of_service', inactive: 'out_of_service' } }),
     f('notes', 'Notes', 'long', { aliases: ['comments', 'remarks'] })
+  ],
+
+  // Port slice 28d. 1.0 had no supply imports; these load a catalog and the stock on the shelves when a company starts.
+  supply_items: [
+    f('item_number', 'Item number', 'text', { max: 40, aliases: ['itemnumber', 'itemno', 'itemid', 'number'], hint: 'SSI-0001; it matches an existing item, and a new item keeps it (or gets the next number).' }),
+    f('name', 'Name', 'text', { required: true, max: 200, aliases: ['item', 'itemname', 'description1', 'product'] }),
+    f('description', 'Description', 'long', { aliases: ['details', 'longdescription'] }),
+    f('category', 'Category', 'text', { max: 120, aliases: ['categoryname', 'categorycode', 'group', 'type1'], hint: 'A category already set up in Safety Supplies (name or code).' }),
+    f('inventory_type', 'Tracking', 'enum', {
+      options: ['consumable', 'reusable', 'serialized', 'lot_controlled', 'employee_assigned'],
+      aliases: ['inventorytype', 'tracking', 'itemtype', 'trackingtype'],
+      optionAliases: { lot: 'lot_controlled', lots: 'lot_controlled', lotcontrolled: 'lot_controlled', serial: 'serialized', serialnumber: 'serialized', ppe: 'employee_assigned', assigned: 'employee_assigned', assignedtoemployee: 'employee_assigned', employeeassigned: 'employee_assigned' }
+    }),
+    f('expiration_tracking', 'Tracks expiry', 'bool', { aliases: ['expires', 'expirationtracking', 'tracksexpiry', 'hasexpiration'], hint: 'Only for lot-controlled items: each lot carries its expiry date.' }),
+    f('unit_of_measure', 'Unit', 'text', { max: 20, aliases: ['uom', 'unit', 'units', 'unitofmeasure'] }),
+    f('package_quantity', 'Pack size', 'number', { aliases: ['packagequantity', 'packsize', 'perpack', 'casequantity'] }),
+    f('sku', 'SKU', 'text', { max: 100, aliases: ['partnumber', 'part', 'catalognumber'] }),
+    f('barcode', 'Barcode', 'text', { max: 100, aliases: ['barcodevalue', 'scancode'] }),
+    f('upc', 'UPC', 'text', { max: 40, aliases: ['upccode', 'gtin', 'ean'] }),
+    f('manufacturer', 'Manufacturer', 'text', { max: 200, aliases: ['make', 'mfr', 'brand', 'maker'] }),
+    f('model', 'Model', 'text', { max: 200, aliases: ['modelnumber'] }),
+    f('ppe_category', 'PPE category', 'text', { max: 120, aliases: ['ppecategory', 'ppetype'] }),
+    f('standards', 'Standards', 'text', { max: 300, aliases: ['standard', 'certification', 'ansi', 'rating'] }),
+    f('min_quantity', 'Minimum', 'number', { aliases: ['min', 'minimum', 'minquantity', 'minqty'] }),
+    f('max_quantity', 'Maximum', 'number', { aliases: ['max', 'maximum', 'maxquantity', 'maxqty', 'par'] }),
+    f('reorder_point', 'Reorder point', 'number', { aliases: ['reorderpoint', 'reorderat', 'reorderlevel'] }),
+    f('reorder_quantity', 'Reorder quantity', 'number', { aliases: ['reorderquantity', 'reorderqty', 'orderquantity'] }),
+    f('lead_time_days', 'Lead time (days)', 'number', { aliases: ['leadtime', 'leadtimedays'] }),
+    f('standard_cost', 'Standard cost', 'number', { aliases: ['cost', 'unitcost', 'price', 'standardcost'] }),
+    f('replace_after_days', 'Replace after (days)', 'number', { aliases: ['replaceafter', 'replacementdays', 'servicelifedays', 'replaceafterdays'] }),
+    f('inspection_interval_days', 'Inspect every (days)', 'number', { aliases: ['inspectioninterval', 'inspectionintervaldays', 'inspectevery'] }),
+    f('allow_requests', 'Requestable', 'bool', { aliases: ['allowrequests', 'requestable', 'canrequest'] }),
+    f('max_per_request', 'Most per request', 'number', { aliases: ['maxperrequest', 'requestlimit'] }),
+    f('notes', 'Notes', 'long', { aliases: ['comments', 'remarks'] })
+  ],
+  supply_stock: [
+    f('item', 'Item', 'text', { required: true, max: 200, aliases: ['itemnumber', 'itemno', 'itemname', 'name', 'barcode', 'sku', 'product'], hint: 'Item number, barcode, SKU or exact name.' }),
+    f('size', 'Size', 'text', { max: 120, aliases: ['variant', 'sizename', 'sizecode'], hint: 'Needed when the item comes in sizes.' }),
+    f('location', 'Location', 'text', { aliases: ['site', 'sitecode', 'locationcode', 'facility'], hint: 'Location name or code; helps find the supply room.' }),
+    f('supply_room', 'Supply room', 'text', { required: true, max: 200, aliases: ['room', 'supplyroom', 'storagelocation', 'store', 'storeroom', 'cabinet', 'bin'], hint: 'Supply room code or name.' }),
+    f('quantity', 'Quantity', 'number', { required: true, aliases: ['qty', 'onhand', 'quantityonhand', 'count'] }),
+    f('unit_cost', 'Unit cost', 'number', { aliases: ['cost', 'price', 'unitprice', 'averagecost'] }),
+    f('lot_number', 'Lot', 'text', { max: 120, aliases: ['lot', 'lotnumber', 'batch'] }),
+    f('manufacturer_lot', 'Maker lot', 'text', { max: 120, aliases: ['manufacturerlot', 'mfrlot', 'makerlot'] }),
+    f('expires_on', 'Expires on', 'date', { aliases: ['expirationdate', 'expiration', 'expiry', 'expires'] }),
+    f('received_on', 'Received on', 'date', { aliases: ['received', 'receiveddate', 'datereceived'] })
   ]
 }
 
@@ -443,6 +497,7 @@ export const mapImportRow = (type: ImportType, headers: string[], cells: string[
   }
 
   if (type === 'warehouse_racks' || type === 'warehouse_docks') problems.push(...warehouseRowProblems(type, mapped))
+  if (type === 'supply_items' || type === 'supply_stock') problems.push(...supplyRowProblems(type, mapped))
 
   if (type === 'personnel' && !mapped.employee_number && !mapped.email) {
     warnings.push('No employee number or email, so this person can\'t be matched to an existing record and is always created.')
@@ -498,6 +553,13 @@ export const importMatchKeys = (type: ImportType, row: Record<string, unknown>):
       break
     case 'warehouse_docks':
       keys.push(row.door_number && row.location_id ? `door:${norm(row.door_number)}@${row.location_id}` : null)
+      break
+    case 'supply_items':
+      keys.push(row.item_number ? `item:${norm(row.item_number)}` : null, row.barcode ? `barcode:${norm(row.barcode)}` : null, row.name ? `name:${norm(row.name)}` : null)
+      break
+
+    // Every opening stock row is a receipt of its own, so none is matched (the same item may be on several rows).
+    case 'supply_stock':
       break
   }
 
@@ -723,6 +785,12 @@ export const importRowLabel = (type: ImportType, mapped: Record<string, unknown>
     case 'warehouse_docks':
       label = [text(mapped.door_number) && `Door ${text(mapped.door_number)}`, text(mapped.location)].filter(Boolean).join(' · ')
       break
+    case 'supply_items':
+      label = [text(mapped.item_number), text(mapped.name)].filter(Boolean).join(' · ')
+      break
+    case 'supply_stock':
+      label = [text(mapped.item), text(mapped.size), text(mapped.supply_room), text(mapped.quantity) && `× ${text(mapped.quantity)}`].filter(Boolean).join(' · ')
+      break
     case 'vehicles':
       label = [text(mapped.unit_number) && `Unit ${text(mapped.unit_number)}`, text(mapped.vin), [text(mapped.year), text(mapped.make), text(mapped.model)].filter(Boolean).join(' ')].filter(Boolean).join(' · ')
       break
@@ -861,3 +929,94 @@ export const warehouseRecordProblems = (type: 'warehouse_racks' | 'warehouse_doc
 
   return problems
 }
+
+// ---------------------------------------------------------------------------
+// Safety supplies (port slice 28d)
+// ---------------------------------------------------------------------------
+
+/** The item fields forge_supply_item_save takes (it writes them all, so an update sends the whole item). */
+export const SUPPLY_ITEM_SAVE_KEYS = [
+  'item_number',
+  'name',
+  'description',
+  'category_id',
+  'inventory_type',
+  'lot_tracking',
+  'expiration_tracking',
+  'serial_tracking',
+  'assign_to_employee',
+  'unit_of_measure',
+  'package_quantity',
+  'sku',
+  'barcode',
+  'upc',
+  'manufacturer',
+  'model',
+  'ppe_category',
+  'standards',
+  'min_quantity',
+  'max_quantity',
+  'reorder_point',
+  'reorder_quantity',
+  'lead_time_days',
+  'standard_cost',
+  'replace_after_days',
+  'inspection_interval_days',
+  'required_course_ids',
+  'allow_requests',
+  'max_per_request',
+  'primary_supply_location_id',
+  'notes'
+] as const
+
+/** The item fields a file may change on an existing item (tracking follows the type; numbers stay). */
+export const SUPPLY_ITEM_UPDATE_KEYS: string[] = SUPPLY_ITEM_SAVE_KEYS.filter(key => !['item_number', 'required_course_ids', 'primary_supply_location_id'].includes(key))
+
+const WHOLE_SUPPLY_KEYS: [string, string][] = [
+  ['lead_time_days', 'Lead time'],
+  ['replace_after_days', 'Replace after'],
+  ['inspection_interval_days', 'Inspect every']
+]
+
+/** A supply row's own problems (the database's ranges and rules), before references are looked up. */
+export const supplyRowProblems = (type: 'supply_items' | 'supply_stock', mapped: Record<string, unknown>) => {
+  const problems: string[] = []
+  const num = (key: string) => (typeof mapped[key] === 'number' ? (mapped[key] as number) : null)
+
+  if (type === 'supply_items') {
+    for (const key of ['package_quantity', 'min_quantity', 'max_quantity', 'reorder_point', 'reorder_quantity', 'standard_cost', 'max_per_request']) {
+      const value = num(key)
+
+      if (value !== null && value < 0) problems.push(`${key.replace(/_/g, ' ').replace(/^./, c => c.toUpperCase())} can't be negative.`)
+    }
+
+    for (const [key, label] of WHOLE_SUPPLY_KEYS) {
+      const value = num(key)
+
+      if (value !== null && (!Number.isInteger(value) || value < (key === 'lead_time_days' ? 0 : 1))) problems.push(`${label} must be a whole number of days${key === 'lead_time_days' ? '' : ' over zero'}.`)
+    }
+
+    if ((num('package_quantity') ?? 1) === 0) problems.push('Pack size must be more than 0.')
+    if ((num('max_per_request') ?? 1) === 0) problems.push('Most per request must be more than 0.')
+    const min = num('min_quantity')
+    const max = num('max_quantity')
+
+    if (min !== null && max !== null && max < min) problems.push("The maximum can't be less than the minimum.")
+    if (mapped.expiration_tracking === true && mapped.inventory_type && mapped.inventory_type !== 'lot_controlled') problems.push('Expiry is kept per lot: make the tracking lot_controlled.')
+  } else {
+    const quantity = num('quantity')
+
+    if (quantity !== null && quantity <= 0) problems.push('Quantity must be more than 0.')
+    if ((num('unit_cost') ?? 0) < 0) problems.push("Unit cost can't be negative.")
+    if (mapped.expires_on && mapped.received_on && String(mapped.expires_on) < String(mapped.received_on)) problems.push('Expires on is before Received on.')
+  }
+
+  return problems
+}
+
+/** Tracking flags for an item type, as forge_supply_item_save sets them by default. */
+export const supplyTracking = (inventoryType: string) => ({
+  serial_tracking: inventoryType === 'serialized',
+  lot_tracking: inventoryType === 'lot_controlled',
+  assign_to_employee: inventoryType === 'employee_assigned'
+})
