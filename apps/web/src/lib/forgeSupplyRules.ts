@@ -38,7 +38,8 @@ export const MOVEMENT_KINDS = [
   'adjust',
   'ppe_return',
   'reserve',
-  'release'
+  'release',
+  'kit_restock'
 ] as const
 export type MovementKind = (typeof MOVEMENT_KINDS)[number]
 export const MOVEMENT_LABELS: Record<MovementKind, string> = {
@@ -50,7 +51,8 @@ export const MOVEMENT_LABELS: Record<MovementKind, string> = {
   adjust: 'Adjusted',
   ppe_return: 'PPE returned',
   reserve: 'Reserved',
-  release: 'Released'
+  release: 'Released',
+  kit_restock: 'Kit restocked'
 }
 
 export const SERIAL_STATUSES = ['available', 'issued', 'assigned', 'out_of_service', 'lost', 'retired'] as const
@@ -95,20 +97,35 @@ export type SupplySettings = {
   require_signature: boolean
   allow_training_override: boolean
   expiry_warning_days: number
+  require_count_approval: boolean
+  blind_counts: boolean
+  require_po_approval: boolean
+  enable_purchase_requests: boolean
+  inspection_warning_days: number
 }
 
 export const DEFAULT_SUPPLY_SETTINGS: SupplySettings = {
   allow_negative_stock: false,
   require_signature: true,
   allow_training_override: false,
-  expiry_warning_days: 30
+  expiry_warning_days: 30,
+  require_count_approval: false,
+  blind_counts: false,
+  require_po_approval: false,
+  enable_purchase_requests: true,
+  inspection_warning_days: 14
 }
 
 export const normalizeSupplySettings = (row: Partial<SupplySettings> | null | undefined): SupplySettings => ({
   allow_negative_stock: row?.allow_negative_stock ?? DEFAULT_SUPPLY_SETTINGS.allow_negative_stock,
   require_signature: row?.require_signature ?? DEFAULT_SUPPLY_SETTINGS.require_signature,
   allow_training_override: row?.allow_training_override ?? DEFAULT_SUPPLY_SETTINGS.allow_training_override,
-  expiry_warning_days: Number(row?.expiry_warning_days) || DEFAULT_SUPPLY_SETTINGS.expiry_warning_days
+  expiry_warning_days: Number(row?.expiry_warning_days) || DEFAULT_SUPPLY_SETTINGS.expiry_warning_days,
+  require_count_approval: row?.require_count_approval ?? DEFAULT_SUPPLY_SETTINGS.require_count_approval,
+  blind_counts: row?.blind_counts ?? DEFAULT_SUPPLY_SETTINGS.blind_counts,
+  require_po_approval: row?.require_po_approval ?? DEFAULT_SUPPLY_SETTINGS.require_po_approval,
+  enable_purchase_requests: row?.enable_purchase_requests ?? DEFAULT_SUPPLY_SETTINGS.enable_purchase_requests,
+  inspection_warning_days: Number(row?.inspection_warning_days) || DEFAULT_SUPPLY_SETTINGS.inspection_warning_days
 })
 
 export const supplySettingsProblems = (settings: SupplySettings) => {
@@ -120,6 +137,12 @@ export const supplySettingsProblems = (settings: SupplySettings) => {
     settings.expiry_warning_days > 365
   )
     problems.push('Warn about expiring lots between 1 and 365 days ahead.')
+  if (
+    !Number.isInteger(settings.inspection_warning_days) ||
+    settings.inspection_warning_days < 1 ||
+    settings.inspection_warning_days > 365
+  )
+    problems.push('Warn about inspections due between 1 and 365 days ahead.')
 
   return problems
 }
@@ -538,3 +561,385 @@ export const requestLinesPayload = (lines: RequestLineInput[]) =>
 /** How much of a line can still be handed over. */
 export const lineOutstanding = (line: { quantity_approved: number; quantity_issued: number }) =>
   Math.max(Number(line.quantity_approved) - Number(line.quantity_issued), 0)
+
+// ---------------------------------------------------------------------------
+// Port slice 28c: vendors, purchasing, counts, inspections, kits and recalls
+// ---------------------------------------------------------------------------
+
+/**
+ * To the cent, half away from zero, as Postgres rounds numeric: 3 × 1.005 is 3.02 there but 3.0149999… in floating
+ * point, so the product is first cut to 12 significant digits.
+ */
+const round2 = (value: number) => {
+  const cents = Math.round(Math.abs(Number(value.toPrecision(12))) * 100 + 1e-9) / 100
+
+  return value < 0 ? -cents : cents
+}
+
+export const vendorProblems = (vendor: { name: string; email?: string | null }) => {
+  const problems: string[] = []
+
+  if (!vendor.name.trim()) problems.push("Enter the vendor's name.")
+  if (vendor.email?.trim() && !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(vendor.email.trim()))
+    problems.push('Enter a valid email address for the vendor.')
+
+  return problems
+}
+
+export const PO_STATUSES = [
+  'draft',
+  'approved',
+  'ordered',
+  'partially_received',
+  'received',
+  'closed',
+  'cancelled'
+] as const
+export type PoStatus = (typeof PO_STATUSES)[number]
+export const PO_STATUS_LABELS: Record<PoStatus, string> = {
+  draft: 'Draft',
+  approved: 'Approved',
+  ordered: 'Ordered',
+  partially_received: 'Part received',
+  received: 'Received',
+  closed: 'Closed short',
+  cancelled: 'Cancelled'
+}
+export const OPEN_PO_STATUSES: PoStatus[] = ['draft', 'approved', 'ordered', 'partially_received']
+
+export type PoAction = 'edit' | 'approve' | 'order' | 'receive' | 'close' | 'cancel'
+
+/** What a purchase order's status allows next (forge_supply_po_*). With approval required, a draft is approved first. */
+export const poAllows = (status: string, action: PoAction, requireApproval = false) => {
+  switch (action) {
+    case 'edit':
+    case 'approve':
+      return status === 'draft'
+    case 'order':
+      return status === 'approved' || (status === 'draft' && !requireApproval)
+    case 'receive':
+      return status === 'ordered' || status === 'partially_received'
+    case 'close':
+      return status === 'partially_received'
+    case 'cancel':
+      return status === 'draft' || status === 'approved' || status === 'ordered'
+  }
+}
+
+export type PoLineInput = {
+  item_id: string | null
+  variant_id: string | null
+  description: string
+  quantity: string
+  unit_cost: string
+  serialized?: boolean
+  has_variants?: boolean
+  name?: string
+}
+
+export const poLineTotal = (quantity: unknown, unitCost: unknown) =>
+  round2((numberOrNull(quantity) || 0) * (numberOrNull(unitCost) || 0))
+
+/** An order's subtotal and total, as the database works them out (each line rounded to the cent). */
+export const poTotals = (lines: { quantity: unknown; unit_cost: unknown }[], tax: unknown, shipping: unknown) => {
+  const subtotal = round2(lines.reduce((sum, line) => sum + poLineTotal(line.quantity, line.unit_cost), 0))
+
+  return { subtotal, total: round2(subtotal + (numberOrNull(tax) || 0) + (numberOrNull(shipping) || 0)) }
+}
+
+const isBlankLine = (line: { item_id: string | null; description?: string }) =>
+  !line.item_id && !(line.description || '').trim()
+
+/** Lines of an order or purchase request: at least one, quantities over zero, costs not negative, units whole. */
+export const poLineProblems = (lines: PoLineInput[], { costRequired = false } = {}) => {
+  const filled = lines.filter(line => !isBlankLine(line))
+  const problems: string[] = []
+
+  if (!filled.length) return ['Add at least one item.']
+  if (filled.length > 200) problems.push('An order can have at most 200 lines.')
+
+  for (const line of filled) {
+    const name = line.name || line.description.trim() || 'an item'
+    const quantity = numberOrNull(line.quantity)
+    const cost = numberOrNull(line.unit_cost)
+
+    if (quantity === null || quantity <= 0) problems.push(`Enter a quantity over zero for ${name}.`)
+    else if (line.serialized && !Number.isInteger(quantity)) problems.push(`${name} is ordered in whole units.`)
+    if (line.has_variants && !line.variant_id) problems.push(`Choose a size for ${name}.`)
+    if (line.unit_cost.trim() && (cost === null || cost < 0)) problems.push(`Enter a cost of zero or more for ${name}.`)
+    else if (costRequired && cost === null) problems.push(`Enter the cost of ${name}.`)
+  }
+
+  return problems
+}
+
+/** Lines for the database: blank lines dropped, a catalog line without its description, a free line without an item. */
+export const poLinesPayload = (lines: (PoLineInput & { id?: string | null; note?: string })[]) =>
+  lines
+    .filter(line => !isBlankLine(line))
+    .map(line => ({
+      ...(line.id ? { id: line.id } : {}),
+      ...(line.item_id
+        ? { item_id: line.item_id, variant_id: line.variant_id || null }
+        : { description: line.description.trim() }),
+      quantity: line.quantity.trim(),
+      unit_cost: line.unit_cost.trim(),
+      ...(line.note?.trim() ? { note: line.note.trim() } : {})
+    }))
+
+export const poOutstanding = (line: { quantity_ordered: number; quantity_received: number }) =>
+  Math.max(line.quantity_ordered - line.quantity_received, 0)
+
+export type ReceiveLineInput = {
+  name: string
+  outstanding: number
+  quantity: string
+  lot_tracking: boolean
+  expiration_tracking: boolean
+  serialized: boolean
+  lot_number: string
+  expires_on: string
+  serials: string[]
+}
+
+/** Receiving against an order: something received, never more than is still to come, with the lot, expiry and serials. */
+export const receiveProblems = (lines: ReceiveLineInput[], today: string) => {
+  const problems: string[] = []
+  let any = false
+
+  for (const line of lines) {
+    const quantity = numberOrNull(line.quantity)
+
+    if (quantity === null || quantity === 0) continue
+    any = true
+    if (quantity < 0) problems.push(`Enter the quantity received for ${line.name}.`)
+    else if (quantity > line.outstanding)
+      problems.push(`Only ${formatQuantity(line.outstanding)} of ${line.name} is still to come on this order.`)
+
+    if (line.serialized) {
+      const named = line.serials.filter(serial => serial.trim()).length
+
+      if (!Number.isInteger(quantity)) problems.push(`${line.name} is received in whole units.`)
+      else if (named && named !== quantity)
+        problems.push(`Enter a serial number for each of the ${quantity} units of ${line.name}, or none.`)
+    }
+
+    if (line.lot_tracking && !line.lot_number.trim()) problems.push(`Enter the lot number for ${line.name}.`)
+    if (line.expiration_tracking && !line.expires_on) problems.push(`Enter the expiration date for ${line.name}.`)
+    if (line.expires_on && line.expires_on < today) problems.push(`${line.name} is already expired.`)
+  }
+
+  if (!any) return ['Enter what was received.']
+
+  return problems
+}
+
+export const PR_STATUSES = ['submitted', 'approved', 'rejected', 'ordered', 'cancelled'] as const
+export type PrStatus = (typeof PR_STATUSES)[number]
+export const PR_STATUS_LABELS: Record<PrStatus, string> = {
+  submitted: 'Waiting for approval',
+  approved: 'Approved',
+  rejected: 'Rejected',
+  ordered: 'On an order',
+  cancelled: 'Cancelled'
+}
+
+export const prAllows = (status: string, action: 'decide' | 'order' | 'cancel') =>
+  action === 'decide'
+    ? status === 'submitted'
+    : action === 'order'
+      ? status === 'approved'
+      : status === 'submitted' || status === 'approved'
+
+export const COUNT_STATUSES = ['in_progress', 'submitted', 'completed', 'cancelled'] as const
+export type CountStatus = (typeof COUNT_STATUSES)[number]
+export const COUNT_STATUS_LABELS: Record<CountStatus, string> = {
+  in_progress: 'Counting',
+  submitted: 'Waiting for approval',
+  completed: 'Completed',
+  cancelled: 'Cancelled'
+}
+
+export const COUNT_TYPES = ['cycle', 'full', 'spot'] as const
+export type CountType = (typeof COUNT_TYPES)[number]
+export const COUNT_TYPE_LABELS: Record<CountType, string> = {
+  cycle: 'Cycle count',
+  full: 'Full count',
+  spot: 'Spot check'
+}
+
+export const countAllows = (status: string, action: 'record' | 'submit' | 'approve' | 'reopen' | 'cancel') =>
+  action === 'record' || action === 'submit'
+    ? status === 'in_progress'
+    : action === 'cancel'
+      ? status === 'in_progress' || status === 'submitted'
+      : status === 'submitted'
+
+/** How far a count has got: lines counted, lines in all, and how many differ from what was expected. */
+export const countProgress = (lines: { expected: number; counted: number | null }[]) => ({
+  counted: lines.filter(line => line.counted !== null).length,
+  total: lines.length,
+  differences: lines.filter(line => line.counted !== null && line.counted !== line.expected).length
+})
+
+export const INSPECTION_TYPES = ['periodic', 'pre_use', 'annual', 'post_incident', 'other'] as const
+export type InspectionType = (typeof INSPECTION_TYPES)[number]
+export const INSPECTION_TYPE_LABELS: Record<InspectionType, string> = {
+  periodic: 'Periodic',
+  pre_use: 'Before use',
+  annual: 'Annual',
+  post_incident: 'After an incident',
+  other: 'Other'
+}
+
+export const UNIT_CONDITIONS = ['new', 'good', 'fair', 'damaged', 'unsafe'] as const
+export type UnitCondition = (typeof UNIT_CONDITIONS)[number]
+export const UNIT_CONDITION_LABELS: Record<UnitCondition, string> = {
+  new: 'New',
+  good: 'Good',
+  fair: 'Fair',
+  damaged: 'Damaged',
+  unsafe: 'Unsafe'
+}
+
+export type DueState = 'overdue' | 'due_soon' | 'ok' | 'none'
+export const DUE_STATE_LABELS: Record<DueState, string> = {
+  overdue: 'Overdue',
+  due_soon: 'Due soon',
+  ok: 'Up to date',
+  none: 'No date set'
+}
+
+/** An inspection or kit check date against today and the warning window. */
+export const dueState = (dueOn: string | null | undefined, today: string, warningDays: number): DueState => {
+  if (!dueOn) return 'none'
+  if (dueOn < today) return 'overdue'
+  if (dueOn <= addDays(today, warningDays)) return 'due_soon'
+
+  return 'ok'
+}
+
+export type InspectionInput = {
+  result: string
+  condition: string
+  deficiencies: string
+  inspected_on: string
+  next_inspection_on: string
+}
+
+export const inspectionProblems = (inspection: InspectionInput, today: string) => {
+  const problems: string[] = []
+
+  if (inspection.result !== 'pass' && inspection.result !== 'fail') problems.push('Choose pass or fail.')
+  if (inspection.result === 'fail' && !inspection.deficiencies.trim()) problems.push('Describe what failed.')
+  if (inspection.result === 'pass' && (inspection.condition === 'damaged' || inspection.condition === 'unsafe'))
+    problems.push("A damaged or unsafe unit can't pass.")
+  if (inspection.inspected_on && inspection.inspected_on > today)
+    problems.push("The inspection date can't be in the future.")
+  if (inspection.next_inspection_on && inspection.next_inspection_on <= (inspection.inspected_on || today))
+    problems.push('The next inspection must be after this one.')
+
+  return problems
+}
+
+/** The next inspection date: the one given, else the inspection date plus the item's interval. */
+export const nextInspection = (inspectedOn: string, intervalDays: number | null, given?: string | null) =>
+  given || (intervalDays ? addDays(inspectedOn, intervalDays) : null)
+
+export const KIT_TYPES = ['first_aid', 'spill', 'eyewash', 'aed', 'fire', 'trauma', 'other'] as const
+export type KitType = (typeof KIT_TYPES)[number]
+export const KIT_TYPE_LABELS: Record<KitType, string> = {
+  first_aid: 'First aid',
+  spill: 'Spill',
+  eyewash: 'Eyewash',
+  aed: 'AED',
+  fire: 'Fire',
+  trauma: 'Trauma / bleeding control',
+  other: 'Other'
+}
+
+export const KIT_STATUSES = ['ready', 'needs_restock', 'expired', 'out_of_service', 'archived'] as const
+export type KitStatus = (typeof KIT_STATUSES)[number]
+export const KIT_STATUS_LABELS: Record<KitStatus, string> = {
+  ready: 'Ready',
+  needs_restock: 'Needs restock',
+  expired: 'Has expired items',
+  out_of_service: 'Out of service',
+  archived: 'Archived'
+}
+
+export type KitContentState = 'expired' | 'short' | 'expiring' | 'ok'
+
+/** One kit line: expired contents first, then short, then expiring within the warning window. */
+export const kitContentState = (
+  content: { expected_quantity: number; current_quantity: number; expires_on: string | null },
+  today: string,
+  warningDays: number
+): KitContentState => {
+  if (content.current_quantity > 0 && content.expires_on && content.expires_on < today) return 'expired'
+  if (content.current_quantity < content.expected_quantity) return 'short'
+  if (content.expires_on && content.expires_on <= addDays(today, warningDays)) return 'expiring'
+
+  return 'ok'
+}
+
+/** A kit's status from its contents, as forge_supply_kit_refresh works it out. */
+export const kitStatusFor = (
+  status: string,
+  contents: { expected_quantity: number; current_quantity: number; expires_on: string | null }[],
+  today: string
+) => {
+  if (status === 'out_of_service' || status === 'archived') return status
+  if (contents.some(content => content.current_quantity > 0 && content.expires_on && content.expires_on < today))
+    return 'expired'
+  if (contents.some(content => content.current_quantity < content.expected_quantity)) return 'needs_restock'
+
+  return 'ready'
+}
+
+/** What to put back in a kit: what is missing on each line. */
+export const kitShortfall = (contents: { id: string; expected_quantity: number; current_quantity: number }[]) =>
+  contents
+    .filter(content => content.current_quantity < content.expected_quantity)
+    .map(content => ({ content_id: content.id, quantity: content.expected_quantity - content.current_quantity }))
+
+export const RECALL_MATCH_LABELS: Record<string, string> = {
+  lot: 'Lot',
+  serial: 'Unit',
+  stock: 'Stock',
+  assignment: 'With a person'
+}
+
+export const RECALL_MATCH_STATUS_LABELS: Record<string, string> = {
+  open: 'To deal with',
+  quarantined: 'Quarantined',
+  removed: 'Removed',
+  cleared: 'Not affected'
+}
+
+export const RECALL_ACTIONS = ['quarantine', 'remove', 'clear'] as const
+export type RecallAction = (typeof RECALL_ACTIONS)[number]
+export const RECALL_ACTION_LABELS: Record<RecallAction, string> = {
+  quarantine: 'Quarantine',
+  remove: 'Remove from stock',
+  clear: 'Not affected'
+}
+
+/** Whether a recall action fits what was found (forge_supply_recall_act): held items come back first; plain stock is removed. */
+export const recallActionAllowed = (match: { match_kind: string; held: boolean }, action: RecallAction) => {
+  if (action === 'clear') return true
+  if (match.held || match.match_kind === 'assignment') return false
+  if (match.match_kind === 'stock') return action === 'remove'
+
+  return true
+}
+
+/** Lot or serial numbers typed one per line or separated by commas. */
+export const numberList = (value: string) => [
+  ...new Set(
+    value
+      .split(/[\n,]+/)
+      .map(part => part.trim())
+      .filter(Boolean)
+  )
+]

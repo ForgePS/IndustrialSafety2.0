@@ -721,7 +721,13 @@ export const saveSupplySettings = async (values: Partial<SupplySettings>): Promi
   const who = await supplySession()
 
   if (!who || !companyWide(who.rights.manage)) return { error: NO_RIGHT }
-  const settings = normalizeSupplySettings({ ...values, expiry_warning_days: Number(values.expiry_warning_days) })
+
+  const settings = normalizeSupplySettings({
+    ...values,
+    expiry_warning_days: Number(values.expiry_warning_days),
+    inspection_warning_days: Number(values.inspection_warning_days)
+  })
+
   const problems = supplySettingsProblems(settings)
 
   if (problems.length) return { error: problems[0] }

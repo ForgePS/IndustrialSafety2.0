@@ -1,9 +1,26 @@
 import Link from 'next/link'
 import { Badge } from '@repo/ui/components/ui/badge'
 
-import type { ExpiryState, RequestPriority, RequestStatus, SerialStatus, StockState } from '@/lib/forgeSupplyRules'
+import type {
+  CountStatus,
+  DueState,
+  ExpiryState,
+  KitStatus,
+  PoStatus,
+  PrStatus,
+  RequestPriority,
+  RequestStatus,
+  SerialStatus,
+  StockState
+} from '@/lib/forgeSupplyRules'
 import {
+  COUNT_STATUS_LABELS,
+  DUE_STATE_LABELS,
   EXPIRY_STATE_LABELS,
+  KIT_STATUS_LABELS,
+  PO_STATUS_LABELS,
+  PR_STATUS_LABELS,
+  RECALL_MATCH_STATUS_LABELS,
   REQUEST_LINE_STATUS_LABELS,
   REQUEST_PRIORITY_LABELS,
   REQUEST_STATUS_LABELS,
@@ -19,6 +36,12 @@ const TABS = [
   { key: 'requests', label: 'Requests', href: '/supplies/requests' },
   { key: 'issues', label: 'Issues', href: '/supplies/issues' },
   { key: 'assignments', label: 'PPE assigned', href: '/supplies/assignments' },
+  { key: 'orders', label: 'Purchasing', href: '/supplies/orders' },
+  { key: 'vendors', label: 'Vendors', href: '/supplies/vendors' },
+  { key: 'counts', label: 'Counts', href: '/supplies/counts' },
+  { key: 'inspections', label: 'Inspections', href: '/supplies/inspections' },
+  { key: 'kits', label: 'Kits', href: '/supplies/kits' },
+  { key: 'recalls', label: 'Recalls', href: '/supplies/recalls' },
   { key: 'movements', label: 'Movements', href: '/supplies/movements' },
   { key: 'stations', label: 'Request stations', href: '/supplies/stations' },
   { key: 'settings', label: 'Settings', href: '/supplies/settings', manage: true }
@@ -150,4 +173,129 @@ export const PriorityBadge = ({ priority }: { priority: string }) =>
     >
       {REQUEST_PRIORITY_LABELS[priority as RequestPriority] || priority}
     </Badge>
+  )
+
+// Port slice 28c: purchasing, counts, inspections, kits and recalls
+
+const BLUE = 'bg-primary/15 text-primary'
+const GREEN = 'bg-success/20 text-success'
+const RED = 'bg-destructive text-destructive-foreground'
+const GREY = 'bg-muted text-textSecondary'
+
+const PO_CLASSES: Record<PoStatus, string> = {
+  draft: GREY,
+  approved: BLUE,
+  ordered: BLUE,
+  partially_received: AMBER,
+  received: GREEN,
+  closed: GREY,
+  cancelled: GREY
+}
+
+export const PoStatusBadge = ({ status }: { status: string }) => (
+  <Badge size='sm' className={PO_CLASSES[status as PoStatus] || GREY} data-po-status={status}>
+    {PO_STATUS_LABELS[status as PoStatus] || status}
+  </Badge>
+)
+
+const PR_CLASSES: Record<PrStatus, string> = {
+  submitted: AMBER,
+  approved: BLUE,
+  rejected: RED,
+  ordered: GREEN,
+  cancelled: GREY
+}
+
+export const PrStatusBadge = ({ status }: { status: string }) => (
+  <Badge size='sm' className={PR_CLASSES[status as PrStatus] || GREY} data-pr-status={status}>
+    {PR_STATUS_LABELS[status as PrStatus] || status}
+  </Badge>
+)
+
+const COUNT_CLASSES: Record<CountStatus, string> = {
+  in_progress: BLUE,
+  submitted: AMBER,
+  completed: GREEN,
+  cancelled: GREY
+}
+
+export const CountStatusBadge = ({ status }: { status: string }) => (
+  <Badge size='sm' className={COUNT_CLASSES[status as CountStatus] || GREY} data-count-status={status}>
+    {COUNT_STATUS_LABELS[status as CountStatus] || status}
+  </Badge>
+)
+
+const KIT_CLASSES: Record<KitStatus, string> = {
+  ready: GREEN,
+  needs_restock: AMBER,
+  expired: RED,
+  out_of_service: RED,
+  archived: GREY
+}
+
+export const KitStatusBadge = ({ status }: { status: string }) => (
+  <Badge size='sm' className={KIT_CLASSES[status as KitStatus] || GREY} data-kit-status={status}>
+    {KIT_STATUS_LABELS[status as KitStatus] || status}
+  </Badge>
+)
+
+const DUE_CLASSES: Record<DueState, string> = { overdue: RED, due_soon: AMBER, ok: GREEN, none: GREY }
+
+export const DueBadge = ({ state, label }: { state: DueState; label?: string }) => (
+  <Badge size='sm' className={DUE_CLASSES[state]} data-due-state={state}>
+    {label || DUE_STATE_LABELS[state]}
+  </Badge>
+)
+
+export const ResultBadge = ({ result }: { result: string }) => (
+  <Badge size='sm' className={result === 'pass' ? GREEN : RED} data-inspection-result={result}>
+    {result === 'pass' ? 'Passed' : 'Failed'}
+  </Badge>
+)
+
+export const RecallMatchBadge = ({ status }: { status: string }) => (
+  <Badge size='sm' className={status === 'open' ? RED : status === 'cleared' ? GREEN : GREY} data-match-status={status}>
+    {RECALL_MATCH_STATUS_LABELS[status] || status}
+  </Badge>
+)
+
+export const RecallStatusBadge = ({ status }: { status: string }) => (
+  <Badge size='sm' className={status === 'open' ? RED : GREY} data-recall-status={status}>
+    {status === 'open' ? 'Open' : 'Closed'}
+  </Badge>
+)
+
+/** A row of filter links (status tabs on the lists). */
+export const FilterLinks = ({
+  links,
+  active,
+  name
+}: {
+  links: { key: string; label: string; href: string; count?: number }[]
+  active: string
+  name: string
+}) => (
+  <div className='flex flex-wrap gap-2'>
+    {links.map(link => (
+      <Link
+        key={link.key}
+        href={link.href}
+        aria-current={active === link.key ? 'page' : undefined}
+        className='aria-[current=page]:bg-primary aria-[current=page]:text-primary-foreground rounded-full border px-3 py-1 text-sm'
+        data-filter={name + ':' + link.key}
+      >
+        {link.label}
+        {link.count ? ` (${link.count})` : ''}
+      </Link>
+    ))}
+  </div>
+)
+
+/** A label and value in a details list. */
+export const Fact = ({ label, children }: { label: string; children: React.ReactNode }) =>
+  children === null || children === undefined || children === '' ? null : (
+    <div>
+      <dt className='text-textSecondary text-xs uppercase'>{label}</dt>
+      <dd className='text-sm'>{children}</dd>
+    </div>
   )

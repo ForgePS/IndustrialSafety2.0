@@ -212,6 +212,7 @@ const SuppliesOverviewPage = async () => {
           empty='Nothing at or under its reorder point.'
           count={low.length}
           name='low-stock'
+          href={rights.purchase && low.length ? '/supplies/orders/reorder' : undefined}
         >
           {low.slice(0, MAX).map(row => (
             <li

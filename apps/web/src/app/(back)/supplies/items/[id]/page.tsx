@@ -428,7 +428,7 @@ const ItemPage = async ({ params }: { params: Promise<{ id: string }> }) => {
                       <td className='px-3 py-2'>
                         {unit.next_inspection_on ? (
                           <ExpiryBadge
-                            state={expiryState(unit.next_inspection_on, today, 14)}
+                            state={expiryState(unit.next_inspection_on, today, settings.inspection_warning_days)}
                             label={formatDate(unit.next_inspection_on)}
                           />
                         ) : (
@@ -436,9 +436,22 @@ const ItemPage = async ({ params }: { params: Promise<{ id: string }> }) => {
                         )}
                       </td>
                       <td className='px-3 py-2 text-right'>
-                        {covers(rights.stock, unit.location_id) ? (
-                          <UnitStatusButtons unitId={unit.id} assetNumber={unit.asset_number} status={unit.status} />
-                        ) : null}
+                        <div className='flex items-center justify-end gap-2'>
+                          {(covers(rights.inspect, unit.location_id) || covers(rights.stock, unit.location_id)) &&
+                          unit.status !== 'lost' &&
+                          unit.status !== 'retired' ? (
+                            <Link
+                              href={'/supplies/inspections/new?unit=' + unit.id}
+                              className='text-primary text-sm hover:underline'
+                              data-inspect-unit={unit.asset_number}
+                            >
+                              Inspect
+                            </Link>
+                          ) : null}
+                          {covers(rights.stock, unit.location_id) ? (
+                            <UnitStatusButtons unitId={unit.id} assetNumber={unit.asset_number} status={unit.status} />
+                          ) : null}
+                        </div>
                       </td>
                     </tr>
                   ))}

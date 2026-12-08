@@ -24,7 +24,9 @@ export const SUPPLY_KEYS = {
   view: 'supplies.view',
   issue: 'supplies.issue',
   stock: 'supplies.stock',
-  manage: 'supplies.manage'
+  manage: 'supplies.manage',
+  purchase: 'supplies.purchase',
+  inspect: 'supplies.inspect'
 } as const
 
 type RightName = keyof typeof SUPPLY_KEYS
@@ -110,7 +112,9 @@ export const companyTimeZone = async (organizationId: string) => {
 export const loadSupplySettings = async (organizationId: string): Promise<SupplySettings> => {
   const { data } = await db()
     .from('forge_supply_settings')
-    .select('allow_negative_stock, require_signature, allow_training_override, expiry_warning_days')
+    .select(
+      'allow_negative_stock, require_signature, allow_training_override, expiry_warning_days, require_count_approval, blind_counts, require_po_approval, enable_purchase_requests, inspection_warning_days'
+    )
     .eq('organization_id', organizationId)
     .maybeSingle()
 
