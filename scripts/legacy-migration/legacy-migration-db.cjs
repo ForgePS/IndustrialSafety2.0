@@ -78,6 +78,26 @@ const S_ORPHAN = id()
 const S_ON_IMPORTED = id()
 const IMPORTED_TEMPLATE = id()
 const IMPORTED_VERSION = id()
+const SC_PPE = id()
+const SC_HEAR = id()
+const R_MAIN = id()
+const R_NOSITE = id()
+const V_ACME = id()
+const IT_GLOVES = id()
+const IT_EAR = id()
+const IT_HARNESS = id()
+const IT_BOTH = id()
+const VA_LARGE = id()
+const LOT_A = id()
+const LOT_A2 = id()
+const U_H1 = id()
+const U_H2 = id()
+const A_GLOVES = id()
+const A_LOST = id()
+const X_RECEIVE = id()
+const X_ISSUE = id()
+const X_SCRAP = id()
+const X_RESERVE = id()
 const SUBJECT = `pw-legacy-sub-${RUN}`
 const DOMAIN = `pw-legacy-${RUN}.test`
 
@@ -261,6 +281,45 @@ const seedSource = () => {
       (${q(S_DRAFT)}, ${q(T)}, ${q(F_CHECK)}, null, null, 'DRAFT', ${json({ employee: '9999' })}, null, '{}'::jsonb, '2024-12-01 15:00+00', '2024-12-01 15:00+00', '2024-12-01 15:00+00'),
       (${q(S_ORPHAN)}, ${q(T)}, null, null, 'Lost', 'SUBMITTED', ${json({ a: 1 })}, null, ${json({ templateId: 'no-such-form' })}, '2025-05-01 15:00+00', '2025-05-01 15:00+00', '2025-05-01 15:00+00'),
       (${q(S_ON_IMPORTED)}, ${q(T)}, ${q(F_IMPORTED)}, null, null, 'SUBMITTED', ${json({ ack: true })}, null, '{}'::jsonb, '2025-05-02 15:00+00', '2025-05-02 15:00+00', '2025-05-02 15:00+00');
+
+    -- Safety Supplies: a system and a custom category, a supply room on the mill site and one with no site, a vendor
+    -- with a two-line address, gloves in sizes (max below min in 1.0), lot-controlled ear plugs with expiry (one lot
+    -- entered twice), harnesses (one on the shelf, one with Pat), an item that tracked lots and serials at once, stock
+    -- with a reservation, PPE held and PPE lost, and history: a receipt, an issue, a scrap and a reservation.
+    insert into industrial_supply_categories (id, tenant_id, code, name, is_system) values
+      (${q(SC_PPE)}, ${q(T)}, 'PPE', 'Personal Protective Equipment', true),
+      (${q(SC_HEAR)}, ${q(T)}, 'HEARING', 'Hearing protection', false);
+    insert into industrial_supply_locations (id, tenant_id, site_id, location_type, code, name) values
+      (${q(R_MAIN)}, ${q(T)}, ${q(SITE_MILL)}, 'SUPPLY_ROOM', 'MAIN', 'Main crib'),
+      (${q(R_NOSITE)}, ${q(T)}, null, 'VEHICLE', 'TRUCK', 'Truck 9');
+    insert into industrial_supply_vendors (id, tenant_id, vendor_number, name, address, sales_rep_name, status) values
+      (${q(V_ACME)}, ${q(T)}, 'VEN-000001', 'Acme Safety', E'1 Main St\nSuite 4\nLittle Rock AR', 'Kim', 'ACTIVE');
+    insert into industrial_supply_items (id, tenant_id, item_number, name, category_id, inventory_type, unit_of_measure, minimum_quantity, maximum_quantity,
+                                         reorder_point, lot_tracking_required, expiration_tracking_required, serial_tracking_required, inspection_required,
+                                         inspection_frequency_days, ansi_standard, primary_location_id, average_unit_cost) values
+      (${q(IT_GLOVES)}, ${q(T)}, 'SSI-000003', 'Cut gloves', ${q(SC_PPE)}, 'CONSUMABLE', 'pr', 5, 2, 10, false, false, false, false, null, 'ANSI A4', ${q(R_MAIN)}, 2.5),
+      (${q(IT_EAR)}, ${q(T)}, 'SSI-000004', 'Ear plugs', ${q(SC_HEAR)}, 'LOT_CONTROLLED', 'BOX', 0, null, 0, true, true, false, false, null, null, null, null),
+      (${q(IT_HARNESS)}, ${q(T)}, 'SSI-000005', 'Harness', ${q(SC_PPE)}, 'SERIALIZED', 'EA', 0, null, 0, false, false, true, true, 180, null, null, null),
+      (${q(IT_BOTH)}, ${q(T)}, 'SSI-000006', 'Gas monitor', null, 'REUSABLE', 'EA', 0, null, 0, true, false, true, false, null, null, null, null);
+    insert into industrial_supply_item_variants (id, tenant_id, item_id, variant_code, name) values (${q(VA_LARGE)}, ${q(T)}, ${q(IT_GLOVES)}, 'L', 'Large');
+    insert into industrial_supply_location_inventory (id, tenant_id, item_id, variant_id, location_id, quantity_on_hand, quantity_reserved, quantity_available, reorder_point, average_unit_cost) values
+      (${q(id())}, ${q(T)}, ${q(IT_GLOVES)}, ${q(VA_LARGE)}, ${q(R_MAIN)}, 38, 2, 36, 10, 2.5),
+      (${q(id())}, ${q(T)}, ${q(IT_EAR)}, null, ${q(R_MAIN)}, 105, 0, 105, null, null);
+    insert into industrial_supply_lots (id, tenant_id, item_id, location_id, lot_number, quantity, expiration_date, date_received, status, created_at) values
+      (${q(LOT_A)}, ${q(T)}, ${q(IT_EAR)}, ${q(R_MAIN)}, 'LOT-A', 100, '2027-01-01', '2025-01-02', 'CURRENT', '2025-01-02 12:00+00'),
+      (${q(LOT_A2)}, ${q(T)}, ${q(IT_EAR)}, ${q(R_MAIN)}, 'lot-a', 5, '2027-01-01', '2025-02-02', 'CURRENT', '2025-02-02 12:00+00');
+    insert into industrial_supply_serials (id, tenant_id, item_id, location_id, forge_asset_number, manufacturer_serial_number, assigned_personnel_id, condition, status, next_inspection_at) values
+      (${q(U_H1)}, ${q(T)}, ${q(IT_HARNESS)}, ${q(R_MAIN)}, 'FAS-000002', 'HX-1', null, 'GOOD', 'AVAILABLE', '2026-03-01 00:00+00'),
+      (${q(U_H2)}, ${q(T)}, ${q(IT_HARNESS)}, null, 'FAS-000003', 'HX-2', ${q(P_PAT)}, 'POOR', 'ASSIGNED', null);
+    insert into industrial_supply_employee_assignments (id, tenant_id, personnel_id, item_id, variant_id, serial_id, quantity, issue_date, replacement_due_date, status, return_condition, updated_at) values
+      (${q(A_GLOVES)}, ${q(T)}, ${q(P_PAT)}, ${q(IT_GLOVES)}, ${q(VA_LARGE)}, null, 1, '2025-06-01', '2025-12-01', 'ASSIGNED', null, '2025-06-01 12:00+00'),
+      (${q(A_LOST)}, ${q(T)}, ${q(P_SAM)}, ${q(IT_HARNESS)}, null, ${q(U_H2)}, 1, '2025-01-01', null, 'LOST', null, '2025-07-01 12:00+00');
+    insert into industrial_supply_transactions (id, tenant_id, item_id, variant_id, lot_id, transaction_type, quantity, previous_quantity, new_quantity, source_location_id,
+                                                destination_location_id, personnel_id, department_id, unit_cost, reason, performed_by, created_at) values
+      (${q(X_RECEIVE)}, ${q(T)}, ${q(IT_GLOVES)}, ${q(VA_LARGE)}, null, 'RECEIVE', 40, 0, 40, null, ${q(R_MAIN)}, null, null, 2.5, null, ${q(U_ADMIN)}, '2025-05-01 14:00+00'),
+      (${q(X_ISSUE)}, ${q(T)}, ${q(IT_GLOVES)}, ${q(VA_LARGE)}, null, 'ISSUE', -2, 40, 38, ${q(R_MAIN)}, null, ${q(P_PAT)}, ${q(DEPT_PACK)}, 2.5, null, ${q(U_ADMIN)}, '2025-05-02 14:00+00'),
+      (${q(X_SCRAP)}, ${q(T)}, ${q(IT_EAR)}, null, ${q(LOT_A)}, 'SCRAP', -1, 106, 105, ${q(R_MAIN)}, null, null, null, null, 'wet', null, '2025-05-03 14:00+00'),
+      (${q(X_RESERVE)}, ${q(T)}, ${q(IT_GLOVES)}, ${q(VA_LARGE)}, null, 'RESERVE', 0, 38, 38, ${q(R_MAIN)}, null, null, null, null, null, null, '2025-05-04 14:00+00');
   `)
 }
 
@@ -307,7 +366,7 @@ const cleanup = () => {
 
   try {
     asSuperuser(`begin; set local session_replication_role = replica;
-      ${['industrial_form_submissions', 'industrial_form_definitions', 'industrial_corrective_actions', 'forge_documents', 'industrial_osha_cases', 'industrial_incidents', 'industrial_personnel', 'industrial_positions', 'industrial_employment_types', 'industrial_departments', 'industrial_sites', 'membership_role_assignments', 'roles', 'user_tenant_memberships', 'authentication_identities', 'users', 'persons', 'tenant_settings']
+      ${['industrial_supply_transactions', 'industrial_supply_employee_assignments', 'industrial_supply_serials', 'industrial_supply_lots', 'industrial_supply_location_inventory', 'industrial_supply_item_variants', 'industrial_supply_items', 'industrial_supply_vendors', 'industrial_supply_locations', 'industrial_supply_categories', 'industrial_form_submissions', 'industrial_form_definitions', 'industrial_corrective_actions', 'forge_documents', 'industrial_osha_cases', 'industrial_incidents', 'industrial_personnel', 'industrial_positions', 'industrial_employment_types', 'industrial_departments', 'industrial_sites', 'membership_role_assignments', 'roles', 'user_tenant_memberships', 'authentication_identities', 'users', 'persons', 'tenant_settings']
         .map(table => `delete from ${table} where tenant_id in (${q(T)}, ${q(OTHER_T)});`)
         .join('\n')}
       delete from tenants where id in (${q(T)}, ${q(OTHER_T)});
@@ -549,8 +608,48 @@ const main = () => {
   assert.equal(linkOf('industrial_form_submissions', S_ORPHAN), '', 'no form to file it under')
   assert.equal(one(`select next_value from forge_form_submission_sequences where organization_id = ${q(ORG)} and submission_year = 2025`), '6')
 
+  // safety supplies: catalog, room, vendor, stock, lots, units, PPE and the history
+  assert.deepEqual(report.counts.supplies, { source: 21, copied: 0, toCopy: 20, skipped: 1 })
+  for (const expected of [/"Truck 9" has no site in 1\.0/, /maximum was below the minimum/, /tracked both lots and serial numbers/, /2 reserved in 1\.0 for open requests/, /Lot lot-a appears twice/, /1 reservation\(s\) left out/]) {
+    assert.ok(report.problems.some(item => expected.test(item.message)), `expected a supplies note matching ${expected}`)
+  }
+
+  const supply = (table, sourceTable, sourceId, columns) => one(`select concat_ws('|', ${columns}) from ${table} where id = ${q(linkOf(sourceTable, sourceId))}`)
+
+  assert.equal(
+    supply('forge_supply_items', 'industrial_supply_items', IT_GLOVES, `item_number, unit_of_measure, min_quantity, max_quantity is null, standards, (select code from forge_supply_categories c where c.id = category_id), primary_supply_location_id = ${q(linkOf('industrial_supply_locations', R_MAIN))}`),
+    'SSI-000003|PR|5.0000|t|ANSI A4|PPE|t',
+    'gloves: system category, maximum dropped, main room'
+  )
+  assert.equal(supply('forge_supply_items', 'industrial_supply_items', IT_EAR, `inventory_type, lot_tracking, expiration_tracking, (select is_system from forge_supply_categories c where c.id = category_id)`), 'lot_controlled|t|t|f', 'custom category added')
+  assert.equal(supply('forge_supply_items', 'industrial_supply_items', IT_BOTH, 'inventory_type, serial_tracking, lot_tracking'), 'serialized|t|f', 'serial numbers win over lots')
+  assert.equal(supply('forge_supply_items', 'industrial_supply_items', IT_HARNESS, 'inspection_interval_days'), '180')
+  assert.equal(supply('forge_supply_locations', 'industrial_supply_locations', R_MAIN, `code, kind, location_id = ${q(linkOf('industrial_sites', SITE_MILL))}`), 'MAIN|supply_room|t')
+  assert.equal(linkOf('industrial_supply_locations', R_NOSITE), '', 'no site: not copied')
+  assert.equal(supply('forge_supply_vendors', 'industrial_supply_vendors', V_ACME, 'vendor_number, address_line1, address_line2, contact_name, status'), 'VEN-000001|1 Main St|Suite 4, Little Rock AR|Kim|active')
+  assert.equal(
+    one(`select concat_ws('|', on_hand, reserved, reorder_point, average_cost) from forge_supply_stock where item_id = ${q(linkOf('industrial_supply_items', IT_GLOVES))}`),
+    '38.0000|0.0000|10.0000|2.5000',
+    'stock as 1.0 holds it, nothing reserved'
+  )
+  assert.equal(supply('forge_supply_lots', 'industrial_supply_lots', LOT_A, 'lot_number, quantity, expires_on, status'), 'LOT-A|105.0000|2027-01-01|current', 'the repeated lot is added to the first')
+  assert.equal(linkOf('industrial_supply_lots', LOT_A2), linkOf('industrial_supply_lots', LOT_A))
+  assert.equal(supply('forge_supply_serials', 'industrial_supply_serials', U_H1, 'asset_number, status, next_inspection_on'), 'FAS-000002|available|2026-03-01')
+  assert.equal(supply('forge_supply_serials', 'industrial_supply_serials', U_H2, `status, condition, assigned_personnel_id = ${q(pat)}, location_id = ${q(mill)}`), 'assigned|fair|t|t', "with Pat, at Pat's site")
+  assert.equal(supply('forge_supply_assignments', 'industrial_supply_employee_assignments', A_GLOVES, `status, replacement_due_on, location_id = ${q(mill)}, variant_id is not null`), 'assigned|2025-12-01|t|t')
+  assert.equal(supply('forge_supply_assignments', 'industrial_supply_employee_assignments', A_LOST, 'status, return_condition, return_disposition, returned_at is not null'), 'returned|lost|lost|t', "1.0's LOST is a return as lost")
+  assert.equal(
+    supply('forge_supply_movements', 'industrial_supply_transactions', X_ISSUE, `kind, quantity, on_hand_before, on_hand_after, personnel_id = ${q(pat)}, department_id is not null, performed_by is not null, created_at = '2025-05-02 14:00+00'`),
+    'issue|-2.0000|40.0000|38.0000|t|t|t|t'
+  )
+  assert.equal(supply('forge_supply_movements', 'industrial_supply_transactions', X_SCRAP, 'kind, reason, lot_id is not null'), 'adjust|Scrap in 1.0: wet|t')
+  assert.equal(linkOf('industrial_supply_transactions', X_RESERVE), '', 'reservations are left out')
+  assert.equal(one(`select string_agg(kind || ':' || last_value, ',' order by kind) from forge_supply_counters where organization_id = ${q(ORG)} and kind in ('FAS', 'SSI', 'VEN')`), 'FAS:3,SSI:6,VEN:1', 'copied numbers are not handed out again')
+
   // apply again: nothing new
   const again = cli(['apply', '--operator', 'Test Operator'])
+
+  assert.match(again, /supplies\s+21\s+20\s+0\s+1/)
 
   assert.match(again, /incidents\s+3\s+3\s+0\s+1/)
   assert.match(again, /files\s+5\s+2\s+0\s+3/)

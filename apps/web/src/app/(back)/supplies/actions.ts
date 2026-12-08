@@ -2,6 +2,8 @@
 
 import { revalidatePath } from 'next/cache'
 
+import { createServiceRoleClient } from '@repo/supabase/server'
+
 import { writeForgeAudit } from '@/lib/forgeAudit'
 import {
   companyWide,
@@ -31,6 +33,7 @@ import {
   text,
   uuidOrNull
 } from '@/lib/forgeSupplyRules'
+import { syncMonthlyDepartmentReport } from '@/lib/forgeSupplyReminders'
 import { supplySession } from '@/lib/forgeSupplyServer'
 import type { SupplySession } from '@/lib/forgeSupplyServer'
 
@@ -44,6 +47,8 @@ type Result = { error?: string; message?: string; id?: string }
 
 const NO_RIGHT = 'You do not have permission to do that here.'
 const NOT_FOUND = "That record wasn't found, or you can't change it."
+
+const serviceDb = () => createServiceRoleClient() as any
 
 const audit = (
   who: SupplySession,
@@ -725,17 +730,39 @@ export const saveSupplySettings = async (values: Partial<SupplySettings>): Promi
   const settings = normalizeSupplySettings({
     ...values,
     expiry_warning_days: Number(values.expiry_warning_days),
-    inspection_warning_days: Number(values.inspection_warning_days)
+    inspection_warning_days: Number(values.inspection_warning_days),
+    ppe_replacement_warning_days: Number(values.ppe_replacement_warning_days)
   })
 
   const problems = supplySettingsProblems(settings)
 
   if (problems.length) return { error: problems[0] }
-  const result = await supplyRpc('forge_supply_save_settings', { ...actor(who), p_data: settings })
+
+  // Port slice 28d: the monthly department report is a scheduled saved report in Reporting.
+  const { data: current } = await serviceDb()
+    .from('forge_supply_settings')
+    .select('monthly_report_id')
+    .eq('organization_id', who.organizationId)
+    .maybeSingle()
+
+  const monthly = await syncMonthlyDepartmentReport({
+    organizationId: who.organizationId,
+    userId: who.userId,
+    enabled: settings.monthly_department_report,
+    savedReportId: current?.monthly_report_id ?? null
+  })
+
+  if (monthly.error) return { error: monthly.error }
+
+  const result = await supplyRpc('forge_supply_save_settings', {
+    ...actor(who),
+    p_data: { ...settings, monthly_report_id: monthly.savedReportId }
+  })
 
   if (result.error) return { error: friendly(result.error) }
   await audit(who, 'supply_settings.updated', 'forge_supply_settings', who.organizationId, settings)
   refresh()
+  revalidatePath('/reporting')
 
   return { message: 'Settings saved.' }
 }

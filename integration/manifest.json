@@ -2,7 +2,7 @@
   "product": "forge-industrial-safety-2.0",
   "version": "2.0.0",
   "basePath": "/v2",
-  "schemaVersion": "20261216100000",
+  "schemaVersion": "20261217100000",
   "database": {
     "schema": "forge2",
     "ledger": "forge2.schema_migrations"
@@ -6416,6 +6416,7 @@
       "/api/osha/log",
       "/api/permits/cron",
       "/api/reporting/cron",
+      "/api/supplies/cron",
       "/api/support/[id]/attachments",
       "/api/support/attachments/[attachmentId]",
       "/api/training/completion-files/[id]",

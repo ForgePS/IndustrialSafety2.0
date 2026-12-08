@@ -2,7 +2,7 @@
 
 Phase 4 of [CONSOLIDATION_1X_INTO_2X_PLAN.md](CONSOLIDATION_1X_INTO_2X_PLAN.md). One 1.0 company (tenant) is copied into one 2.0 company (organization), then switched to 2.0 one module at a time.
 
-Covered so far: **structure** (sites, divisions, departments, positions), **users**, **personnel**, **incidents** (with their files), **OSHA** (cases and Form 300A), **corrective actions** and **forms** (with their submissions). Other modules come later.
+Covered so far: **structure** (sites, divisions, departments, positions), **users**, **personnel**, **incidents** (with their files), **OSHA** (cases and Form 300A), **corrective actions**, **forms** (with their submissions) and **safety supplies**. Other modules come later.
 
 ## The tool
 
@@ -31,9 +31,9 @@ Output goes to `.legacy-migration/` (git-ignored), or `--out <dir>`. **It holds 
 3. **Review the mapping file** (below). Every OSHA division needs a location; `plan` refuses a file with a mistake in it and lists each one.
 4. **Plan.** Read the counts and the notes in the report. Notes say what was changed or left out and why (for example "No severity in 1.0; set to Minor. Review it.").
 5. **Apply.** Running it again later copies only what isn't copied yet, so it can be re-run after fixing 1.0 data or the mapping. The counts list files on their own line; they're switched with `incidents`.
-6. **Spot-check in 2.0.** A few people, incidents, OSHA logs, corrective actions and form submissions, side by side with 1.0. Fix anything a note asked you to review.
+6. **Spot-check in 2.0.** A few people, incidents, OSHA logs, corrective actions, form submissions and supply rooms, side by side with 1.0. Fix anything a note asked you to review.
 7. **Verify.** It must pass before anything is switched.
-8. **Switch** each module (`structure`, `users`, `personnel`, `incidents`, `osha`, `corrective_actions`, `forms`), after checking it with the company. Then point the company's users at 2.0 for that module.
+8. **Switch** each module (`structure`, `users`, `personnel`, `incidents`, `osha`, `corrective_actions`, `forms`, `supplies`), after checking it with the company. Then point the company's users at 2.0 for that module.
 
 Between apply and switch, the company should stop entering data in 1.0 for those modules. If they don't, verify reports each record changed in 1.0 after it was copied. For most records it goes by 1.0's last-changed time. For users it compares their access and roles, and for Form 300A the details, because those can change without that time moving. **Records are copied once.** Bring the change across in 2.0 by hand, then run `verify --accept-changed yes`.
 
@@ -157,6 +157,19 @@ If PRM never used the form in 1.0, skip steps 2 to 5 and create it in 2.0 from [
 - Firebase submissions that name their form by its Firestore id are matched to it. A submission whose form isn't there isn't copied, with a note.
 - **Photos aren't copied yet.** 1.0 kept them inside the answers, not as files, and 2.0 keeps photos as evidence files. Each submission with photos gets a note, and they stay in the copied snapshot.
 - **Not carried over yet:** the policy text 1.0 adds to Producers Rice Mill's MVR consent form by code (`producers-mvr-policy.ts`). It is not part of the form in 1.0, so it has to be added to that form in 2.0 by hand.
+
+**Safety supplies.** The catalog, the supply rooms and what is in them, PPE held by people, and the stock history:
+- **Before the copy, finish open work in 1.0:** open supply requests, purchase orders, cycle counts, kits and recalls aren't copied. Close or receive them in 1.0 first, or recreate the open ones in 2.0 after the switch. Stock 1.0 had reserved for open requests is copied as on hand with nothing reserved, with a note, and 1.0's reservation history is left out.
+- **Categories** match 2.0's built-in ones by code. Others are added.
+- **Supply rooms** take their site's location. A room with no site isn't copied, and neither is its stock or history, with a note: 2.0 keeps every room at a location. A room whose code 2.0 already uses is copied as `<code>-1X`.
+- **Vendors** keep their number. One whose name 2.0 already has isn't copied.
+- **Items** keep their 1.0 number (`SSI-000001`) unless 2.0 already uses it; then it gets a suffix (`SSI-000001-1X-…`), with a note. Vendors do the same. 2.0 tracks lots or serial numbers, not both, and keeps expiry dates on lots. An item that tracked both keeps serial numbers. One that tracked expiry tracks lots too (a serialized one drops expiry). Each change gets a note. Required training is kept for the courses 2.0 finds by code. A maximum below the minimum is left empty. Short name, GL account and cost center go in the notes.
+- **Sizes, stock, lots and serialized units** are copied per room. A lot number that appears twice in one room is merged into the first, with the quantities added.
+- **PPE assignments:** assigned stays assigned. Returned and lost ones are copied as returned, a lost one with condition and disposition lost. The location comes from the unit, the lot, the person's site or the item's room.
+- **Stock history:** each 1.0 transaction becomes a 2.0 movement with its quantities before and after, so the movements and usage reports cover 1.0's history. Counts, scrap, damage and expiry write-offs become adjustments with the 1.0 type as the reason ("Scrap in 1.0: wet").
+- 2.0's item, unit and vendor numbering carries on after the copied numbers.
+- 1.0's issue records (who signed for what, with the signature) aren't copied; each issue is in the stock history as a movement, and the signed record stays in 1.0.
+- After the copy, **2.0's daily supply reminder** sends one digest of low stock, expiring lots and replacements due to each person who handles them. Copied PPE that is overdue for replacement is in it.
 
 **Not copied yet:** the other modules, and their files (inspection photos, discipline documents, messaging attachments). Every copied 1.0 row is kept whole in `forge_legacy_links.snapshot`, so nothing 2.0 has no field for is lost. That table, the runs and the cutover records are readable only by the server.
 

@@ -10,8 +10,10 @@ import { runFleetImport } from '@/lib/forgeFleetImport'
 import { mapCsvHeaders, mapCsvRow, VEHICLE_FIELD_BY_KEY } from '@/lib/forgeFleetImportRules'
 import { companyWideGrant } from '@/lib/forgeImportAccess'
 import type { DuplicateMode, ImportType, MappedImportRow } from '@/lib/forgeImportRules'
-import { changedSince, containerUnit, DOCK_IMPORT_KEYS, DOCK_UPDATE_KEYS, importMatchKeys, IMPORT_TARGET_TABLE, ppeKeys, RACK_IMPORT_KEYS, RACK_UPDATE_KEYS, updatePatch, warehouseRecordProblems } from '@/lib/forgeImportRules'
+import { changedSince, containerUnit, DOCK_IMPORT_KEYS, DOCK_UPDATE_KEYS, importMatchKeys, IMPORT_TARGET_TABLE, ppeKeys, RACK_IMPORT_KEYS, RACK_UPDATE_KEYS, SUPPLY_ITEM_SAVE_KEYS, SUPPLY_ITEM_UPDATE_KEYS, supplyTracking, updatePatch, warehouseRecordProblems } from '@/lib/forgeImportRules'
 import { personnelWriteErrorMessage, validatePersonnelStructure } from '@/lib/forgePersonnelStructure'
+import { companyTimeZone as supplyTimeZone, supplyRpc } from '@/lib/forgeSupplyAccess'
+import { friendly as supplyFriendly, todayIn as supplyTodayIn } from '@/lib/forgeSupplyRules'
 import { loadDock, loadRack, warehouseRpc } from '@/lib/forgeWarehouseAccess'
 
 /**
@@ -163,7 +165,7 @@ const matchIndex = (type: ImportType, records: { id: string; label: string; shap
   return index
 }
 
-const KEY_REASONS: Record<string, string> = { emp: 'employee number', email: 'email', code: 'code', name: 'name', tc: 'person, course and date', chem: 'product and manufacturer', vin: 'VIN', unit: 'unit number', rack: 'rack number', label: 'label and location', door: 'door number and location' }
+const KEY_REASONS: Record<string, string> = { emp: 'employee number', email: 'email', code: 'code', name: 'name', tc: 'person, course and date', chem: 'product and manufacturer', vin: 'VIN', unit: 'unit number', rack: 'rack number', label: 'label and location', door: 'door number and location', item: 'item number', barcode: 'barcode' }
 
 const findMatch = (type: ImportType, index: Map<string, { id: string; label: string }>, shape: Record<string, unknown>) => {
   for (const key of importMatchKeys(type, shape)) {
@@ -1624,6 +1626,266 @@ const docksAdapter: Adapter = {
   }
 }
 
+// ---------------------------------------------------------------------------
+// Safety supplies (port slice 28d)
+// ---------------------------------------------------------------------------
+
+type SupplyItemLite = {
+  id: string
+  item_number: string
+  name: string
+  barcode: string | null
+  sku: string | null
+  inventory_type: string
+  serial_tracking: boolean
+  lot_tracking: boolean
+  expiration_tracking: boolean
+}
+
+const loadSupplyItemsLite = (ctx: AdapterContext) =>
+  fetchAllRows<SupplyItemLite>(
+    () =>
+      db()
+        .from('forge_supply_items')
+        .select('id, item_number, name, barcode, sku, inventory_type, serial_tracking, lot_tracking, expiration_tracking')
+        .eq('organization_id', ctx.organizationId)
+        .is('archived_at', null)
+        .order('id'),
+    'Unable to load supply items'
+  )
+
+const supplyItemIndex = (items: SupplyItemLite[]) =>
+  matchIndex(
+    'supply_items',
+    items.map(item => ({ id: item.id, label: `${item.item_number} ${item.name}`, shape: item }))
+  )
+
+const loadSupplyItemRecord = (ctx: AdapterContext, id: string | null) => loadRecord('forge_supply_items', ctx.organizationId, id)
+
+const supplyItemSave = (ctx: AdapterContext, itemId: string | null, record: Record<string, any>) =>
+  supplyRpc<string>('forge_supply_item_save', {
+    p_organization_id: ctx.organizationId,
+    p_actor_user_id: ctx.userId,
+    p_item_id: itemId,
+    p_data: Object.fromEntries(SUPPLY_ITEM_SAVE_KEYS.map(key => [key, record[key] ?? (key === 'required_course_ids' ? [] : '')]))
+  })
+
+const supplyItemsAdapter: Adapter = {
+  prepare: async (ctx, rows) => {
+    const [items, categories] = await Promise.all([
+      loadSupplyItemsLite(ctx),
+      cached(ctx, 'supply_categories', async () => {
+        const { data } = await db().from('forge_supply_categories').select('id, code, name').eq('organization_id', ctx.organizationId).is('archived_at', null)
+
+        return (data || []) as { id: string; code: string; name: string }[]
+      })
+    ])
+
+    const index = supplyItemIndex(items)
+    const byId = new Map(items.map(item => [item.id, item]))
+
+    return rows.map(source => {
+      const row: PreparedRow = { ...source, mapped: { ...source.mapped }, problems: [...source.problems], warnings: [...source.warnings], existing: null }
+
+      if (present(row.mapped.category)) {
+        const token = norm(row.mapped.category)
+        const category = categories.find(item => norm(item.code) === token) || categories.find(item => norm(item.name) === token)
+
+        if (category) row.mapped.category_id = category.id
+        else row.problems.push(`Category "${row.mapped.category}" isn't set up in Safety Supplies.`)
+      }
+
+      row.existing = findMatch('supply_items', index, row.mapped)
+      const existing = row.existing ? byId.get(row.existing.id) : null
+      const type = row.mapped.inventory_type || existing?.inventory_type || 'consumable'
+
+      if (row.mapped.inventory_type) Object.assign(row.mapped, supplyTracking(type))
+      if (row.mapped.expiration_tracking === true && type !== 'lot_controlled') row.problems.push('Expiry is kept per lot: make the tracking lot_controlled.')
+
+      if (existing && row.mapped.inventory_type && row.mapped.inventory_type !== existing.inventory_type) {
+        row.warnings.push(`Tracking changes from ${existing.inventory_type.replace(/_/g, ' ')} to ${String(row.mapped.inventory_type).replace(/_/g, ' ')}; refused if the item has stock movements and that changes lot or serial tracking.`)
+      }
+
+      return row
+    })
+  },
+  apply: async (ctx, row) => {
+    const values = defined(Object.fromEntries(SUPPLY_ITEM_SAVE_KEYS.map(key => [key, present(row.mapped[key]) ? row.mapped[key] : undefined])))
+
+    if (row.operation === 'create') {
+      if (findMatch('supply_items', supplyItemIndex(await loadSupplyItemsLite(ctx)), row.mapped)) return { outcome: 'skipped', error: 'This item was added after the file was checked.' }
+      const saved = await supplyItemSave(ctx, null, { inventory_type: 'consumable', allow_requests: true, ...values })
+
+      if (saved.error || !saved.data) return { outcome: 'failed', error: supplyFriendly(saved.error || 'Unable to save the item.') }
+      const after = (await loadSupplyItemRecord(ctx, saved.data)) as Record<string, any>
+
+      await audit(ctx, 'supply_item.created', 'forge_supply_item', after.id, after)
+
+      return { outcome: 'created', targetId: after.id, before: null, after, rollbackClass: 'reversible' }
+    }
+
+    const existing = await loadSupplyItemRecord(ctx, row.duplicate_of)
+
+    if (!existing || existing.archived_at) return { outcome: 'failed', error: 'The matching item no longer exists. Check the file again.' }
+    const patch = updatePatch(existing, values)
+    const keys = Object.keys(patch).filter(key => SUPPLY_ITEM_UPDATE_KEYS.includes(key))
+
+    if (!keys.length) return { outcome: 'skipped', error: 'Nothing to change.' }
+    const saved = await supplyItemSave(ctx, existing.id, { ...existing, ...pick(patch, keys) })
+
+    if (saved.error) return { outcome: 'failed', error: supplyFriendly(saved.error) }
+    const after = (await loadSupplyItemRecord(ctx, existing.id)) as Record<string, any>
+
+    await audit(ctx, 'supply_item.updated', 'forge_supply_item', existing.id, pick(after, keys), pick(existing, keys))
+
+    return { outcome: 'updated', targetId: existing.id, before: pick(existing, keys), after: pick(after, keys), rollbackClass: 'compensating' }
+  },
+  rollback: async (ctx, row) => {
+    const current = await loadSupplyItemRecord(ctx, row.target_id)
+
+    if (!current) return { reversed: true, note: 'Already removed.' }
+
+    if (row.status === 'created') {
+      const removed = await supplyRpc('forge_supply_item_remove_imported', { p_organization_id: ctx.organizationId, p_actor_user_id: ctx.userId, p_item_id: current.id })
+
+      if (removed.error) return { reversed: false, note: `Kept: ${supplyFriendly(removed.error)}` }
+      await audit(ctx, 'supply_item.removed', 'forge_supply_item', current.id, null, current)
+
+      return { reversed: true, note: null }
+    }
+
+    const before = row.before_data || {}
+    const changed = changedSince(current, row.after_data || {}, Object.keys(before))
+
+    if (changed.length) return { reversed: false, note: changedNote(changed) }
+    if (current.archived_at) return { reversed: false, note: 'Kept: the item was archived after the import.' }
+    const saved = await supplyItemSave(ctx, current.id, { ...current, ...before })
+
+    if (saved.error) return { reversed: false, note: `Kept: ${supplyFriendly(saved.error)}` }
+    await audit(ctx, 'supply_item.restored', 'forge_supply_item', current.id, before, pick(current, Object.keys(before)))
+
+    return { reversed: true, note: null }
+  }
+}
+
+type SupplyRoomLite = { id: string; code: string; name: string; location_id: string }
+
+const supplyStockAdapter: Adapter = {
+  prepare: async (ctx, rows) => {
+    const [items, locations, today] = await Promise.all([
+      loadSupplyItemsLite(ctx),
+      loadLocations(ctx),
+      cached(ctx, 'supply_today', async () => supplyTodayIn(await supplyTimeZone(ctx.organizationId)))
+    ])
+
+    const [roomsResult, variantsResult, stock] = await Promise.all([
+      db().from('forge_supply_locations').select('id, code, name, location_id').eq('organization_id', ctx.organizationId).is('archived_at', null),
+      db().from('forge_supply_variants').select('id, item_id, code, name').eq('organization_id', ctx.organizationId).is('archived_at', null),
+      fetchAllRows<{ item_id: string; variant_id: string | null; supply_location_id: string; on_hand: number }>(
+        () => db().from('forge_supply_stock').select('item_id, variant_id, supply_location_id, on_hand').eq('organization_id', ctx.organizationId).order('id'),
+        'Unable to load stock'
+      )
+    ])
+
+    const rooms = (roomsResult.data || []) as SupplyRoomLite[]
+    const variants = (variantsResult.data || []) as { id: string; item_id: string; code: string; name: string }[]
+    const onHand = new Map(stock.map(line => [`${line.item_id}|${line.variant_id || ''}|${line.supply_location_id}`, Number(line.on_hand)]))
+
+    return rows.map(source => {
+      const row: PreparedRow = { ...source, mapped: { ...source.mapped }, problems: [...source.problems], warnings: [...source.warnings], existing: null }
+      const token = norm(row.mapped.item)
+
+      const matches = items.filter(item => norm(item.item_number) === token || (item.barcode && norm(item.barcode) === token) || (item.sku && norm(item.sku) === token))
+      const named = matches.length ? matches : items.filter(item => norm(item.name) === token)
+      const item = named.length === 1 ? named[0] : null
+
+      if (!named.length) row.problems.push(`Item "${row.mapped.item}" isn't in the supply catalog.`)
+      else if (named.length > 1) row.problems.push(`More than one item is called "${row.mapped.item}"; give its item number.`)
+
+      resolveLocation(ctx, locations, row, { required: false })
+      const roomToken = norm(row.mapped.supply_room)
+      const candidates = rooms.filter(room => (norm(room.code) === roomToken || norm(room.name) === roomToken) && (!row.mapped.location_id || room.location_id === row.mapped.location_id))
+
+      if (!candidates.length) row.problems.push(`Supply room "${row.mapped.supply_room}" wasn't found${row.mapped.location_id ? ' at that location' : ''}.`)
+      else if (candidates.length > 1) row.problems.push(`More than one supply room is called "${row.mapped.supply_room}"; give the location or the room code.`)
+      else {
+        row.mapped.supply_location_id = candidates[0].id
+        row.mapped.location_id = candidates[0].location_id
+      }
+
+      if (item) {
+        row.mapped.item_id = item.id
+        const sizes = variants.filter(variant => variant.item_id === item.id)
+
+        if (present(row.mapped.size)) {
+          const size = sizes.find(variant => norm(variant.code) === norm(row.mapped.size)) || sizes.find(variant => norm(variant.name) === norm(row.mapped.size))
+
+          if (size) row.mapped.variant_id = size.id
+          else row.problems.push(`${item.name} has no size "${row.mapped.size}".`)
+        } else if (sizes.length) row.problems.push(`${item.name} comes in sizes; give the size.`)
+
+        if (item.serial_tracking) row.problems.push(`${item.name} is serialized: receive it on the Receive page with its serial numbers.`)
+        if (item.lot_tracking && !present(row.mapped.lot_number)) row.problems.push(`${item.name} is tracked by lot: give the lot.`)
+        if (!item.lot_tracking && (present(row.mapped.lot_number) || present(row.mapped.expires_on))) row.warnings.push(`${item.name} isn't tracked by lot, so the lot and expiry are not kept.`)
+        if (item.expiration_tracking && !present(row.mapped.expires_on)) row.problems.push(`Give the expiry date for ${item.name}.`)
+        if (row.mapped.expires_on && String(row.mapped.expires_on) < today) row.problems.push('That stock is already expired.')
+        if (row.mapped.received_on && String(row.mapped.received_on) > today) row.problems.push("Received on can't be in the future.")
+
+        const held = row.mapped.supply_location_id ? onHand.get(`${item.id}|${row.mapped.variant_id || ''}|${row.mapped.supply_location_id}`) : undefined
+
+        if (held) row.warnings.push(`The room already holds ${held}; this adds to it.`)
+      }
+
+      if (!item?.lot_tracking) {
+        delete row.mapped.lot_number
+        delete row.mapped.manufacturer_lot
+        delete row.mapped.expires_on
+      }
+
+      return row
+    })
+  },
+  apply: async (ctx, row) => {
+    if (row.operation !== 'create') return { outcome: 'skipped', error: 'Opening stock is only ever added.' }
+
+    const received = await supplyRpc<{ movement_id: string }>('forge_supply_receive', {
+      p_organization_id: ctx.organizationId,
+      p_actor_user_id: ctx.userId,
+      p_data: {
+        item_id: row.mapped.item_id,
+        variant_id: row.mapped.variant_id ?? '',
+        supply_location_id: row.mapped.supply_location_id,
+        quantity: row.mapped.quantity,
+        unit_cost: row.mapped.unit_cost ?? '',
+        lot_number: row.mapped.lot_number ?? '',
+        manufacturer_lot: row.mapped.manufacturer_lot ?? '',
+        expires_on: row.mapped.expires_on ?? '',
+        received_on: row.mapped.received_on ?? '',
+        reason: `Opening stock: ${ctx.fileName}`.slice(0, 500)
+      }
+    })
+
+    if (received.error || !received.data?.movement_id) return { outcome: 'failed', error: supplyFriendly(received.error || 'Unable to receive the stock.') }
+    const after = (await loadRecord('forge_supply_movements', ctx.organizationId, received.data.movement_id)) as Record<string, any>
+
+    await audit(ctx, 'supply_stock.received', 'forge_supply_movement', after.id, after)
+
+    // A receipt is reversed by an adjustment (the ledger keeps both), so it is compensating, not reversible.
+    return { outcome: 'created', targetId: after.id, before: null, after, rollbackClass: 'compensating' }
+  },
+  rollback: async (ctx, row) => {
+    const current = await loadRecord('forge_supply_movements', ctx.organizationId, row.target_id)
+
+    if (!current) return { reversed: true, note: 'Already removed.' }
+    const reversed = await supplyRpc('forge_supply_receipt_remove_imported', { p_organization_id: ctx.organizationId, p_actor_user_id: ctx.userId, p_movement_id: current.id })
+
+    if (reversed.error) return { reversed: false, note: `Kept: ${supplyFriendly(reversed.error)}` }
+    await audit(ctx, 'supply_stock.reversed', 'forge_supply_movement', current.id, { reversed_by: reversed.data ?? null }, current)
+
+    return { reversed: true, note: null }
+  }
+}
+
 export const IMPORT_ADAPTERS: Record<ImportType, Adapter> = {
   personnel: personnelAdapter,
   locations: locationsAdapter,
@@ -1634,7 +1896,9 @@ export const IMPORT_ADAPTERS: Record<ImportType, Adapter> = {
   chemicals: chemicalsAdapter,
   chemical_containers: containersAdapter,
   warehouse_racks: racksAdapter,
-  warehouse_docks: docksAdapter
+  warehouse_docks: docksAdapter,
+  supply_items: supplyItemsAdapter,
+  supply_stock: supplyStockAdapter
 }
 
 export const targetTable = (type: ImportType) => IMPORT_TARGET_TABLE[type]

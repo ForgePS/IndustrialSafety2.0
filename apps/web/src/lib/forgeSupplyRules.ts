@@ -102,6 +102,13 @@ export type SupplySettings = {
   require_po_approval: boolean
   enable_purchase_requests: boolean
   inspection_warning_days: number
+
+  /** Port slice 28d: the daily reminders, and how far ahead PPE replacement is reminded. */
+  reminders_enabled: boolean
+  ppe_replacement_warning_days: number
+
+  /** Port slice 28d: 1.0's monthly department usage email (a scheduled saved report in Reporting). */
+  monthly_department_report: boolean
 }
 
 export const DEFAULT_SUPPLY_SETTINGS: SupplySettings = {
@@ -113,7 +120,10 @@ export const DEFAULT_SUPPLY_SETTINGS: SupplySettings = {
   blind_counts: false,
   require_po_approval: false,
   enable_purchase_requests: true,
-  inspection_warning_days: 14
+  inspection_warning_days: 14,
+  reminders_enabled: true,
+  ppe_replacement_warning_days: 30,
+  monthly_department_report: false
 }
 
 export const normalizeSupplySettings = (row: Partial<SupplySettings> | null | undefined): SupplySettings => ({
@@ -125,7 +135,11 @@ export const normalizeSupplySettings = (row: Partial<SupplySettings> | null | un
   blind_counts: row?.blind_counts ?? DEFAULT_SUPPLY_SETTINGS.blind_counts,
   require_po_approval: row?.require_po_approval ?? DEFAULT_SUPPLY_SETTINGS.require_po_approval,
   enable_purchase_requests: row?.enable_purchase_requests ?? DEFAULT_SUPPLY_SETTINGS.enable_purchase_requests,
-  inspection_warning_days: Number(row?.inspection_warning_days) || DEFAULT_SUPPLY_SETTINGS.inspection_warning_days
+  inspection_warning_days: Number(row?.inspection_warning_days) || DEFAULT_SUPPLY_SETTINGS.inspection_warning_days,
+  reminders_enabled: row?.reminders_enabled ?? DEFAULT_SUPPLY_SETTINGS.reminders_enabled,
+  ppe_replacement_warning_days:
+    Number(row?.ppe_replacement_warning_days) || DEFAULT_SUPPLY_SETTINGS.ppe_replacement_warning_days,
+  monthly_department_report: row?.monthly_department_report ?? DEFAULT_SUPPLY_SETTINGS.monthly_department_report
 })
 
 export const supplySettingsProblems = (settings: SupplySettings) => {
@@ -143,6 +157,12 @@ export const supplySettingsProblems = (settings: SupplySettings) => {
     settings.inspection_warning_days > 365
   )
     problems.push('Warn about inspections due between 1 and 365 days ahead.')
+  if (
+    !Number.isInteger(settings.ppe_replacement_warning_days) ||
+    settings.ppe_replacement_warning_days < 1 ||
+    settings.ppe_replacement_warning_days > 365
+  )
+    problems.push('Remind about PPE replacement between 1 and 365 days ahead.')
 
   return problems
 }
