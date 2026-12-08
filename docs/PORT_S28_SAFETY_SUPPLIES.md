@@ -4,6 +4,7 @@
 
 - **28a:** the catalog, supply rooms, stock, receiving, issuing with training checks and signatures, returns, transfers, adjustments, PPE assignments and the movement record.
 - **28b:** employee requests and QR request stations (see [Part 28b](#part-28b-requests-and-request-stations)).
+- **28c:** vendors, purchasing and receiving, reorder, counts, unit inspections, kits and recalls (see [Part 28c](#part-28c-purchasing-counts-inspections-kits-and-recalls)).
 
 Menu: **Equipment & Operations** → Safety Supplies (`/supplies`), and **My supply requests** (`/supplies/my-requests`) for everyone who can request.
 
@@ -158,9 +159,99 @@ Run from `apps/web`:
   - Deny with a reason, and an employee cancelling their own request.
   - Archiving the station and its QR code.
 
+## Part 28c: purchasing, counts, inspections, kits and recalls
+
+### What changed from 1.0
+
+- **Receiving an order is receiving stock.** In 1.0 a purchase order and the stock it brought in were kept apart. Receiving against an order now goes through the 28a receive, so lots, expiry dates, serial numbers, the weighted average cost and the movement record all apply. Each delivery is a receipt (RCT-) that can't be edited.
+- **Orders can be received in parts and closed short.** An order is part received until every line is in. When the rest isn't coming, it is closed short with a reason.
+- **Approval by someone else.** With "purchase orders need approval" on, an order is approved before it is marked ordered, and the person who wrote it can't approve it.
+- **Reorder knows what is on order.** The suggested quantity for low stock takes off what is already on open orders to that supply room, and a draft is made per preferred vendor and room.
+- **Counts adjust from the stock as it is when posted.** Stock moving while a count is under way isn't lost: the count posts its difference to the current stock. Lots are counted one by one; serialized units are inspected, not counted. Only one count can be open per room.
+- **A failed inspection takes the unit out of use.** A unit in stock that fails comes off available stock and goes out of service. A unit with a person that fails is marked unsafe so it is returned. Passing can put an out-of-service unit back.
+- **Kits are restocked from a supply room.** A restock takes stock first-expiring-lot first and records what went in. A kit's status (ready, needs restock, has expired items) follows its contents.
+- **Recalls find what is affected.** A recall lists the lots and serial numbers (or every one of the item), then finds them in stock and with people. Each is quarantined, removed or cleared, and a held unit has to come back first.
+
+### Vendors and purchasing
+
+- **Vendors** (VEN-): contact, account number, terms and address. For each item they sell: part number, price, pack size, minimum order, lead time and whether they are the preferred vendor (one per item and size).
+- **Purchase orders** (PO-): a vendor, the supply room it ships to, lines (catalog items with sizes, or something described), tax and shipping. A line's cost defaults to the vendor's price, then the item's last or standard cost.
+
+| Step | What it does |
+|---|---|
+| Approve | Only from draft. With approval required, not by the writer. |
+| Mark as ordered | The order date (today when blank), expected date (from the vendor's lead time when blank) and the vendor's reference |
+| Receive | What came in on each line, with lot, expiry and serials. Never more than is still to come. Updates the vendor's last price. |
+| Close short | Only when part received. Needs a reason. |
+| Cancel | Before anything is received. Purchase requests on it go back to approved. |
+
+- **Reorder low stock** lists stock at or under its reorder point in the rooms the person buys for, with what is on order and the preferred vendor. Chosen rows become draft orders. Rows without a preferred vendor are ordered by hand.
+- **Purchase requests** (PRQ-): anyone who stocks or buys at a room can ask purchasing to buy something, with estimated costs and a needed-by date. Purchasing approves or rejects it, then puts it on a new draft order or one already going to the same room. The requester can cancel their own. The setting "people may raise purchase requests" turns them off.
+
+### Counts
+
+A count (CNT-) is a cycle count, a full count or a spot check of a supply room, optionally of one category. It can be blind (expected quantities hidden while counting). Counts are saved as you go and submitted once every line is counted. With "counts need approval" on, a count with differences waits for a manager, who approves it (stock is adjusted) or sends it back to be recounted.
+
+### Inspections
+
+Serialized units due or overdue for inspection are listed, using the item's inspection interval and the inspection warning window (14 days by default). An inspection records the kind, date, inspector, a checklist, pass or fail, the unit's condition, deficiencies, corrective action and the next date. Inspections can't be edited or deleted.
+
+### Kits
+
+A kit (KIT-) is a first aid, spill, eyewash, AED, fire, trauma or other kit kept at a place and restocked from a supply room. It lists what should be in it. A check records what was found and when items expire. A restock fills what is short. Kits can be put out of service and archived.
+
+### Recalls
+
+A recall (RCL-) holds the notice: title, manufacturer, reference, item, model, lots and serial numbers, and what to do. Saving it looks for what is affected, and "Look again" looks again. Each record found is quarantined, removed from stock or cleared as not affected. The recall closes once nothing is left open; quarantined items may stay held for the maker.
+
+### Settings
+
+Purchase orders need approval (off), people may raise purchase requests (on), counts need approval (off), blind counts by default (off), and the warning window for inspections and kit checks (14 days).
+
+### Access
+
+| Permission | Lets people | Default roles |
+|---|---|---|
+| `supplies.purchase` | Vendors, purchase orders, reorder, and deciding and ordering purchase requests at the location | Location administrator, company administrator, owner |
+| `supplies.inspect` | Inspect serialized units and check kits | Supervisor, location administrator, company administrator, owner |
+
+Receiving against an order needs `supplies.purchase` or `supplies.stock`. Counts need `supplies.stock`, and approving them `supplies.manage`. Setting up kits and recalls needs `supplies.manage`. Restocking kits and dealing with what a recall found needs `supplies.stock` (or `supplies.manage`) where it is.
+
+### Files
+
+- **Database:** `20261216100000_s28c_supply_purchasing.sql`. It creates:
+  - Tables: vendors and vendor items, purchase orders and lines, purchase requests and lines, receipts and receipt lines, counts and count lines, inspections, kits, kit contents and kit checks, recalls and recall matches.
+  - 46 `forge_supply_*` functions, including new versions of the 28a apply, receive and adjust functions that link movements to receipts, counts, kits and recalls.
+  - The five new settings, extended guards, RLS, and the two permissions with their grants.
+- **Rules:** `src/lib/forgeSupplyRules.ts` (order totals, line and receiving checks, what each status allows, count progress, due dates, inspection checks, kit status and shortfall, recall actions).
+- **Server:** `src/lib/forgeSupplyPurchasing.ts` (loaders), `src/app/(back)/supplies/purchasingActions.ts` and `purchasingData.ts`.
+- **Pages:** `src/app/(back)/supplies/vendors/`, `orders/` (with `reorder/` and `requests/`), `counts/`, `inspections/`, `kits/` and `recalls/`, with components in `src/components/supplies/` (`PurchasingForms`, `CountForms`, `InspectionForm`, `KitForms`, `RecallForms`, `SupplyDialog`, `ActivityCard`, and `formLines` for the form rows the server pages build).
+
+### Tests
+
+Run from `apps/web`:
+
+- **Rules:** `node --experimental-strip-types --test tests/port-s28c-supply-purchasing-rules.test.cjs` (11 tests).
+- **Database:** `node tests/port-s28c-supply-purchasing-db.cjs` (10 groups). Covers:
+  - Vendors and what they sell.
+  - Purchase requests: approve, reject, order, back to approved, cancel.
+  - Purchase orders: lines, approval by someone else, ordering, receiving in parts, closing short and cancelling.
+  - Reorder: the preferred vendor, less what is on order.
+  - Counts: per lot, stock moving during the count, approval, sending back, one open count per room.
+  - Inspections, kits and recalls.
+  - The guards, and the permissions and grants.
+- **Browser:** `tests/port-s28c-supply-purchasing.spec.cjs` (8 tests). Covers:
+  - A vendor and its preferred item.
+  - Reorder to a draft order, marked ordered, part received with the stock checked, and closed short.
+  - A purchase request approved and put on an order.
+  - A count that posts a missing item.
+  - A failed inspection taking a unit out of service.
+  - A kit set up and restocked from the supply room.
+  - A recall found, quarantined and closed.
+  - The new settings on the settings page.
+
 ## Remaining
 
-- **28c:** vendors, purchase requests and orders with receipts, cycle counts, kits, inspections of serialized units, and recalls.
 - **28d:**
   - Reports in Reporting, and the monthly department usage email.
   - Reminders for low stock, expiring lots, PPE replacement and inspections.

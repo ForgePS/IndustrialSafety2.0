@@ -593,7 +593,14 @@ export const SupplySettingsForm = ({ initial }: { initial: SupplySettings }) => 
   const { pending, run } = useRun()
 
   const box = (
-    key: 'allow_negative_stock' | 'require_signature' | 'allow_training_override',
+    key:
+      | 'allow_negative_stock'
+      | 'require_signature'
+      | 'allow_training_override'
+      | 'require_count_approval'
+      | 'blind_counts'
+      | 'require_po_approval'
+      | 'enable_purchase_requests',
     label: string,
     hint: string
   ) => (
@@ -642,6 +649,38 @@ export const SupplySettingsForm = ({ initial }: { initial: SupplySettings }) => 
           onChange={event => setValues(current => ({ ...current, expiry_warning_days: Number(event.target.value) }))}
           className={field}
           data-setting='expiry_warning_days'
+        />
+      </label>
+      <h3 className='mt-2 text-sm font-semibold'>Purchasing</h3>
+      {box(
+        'require_po_approval',
+        'Purchase orders need approval',
+        'An order is approved before it is marked ordered, and not by the person who wrote it.'
+      )}
+      {box(
+        'enable_purchase_requests',
+        'People may raise purchase requests',
+        'Stock keepers ask purchasing to buy something; approved requests go on an order.'
+      )}
+      <h3 className='mt-2 text-sm font-semibold'>Counts and inspections</h3>
+      {box(
+        'require_count_approval',
+        'Counts need approval before stock is adjusted',
+        'A manager reviews the differences; otherwise a submitted count adjusts stock at once.'
+      )}
+      {box('blind_counts', 'Blind counts by default', 'Counters do not see the expected quantity while counting.')}
+      <label className='flex max-w-xs flex-col gap-1 text-sm font-medium'>
+        Warn about inspections and kit checks due within (days)
+        <input
+          type='number'
+          min={1}
+          max={365}
+          value={values.inspection_warning_days}
+          onChange={event =>
+            setValues(current => ({ ...current, inspection_warning_days: Number(event.target.value) }))
+          }
+          className={field}
+          data-setting='inspection_warning_days'
         />
       </label>
       <Button type='submit' disabled={pending} className='self-start'>
