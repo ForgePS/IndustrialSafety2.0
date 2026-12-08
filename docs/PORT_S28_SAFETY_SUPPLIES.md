@@ -219,7 +219,7 @@ Receiving against an order needs `supplies.purchase` or `supplies.stock`. Counts
 
 ### Files
 
-- **Database:** `20261215100000_s28c_supply_purchasing.sql`. It creates:
+- **Database:** `20261216100000_s28c_supply_purchasing.sql`. It creates:
   - Tables: vendors and vendor items, purchase orders and lines, purchase requests and lines, receipts and receipt lines, counts and count lines, inspections, kits, kit contents and kit checks, recalls and recall matches.
   - 46 `forge_supply_*` functions, including new versions of the 28a apply, receive and adjust functions that link movements to receipts, counts, kits and recalls.
   - The five new settings, extended guards, RLS, and the two permissions with their grants.
