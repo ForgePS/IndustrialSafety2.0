@@ -123,7 +123,7 @@ const CountsPage = async ({
                       </td>
                       <td className='px-3 py-2'>
                         {progress.counted} of {progress.total}
-                        {progress.differences ? (
+                        {progress.differences && !(count.blind && count.status === 'in_progress') ? (
                           <span className='text-textSecondary block text-xs'>{progress.differences} different</span>
                         ) : null}
                       </td>

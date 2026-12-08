@@ -11,6 +11,7 @@ import {
   loadOrder,
   loadPurchaseRequest,
   loadRecall,
+  liveMatchLocations,
   loadRecallMatches,
   loadVendor,
   loadVendorItem
@@ -973,7 +974,11 @@ export const actOnRecall = async (
   const matches = await loadRecallMatches(who.organizationId, recall.id, (matchIds || []).filter(isUuid).slice(0, 500))
 
   if (!matches.length) return { error: 'Choose what the action applies to.' }
-  if (matches.some(match => !can(who, match.location_id, 'stock', 'manage'))) return { error: NO_RIGHT }
+
+  // Rights where each unit, lot or stock row is now, not where the recall found it: it may have moved since.
+  const live = await liveMatchLocations(who.organizationId, matches)
+
+  if (matches.some(match => !can(who, live.get(match.id), 'stock', 'manage'))) return { error: NO_RIGHT }
 
   const data = {
     match_ids: matches.map(match => match.id),

@@ -145,7 +145,9 @@ export type SheetLine = {
   label: string
   lot: string | null
   unit_of_measure: string
-  expected: number
+
+  /** Null on a blind count while it is being counted: the browser never gets it. */
+  expected: number | null
   counted: number | null
   note: string | null
 }
@@ -177,7 +179,7 @@ export const CountSheet = ({
   )
 
   const progress = countProgress(
-    lines.map(line => ({ expected: line.expected, counted: numberOrNull(values[line.id].counted) }))
+    lines.map(line => ({ expected: line.expected ?? 0, counted: numberOrNull(values[line.id].counted) }))
   )
 
   const changed = lines.filter(
@@ -228,7 +230,7 @@ export const CountSheet = ({
           <tbody>
             {lines.map(line => {
               const counted = numberOrNull(values[line.id].counted)
-              const difference = counted === null ? null : counted - line.expected
+              const difference = counted === null || line.expected === null ? null : counted - line.expected
 
               return (
                 <tr
@@ -242,7 +244,7 @@ export const CountSheet = ({
                   </td>
                   {blind ? null : (
                     <td className='px-3 py-2'>
-                      {formatQuantity(line.expected)} {line.unit_of_measure}
+                      {line.expected === null ? '' : formatQuantity(line.expected)} {line.unit_of_measure}
                     </td>
                   )}
                   <td className='px-3 py-2'>

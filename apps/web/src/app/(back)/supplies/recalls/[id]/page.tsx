@@ -8,7 +8,7 @@ import { ActivityCard } from '@/components/supplies/ActivityCard'
 import { RecallButtons, RecallMatches } from '@/components/supplies/RecallForms'
 import { Fact, RecallStatusBadge, SupplyHeader, SupplyTabs } from '@/components/supplies/SupplyBadges'
 import { companyTimeZone, covers, nameMaps, supplyActivity, unitAndLotLabels, userNames } from '@/lib/forgeSupplyAccess'
-import { heldStatus, loadRecall, recallMatches } from '@/lib/forgeSupplyPurchasing'
+import { heldStatus, liveMatchLocations, loadRecall, recallMatches } from '@/lib/forgeSupplyPurchasing'
 import { formatDate, isUuid } from '@/lib/forgeSupplyRules'
 import { supplyPage } from '@/lib/forgeSupplyServer'
 
@@ -38,10 +38,11 @@ const RecallPage = async ({ params }: { params: Promise<{ id: string }> }) => {
 
   const matches = matchMap.get(recall.id) || []
 
-  const [held, labels, users] = await Promise.all([
+  const [held, labels, users, live] = await Promise.all([
     heldStatus(page.organizationId, matches),
     unitAndLotLabels(page.organizationId, [], matches.map(match => match.lot_id || '').filter(Boolean)),
-    userNames(activity.map(row => row.actor_user_id || ''))
+    userNames(activity.map(row => row.actor_user_id || '')),
+    liveMatchLocations(page.organizationId, matches)
   ])
 
   const open = recall.status === 'open'
@@ -71,7 +72,7 @@ const RecallPage = async ({ params }: { params: Promise<{ id: string }> }) => {
       status: match.status,
       note: match.note,
       held: held.held(match),
-      can_act: covers(page.rights.stock, match.location_id) || covers(page.rights.manage, match.location_id)
+      can_act: covers(page.rights.stock, live.get(match.id)) || covers(page.rights.manage, live.get(match.id))
     }
   })
 

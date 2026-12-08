@@ -58,6 +58,9 @@ const CountPage = async ({ params }: { params: Promise<{ id: string }> }) => {
   const canApprove = covers(page.rights.manage, count.location_id)
   const progress = countProgress(lines)
 
+  // A blind count under way keeps what is expected, and so how many lines differ, on the server.
+  const hidden = count.blind && count.status === 'in_progress'
+
   return (
     <div className='flex flex-col gap-6'>
       <SupplyHeader
@@ -81,7 +84,7 @@ const CountPage = async ({ params }: { params: Promise<{ id: string }> }) => {
               {count.category_id ? categories.find(category => category.id === count.category_id)?.name : 'Everything'}
             </Fact>
             <Fact label='Blind'>{count.blind ? 'Yes, expected quantities are hidden while counting' : null}</Fact>
-            <Fact label='Progress'>{`${progress.counted} of ${progress.total} counted${progress.differences ? `, ${progress.differences} different` : ''}`}</Fact>
+            <Fact label='Progress'>{`${progress.counted} of ${progress.total} counted${!hidden && progress.differences ? `, ${progress.differences} different` : ''}`}</Fact>
             <Fact label='Submitted'>
               {count.submitted_at
                 ? `${formatDate(count.submitted_at)} by ${users.get(count.submitted_by || '') || 'someone'}`
@@ -111,11 +114,11 @@ const CountPage = async ({ params }: { params: Promise<{ id: string }> }) => {
               label: itemLabel(names, line.item_id, line.variant_id),
               lot: line.lot_id ? labels.lots.get(line.lot_id) || null : null,
               unit_of_measure: names.items.get(line.item_id)?.unit_of_measure || '',
-              expected: line.expected,
+              expected: hidden ? null : line.expected,
               counted: line.counted,
               note: line.note
             }))}
-            blind={count.blind && count.status === 'in_progress'}
+            blind={hidden}
             editable={canStock && countAllows(count.status, 'record')}
             needsApproval={settings.require_count_approval}
           />

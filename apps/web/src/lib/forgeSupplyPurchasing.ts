@@ -736,12 +736,54 @@ export const loadRecallMatches = async (organizationId: string, recallId: string
 
   const { data } = await db()
     .from('forge_supply_recall_matches')
-    .select('id, recall_id, match_kind, location_id, serial_id, assignment_id, status')
+    .select('id, recall_id, match_kind, location_id, lot_id, serial_id, stock_id, assignment_id, status')
     .eq('organization_id', organizationId)
     .eq('recall_id', recallId)
     .in('id', matchIds)
 
   return (data || []) as RecallMatch[]
+}
+
+/**
+ * Where each recall match is now. A match keeps the location it was found at, but a unit can be transferred and a
+ * supply room moved to another location since, so rights are checked against the unit, lot or stock row as it is.
+ * Assignments stay at the location they were issued from.
+ */
+export const liveMatchLocations = async (
+  organizationId: string,
+  matches: Pick<RecallMatch, 'id' | 'location_id' | 'lot_id' | 'serial_id' | 'stock_id'>[]
+) => {
+  const ids = (key: 'lot_id' | 'serial_id' | 'stock_id') =>
+    [...new Set(matches.map(match => match[key]).filter(Boolean))] as string[]
+
+  const read = async (table: string, list: string[]) =>
+    list.length
+      ? new Map(
+          (
+            ((await db().from(table).select('id, location_id').eq('organization_id', organizationId).in('id', list))
+              .data || []) as any[]
+          ).map(row => [row.id as string, row.location_id as string | null])
+        )
+      : new Map<string, string | null>()
+
+  const [lots, serials, stock] = await Promise.all([
+    read('forge_supply_lots', ids('lot_id')),
+    read('forge_supply_serials', ids('serial_id')),
+    read('forge_supply_stock', ids('stock_id'))
+  ])
+
+  return new Map(
+    matches.map(match => [
+      match.id,
+      match.serial_id && serials.has(match.serial_id)
+        ? serials.get(match.serial_id)!
+        : match.lot_id && lots.has(match.lot_id)
+          ? lots.get(match.lot_id)!
+          : match.stock_id && stock.has(match.stock_id)
+            ? stock.get(match.stock_id)!
+            : match.location_id
+    ])
+  )
 }
 
 /** Current status of the units and assignments a recall found (whether a person still holds them). */
