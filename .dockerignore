@@ -1,0 +1,20 @@
+# Build context for apps/web/Dockerfile (built from the repo root).
+**/node_modules
+**/.next
+**/.turbo
+**/*.tsbuildinfo
+.git
+.github
+.claude
+legacy
+docs
+integration
+scripts
+turbo
+apps/web/tests
+apps/web/test-results
+apps/web/supabase
+**/.env
+**/.env.*
+!**/.env.example
+*.pem
