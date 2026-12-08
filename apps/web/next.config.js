@@ -1,6 +1,12 @@
+const path = require('path')
+
 /** @type {import("next").NextConfig} */
 module.exports = {
   basePath: process.env.BASEPATH,
+  // A self-contained server for the container image (apps/web/Dockerfile). Tracing starts at the
+  // repo root so the workspace packages (@repo/*) are included.
+  output: 'standalone',
+  outputFileTracingRoot: path.join(__dirname, '../../'),
   reactStrictMode: true,
   // TypeScript runs as a separate CI gate; legacy lint findings are tracked separately.
   eslint: { ignoreDuringBuilds: true },

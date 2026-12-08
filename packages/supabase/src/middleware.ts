@@ -26,6 +26,16 @@ type ExtendedUser = User & {
   publicData?: JWT['user_metadata']
 }
 
+// Redirect within the app, keeping its base path (BASEPATH, e.g. /v2), which new URL(path, request.url) drops.
+function redirectTo(request: NextRequest, path: string) {
+  const url = request.nextUrl.clone()
+
+  url.pathname = path
+  url.search = ''
+
+  return NextResponse.redirect(url)
+}
+
 export async function updateSession(request: NextRequest, isMagicLinkEnabled: boolean) {
   let supabaseResponse = NextResponse.next({ request })
 
@@ -73,26 +83,24 @@ export async function updateSession(request: NextRequest, isMagicLinkEnabled: bo
       if (!currentUser.publicData || !currentUser.publicData.email) {
         console.error('Public user data missing in JWT')
 
-        return NextResponse.redirect(new URL('/auth/login', request.url))
+        return redirectTo(request, '/auth/login')
       }
     }
   }
 
   const { pathname } = request.nextUrl
 
-  const redirectTo = (path: string) => NextResponse.redirect(new URL(path, request.url))
-
   if (user && currentUser) {
     const { permissions } = currentUser
 
     // Check permissions based on the route
     if (!checkRoutePermissions(pathname, permissions || [])) {
-      return redirectTo('/not-authorized')
+      return redirectTo(request, '/not-authorized')
     }
 
     // Signed-in users never see the sign-in pages; everyone lands on the dashboard.
     if (pathname.startsWith('/auth')) {
-      return redirectTo('/dashboard')
+      return redirectTo(request, '/dashboard')
     }
   } else if (
     pathname.startsWith('/admin') ||
@@ -102,7 +110,7 @@ export async function updateSession(request: NextRequest, isMagicLinkEnabled: bo
     (pathname.startsWith('/auth/magic-link') && !isMagicLinkEnabled)
   ) {
     // Signed-out visitors to app pages go to sign-in.
-    return redirectTo('/auth/login')
+    return redirectTo(request, '/auth/login')
   }
 
   // IMPORTANT: You *must* return the supabaseResponse object as it is. If you're
