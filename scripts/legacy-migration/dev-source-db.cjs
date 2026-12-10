@@ -11,7 +11,8 @@ const path = require('path')
 const { execFileSync } = require('child_process')
 
 const CONTAINER = process.env.FORGE_DB_CONTAINER || 'supabase_db_forge-industrial-safety-2-0'
-const DATABASE = 'forge1x_source'
+// FORGE_1X_SOURCE_DATABASE builds it under another name (scripts/aurora/aurora-tools-db.cjs puts 1.0 and 2.0 in one database, as on Aurora).
+const DATABASE = process.env.FORGE_1X_SOURCE_DATABASE || 'forge1x_source'
 const DRIZZLE = path.join(__dirname, '../../legacy/forge-platform/packages/database/drizzle')
 
 const psql = (args, input) => execFileSync('docker', ['exec', '-i', CONTAINER, 'psql', '-X', '-U', 'postgres', '-v', 'ON_ERROR_STOP=1', '-q', ...args], { input, encoding: 'utf8', stdio: ['pipe', 'pipe', 'pipe'] })

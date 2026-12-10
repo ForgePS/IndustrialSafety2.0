@@ -1,0 +1,12 @@
+# Build context for scripts/aurora/Dockerfile: only what the tools image copies.
+*
+!integration/aurora/00_platform_shim.sql
+!apps/web/supabase/migrations
+!apps/web/src/lib/forgeFormImportRules.ts
+!apps/web/src/lib/forgeFormRules.ts
+!scripts/portability/sql.cjs
+!scripts/legacy-migration/migrate-tenant.cjs
+!scripts/legacy-migration/forge1xMap.ts
+!scripts/aurora/connection.cjs
+!scripts/aurora/files.cjs
+!scripts/aurora/migrate-aurora.cjs

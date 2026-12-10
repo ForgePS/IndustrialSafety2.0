@@ -15,18 +15,27 @@
  * Options
  *   --map <file>        The reviewed mapping file (plan, apply, verify). Default: <out>/<tenant>-map.json
  *   --out <dir>         Where reports, SQL and the draft mapping go. Default: .legacy-migration/ (git-ignored)
+ *                       Both may be s3://bucket/prefix/ locations (an ECS task's own disk doesn't outlive it).
  *   --operator <name>   Who is running it, recorded on each run (apply, verify, switch).
  *   --module <name>     For switch: structure, users, personnel, incidents, osha, corrective_actions, forms or supplies.
  *   --accept-changed yes  For verify: accept records changed in 1.0 since they were copied (after bringing the changes across).
  *   --source-db <name>  Local only: the 1.0 database inside the local Supabase container (e.g. forge1x_source).
  *
- * Connections: 1.0 is read from FORGE_1X_DATABASE_URL (or --source-db); 2.0 is written through SUPABASE_DB_URL, or the
- * local Supabase container when it isn't set. Both use psql. 1.0 is only ever read.
+ * Connections (scripts/aurora/connection.cjs; both through psql, and 1.0 is only ever read):
+ *   1.0  FORGE_1X_DATABASE_URL or FORGE_1X_DATABASE_SECRET_ARN (Secrets Manager); locally, --source-db.
+ *   2.0  FORGE_2X_DATABASE_URL or FORGE_2X_DATABASE_SECRET_ARN (SUPABASE_DB_URL is still read); locally, the
+ *        Supabase container when none is set. <prefix>_HOST / _PORT / _NAME / _SSLMODE fill in what a secret leaves out.
+ *   FORGE_2X_LAYOUT     Where 2.0's tables are: supabase (default; public.* and auth.users) or aurora (forge2.* and
+ *                       forge2_auth.users, inside 1.0's Aurora, integration/aurora/00_platform_shim.sql).
+ *   FORGE_2X_DATABASE_ROLE  Optional role to act as on the 2.0 connection (set role), for a login that is a member of it.
+ * As an ECS one-off task on Aurora, see "Running it on Aurora" in docs/DATA_MIGRATION_1X.md.
  */
 const fs = require('fs')
-const path = require('path')
 const crypto = require('crypto')
 const { execFileSync } = require('child_process')
+
+const { LAYOUTS, layoutNamed, toLayout, resolveConnection, describe, pgOptions, runPsql } = require('../aurora/connection.cjs')
+const files = require('../aurora/files.cjs')
 
 const map = require('./forge1xMap.ts')
 // The same mapping 2.0's own forms import uses (Forms → Import from 1.0), so a form means the same either way.
@@ -63,20 +72,57 @@ const parseArgs = argv => {
   return { command, options }
 }
 
-const psqlRunner = ({ url, database }) => (args, input) => {
-  const options = { encoding: 'utf8', input, maxBuffer: 1024 * 1024 * 1024, stdio: ['pipe', 'pipe', 'pipe'] }
+/**
+ * psql for one side. With a `connection` (a URL or a Secrets Manager secret, resolved by connection.cjs) psql runs
+ * against it, with `settings` (search_path, role) applied to the session; without one, inside the local Supabase
+ * container, optionally in another database there (--source-db).
+ */
+const psqlRunner = ({ connection, settings, database }) => (args, input) => {
+  if (connection) return runPsql(connection, args, { input, settings })
 
-  if (url) return execFileSync('psql', [url, '-X', ...args], options)
+  const options = { encoding: 'utf8', input, maxBuffer: 1024 * 1024 * 1024, stdio: ['pipe', 'pipe', 'pipe'], env: { ...process.env, PGOPTIONS: pgOptions(settings, process.env.PGOPTIONS) } }
 
-  return execFileSync('docker', ['exec', '-i', DB_CONTAINER, 'psql', '-X', '-U', 'postgres', ...(database ? ['-d', database] : []), ...args], options)
+  return execFileSync('docker', ['exec', '-i', '-e', 'PGOPTIONS', DB_CONTAINER, 'psql', '-X', '-U', 'postgres', ...(database ? ['-d', database] : []), ...args], options)
 }
 
-const connect = runner => ({
+/**
+ * Queries and scripts against one side. The SQL is written for Supabase's layout (public.x, auth.users); on another
+ * layout its schema-qualified names are rewritten (string literals, which hold the copied data, never are) and
+ * unqualified names resolve through the session's search_path.
+ */
+const connect = (runner, layout = LAYOUTS.supabase) => ({
+  layout,
   /** Rows of a query as objects (json_agg). */
-  rows: sql => JSON.parse(runner(['-At', '-v', 'ON_ERROR_STOP=1', '-c', `select coalesce(json_agg(x), '[]'::json) from (${sql}) x`]).trim() || '[]'),
+  rows: sql => JSON.parse(runner(['-At', '-v', 'ON_ERROR_STOP=1', '-c', `select coalesce(json_agg(x), '[]'::json) from (${toLayout(sql, layout)}) x`]).trim() || '[]'),
   /** A script on stdin, stopping at the first error. */
-  run: sql => runner(['-q', '-v', 'ON_ERROR_STOP=1', '-f', '-'], sql)
+  run: sql => runner(['-q', '-v', 'ON_ERROR_STOP=1', '-f', '-'], toLayout(sql, layout))
 })
+
+/** Both sides, from the environment (see the header). */
+const openConnections = async ({ tenantId, sourceDatabase, env = process.env }) => {
+  const layout = layoutNamed(env.FORGE_2X_LAYOUT)
+  const source = await resolveConnection('FORGE_1X_DATABASE', { env })
+  const target = await resolveConnection('FORGE_2X_DATABASE', { env, fallbackUrlVars: ['SUPABASE_DB_URL'] })
+
+  if (!source && !sourceDatabase) throw new Error('Set FORGE_1X_DATABASE_URL or FORGE_1X_DATABASE_SECRET_ARN (or --source-db for a local copy).')
+  if (!target && layout !== LAYOUTS.supabase) throw new Error(`The ${layout.name} layout needs FORGE_2X_DATABASE_URL or FORGE_2X_DATABASE_SECRET_ARN.`)
+
+  // 1.0 forces row level security on its tables, scoped by app.current_tenant_id, and on Aurora no login is a true
+  // superuser. Reading as the company being copied lets a plain read-only login see exactly that company.
+  const sourceDb = connect(psqlRunner({ connection: source, database: sourceDatabase, settings: { 'app.current_tenant_id': tenantId } }))
+  const targetDb = connect(psqlRunner({ connection: target, settings: { search_path: layout.searchPath, role: env.FORGE_2X_DATABASE_ROLE } }), layout)
+  const [shape] = targetDb.rows(`select to_regclass('${layout.schema}.organizations') is not null as ok, to_regclass('${layout.authSchema}.users') is not null as users`)
+
+  if (!shape.ok || !shape.users) {
+    throw new Error(`The 2.0 database has no ${layout.schema}.organizations or ${layout.authSchema}.users: is FORGE_2X_LAYOUT (${layout.name}) right, and are 2.0's migrations applied?`)
+  }
+
+  return {
+    sourceDb,
+    targetDb,
+    describe: `1.0 ${source ? describe(source) : `local database ${sourceDatabase}`}; 2.0 ${target ? describe(target) : 'local Supabase'} (${layout.name} layout)`
+  }
+}
 
 // ---------------------------------------------------------------------------
 // SQL text
@@ -1769,7 +1815,7 @@ const printCounts = counts => {
   }
 }
 
-const main = () => {
+const main = async () => {
   const { command, options } = parseArgs(process.argv.slice(2))
 
   if (!['inventory', 'plan', 'apply', 'verify', 'switch'].includes(command)) {
@@ -1783,15 +1829,15 @@ const main = () => {
   if (!UUID.test(tenantId || '') || !UUID.test(organizationId || '')) throw new Error('--tenant and --org must be ids.')
 
   const out = options.out || '.legacy-migration'
-  const mapPath = options.map || path.join(out, `${tenantId}-map.json`)
+  const mapPath = options.map || files.join(out, `${tenantId}-map.json`)
   const operator = map.text(options.operator)
   const today = new Date().toISOString().slice(0, 10)
 
-  fs.mkdirSync(out, { recursive: true })
+  if (!files.isS3(out)) fs.mkdirSync(out, { recursive: true })
 
-  if (!process.env.FORGE_1X_DATABASE_URL && !options['source-db']) throw new Error('Set FORGE_1X_DATABASE_URL (or --source-db for a local copy).')
-  const sourceDb = connect(psqlRunner({ url: process.env.FORGE_1X_DATABASE_URL, database: options['source-db'] }))
-  const targetDb = connect(psqlRunner({ url: process.env.SUPABASE_DB_URL }))
+  const { sourceDb, targetDb, describe: connections } = await openConnections({ tenantId, sourceDatabase: options['source-db'] })
+
+  console.log(`Connections: ${connections}`)
 
   if (command !== 'inventory' && command !== 'plan' && !operator) throw new Error('--operator is required to record who ran it.')
 
@@ -1817,8 +1863,8 @@ const main = () => {
   if (command === 'inventory') {
     const draft = draftMapping(source, target)
 
-    if (fs.existsSync(mapPath)) throw new Error(`${mapPath} already exists; review or remove it first.`)
-    fs.writeFileSync(mapPath, JSON.stringify(draft, null, 2) + '\n')
+    if (await files.exists(mapPath)) throw new Error(`${mapPath} already exists; review or remove it first.`)
+    await files.write(mapPath, JSON.stringify(draft, null, 2) + '\n', 'application/json')
     console.log(`1.0 company: ${source.tenant.display_name} (${source.tenant.id})`)
     console.log(`2.0 company: ${target.organization.name} (${target.organization.id})`)
     console.log(`sites ${source.sites.length}, departments ${source.departments.length}, positions ${source.positions.length}, people ${source.personnel.length}, users ${source.users.length}, incidents ${source.incidents.length}, OSHA cases ${source.oshaCases.length}, corrective actions ${source.correctiveActions.length}, forms ${source.formDefinitions.length}, form submissions ${source.formSubmissions.length}, supply items ${source.supplyItems.length}, supply transactions ${source.supplyTransactions.length}`)
@@ -1827,8 +1873,8 @@ const main = () => {
     return
   }
 
-  if (!fs.existsSync(mapPath)) throw new Error(`No mapping file at ${mapPath}. Run inventory and review it first.`)
-  const mapping = JSON.parse(fs.readFileSync(mapPath, 'utf8'))
+  if (!(await files.exists(mapPath))) throw new Error(`No mapping file at ${mapPath}. Run inventory and review it first.`)
+  const mapping = JSON.parse(await files.read(mapPath))
 
   if (mapping.sourceTenantId !== tenantId || mapping.organizationId !== organizationId) throw new Error('The mapping file is for a different pair of companies.')
   const mappingProblems = map.checkMapping(mapping, {
@@ -1843,11 +1889,11 @@ const main = () => {
   const runId = crypto.randomUUID()
   const plan = buildPlan({ source, target, mapping, runId, operator: operator || 'plan', today })
   const stamp = new Date().toISOString().replace(/[:.]/g, '-')
-  const base = path.join(out, `${tenantId}-${command}-${stamp}`)
+  const base = files.join(out, `${tenantId}-${command}-${stamp}`)
 
-  fs.writeFileSync(`${base}.json`, JSON.stringify({ command, runId, counts: plan.counts, problems: plan.problems }, null, 2) + '\n')
+  await files.write(`${base}.json`, JSON.stringify({ command, runId, counts: plan.counts, problems: plan.problems }, null, 2) + '\n', 'application/json')
 
-  if (command === 'plan' || command === 'apply') fs.writeFileSync(`${base}.sql`, plan.sql)
+  if (command === 'plan' || command === 'apply') await files.write(`${base}.sql`, plan.sql, 'application/sql')
   printCounts(plan.counts)
   console.log(`${plan.problems.length} note(s); report: ${base}.json`)
 
@@ -1900,12 +1946,10 @@ const main = () => {
 }
 
 if (require.main === module) {
-  try {
-    main()
-  } catch (failure) {
+  main().catch(failure => {
     console.error(failure.message)
     process.exit(1)
-  }
+  })
 }
 
-module.exports = { buildPlan, draftMapping, loadSource, loadTarget, verify, connect, psqlRunner, oshaDivisions, lit, insert }
+module.exports = { buildPlan, draftMapping, loadSource, loadTarget, verify, connect, openConnections, psqlRunner, oshaDivisions, lit, insert }
