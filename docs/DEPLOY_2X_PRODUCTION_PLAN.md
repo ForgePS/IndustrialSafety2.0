@@ -104,8 +104,12 @@ New workflow `deploy-2x.yml`, using GitHub OIDC to a deploy role scoped to the V
 3. **`migrate-aurora` command** built from the rehearsal, with a dry-run mode.
 4. **Copy tool on Aurora.** `scripts/legacy-migration/migrate-tenant.cjs` writes `public.*` and `auth.users`. It has to target `forge2` and `forge2_auth`, and run as an ECS one-off task inside the VPC.
 5. **Manifest:** list all 17 scheduled jobs.
-6. **Health route.**
-7. **Finish the migration work that has to come before switching PRM's modules:**
+6. **Real company sizes.** A local copy of Producers' data (1,177 people) turned up problems our test data never reached:
+   - A filter on a list of ids (`.in('personnel_id', ids)`) puts every id in the request URL, which fails with "URI too long" at about a thousand ids. `selectInChunks` (`apps/web/src/lib/forgeInChunks.ts`) splits the list. Training and DOT use it now, but about 300 other such filters need checking.
+   - A request returns at most 1,000 rows (`max_rows`) without saying it stopped. `selectAllPages` reads page by page. The shared personnel query uses it now, and other lists that can pass 1,000 rows need the same.
+   - The copy left out 85 of Producers' 142 OSHA cases: in 1.0 they have no division or site, only free-text "establishment" values at most. Decide which log they go on before PRM's OSHA module is switched.
+7. **Health route.**
+8. **Finish the migration work that has to come before switching PRM's modules:**
    - merge PR #50 (forms);
    - store the photos 1.0 kept inside CAPAs and form answers as evidence files;
    - add PRM's MVR consent policy text;
