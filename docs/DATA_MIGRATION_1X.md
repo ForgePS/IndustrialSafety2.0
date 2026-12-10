@@ -20,9 +20,14 @@ node --experimental-strip-types scripts/legacy-migration/migrate-tenant.cjs <com
 | `verify --operator <name>` | Checks that nothing is left to copy, every copied record still exists in 2.0, and nothing changed in 1.0 since | A run row |
 | `switch --module <m> --operator <name>` | Records that module as moved to 2.0. Only allowed straight after a successful verify | A cutover row |
 
-Connections: 1.0 is read through `FORGE_1X_DATABASE_URL`, and only read. 2.0 is written through `SUPABASE_DB_URL`, or the local Supabase container when it isn't set.
+Connections:
+- **1.0** is read through `FORGE_1X_DATABASE_URL` or `FORGE_1X_DATABASE_SECRET_ARN`, and only read. The tool reads as the company being copied (`app.current_tenant_id`), so a plain read-only login is enough: 1.0's row level security shows it that company and nothing else.
+- **2.0** is written through `FORGE_2X_DATABASE_URL` or `FORGE_2X_DATABASE_SECRET_ARN` (`SUPABASE_DB_URL` still works), or the local Supabase container when none is set.
+- **`FORGE_2X_LAYOUT`** says where 2.0's tables are: `supabase` (the default: `public.*` and `auth.users`) or `aurora` (`forge2.*` and `forge2_auth.users`, inside 1.0's Aurora).
 
-Output goes to `.legacy-migration/` (git-ignored), or `--out <dir>`. **It holds personal data**: the SQL and reports contain names, dates of birth, addresses and injury details. Keep it on the operator's machine, don't attach it to tickets or chats, and delete it once the company is switched.
+See [Running it on Aurora](#running-it-on-aurora) for the secrets and the rest.
+
+Output goes to `.legacy-migration/` (git-ignored), or `--out <dir>`, which may be an `s3://bucket/prefix/` location. `--map` may be one too. **It holds personal data**: the SQL and reports contain names, dates of birth, addresses and injury details. Keep it on the operator's machine, don't attach it to tickets or chats, and delete it once the company is switched.
 
 ## Procedure for one company
 
@@ -114,11 +119,11 @@ If PRM never used the form in 1.0, skip steps 2 to 5 and create it in 2.0 from [
 
 ## What happens to the data
 
-**Structure.** Site names have extra spaces collapsed; code, address and active status are kept. Divisions come from the company's division list and from every division a department, person or record names. Archived departments and positions are copied inactive.
+**Structure.** Site names have extra spaces collapsed; code, address and active status are kept. Divisions come from the company's division list and from every division a department, person or record names. Archived departments and positions are copied inactive. Departments with the same name at the same location become one 2.0 department, and positions with the same name in one department become one position (1.0 often has these repeats). Each 1.0 record still keeps its own link, so several can point at one 2.0 department, position or location; the mapping file can also point two 1.0 sites at one location.
 
 **Users.** Only users who can sign in to 2.0: an active membership in the company and a Cognito identity. Their Cognito login is linked (`forge_identity_link_user`), so they sign in to 2.0 as before. Users who never signed in, or whose access is suspended, revoked or expired, are left out with a note.
 
-**Personnel.** Names are split from the display name when 1.0 didn't store them separately ("Lee, Pat" too). Date of birth, sex and home address go into the restricted `forge_personnel_sensitive` table, and the first two emergency contacts are copied. Supervisors known only by name are matched when exactly one employee has that name. Two active people can't share an employee number in 2.0 (EMP-0042 and 42 count as the same), so the second is copied without it, with a note.
+**Personnel.** Names are split from the display name when 1.0 didn't store them separately ("Lee, Pat" too). Date of birth, sex and home address go into the restricted `forge_personnel_sensitive` table, and the first two emergency contacts are copied. Supervisors known only by name are matched when exactly one employee has that name. Two active people can't share an employee number in 2.0 (EMP-0042 and 42 count as the same), so the second is copied without it, with a note. 2.0 also requires a person's position to belong to their department. 1.0 didn't, so a person whose position is in another department is copied without the position, with a note to set it in 2.0.
 
 **Incidents.** 1.0 kept most fields in the record's payload, sometimes as JSON text encoded more than once, with field names that differ between the app and spreadsheet imports; all of these are read. 1.0 had no incident numbers. They're given in the order incidents happened, per year (`INC-2025-000001`), and 2.0's numbering continues after them. 1.0 "closed" stays closed, "in workflow" becomes approved, and everything else submitted. Witnesses, the reporter and people not on file are kept as named people on the incident. Archived (deleted) incidents aren't copied. Copied incidents don't raise "incident submitted" events, so AI Watch and notifications don't fire for old records.
 
@@ -173,6 +178,52 @@ If PRM never used the form in 1.0, skip steps 2 to 5 and create it in 2.0 from [
 
 **Not copied yet:** the other modules, and their files (inspection photos, discipline documents, messaging attachments). Every copied 1.0 row is kept whole in `forge_legacy_links.snapshot`, so nothing 2.0 has no field for is lost. That table, the runs and the cutover records are readable only by the server.
 
+## Running it on Aurora
+
+In production 2.0 lives in 1.0's Aurora (the `forge2` schemas; see [DEPLOY_2X_PRODUCTION_PLAN.md](DEPLOY_2X_PRODUCTION_PLAN.md)), and the copy runs as an **ECS one-off task inside the VPC**, like 1.0's own migrations. There is no bastion. Its 1.0 and 2.0 are the same database: 1.0's tables in `public`, 2.0's in `forge2`. Before the first copy, 2.0's migrations are applied with `migrate-aurora` (below).
+
+**Image.** `scripts/aurora/Dockerfile`, built from the repo root (`docker build -f scripts/aurora/Dockerfile -t forge2-tools .`). It holds Node 22, psql 15, Amazon RDS's certificate authorities, the AWS SDK (Secrets Manager and S3) and only the scripts. Its default command is `migrate-aurora`, and the copy overrides the command. The task definition lives in 1.0's infrastructure, not here.
+
+**Task environment** (the same task definition serves both tools):
+
+| Variable | Value |
+|---|---|
+| `AWS_REGION` | `us-east-1` |
+| `FORGE_2X_LAYOUT` | `aurora` |
+| `FORGE_2X_DATABASE_SECRET_ARN` | the `forge2_migrator` secret, `forge-<env>-secrets-forge2-migrator` |
+| `FORGE_1X_DATABASE_SECRET_ARN` | the 1.0 read-only login's secret, `forge-<env>-secrets-forge2-copy-reader` |
+| `FORGE_2X_DATABASE_HOST`, `FORGE_1X_DATABASE_HOST`, `…_NAME`, `…_PORT` | only when a secret doesn't hold them (RDS's secret JSON has `host`, `port` and `dbname`; a login-only secret doesn't) |
+| `…_SSLMODE` | optional. The default `require` already checks the certificate chain against RDS's authorities in the image; `verify-full` checks the host name too |
+| `PGOPTIONS` | optional, e.g. `-c statement_timeout=0` if the logins have a timeout shorter than a whole company's apply |
+
+A secret is either RDS's JSON (`username`, `password`, `host`, `port`, `dbname`) or a `postgresql://` URL. The password reaches psql through `PGPASSWORD`, never its command line, and the tools never print it.
+
+**Commands** (the container command override; the reviewed mapping file and every report go under one S3 prefix, because a task's own disk is gone when it stops):
+
+```
+OUT=s3://forge-<env>-documents-511343547817-us-east-1/forge2/migration-runs/<tenant id>/
+
+["scripts/legacy-migration/migrate-tenant.cjs", "inventory", "--tenant", "<1.0 tenant id>", "--org", "<2.0 organization id>", "--out", "$OUT"]
+   … download <tenant id>-map.json from $OUT, review it, upload it back …
+["scripts/legacy-migration/migrate-tenant.cjs", "plan",   "--tenant", "…", "--org", "…", "--out", "$OUT"]
+["scripts/legacy-migration/migrate-tenant.cjs", "apply",  "--tenant", "…", "--org", "…", "--out", "$OUT", "--operator", "<name>"]
+["scripts/legacy-migration/migrate-tenant.cjs", "verify", "--tenant", "…", "--org", "…", "--out", "$OUT", "--operator", "<name>"]
+["scripts/legacy-migration/migrate-tenant.cjs", "switch", "--tenant", "…", "--org", "…", "--out", "$OUT", "--operator", "<name>", "--module", "<module>"]
+```
+
+Each is one `aws ecs run-task` on the cluster `forge-<env>-ecs-platform`, launch type Fargate, in the private subnets, with a security group the database's security group admits. The task's log (`/forge/<env>/forge2-tools`) has the counts and where the reports went. The reports and SQL in S3 hold personal data, as above: the prefix is readable only by the task role and the operators, and it is deleted once the company is switched.
+
+**Database logins** (an administrator sets them up once; neither is a superuser):
+- `forge2_migrator`, created by the platform shim; ops sets its password and stores it in the secret. The copy writes 2.0 as this login, which owns every `forge2` object. It needs `TEMP` on the database (PUBLIC has it by default) for the copy's temporary table of users.
+- A 1.0 read-only login for the copy, e.g. `forge2_copy_reader`: `CONNECT`, `USAGE` on schema `public`, and `SELECT` on the tables the copy reads (`tenants`, `tenant_settings`, `users`, `persons`, `authentication_identities`, `user_tenant_memberships`, `membership_role_assignments`, `roles`, `forge_documents`, and the `industrial_*` tables of the copied modules). No `BYPASSRLS`: 1.0 forces row level security on these tables, and the copy reads as the company it is copying.
+
+**IAM** (the task role; the execution role only pulls the image and writes the log):
+- `secretsmanager:GetSecretValue` on the two secrets, and `kms:Decrypt` on their key through Secrets Manager (`kms:ViaService` = `secretsmanager.us-east-1.amazonaws.com`).
+- `s3:GetObject` and `s3:PutObject` on `arn:aws:s3:::forge-<env>-documents-511343547817-us-east-1/forge2/migration-runs/*`, `s3:ListBucket` on the bucket with an `s3:prefix` condition of `forge2/migration-runs/*` (so a mapping file that isn't there yet reads as missing, not as forbidden), and `kms:GenerateDataKey` and `kms:Decrypt` on the bucket's key.
+- Nothing else: the copy records 1.0's files where 1.0 keeps them and never reads them.
+
+**Users on Aurora.** Users are created exactly as Cognito sign-in creates them, through `forge_identity_link_user`, keyed by the 1.0 user's Cognito subject. Each becomes a row in `forge2_auth.users`, with the subject in `cognito_sub`, a `forge2.users` directory row, and a `forge_identity_links` row. When the person first opens 2.0, sign-in finds that link and they are the same user. A 1.0 user who never signed in has no subject and isn't copied (as on Supabase).
+
 ## Testing it locally
 
 ```
@@ -182,3 +233,12 @@ node --experimental-strip-types scripts/legacy-migration/legacy-migration-db.cjs
 ```
 
 The first builds an empty 1.0 database (`forge1x_source`) in the local Supabase container from all of 1.0's migrations (about a minute). The second tests the field mapping. The third seeds a 1.0 company with the awkward cases real data has, runs inventory → plan → apply → apply again → verify → switch against a throwaway 2.0 company, checks the results, and removes both companies. Against your own local copy of a 1.0 company, pass `--source-db forge1x_source` instead of setting `FORGE_1X_DATABASE_URL`.
+
+On an Aurora-shaped database (plain Postgres 15 with pgvector, no Supabase), with 1.0 and 2.0 in one database as in production:
+
+```
+docker run -d --name forge2-aurora-tools -e POSTGRES_PASSWORD=postgres pgvector/pgvector:pg15
+node --experimental-strip-types scripts/aurora/aurora-tools-db.cjs
+```
+
+It builds 1.0's schema, applies the platform shim, runs `migrate-aurora` (dry run, a real run, a second run reading its connection from a Secrets Manager secret, a wrong login, a failing migration), then runs the whole test above on the `aurora` layout: reading 1.0 through a read-only login and writing 2.0 as `forge2_migrator`. CI runs both, and `scripts/aurora/connection.test.cjs`, on every pull request.
