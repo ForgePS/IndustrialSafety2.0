@@ -312,10 +312,17 @@ test('files are shared, checked and kept private; a third member and the company
   const signed = new URL(redirect.headers().location)
 
   expect(redirect.status()).toBe(307)
-  expect(signed.searchParams.has('download')).toBe(true)
-  const token = JSON.parse(Buffer.from(signed.searchParams.get('token').split('.')[1], 'base64url').toString())
+  // A one-minute download link: Supabase Storage's signed URL, or a presigned S3 one off Supabase
+  // (FORGE_STORAGE_PROVIDER=s3), where the attachment header is a signed response override.
+  if (process.env.FORGE_STORAGE_PROVIDER === 's3') {
+    expect(signed.searchParams.get('X-Amz-Expires')).toBe('60')
+    expect(signed.searchParams.get('response-content-disposition')).toContain('attachment')
+  } else {
+    expect(signed.searchParams.has('download')).toBe(true)
+    const token = JSON.parse(Buffer.from(signed.searchParams.get('token').split('.')[1], 'base64url').toString())
 
-  expect(token.exp - token.iat).toBe(60)
+    expect(token.exp - token.iat).toBe(60)
+  }
   const download = await fetch(signed)
 
   expect(await download.text()).toBe(contents)

@@ -23,6 +23,13 @@ const PROVIDER = /^(AWS_|RESEND|FORGE_SMS_(ORIGINATION_IDENTITY|REGION|CONFIGURA
 const env = { ...process.env }
 const providers = new Set(Object.keys(process.env).filter(key => PROVIDER.test(key) && process.env[key]))
 
+// Off Supabase the AWS_ keys are the local S3 stand-in's (MinIO on a loopback FORGE_S3_ENDPOINT).
+// They cannot send: texts go out through AWS only with FORGE_SMS_ORIGINATION_IDENTITY.
+const localS3 = /^https?:\/\/(127\.0\.0\.1|localhost)(:\d+)?(\/|$)/.test(process.env.FORGE_S3_ENDPOINT || '')
+const providerSetting = key => PROVIDER.test(key) && !(localS3 && key.startsWith('AWS_'))
+
+for (const key of [...providers]) if (!providerSetting(key)) providers.delete(key)
+
 for (const name of ENV_FILES) {
   const file = path.join(WEB, name)
 
@@ -34,7 +41,7 @@ for (const name of ENV_FILES) {
     if (!match) continue
     const value = match[2].replace(/^(["'])(.*)\1$/, '$2')
 
-    if (PROVIDER.test(match[1]) && value) providers.add(match[1])
+    if (providerSetting(match[1]) && value) providers.add(match[1])
     if (env[match[1]] === undefined) env[match[1]] = value
   }
 }
@@ -364,14 +371,16 @@ const cleanUp = async () => {
         delete from public.forge_notification_deliveries where event_id in (select id from public.forge_notification_events where organization_id = any(${mine}));
         do $clean$
         declare
+          v_schema text;
           v_table text;
         begin
-          for v_table in
-            select c.table_name from information_schema.columns c
+          -- Off Supabase (scripts/portability/aurora-stack.cjs) the tables live in forge2 and public holds views over them.
+          for v_schema, v_table in
+            select c.table_schema, c.table_name from information_schema.columns c
             join information_schema.tables t on t.table_schema = c.table_schema and t.table_name = c.table_name and t.table_type = 'BASE TABLE'
-            where c.table_schema = 'public' and c.column_name = 'organization_id' and c.data_type = 'uuid'
+            where c.table_schema in ('public', 'forge2') and c.column_name = 'organization_id' and c.data_type = 'uuid'
           loop
-            execute format('delete from public.%I where organization_id = any($1)', v_table) using ${mine};
+            execute format('delete from %I.%I where organization_id = any($1)', v_schema, v_table) using ${mine};
           end loop;
         end;
         $clean$;
