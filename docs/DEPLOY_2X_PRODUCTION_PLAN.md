@@ -15,7 +15,7 @@ Status: plan, 2026-12-07. Nothing here has been built or changed in AWS yet.
   - Cognito sign-in through 1.0's session;
   - S3 storage;
   - the app served under `/v2`.
-- **The design was never fully tested.** Its phase 2, the full test run off Supabase (plain Postgres, PostgREST and S3-compatible storage), was never done. Only the migration translation is rehearsed in CI.
+- **The design is now tested off Supabase** (2026-12-10). Its phase 2 ran the full browser suite on plain Postgres 15 + PostgREST + MinIO with the Cognito stand-in: 89 of 93 spec files pass, and the other 4 are stale specs that fail on Supabase too (details in the [integration plan](INTEGRATION_2X_INTO_1X_PLAN.md#phase-2-as-built)). CI runs a cross-section of it on every pull request.
 
 ## Recommendation
 
@@ -38,7 +38,8 @@ All new AWS resources go in a **new CDK stack**, `Forge-<Env>-V2`, deployed on i
 - **ECR repository** `forge2-web`.
 - **ECS Fargate service** `forge2-web` on the existing cluster `forge-<env>-ecs-platform`:
   - **Container `web`:** Next.js standalone build with `BASEPATH=/v2`, `FORGE_AUTH_PROVIDER=cognito` and `FORGE_STORAGE_PROVIDER=s3`.
-  - **Container `postgrest`:** sidecar on localhost, connecting as `forge2_authenticator`.
+  - **Container `postgrest`:** `public.ecr.aws/supabase/postgrest:v16.6`, sidecar on localhost, connecting as `forge2_authenticator`, `PGRST_DB_SCHEMAS=forge2`, `PGRST_DB_ANON_ROLE=forge2_anon`, `PGRST_DB_EXTRA_SEARCH_PATH=forge2_ext`, `PGRST_DB_MAX_ROWS=1000`.
+  - **Container `gateway`:** `nginx` with [rest-gateway.conf.template](../integration/aurora/rest-gateway.conf.template), in front of PostgREST on localhost. 2.0's `NEXT_PUBLIC_SUPABASE_URL` points at it.
   - Two tasks, in private subnets.
 - **Load balancer.** Either a new listener rule on the existing ALB keyed on `/v2/*` (it forwards everything to platform-api today), or a dedicated ALB. Only CloudFront can reach it: an origin-secret header checked by the listener rule, plus the CloudFront prefix list on the security group.
 - **Security group** `forge2-web`. A new ingress rule on the database security group for it goes in the **Network stack**, which is safe to deploy.
@@ -97,10 +98,10 @@ New workflow `deploy-2x.yml`, using GitHub OIDC to a deploy role scoped to the V
 
 ## Work in this repo before any of it
 
-1. **Container image** — done: [apps/web/Dockerfile](../apps/web/Dockerfile), with Next.js `output: 'standalone'`. Build it from the repo root (`docker build -f apps/web/Dockerfile --build-arg BASEPATH=/v2 .`). `BASEPATH` and the `NEXT_PUBLIC_*` values are baked in at build time, so each environment gets its own image; secrets stay in the task environment. Still to do for the PostgREST container:
-   - pin it to `public.ecr.aws/supabase/postgrest:v16.6`, the version the local Supabase stack and the tests run against;
-   - supabase-js calls `<url>/rest/v1/...`, and Supabase's gateway strips that prefix. PostgREST has no prefix setting, so the task needs a small proxy in front of it (or a rewrite in the web container) that does the same. This is settled in the phase 2 test sweep.
-2. **Phase 2 test sweep:** run the e2e suite against plain Postgres, PostgREST and MinIO with Cognito mocked, and fix what breaks. This is the biggest unknown, and it is the step that proves the Aurora choice.
+1. **Container image** — done: [apps/web/Dockerfile](../apps/web/Dockerfile), with Next.js `output: 'standalone'`. Build it from the repo root (`docker build -f apps/web/Dockerfile --build-arg BASEPATH=/v2 .`). `BASEPATH` and the `NEXT_PUBLIC_*` values are baked in at build time, so each environment gets its own image; secrets stay in the task environment. The PostgREST side is settled:
+   - PostgREST is pinned to `public.ecr.aws/supabase/postgrest:v16.6`, the version the local Supabase stack and the tests run against;
+   - **decided: an nginx sidecar** in front of it, configured by [rest-gateway.conf.template](../integration/aurora/rest-gateway.conf.template). supabase-js calls `<url>/rest/v1/...` (Supabase's gateway strips that) and sends `Accept-Profile`/`Content-Profile: public` on every request, while 2.0's tables are in `forge2`. The sidecar strips the prefix and maps `public` to `forge2`, so 2.0's code is unchanged. A rewrite inside the web container was ruled out: server-side supabase-js calls never pass through Next's rewrites, and the profile header would still need changing. The local stack runs this exact file.
+2. **Phase 2 test sweep** — done 2026-12-10: [integration/aurora/stack](../integration/aurora/stack), run with `node scripts/portability/aurora-stack.cjs up | build | start | test`. 89 of 93 spec files pass on a fresh stack; the 4 others fail on Supabase too and are listed with their cause in the [integration plan](INTEGRATION_2X_INTO_1X_PLAN.md#phase-2-as-built). The sweep fixed one real bug (sign-in links lost their `next` in cognito mode). CI job `off-supabase` keeps a cross-section of 12 specs proven on every pull request. Not covered by the sweep: the app under `BASEPATH=/v2` and the container image itself (the stack runs `next start` at `/`), the 64 database regression suites (`*-db.cjs`, which still use Supabase's container), and 2.0's own sign-in screens, which 1.0 replaces.
 3. **`migrate-aurora` command** built from the rehearsal, with a dry-run mode.
 4. **Copy tool on Aurora.** `scripts/legacy-migration/migrate-tenant.cjs` writes `public.*` and `auth.users`. It has to target `forge2` and `forge2_auth`, and run as an ECS one-off task inside the VPC.
 5. **Manifest:** list all 17 scheduled jobs.

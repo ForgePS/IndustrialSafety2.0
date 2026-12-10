@@ -30,6 +30,8 @@ if (fs.existsSync(envPath)) {
 
 const baseURL = process.env.SMOKE_BASE_URL || 'http://localhost:3020'
 const platformURL = process.env.DEV_PLATFORM_URL || 'http://localhost:4010'
+// The stand-in's sign-in path (the off-Supabase stack serves it at /auth/login).
+const loginPath = process.env.DEV_PLATFORM_LOGIN_PATH || '/login'
 const API = process.env.NEXT_PUBLIC_SUPABASE_URL || process.env.API_URL
 const KEY = process.env.SUPABASE_SERVICE_ROLE_KEY || process.env.SERVICE_ROLE_KEY
 const run = Date.now().toString(36)
@@ -46,7 +48,7 @@ async function rest(urlPath) {
 
 async function signInAtPlatform(page, email, name = '') {
   await page.goto('/dashboard')
-  await page.waitForURL(url => url.origin === new URL(platformURL).origin && url.pathname === '/login')
+  await page.waitForURL(url => url.origin === new URL(platformURL).origin && url.pathname === loginPath)
   expect(new URL(page.url()).searchParams.get('next')).toBe('/dashboard')
   await page.getByLabel('Email').fill(email)
   if (name) await page.getByLabel('Display name').fill(name)
@@ -56,10 +58,19 @@ async function signInAtPlatform(page, email, name = '') {
 
 test('signed-out visitors go to 1.0 sign-in, including from 2.0 sign-in pages', async ({ page }) => {
   await page.goto('/dashboard')
-  await page.waitForURL(url => url.origin === new URL(platformURL).origin && url.pathname === '/login')
+  await page.waitForURL(url => url.origin === new URL(platformURL).origin && url.pathname === loginPath)
 
   await page.goto('/auth/login')
-  await page.waitForURL(url => url.origin === new URL(platformURL).origin && url.pathname === '/login')
+  await page.waitForURL(url => url.origin === new URL(platformURL).origin && url.pathname === loginPath)
+
+  // 2.0's own sign-in links keep where the person was going (a same-origin path only).
+  await page.goto('/auth/login?next=' + encodeURIComponent('/incidents?view=open'))
+  await page.waitForURL(url => url.origin === new URL(platformURL).origin && url.pathname === loginPath)
+  expect(new URL(page.url()).searchParams.get('next')).toBe('/incidents?view=open')
+
+  await page.goto('/auth/login?next=' + encodeURIComponent('//evil.example/x'))
+  await page.waitForURL(url => url.origin === new URL(platformURL).origin && url.pathname === loginPath)
+  expect(new URL(page.url()).searchParams.get('next')).toBe('/dashboard')
 })
 
 test('an existing 2.0 user is linked by email and sees only their tenant', async ({ page }) => {
@@ -96,7 +107,7 @@ test('after a sign-out, the next person to sign in on the browser is not given t
   // Sign out and sign someone else in at 1.0 without visiting 2.0 in between, so 2.0's cookie
   // still holds the first person's unexpired token.
   await page.evaluate(async url => fetch(url, { method: 'POST', credentials: 'include' }), platformURL + '/api/v1/auth/session/logout')
-  await page.goto(platformURL + '/login?next=/dashboard')
+  await page.goto(platformURL + loginPath + '?next=/dashboard')
   await page.getByLabel('Email').fill(`switch.${run}@example.test`)
   await page.getByRole('button', { name: 'Sign in' }).click()
   await page.waitForURL(url => url.origin === new URL(baseURL).origin && url.pathname === '/dashboard', { timeout: 60000 })
@@ -116,6 +127,6 @@ test('signing out of 1.0 signs out of 2.0', async ({ page }) => {
   expect(status).toBe(200)
 
   await page.goto('/dashboard')
-  await page.waitForURL(url => url.origin === new URL(platformURL).origin && url.pathname === '/login')
+  await page.waitForURL(url => url.origin === new URL(platformURL).origin && url.pathname === loginPath)
   expect((await page.context().cookies(baseURL)).some(cookie => cookie.name === 'forge2-access')).toBe(false)
 })

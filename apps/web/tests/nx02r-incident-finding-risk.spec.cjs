@@ -121,8 +121,12 @@ async function createInspectionWithFinding(page, findingTitle) {
   const createFindingPost = waitForPost(page, /\/inspections(\/|$)/i, 30000)
   await createFindingButton.click()
   expect((await createFindingPost).ok()).toBeTruthy()
-  await page.reload({ waitUntil: 'networkidle' })
-  await expect(page.getByText(findingTitle, { exact: true }).first()).toBeVisible({ timeout: 20000 })
+  // InspectionChecklist reloads the page itself once the finding exists; reloading here as well can
+  // abort that navigation (net::ERR_ABORTED), so reload only if the finding has not shown up.
+  const finding = page.getByText(findingTitle, { exact: true }).first()
+  const shown = await finding.waitFor({ state: 'visible', timeout: 15000 }).then(() => true).catch(() => false)
+  if (!shown) await page.reload({ waitUntil: 'networkidle' })
+  await expect(finding).toBeVisible({ timeout: 20000 })
 }
 
 test.describe('NX-02R Incident and Finding → Risk', () => {

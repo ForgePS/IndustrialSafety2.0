@@ -301,3 +301,71 @@ jobs:
             test-results
             playwright-report
           if-no-files-found: ignore
+
+  # Portability phase 2: 2.0 with no Supabase at all, shaped like its production home in 1.0's AWS.
+  # Plain Postgres 15 with the Aurora shim and translated migrations, PostgREST v16.6 behind the
+  # /rest/v1 gateway (integration/aurora/rest-gateway.conf.template), MinIO for S3, and the local
+  # Cognito stand-in for sign-in. See integration/aurora/stack and docs/INTEGRATION_2X_INTO_1X_PLAN.md.
+  off-supabase:
+    needs:
+      - web
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '22'
+      - uses: pnpm/action-setup@v6
+        with:
+          version: 9.13.2
+      - run: pnpm install --frozen-lockfile
+
+      - name: Start the stack (Postgres, PostgREST, gateway, MinIO) with schema and seed
+        run: node scripts/portability/aurora-stack.cjs up
+
+      - name: Build Forge web app in cognito + s3 mode
+        run: node scripts/portability/aurora-stack.cjs build
+
+      - name: Install Playwright Chromium
+        run: pnpm exec playwright install --with-deps chromium
+
+      - name: Start Cognito stand-in and Forge web app
+        run: node scripts/portability/aurora-stack.cjs start
+
+      # A cross-section: 1.0 sign-in, tenant isolation, REST writes, S3 uploads and signed downloads,
+      # psql-prepared fixtures, the auth admin stand-in, and cron routes. The whole suite also passes
+      # here (see the plan doc); it takes over an hour, so CI runs this set.
+      - name: Run browser suites off Supabase
+        run: >-
+          node scripts/portability/aurora-stack.cjs test
+          apps/web/tests/cognito-signin.spec.cjs
+          apps/web/tests/support-smoke.spec.cjs
+          apps/web/tests/fis-hd-helpdesk.spec.cjs
+          apps/web/tests/corrective-actions-smoke.spec.cjs
+          apps/web/tests/incident-equipment-smoke.spec.cjs
+          apps/web/tests/forge-ai-pipeline.spec.cjs
+          apps/web/tests/forge-ai-security.spec.cjs
+          apps/web/tests/port-s9-form-signing.spec.cjs
+          apps/web/tests/port-s12-library.spec.cjs
+          apps/web/tests/port-s23c-imports.spec.cjs
+          apps/web/tests/port-s26-messaging.spec.cjs
+          apps/web/tests/port-s28-supplies.spec.cjs
+
+      - name: Print logs on failure
+        if: failure()
+        run: |
+          tail -n 200 integration/aurora/stack/.run/*.log || true
+          docker logs forge2-stack-postgrest --tail 100 || true
+          docker logs forge2-stack-gateway --tail 100 || true
+          find test-results -name error-context.md -type f -exec cat {} + || true
+
+      - name: Upload Playwright failure artifacts
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: forge-off-supabase-artifacts
+          path: |
+            test-results
+            integration/aurora/stack/.run
+          if-no-files-found: ignore
