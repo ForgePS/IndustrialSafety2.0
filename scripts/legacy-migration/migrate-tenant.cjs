@@ -415,6 +415,8 @@ const buildPlan = ({ source, target, mapping, runId, operator, today }) => {
   }
 
   const positionIds = new Map(target.positions.map(row => [`${row.department_id || ''}|${map.nameKey(row.name)}`, row.id]))
+  // 2.0 requires a person's position to be in the person's department (forge_guard_personnel_structure); 1.0 didn't.
+  const positionDepartment = new Map(target.positions.map(row => [row.id, row.department_id || null]))
   const sourcePosition = new Map()
 
   for (const position of source.positions) {
@@ -435,6 +437,7 @@ const buildPlan = ({ source, target, mapping, runId, operator, today }) => {
       id = crypto.randomUUID()
       sql.push(insert('public.forge_positions', { id, organization_id: org, department_id: departmentId, name: map.cleanName(position.name) || 'Position', description: map.text(position.description) || null, is_active: map.isActiveStatus(position.status, position.archived_at) }))
       positionIds.set(key, id)
+      positionDepartment.set(id, departmentId)
     }
 
     sourcePosition.set(position.id, id)
@@ -520,12 +523,20 @@ const buildPlan = ({ source, target, mapping, runId, operator, today }) => {
       departmentId = departmentIds.get(departmentKey(locationId, person.department_name)) || (named?.size === 1 ? [...named][0] : null)
     }
 
+    let positionId = person.position_id ? sourcePosition.get(person.position_id) || null : null
+    const ownDepartment = positionId ? positionDepartment.get(positionId) : null
+
+    if (positionId && departmentId && ownDepartment && ownDepartment !== departmentId) {
+      problem('personnel', 'industrial_personnel', person.id, 'Their 1.0 position belongs to a different department than theirs, which 2.0 doesn\'t allow; copied without the position. Set it in 2.0.')
+      positionId = null
+    }
+
     const authUser = UUID.test(map.text(person.user_auth_id)) ? userTarget.get(map.text(person.user_auth_id)) : null
     const mapped = map.mapPersonnel(person, {
       locationId,
       divisionId: divisionOf(person.division_name),
       departmentId,
-      positionId: person.position_id ? sourcePosition.get(person.position_id) || null : null,
+      positionId,
       authUserId: null
     })
     const id = crypto.randomUUID()
