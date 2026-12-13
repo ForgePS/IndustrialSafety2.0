@@ -349,7 +349,8 @@ const incidentResolver = source => {
   for (const row of source.incidents) if (map.text(row.source_document_id)) ids.set(map.text(row.source_document_id), String(row.id))
   for (const row of source.incidents) ids.set(String(row.id), String(row.id))
 
-  return payload => ids.get(map.text(payload.incidentId) || map.text(payload.incident_id)) || null
+  // Cases imported from 1.0's AWS era name their incident in awsIncidentId (incidentId is usually empty there).
+  return payload => [payload.incidentId, payload.incident_id, payload.awsIncidentId].map(map.text).filter(Boolean).map(id => ids.get(id)).find(Boolean) || null
 }
 
 const oshaDivisions = source => {
