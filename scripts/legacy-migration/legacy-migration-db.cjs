@@ -12,6 +12,10 @@
  * switch, and a different 1.0 company refused for the same 2.0 company. A throwaway 2.0 company is used and removed.
  *
  *   node --experimental-strip-types scripts/legacy-migration/legacy-migration-db.cjs   (needs Docker)
+ *
+ * On another layout, e.g. 2.0 inside 1.0's Aurora (scripts/aurora/aurora-tools-db.cjs runs it this way): set
+ * FORGE_2X_LAYOUT=aurora, FORGE_2X_DATABASE_URL (the login the copy runs as), FORGE_1X_DATABASE_URL (1.0, already
+ * built) and FORGE_TEST_ADMIN_URL (a superuser, for seeding and clean-up). FORGE_PSQL_DOCKER runs psql in a container.
  */
 const fs = require('fs')
 const os = require('os')
@@ -21,6 +25,7 @@ const crypto = require('crypto')
 const { execFileSync } = require('child_process')
 
 const sourceDb = require('./dev-source-db.cjs')
+const { layoutNamed, toLayout, parseUrl, runPsql } = require('../aurora/connection.cjs')
 
 const CONTAINER = process.env.FORGE_DB_CONTAINER || 'supabase_db_forge-industrial-safety-2-0'
 const CLI = path.join(__dirname, 'migrate-tenant.cjs')
@@ -101,19 +106,50 @@ const X_RESERVE = id()
 const SUBJECT = `pw-legacy-sub-${RUN}`
 const DOMAIN = `pw-legacy-${RUN}.test`
 
-const psql = (sql, database, user = 'postgres') =>
-  execFileSync('docker', ['exec', '-i', CONTAINER, 'psql', '-X', '-U', user, '-d', database || 'postgres', '-v', 'ON_ERROR_STOP=1', '-q', '-At', '-F', '|'], { input: sql, encoding: 'utf8', stdio: ['pipe', 'pipe', 'pipe'] }).trim()
+const LAYOUT = layoutNamed(process.env.FORGE_2X_LAYOUT)
+// URL mode: the copy's own connections, plus an administrator for seeding and clean-up.
+const URLS = process.env.FORGE_2X_DATABASE_URL
+  ? { target: parseUrl(process.env.FORGE_2X_DATABASE_URL), source: parseUrl(process.env.FORGE_1X_DATABASE_URL || ''), admin: process.env.FORGE_TEST_ADMIN_URL }
+  : null
 
-const target = sql => psql(sql)
-const source = sql => psql(sql, sourceDb.DATABASE)
+if (URLS && !URLS.admin) throw new Error('Set FORGE_TEST_ADMIN_URL (a superuser) along with FORGE_2X_DATABASE_URL.')
+if (!URLS && LAYOUT.name !== 'supabase') throw new Error(`The ${LAYOUT.name} layout needs FORGE_2X_DATABASE_URL.`)
+
+const PSQL_ARGS = ['-v', 'ON_ERROR_STOP=1', '-q', '-At', '-F', '|']
+const ON_TARGET = { search_path: LAYOUT.searchPath }
+
+// The admin URL, pointed at the database of `connection`.
+const adminFor = connection => {
+  const url = new URL(URLS.admin)
+
+  url.pathname = new URL(connection.url).pathname
+
+  return parseUrl(url.toString())
+}
+
+const psql = (sql, database, user = 'postgres') =>
+  execFileSync('docker', ['exec', '-i', CONTAINER, 'psql', '-X', '-U', user, '-d', database || 'postgres', ...PSQL_ARGS], { input: sql, encoding: 'utf8', stdio: ['pipe', 'pipe', 'pipe'] }).trim()
+
+// SQL against 2.0 is written for Supabase's layout (public.x, auth.users) and rewritten for the one under test.
+const target = sql => (URLS ? runPsql(URLS.target, PSQL_ARGS, { input: toLayout(sql, LAYOUT), settings: ON_TARGET }).trim() : psql(sql))
+// The test plays 1.0 here (seeding, changing records), so it writes as the administrator; the copy itself reads 1.0
+// through FORGE_1X_DATABASE_URL, which may be a read-only login.
+const source = sql => (URLS ? runPsql(adminFor(URLS.source), PSQL_ARGS, { input: sql }).trim() : psql(sql, sourceDb.DATABASE))
 // Replica mode (skip triggers and foreign keys while deleting) needs a superuser; Supabase's postgres login isn't one.
-const asSuperuser = (sql, database) => psql(sql, database, 'supabase_admin')
+const asSuperuser = (sql, database) => {
+  if (!URLS) return psql(sql, database, 'supabase_admin')
+  if (database) return runPsql(adminFor(URLS.source), PSQL_ARGS, { input: sql }).trim()
+
+  return runPsql(adminFor(URLS.target), PSQL_ARGS, { input: toLayout(sql, LAYOUT), settings: ON_TARGET }).trim()
+}
+// Local runs read 1.0 from the Supabase container's forge1x_source; URL runs from FORGE_1X_DATABASE_URL.
+const SOURCE_ARGS = URLS ? [] : ['--source-db', sourceDb.DATABASE]
 const rows = sql => (target(sql) ? target(sql).split('\n') : [])
 const one = sql => target(sql)
 
 const cli = (args, { fail = false } = {}) => {
   try {
-    const output = execFileSync(process.execPath, ['--experimental-strip-types', '--no-warnings', CLI, ...args, '--tenant', T, '--org', ORG, '--source-db', sourceDb.DATABASE, '--out', OUT], { encoding: 'utf8', stdio: ['pipe', 'pipe', 'pipe'] })
+    const output = execFileSync(process.execPath, ['--experimental-strip-types', '--no-warnings', CLI, ...args, '--tenant', T, '--org', ORG, ...SOURCE_ARGS, '--out', OUT], { encoding: 'utf8', stdio: ['pipe', 'pipe', 'pipe'] })
 
     if (fail) assert.fail(`Expected ${args[0]} to fail:\n${output}`)
 
@@ -328,6 +364,9 @@ const seedSource = () => {
 // ---------------------------------------------------------------------------
 
 const seedTarget = () => {
+  // Supabase's seed has the user who creates companies; a fresh Aurora database has no users yet.
+  if (LAYOUT.name !== 'supabase') asSuperuser(`insert into auth.users (id, email) values (${q(ADMIN)}, 'creator@${DOMAIN}') on conflict (id) do nothing;`)
+
   target(`
     insert into public.organizations (id, name, slug, status, created_by, timezone) values (${q(ORG)}, 'PW Legacy Mill', 'pw-legacy-${RUN}', 'active', ${q(ADMIN)}, 'America/Chicago');
     insert into public.forge_tenant_roles (organization_id, name, role_key, is_system_role, is_active)
@@ -350,7 +389,7 @@ const seedTarget = () => {
 const cleanup = () => {
   try {
     const tables = rows(`select table_name from information_schema.columns c join information_schema.tables t using (table_schema, table_name)
-      where c.table_schema = 'public' and c.column_name = 'organization_id' and t.table_type = 'BASE TABLE' and table_name <> 'organizations'`)
+      where c.table_schema = ${q(LAYOUT.schema)} and c.column_name = 'organization_id' and t.table_type = 'BASE TABLE' and table_name <> 'organizations'`)
 
     asSuperuser(`begin; set local session_replication_role = replica;
       ${tables.map(table => `delete from public.${table} where organization_id = ${q(ORG)};`).join('\n')}
@@ -385,7 +424,8 @@ const cleanup = () => {
 const linkOf = (table, sourceId) => one(`select target_id from forge_legacy_links where organization_id = ${q(ORG)} and source_table = ${q(table)} and source_id = ${q(sourceId)}`)
 
 const main = () => {
-  if (!sourceDb.exists()) {
+  if (URLS) assert.equal(source("select to_regclass('public.tenants') is not null"), 't', 'FORGE_1X_DATABASE_URL has no 1.0 tables')
+  else if (!sourceDb.exists()) {
     console.log('Building the local 1.0 database (about a minute)...')
     sourceDb.build()
   }
@@ -448,6 +488,8 @@ const main = () => {
   const dana = one(`select user_id from forge_identity_links where provider = 'cognito' and subject = ${q(SUBJECT)}`)
 
   assert.ok(dana, 'Cognito subject linked')
+  // On Aurora the user is a row in the forge2_auth.users stand-in, which records the Cognito user it stands for.
+  if (LAYOUT.name === 'aurora') assert.equal(one(`select cognito_sub || '|' || email from auth.users where id = ${q(dana)}`), `${SUBJECT}|dana@${DOMAIN}`)
   assert.equal(linkOf('users', U_ADMIN), dana)
   assert.equal(one(`select role || '|' || is_active from organization_memberships where organization_id = ${q(ORG)} and user_id = ${q(dana)}`), 'admin|true')
   assert.deepEqual(rows(`select r.role_key from forge_tenant_user_roles ur join forge_tenant_roles r on r.id = ur.role_id where ur.organization_id = ${q(ORG)} and ur.user_id = ${q(dana)}`), ['company-administrator'])
@@ -698,7 +740,7 @@ const main = () => {
 
   // The 2.0 company is paired with this 1.0 company only.
   assert.throws(
-    () => execFileSync(process.execPath, ['--experimental-strip-types', '--no-warnings', CLI, 'plan', '--tenant', OTHER_T, '--org', ORG, '--source-db', sourceDb.DATABASE, '--out', OUT], { stdio: ['pipe', 'pipe', 'pipe'] }),
+    () => execFileSync(process.execPath, ['--experimental-strip-types', '--no-warnings', CLI, 'plan', '--tenant', OTHER_T, '--org', ORG, ...SOURCE_ARGS, '--out', OUT], { stdio: ['pipe', 'pipe', 'pipe'] }),
     error => /already copied from 1\.0 company/.test(String(error.stderr))
   )
   assert.throws(() => target(`insert into forge_legacy_migration_runs (organization_id, source_tenant_id, modules, mode, operator) values (${q(ORG)}, ${q(OTHER_T)}, array['users'], 'apply', 'x')`), /already paired/)
