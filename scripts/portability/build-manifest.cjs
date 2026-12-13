@@ -68,6 +68,24 @@ walk(appDir, [])
 routes.pages.sort()
 routes.api.sort()
 
+// Scheduled jobs come from the list the cron runner uses (apps/web/scripts/forge-cron-jobs.json), so 1.0's
+// schedules and GitHub's can't drift apart. Times match .github/workflows/forge-crons.yml, in EventBridge syntax.
+const cadenceSchedule = { frequent: 'rate(5 minutes)', hourly: 'cron(7 * * * ? *)', daily: 'cron(15 11 * * ? *)' }
+const cronJobs = JSON.parse(fs.readFileSync(path.join(root, 'apps', 'web', 'scripts', 'forge-cron-jobs.json'), 'utf8'))
+
+const scheduledJobs = cronJobs.map(job => {
+  if (!cadenceSchedule[job.cadence]) throw new Error(`Scheduled job ${job.name} has an unknown cadence "${job.cadence}".`)
+
+  return { key: job.name, method: 'POST', path: job.path, secret: job.secret, schedule: cadenceSchedule[job.cadence] }
+})
+
+const unscheduled = routes.api.filter(route => /\/cron$/.test(route) && !cronJobs.some(job => job.path.split('?')[0] === route))
+
+if (unscheduled.length) {
+  console.error(`These cron routes have no scheduled job in apps/web/scripts/forge-cron-jobs.json: ${unscheduled.join(', ')}`)
+  process.exit(1)
+}
+
 const webPackage = JSON.parse(fs.readFileSync(path.join(root, 'apps', 'web', 'package.json'), 'utf8'))
 const migrations = fs.readdirSync(path.join(root, 'apps', 'web', 'supabase', 'migrations')).filter(file => /^\d{14}_/.test(file)).sort()
 
@@ -81,14 +99,7 @@ const manifest = {
   permissions,
   navigation,
   routes,
-  // Frequencies as documented: docs/PORT_S2_WORKERS_COMP.md, docs/FIS_HD_01_HELP_DESK_SPRINT.md,
-  // docs/FORGE_AI_COMMAND_CENTER_DISCOVERY.md. Each job takes a bearer secret.
-  scheduledJobs: [
-    { key: 'workers-comp', method: 'POST', path: '/api/workers-comp/cron', secret: 'FORGE_CRON_SECRET', schedule: 'rate(1 hour)' },
-    { key: 'helpdesk', method: 'POST', path: '/api/helpdesk/cron', secret: 'HELPDESK_CRON_SECRET', schedule: 'rate(5 minutes)' },
-    { key: 'forge-ai-watch', method: 'POST', path: '/api/forge-ai/watch/cron', secret: 'FORGE_AI_CRON_SECRET', schedule: 'rate(1 day)' },
-    { key: 'corrective-actions', method: 'POST', path: '/api/corrective-actions/cron', secret: 'FORGE_CRON_SECRET', schedule: 'rate(1 hour)' }
-  ]
+  scheduledJobs
 }
 
 const text = JSON.stringify(manifest, null, 2) + '\n'

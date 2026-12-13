@@ -16,5 +16,7 @@
   "updateButton": "Update",
   "updateSuccessMessage": "User updated successfully",
   "updateSuccessMessageEmailChanged": "Email has been sent to the new address, please verify it.",
-  "updatingText": "Updating..."
+  "updatingText": "Updating...",
+  "managedIn1x": "Your name, email address and password are managed in Forge 1.0.",
+  "open1x": "Open Forge 1.0"
 }

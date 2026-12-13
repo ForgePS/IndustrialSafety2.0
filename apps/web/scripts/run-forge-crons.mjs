@@ -16,35 +16,15 @@
  * when any job that ran failed, so the scheduler shows the run as failed. Every job is safe to run again: each
  * one records what it already sent.
  */
+import { readFileSync } from 'node:fs'
 import { pathToFileURL } from 'node:url'
 
-/** Every scheduled job, with how often it should run. Keep in step with the cron routes under src/app/api. */
-export const FORGE_CRON_JOBS = [
-  // Every few minutes: things people wait on.
-  { name: 'helpdesk', path: '/api/helpdesk/cron', cadence: 'frequent', secret: 'HELPDESK_CRON_SECRET' },
-  { name: 'permits', path: '/api/permits/cron', cadence: 'frequent', secret: 'FORGE_CRON_SECRET' },
-  { name: 'reporting', path: '/api/reporting/cron', cadence: 'frequent', secret: 'FORGE_CRON_SECRET' },
-  { name: 'forge-ai-events', path: '/api/forge-ai/watch/cron?mode=events', cadence: 'frequent', secret: 'FORGE_AI_CRON_SECRET' },
-  { name: 'messaging', path: '/api/messaging/cron', cadence: 'frequent', secret: 'FORGE_CRON_SECRET' },
-  { name: 'imports', path: '/api/imports/cron', cadence: 'frequent', secret: 'FORGE_CRON_SECRET' },
-
-  // Hourly.
-  { name: 'corrective-actions', path: '/api/corrective-actions/cron', cadence: 'hourly', secret: 'FORGE_CRON_SECRET' },
-  { name: 'training', path: '/api/training/cron', cadence: 'hourly', secret: 'FORGE_CRON_SECRET' },
-  { name: 'workers-comp', path: '/api/workers-comp/cron', cadence: 'hourly', secret: 'FORGE_CRON_SECRET' },
-  { name: 'fleet', path: '/api/fleet/cron', cadence: 'hourly', secret: 'FORGE_CRON_SECRET' },
-  { name: 'warehouse', path: '/api/warehouse/cron', cadence: 'hourly', secret: 'FORGE_CRON_SECRET' },
-  { name: 'manufacturing', path: '/api/manufacturing/cron', cadence: 'hourly', secret: 'FORGE_CRON_SECRET' },
-
-  // Daily: expiry and due-date reminders.
-  { name: 'documents', path: '/api/documents/cron', cadence: 'daily', secret: 'FORGE_CRON_SECRET' },
-  { name: 'forklifts', path: '/api/forklifts/cron', cadence: 'daily', secret: 'FORGE_CRON_SECRET' },
-  { name: 'cranes', path: '/api/cranes/cron', cadence: 'daily', secret: 'FORGE_CRON_SECRET' },
-  { name: 'machines', path: '/api/machines/cron', cadence: 'daily', secret: 'FORGE_CRON_SECRET' },
-  { name: 'chemicals', path: '/api/chemicals/cron', cadence: 'daily', secret: 'FORGE_CRON_SECRET' },
-  { name: 'supplies', path: '/api/supplies/cron', cadence: 'daily', secret: 'FORGE_CRON_SECRET' },
-  { name: 'forge-ai', path: '/api/forge-ai/watch/cron', cadence: 'daily', secret: 'FORGE_AI_CRON_SECRET' }
-]
+/**
+ * Every scheduled job, with how often it should run, from forge-cron-jobs.json. That file is the one list: the
+ * integration manifest (scripts/portability/build-manifest.cjs) builds 1.0's schedules from it too, and fails
+ * when a cron route under src/app/api is missing from it.
+ */
+export const FORGE_CRON_JOBS = JSON.parse(readFileSync(new URL('./forge-cron-jobs.json', import.meta.url), 'utf8'))
 
 export const CADENCES = ['frequent', 'hourly', 'daily']
 

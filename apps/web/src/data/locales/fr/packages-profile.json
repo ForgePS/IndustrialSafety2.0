@@ -16,5 +16,7 @@
   "updateButton": "Mettre à jour",
   "updateSuccessMessage": "Utilisateur mis à jour avec succès",
   "updateSuccessMessageEmailChanged": "Email a été envoyé à la nouvelle adresse, veuillez le vérifier.",
-  "updatingText": "Mise à jour en cours..."
+  "updatingText": "Mise à jour en cours...",
+  "managedIn1x": "Votre nom, votre adresse e-mail et votre mot de passe sont gérés dans Forge 1.0.",
+  "open1x": "Ouvrir Forge 1.0"
 }

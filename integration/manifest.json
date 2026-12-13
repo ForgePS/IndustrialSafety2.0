@@ -6400,6 +6400,7 @@
       "/api/forge-ai/watch/cron",
       "/api/forklifts/cron",
       "/api/forms/sign/[token]",
+      "/api/health",
       "/api/helpdesk/attachments/[id]",
       "/api/helpdesk/cron",
       "/api/helpdesk/export/analytics",
@@ -6436,13 +6437,6 @@
   },
   "scheduledJobs": [
     {
-      "key": "workers-comp",
-      "method": "POST",
-      "path": "/api/workers-comp/cron",
-      "secret": "FORGE_CRON_SECRET",
-      "schedule": "rate(1 hour)"
-    },
-    {
       "key": "helpdesk",
       "method": "POST",
       "path": "/api/helpdesk/cron",
@@ -6450,18 +6444,130 @@
       "schedule": "rate(5 minutes)"
     },
     {
-      "key": "forge-ai-watch",
+      "key": "permits",
       "method": "POST",
-      "path": "/api/forge-ai/watch/cron",
+      "path": "/api/permits/cron",
+      "secret": "FORGE_CRON_SECRET",
+      "schedule": "rate(5 minutes)"
+    },
+    {
+      "key": "reporting",
+      "method": "POST",
+      "path": "/api/reporting/cron",
+      "secret": "FORGE_CRON_SECRET",
+      "schedule": "rate(5 minutes)"
+    },
+    {
+      "key": "forge-ai-events",
+      "method": "POST",
+      "path": "/api/forge-ai/watch/cron?mode=events",
       "secret": "FORGE_AI_CRON_SECRET",
-      "schedule": "rate(1 day)"
+      "schedule": "rate(5 minutes)"
+    },
+    {
+      "key": "messaging",
+      "method": "POST",
+      "path": "/api/messaging/cron",
+      "secret": "FORGE_CRON_SECRET",
+      "schedule": "rate(5 minutes)"
+    },
+    {
+      "key": "imports",
+      "method": "POST",
+      "path": "/api/imports/cron",
+      "secret": "FORGE_CRON_SECRET",
+      "schedule": "rate(5 minutes)"
     },
     {
       "key": "corrective-actions",
       "method": "POST",
       "path": "/api/corrective-actions/cron",
       "secret": "FORGE_CRON_SECRET",
-      "schedule": "rate(1 hour)"
+      "schedule": "cron(7 * * * ? *)"
+    },
+    {
+      "key": "training",
+      "method": "POST",
+      "path": "/api/training/cron",
+      "secret": "FORGE_CRON_SECRET",
+      "schedule": "cron(7 * * * ? *)"
+    },
+    {
+      "key": "workers-comp",
+      "method": "POST",
+      "path": "/api/workers-comp/cron",
+      "secret": "FORGE_CRON_SECRET",
+      "schedule": "cron(7 * * * ? *)"
+    },
+    {
+      "key": "fleet",
+      "method": "POST",
+      "path": "/api/fleet/cron",
+      "secret": "FORGE_CRON_SECRET",
+      "schedule": "cron(7 * * * ? *)"
+    },
+    {
+      "key": "warehouse",
+      "method": "POST",
+      "path": "/api/warehouse/cron",
+      "secret": "FORGE_CRON_SECRET",
+      "schedule": "cron(7 * * * ? *)"
+    },
+    {
+      "key": "manufacturing",
+      "method": "POST",
+      "path": "/api/manufacturing/cron",
+      "secret": "FORGE_CRON_SECRET",
+      "schedule": "cron(7 * * * ? *)"
+    },
+    {
+      "key": "documents",
+      "method": "POST",
+      "path": "/api/documents/cron",
+      "secret": "FORGE_CRON_SECRET",
+      "schedule": "cron(15 11 * * ? *)"
+    },
+    {
+      "key": "forklifts",
+      "method": "POST",
+      "path": "/api/forklifts/cron",
+      "secret": "FORGE_CRON_SECRET",
+      "schedule": "cron(15 11 * * ? *)"
+    },
+    {
+      "key": "cranes",
+      "method": "POST",
+      "path": "/api/cranes/cron",
+      "secret": "FORGE_CRON_SECRET",
+      "schedule": "cron(15 11 * * ? *)"
+    },
+    {
+      "key": "machines",
+      "method": "POST",
+      "path": "/api/machines/cron",
+      "secret": "FORGE_CRON_SECRET",
+      "schedule": "cron(15 11 * * ? *)"
+    },
+    {
+      "key": "chemicals",
+      "method": "POST",
+      "path": "/api/chemicals/cron",
+      "secret": "FORGE_CRON_SECRET",
+      "schedule": "cron(15 11 * * ? *)"
+    },
+    {
+      "key": "supplies",
+      "method": "POST",
+      "path": "/api/supplies/cron",
+      "secret": "FORGE_CRON_SECRET",
+      "schedule": "cron(15 11 * * ? *)"
+    },
+    {
+      "key": "forge-ai",
+      "method": "POST",
+      "path": "/api/forge-ai/watch/cron",
+      "secret": "FORGE_AI_CRON_SECRET",
+      "schedule": "cron(15 11 * * ? *)"
     }
   ]
 }
