@@ -81,9 +81,14 @@ export async function updateCognitoSession(request: NextRequest) {
   const here = `${basePath}${pathname}${request.nextUrl.search}`
 
   if (pathname.startsWith('/auth')) {
-    if (token) return finish(NextResponse.redirect(`${origin}${basePath}/dashboard`))
+    // 2.0 sends people to /auth/login?next=<path> (a signing link, a deep link); keep where they
+    // were going. Only a same-origin path, never another site.
+    const requested = request.nextUrl.searchParams.get('next') || ''
+    const next = /^\/(?![/\\])/.test(requested) ? `${basePath}${requested}` : `${basePath}/dashboard`
 
-    return finish(NextResponse.redirect(loginRedirectUrl(`${basePath}/dashboard`, config)))
+    if (token) return finish(NextResponse.redirect(`${origin}${next}`))
+
+    return finish(NextResponse.redirect(loginRedirectUrl(next, config)))
   }
 
   if (!token && SIGNED_IN_PREFIXES.some(prefix => pathname === prefix || pathname.startsWith(prefix + '/'))) {

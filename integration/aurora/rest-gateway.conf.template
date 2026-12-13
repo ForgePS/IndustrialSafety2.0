@@ -1,0 +1,54 @@
+# The gateway in front of 2.0's PostgREST, as it runs next to it in 1.0's AWS (nginx sidecar) and in the
+# local off-Supabase stack (integration/aurora/stack).
+#
+# supabase-js calls <url>/rest/v1/<table> and sends Accept-Profile / Content-Profile: public on every
+# request. Supabase's gateway strips the /rest/v1 prefix; 2.0's tables live in forge2, not public. So:
+#   - /rest/v1/... goes to PostgREST without the prefix;
+#   - a profile header of "public" becomes "forge2". Any other profile is passed on, and PostgREST
+#     refuses it, because forge2 is the only schema it serves.
+#
+# Rendered by the nginx image's envsubst step (only variables set in the environment are replaced):
+#   FORGE2_POSTGREST_UPSTREAM  PostgREST's address, e.g. 127.0.0.1:3001 in the ECS task.
+#   FORGE2_GATEWAY_PORT        Port this gateway listens on.
+# Extra locations can be dropped into /etc/nginx/forge2.d/ (the local stack adds a test-only one).
+
+map $http_accept_profile $forge2_accept_profile {
+  ''       '';
+  'public' 'forge2';
+  default  $http_accept_profile;
+}
+
+map $http_content_profile $forge2_content_profile {
+  ''       '';
+  'public' 'forge2';
+  default  $http_content_profile;
+}
+
+server {
+  listen ${FORGE2_GATEWAY_PORT};
+
+  # Large imports post big JSON bodies (Supabase's gateway allows them too).
+  client_max_body_size 50m;
+
+  location = /health {
+    access_log off;
+    return 200 'ok';
+  }
+
+  location /rest/v1/ {
+    # The trailing slash replaces the matched /rest/v1/ prefix with /.
+    proxy_pass http://${FORGE2_POSTGREST_UPSTREAM}/;
+    proxy_http_version 1.1;
+    proxy_set_header Connection '';
+    proxy_set_header Host $host;
+    proxy_set_header Accept-Profile $forge2_accept_profile;
+    proxy_set_header Content-Profile $forge2_content_profile;
+    proxy_read_timeout 120s;
+  }
+
+  include /etc/nginx/forge2.d/*.conf;
+
+  location / {
+    return 404 '{"message":"not found"}';
+  }
+}

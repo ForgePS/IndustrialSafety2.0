@@ -245,7 +245,12 @@ test('a view-only user cannot open a draft or download a version that is not cur
   const current = await user.request.get(baseURL + `/documents/${fixture.documentId}/versions/${fixture.v1}/file?download=1`, { maxRedirects: 0 })
 
   expect([302, 303, 307]).toContain(current.status())
-  expect(current.headers().location).toContain('/storage/v1/object/sign/forge-documents/')
+  // A signed link to the file: Supabase Storage's, or a presigned S3 one off Supabase (FORGE_STORAGE_PROVIDER=s3).
+  if (process.env.FORGE_STORAGE_PROVIDER === 's3') {
+    expect(current.headers().location).toMatch(/\/forge-documents\/[^?]+\?.*X-Amz-Signature=/)
+  } else {
+    expect(current.headers().location).toContain('/storage/v1/object/sign/forge-documents/')
+  }
 
   const notCurrent = await user.request.get(baseURL + `/documents/${fixture.documentId}/versions/${fixture.v2}/file`, { maxRedirects: 0 })
 

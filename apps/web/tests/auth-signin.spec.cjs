@@ -63,6 +63,10 @@ async function signIn(page, email, pass) {
   await page.locator('form', { has: page.locator('input[name="password"]') }).locator('button[type="submit"]').click()
 }
 
+
+// Off Supabase (FORGE_AUTH_PROVIDER=cognito) 1.0 owns sign-in, so 2.0's sign-in screens are not served.
+const cognito = process.env.NEXT_PUBLIC_FORGE_AUTH_PROVIDER === 'cognito'
+
 test.describe.configure({ mode: 'serial' })
 test.setTimeout(180000)
 
@@ -80,17 +84,20 @@ test('public auth pages do not ship a user directory', async ({ request }) => {
 })
 
 test('login rejects a wrong password and stays on the login page', async ({ page }) => {
+  test.skip(cognito, "2.0's own sign-in screens are 1.0's in cognito mode (/auth redirects there)")
   await signIn(page, 'user@forge2.local', 'DefinitelyWrongPassword!2')
   await expect(page.getByRole('alert')).toBeVisible({ timeout: 15000 })
   await expect(page).toHaveURL(/\/auth\/login/)
 })
 
 test('login with valid credentials signs in', async ({ page }) => {
+  test.skip(cognito, "2.0's own sign-in screens are 1.0's in cognito mode (/auth redirects there)")
   await signIn(page, 'user@forge2.local', password)
   await page.waitForURL(url => !url.pathname.startsWith('/auth/login'), { timeout: 60000 })
 })
 
 test('login sends an unconfirmed account to email verification', async ({ page }) => {
+  test.skip(cognito, "2.0's own sign-in screens are 1.0's in cognito mode (/auth redirects there)")
   test.skip(!API || !KEY, 'needs the local Supabase service key to create an unconfirmed user')
   const email = `unconfirmed.${run}@example.test`
   const created = await admin('POST', '/auth/v1/admin/users', { email, password, email_confirm: false })
@@ -107,6 +114,7 @@ test('login sends an unconfirmed account to email verification', async ({ page }
 })
 
 test('register sends an existing unconfirmed email to verification without changing its password', async ({ page }) => {
+  test.skip(cognito, "2.0's own sign-in screens are 1.0's in cognito mode (/auth redirects there)")
   test.skip(!API || !KEY, 'needs the local Supabase service key to create an unconfirmed user')
   const email = `pending.${run}@example.test`
   const original = 'OriginalPass!1'
@@ -163,6 +171,7 @@ test('email state lookup answers none/unconfirmed/confirmed for the service role
 })
 
 test('forgot password answers the same way for an unknown address', async ({ page }) => {
+  test.skip(cognito, "2.0's own sign-in screens are 1.0's in cognito mode (/auth redirects there)")
   await page.goto(baseURL + '/auth/forgot-password')
   await waitForForm(page, 'email')
   await page.locator('input[name="email"]').fill(`nobody.${run}@example.test`)
@@ -172,6 +181,7 @@ test('forgot password answers the same way for an unknown address', async ({ pag
 })
 
 test('resend verification answers the same way for an unknown address', async ({ page }) => {
+  test.skip(cognito, "2.0's own sign-in screens are 1.0's in cognito mode (/auth redirects there)")
   const email = `nobody.${run}@example.test`
 
   await page.goto(baseURL + '/auth/verify-email?email=' + encodeURIComponent(email))
