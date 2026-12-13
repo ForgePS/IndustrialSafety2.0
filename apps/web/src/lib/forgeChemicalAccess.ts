@@ -2,6 +2,7 @@ import { createServiceRoleClient } from '@repo/supabase/server'
 
 import type { EffectivePermission } from '@/lib/forgeEffectiveAccess'
 import { fetchAllRows, inChunks } from '@/lib/forgeFetchAll'
+import { newestFirst, selectAllPages, selectInChunks } from '@/lib/forgeInChunks'
 import type { ChemicalSettings, StorageProblem } from '@/lib/forgeChemicalRules'
 import { isUuid, normalizeChemicalSettings } from '@/lib/forgeChemicalRules'
 import { getTenantScopeAssignments } from '@/lib/forgeScope'
@@ -198,16 +199,21 @@ export const capaSummaries = async (organizationId: string, ids: (string | null 
 
 /** Document Control documents that can stand as an SDS (not archived or obsolete). */
 export const sdsDocumentChoices = async (organizationId: string) => {
-  const { data } = await db()
-    .from('forge_documents')
-    .select('id, document_number, name, status')
-    .eq('organization_id', organizationId)
-    .is('archived_at', null)
-    .neq('status', 'obsolete')
-    .order('name')
-    .limit(2000)
+  const { data } = await selectAllPages((from, to) =>
+    db()
+      .from('forge_documents')
+      .select('id, document_number, name, status')
+      .eq('organization_id', organizationId)
+      .is('archived_at', null)
+      .neq('status', 'obsolete')
+      .order('name')
+      .order('id')
+      .range(from, to)
+  )
 
-  return ((data || []) as any[]).map(row => ({ id: row.id as string, name: `${row.document_number ? row.document_number + ' ' : ''}${row.name}`.trim() }))
+  return ((data || []) as any[])
+    .slice(0, 2000)
+    .map(row => ({ id: row.id as string, name: `${row.document_number ? row.document_number + ' ' : ''}${row.name}`.trim() }))
 }
 
 // ---------------------------------------------------------------------------
@@ -333,17 +339,17 @@ export const loadComponents = async (organizationId: string, chemicalId: string)
 /** Ingredients for many chemicals, by chemical id. */
 export const componentsByChemical = async (organizationId: string, chemicalIds: string[]) => {
   const map = new Map<string, Component[]>()
-
-  for (const chunk of inChunks([...new Set(chemicalIds.filter(isUuid))])) {
-    const { data } = await db()
+  const { data } = await selectInChunks(chemicalIds.filter(isUuid), chunk =>
+    db()
       .from('forge_chemical_components')
       .select('id, chemical_id, name, cas_number, percent_min, percent_max, osha_pel, acgih_tlv, carcinogen, sort_order')
       .eq('organization_id', organizationId)
       .in('chemical_id', chunk)
       .order('sort_order')
+      .order('id')
+  )
 
-    for (const row of (data || []) as any[]) map.set(row.chemical_id, [...(map.get(row.chemical_id) || []), { ...row, percent_min: numOrNull(row.percent_min), percent_max: numOrNull(row.percent_max) }])
-  }
+  for (const row of (data || []) as any[]) map.set(row.chemical_id, [...(map.get(row.chemical_id) || []), { ...row, percent_min: numOrNull(row.percent_min), percent_max: numOrNull(row.percent_max) }])
 
   return map
 }
@@ -372,19 +378,21 @@ export type Sds = {
 
 /** SDS revisions for some chemicals (current only unless asked), newest first. */
 export const loadSds = async (organizationId: string, chemicalIds: string[], { currentOnly = false } = {}) => {
-  const rows: Sds[] = []
+  const { data, error } = await selectInChunks<Sds>(
+    chemicalIds.filter(isUuid),
+    chunk => {
+      let query = db().from('forge_chemical_sds').select(SDS_COLUMNS).eq('organization_id', organizationId).in('chemical_id', chunk)
 
-  for (const chunk of inChunks([...new Set(chemicalIds.filter(isUuid))])) {
-    let query = db().from('forge_chemical_sds').select(SDS_COLUMNS).eq('organization_id', organizationId).in('chemical_id', chunk)
+      if (currentOnly) query = query.eq('is_current', true)
 
-    if (currentOnly) query = query.eq('is_current', true)
-    const { data, error } = await query.order('created_at', { ascending: false })
+      return query.order('created_at', { ascending: false }).order('id')
+    },
+    newestFirst('created_at')
+  )
 
-    if (error) throw new Error(error.message)
-    rows.push(...((data || []) as Sds[]))
-  }
+  if (error) throw new Error(error.message)
 
-  return rows
+  return data || []
 }
 
 /** The current SDS per chemical (English first, then any language). */

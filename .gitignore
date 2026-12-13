@@ -37,3 +37,6 @@ next-env.d.ts
 
 # Forge 1.0 → 2.0 copy reports and SQL (contain people's details)
 .legacy-migration/
+
+# Local off-Supabase stack (scripts/portability/aurora-stack.cjs)
+integration/aurora/stack/.run

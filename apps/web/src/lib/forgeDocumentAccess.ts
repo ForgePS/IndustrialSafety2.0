@@ -1,6 +1,7 @@
 import { createServiceRoleClient } from '@repo/supabase/server'
 
 import { getEffectiveTenantAccess } from '@/lib/forgeEffectiveAccess'
+import { selectAllPages, selectInChunks } from '@/lib/forgeInChunks'
 import { getTenantScopeAssignments } from '@/lib/forgeScope'
 import { documentReaches, type AudienceMember, type Distribution } from '@/lib/forgeDocumentRules'
 
@@ -239,21 +240,30 @@ export type AudiencePerson = AudienceMember & {
 export const documentViewers = async (organizationId: string): Promise<AudiencePerson[]> => {
   const supabase = db()
 
-  const { data: members } = await supabase.from('organization_memberships').select('user_id').eq('organization_id', organizationId).eq('is_active', true)
+  const { data: members } = await selectAllPages((from, to) =>
+    supabase.from('organization_memberships').select('user_id').eq('organization_id', organizationId).eq('is_active', true).order('user_id').range(from, to)
+  )
   const userIds = [...new Set<string>((members || []).map((row: any) => row.user_id))]
 
   if (!userIds.length) return []
 
   const [{ data: personnel }, { data: locationAccess }, { data: roles }, { data: users }] = await Promise.all([
-    supabase
-      .from('forge_personnel')
-      .select('id, auth_user_id, first_name, last_name, preferred_name, email, location_id, department_id')
-      .eq('organization_id', organizationId)
-      .is('archived_at', null)
-      .in('auth_user_id', userIds),
-    supabase.from('forge_tenant_user_location_access').select('user_id, location_id').eq('organization_id', organizationId).in('user_id', userIds),
-    supabase.from('forge_tenant_user_roles').select('user_id, role_id').eq('organization_id', organizationId).in('user_id', userIds),
-    supabase.from('users').select('user_id, name, email').in('user_id', userIds)
+    selectInChunks<any>(userIds, chunk =>
+      supabase
+        .from('forge_personnel')
+        .select('id, auth_user_id, first_name, last_name, preferred_name, email, location_id, department_id')
+        .eq('organization_id', organizationId)
+        .is('archived_at', null)
+        .in('auth_user_id', chunk)
+        .order('id')
+    ),
+    selectInChunks<any>(userIds, chunk =>
+      supabase.from('forge_tenant_user_location_access').select('user_id, location_id').eq('organization_id', organizationId).in('user_id', chunk).order('user_id').order('location_id')
+    ),
+    selectInChunks<any>(userIds, chunk =>
+      supabase.from('forge_tenant_user_roles').select('user_id, role_id').eq('organization_id', organizationId).in('user_id', chunk).order('user_id').order('role_id')
+    ),
+    selectInChunks<any>(userIds, chunk => supabase.from('users').select('user_id, name, email').in('user_id', chunk).order('user_id'))
   ])
 
   const viewers = await Promise.all(
@@ -297,29 +307,28 @@ export const documentAudience = async (organizationId: string, documentId: strin
 export const pendingAcknowledgments = async (organizationId: string, userId: string) => {
   const supabase = db()
 
-  const { data: docs } = await supabase
-    .from('forge_documents')
-    .select(DOCUMENT_COLUMNS)
-    .eq('organization_id', organizationId)
-    .eq('status', 'published')
-    .eq('requires_acknowledgment', true)
-    .is('archived_at', null)
-    .not('current_version_id', 'is', null)
-    .order('name')
+  const { data: docs } = await selectAllPages((from, to) =>
+    supabase
+      .from('forge_documents')
+      .select(DOCUMENT_COLUMNS)
+      .eq('organization_id', organizationId)
+      .eq('status', 'published')
+      .eq('requires_acknowledgment', true)
+      .is('archived_at', null)
+      .not('current_version_id', 'is', null)
+      .order('name')
+      .order('id')
+      .range(from, to)
+  )
 
   const list = (docs || []) as any[]
 
   if (!list.length) return []
 
-  const { data: acks } = await supabase
-    .from('forge_document_acknowledgments')
-    .select('version_id')
-    .eq('organization_id', organizationId)
-    .eq('user_id', userId)
-    .in(
-      'version_id',
-      list.map(doc => doc.current_version_id)
-    )
+  const { data: acks } = await selectInChunks(
+    list.map(doc => doc.current_version_id),
+    chunk => supabase.from('forge_document_acknowledgments').select('version_id').eq('organization_id', organizationId).eq('user_id', userId).in('version_id', chunk).order('id')
+  )
 
   const done = new Set<string>((acks || []).map((row: any) => row.version_id))
   const open = list.filter(doc => !done.has(doc.current_version_id))

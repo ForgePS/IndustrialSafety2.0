@@ -10,6 +10,13 @@
 //   GET  /local-pool/.well-known/jwks.json    the signing key, as Cognito publishes it
 //
 //   node scripts/portability/dev-platform.cjs [--port 4010] [--app http://localhost:3020] [--ttl 3600]
+//                                             [--login-path /login] [--e2e-form]
+//
+// --login-path serves the sign-in form (GET and POST) at another path. --e2e-form shapes the form like
+// 2.0's own sign-in page (adds a password field, which is ignored, and uses 2.0's button label), so the
+// Playwright specs' login helpers sign in through this stand-in unchanged. The off-Supabase stack
+// (scripts/portability/aurora-stack.cjs) uses both: --login-path /auth/login keeps the specs waiting
+// until the browser is back on 2.0.
 //
 // Cookies are per host, not per port, so a forge-session cookie set here reaches 2.0 on the same
 // host. Open both in the browser as localhost, not 127.0.0.1: Next rewrites loopback addresses in
@@ -31,6 +38,8 @@ const ttl = Number(arg('ttl', process.env.DEV_PLATFORM_TOKEN_TTL || 3600))
 const host = arg('host', '127.0.0.1')
 const issuer = `http://${host}:${port}/local-pool`
 const clientId = process.env.DEV_PLATFORM_CLIENT_ID || 'forge2-local'
+const loginPath = arg('login-path', process.env.DEV_PLATFORM_LOGIN_PATH || '/login')
+const e2eForm = process.argv.includes('--e2e-form') || process.env.DEV_PLATFORM_E2E_FORM === '1'
 
 const { privateKey, publicKey } = crypto.generateKeyPairSync('rsa', { modulusLength: 2048 })
 const kid = crypto.randomBytes(8).toString('hex')
@@ -101,9 +110,14 @@ const escape = text => String(text).replace(/[&<>"']/g, c => `&#${c.charCodeAt(0
 const loginPage = next => `<!doctype html><meta charset="utf-8"><title>Forge 1.0 sign-in (local)</title>
 <style>body{font:16px system-ui;max-width:420px;margin:64px auto;padding:0 16px}input,button{font:inherit;padding:8px;width:100%;box-sizing:border-box;margin:6px 0}</style>
 <h1>Forge 1.0 sign-in</h1><p>Local stand-in for 1.0's Cognito sign-in. Any email signs in.</p>
-<form method="post" action="/login"><input type="hidden" name="next" value="${escape(next)}">
+<form method="post" action="${escape(loginPath)}"><input type="hidden" name="next" value="${escape(next)}">
 <label>Email<input name="email" type="email" required autofocus></label>
-<label>Display name<input name="name"></label><button type="submit">Sign in</button></form>`
+<label>Display name<input name="name"></label>${e2eForm ? '<label>Password<input name="password" type="password"></label>' : ''}
+<button type="submit">${e2eForm ? 'Sign in to Forge Industrial Safety 2.0' : 'Sign in'}</button></form>${
+  // Some specs wait until React has hydrated 2.0's sign-in form (a __react* key on the form) before
+  // typing. This form is plain HTML and ready at once, so it says so the same way.
+  e2eForm ? '<script>document.querySelector("form").__reactStandIn = true</script>' : ''
+}`
 
 // Only paths on the 2.0 app, never another site.
 const safeNext = value => (typeof value === 'string' && value.startsWith('/') && !value.startsWith('//') ? value : '/dashboard')
@@ -117,9 +131,9 @@ const server = http.createServer(async (req, res) => {
 
   if (req.method === 'GET' && url.pathname === '/local-pool/.well-known/jwks.json') return send(res, 200, { keys: [jwk] })
 
-  if (req.method === 'GET' && url.pathname === '/login') return send(res, 200, loginPage(safeNext(url.searchParams.get('next'))))
+  if (req.method === 'GET' && url.pathname === loginPath) return send(res, 200, loginPage(safeNext(url.searchParams.get('next'))))
 
-  if (req.method === 'POST' && url.pathname === '/login') {
+  if (req.method === 'POST' && url.pathname === loginPath) {
     const form = new URLSearchParams(await readBody(req))
     const email = String(form.get('email') || '').trim().toLowerCase()
 
@@ -190,6 +204,6 @@ server.listen(port, host, () => {
   console.log('Run 2.0 with:')
   console.log('  FORGE_AUTH_PROVIDER=cognito NEXT_PUBLIC_FORGE_AUTH_PROVIDER=cognito')
   console.log(`  FORGE_COGNITO_ISSUER=${issuer} FORGE_COGNITO_CLIENT_ID=${clientId}`)
-  console.log(`  FORGE_PLATFORM_API_URL=http://${host}:${port} FORGE_PLATFORM_LOGIN_URL=http://localhost:${port}/login FORGE_APP_ORIGIN=${appUrl}`)
-  console.log(`  NEXT_PUBLIC_FORGE_PLATFORM_LOGIN_URL=http://localhost:${port}/login NEXT_PUBLIC_FORGE_PLATFORM_LOGOUT_URL=http://localhost:${port}/api/v1/auth/session/logout`)
+  console.log(`  FORGE_PLATFORM_API_URL=http://${host}:${port} FORGE_PLATFORM_LOGIN_URL=http://localhost:${port}${loginPath} FORGE_APP_ORIGIN=${appUrl}`)
+  console.log(`  NEXT_PUBLIC_FORGE_PLATFORM_LOGIN_URL=http://localhost:${port}${loginPath} NEXT_PUBLIC_FORGE_PLATFORM_LOGOUT_URL=http://localhost:${port}/api/v1/auth/session/logout`)
 })

@@ -7,15 +7,9 @@
 //   node scripts/portability/rehearse-aurora.cjs [--keep]
 //
 // --keep leaves the scratch database (forge2_rehearsal) in place for inspection.
-const fs = require('fs')
-const path = require('path')
-const crypto = require('crypto')
-const { query, runScript } = require('./db.cjs')
-const { translateMigration } = require('./sql.cjs')
+const { query } = require('./db.cjs')
+const { applyShim, applyMigrations, firstLines } = require('./migrate.cjs')
 
-const root = path.resolve(__dirname, '..', '..')
-const migrationsDir = path.join(root, 'apps', 'web', 'supabase', 'migrations')
-const shim = fs.readFileSync(path.join(root, 'integration', 'aurora', '00_platform_shim.sql'), 'utf8')
 const keep = process.argv.includes('--keep')
 const DB = 'forge2_rehearsal'
 
@@ -28,41 +22,18 @@ query(`drop database if exists ${DB} with (force)`)
 query(`create database ${DB}`)
 
 try {
-  // The shim makes the admin a member of forge2_migrator. In production the migrate task signs in
-  // as forge2_migrator; here the admin switches to it with set role.
-  runScript(shim, { database: DB })
+  applyShim(DB)
 } catch (error) {
-  fail('platform shim: ' + String(error.stderr || error.message).trim())
+  fail('platform shim: ' + firstLines(error))
 }
 
-const files = fs.readdirSync(migrationsDir).filter(file => /^\d{14}_.+\.sql$/.test(file)).sort()
-let dropped = 0
+let files
+let dropped
 
-for (const file of files) {
-  const source = fs.readFileSync(path.join(migrationsDir, file), 'utf8')
-  const translated = translateMigration(source)
-  const [, version, name] = /^(\d{14})_(.+)\.sql$/.exec(file)
-  const checksum = crypto.createHash('sha256').update(translated.sql).digest('hex')
-
-  dropped += translated.dropped.length
-
-  // Same as a production migrate task: as the migrator role, one transaction per migration,
-  // recorded in 2.0's own ledger.
-  const script = [
-    'set role forge2_migrator;',
-    'set search_path = forge2, forge2_ext;',
-    'begin;',
-    translated.sql,
-    ';',
-    `insert into forge2.schema_migrations (version, name, checksum) values ('${version}', '${name}', '${checksum}');`,
-    'commit;'
-  ].join('\n')
-
-  try {
-    runScript(script, { database: DB })
-  } catch (error) {
-    fail(`${file}: ${String(error.stderr || error.message).trim().split('\n').slice(0, 6).join('\n')}`)
-  }
+try {
+  ;({ files, dropped } = applyMigrations(DB))
+} catch (error) {
+  fail(error.message)
 }
 
 // What 1.0's Aurora needs to be true after a 2.0 deploy.

@@ -2,6 +2,7 @@ import { createServiceRoleClient } from '@repo/supabase/server'
 
 import type { EffectivePermission } from '@/lib/forgeEffectiveAccess'
 import { fetchAllRows, inChunks } from '@/lib/forgeFetchAll'
+import { byColumns, selectAllPages, selectInChunks } from '@/lib/forgeInChunks'
 import type { InspectionItem, MachineSettings } from '@/lib/forgeMachineRules'
 import { isUuid, machineStanding, normalizeMachineSettings } from '@/lib/forgeMachineRules'
 import { getTenantScopeAssignments } from '@/lib/forgeScope'
@@ -171,17 +172,19 @@ export const userNameMap = async (ids: (string | null | undefined)[]) => {
 export const latestStatusChanges = async (organizationId: string, assetIds: string[]) => {
   const latest = new Map<string, { to_status: string; reason: string | null; notes: string | null; source: string; actor_name: string | null; actor_user_id: string | null; changed_at: string }>()
 
-  for (const chunk of inChunks(assetIds)) {
-    const { data } = await db()
+  // .limit(5000) stopped at max_rows (1,000), dropping the assets whose latest change was older; each slice is read
+  // page by page instead, and an asset's rows all come from one slice, newest first.
+  const { data } = await selectInChunks<any>(assetIds, chunk =>
+    db()
       .from('forge_asset_status_history')
       .select('asset_id, to_status, reason, notes, source, actor_name, actor_user_id, changed_at')
       .eq('organization_id', organizationId)
       .in('asset_id', chunk)
       .order('changed_at', { ascending: false })
-      .limit(5000)
+      .order('id')
+  )
 
-    for (const row of (data || []) as any[]) if (!latest.has(row.asset_id)) latest.set(row.asset_id, row)
-  }
+  for (const row of (data || []) as any[]) if (!latest.has(row.asset_id)) latest.set(row.asset_id, row)
 
   return latest
 }
@@ -315,19 +318,18 @@ const toSafeguard = (row: any): Safeguard => ({ ...row, stopping_time_ms: decima
 /** The safeguards on some machines (current ones unless asked), in their order. No permission check. */
 export const loadSafeguards = async (organizationId: string, machineIds: string[], { includeArchived = false } = {}) => {
   const ids = [...new Set(machineIds.filter(isUuid))]
-  const rows: Safeguard[] = []
 
-  for (const chunk of inChunks(ids)) {
+  const { data, error } = await selectInChunks<any>(ids, chunk => {
     let query = db().from('forge_machine_safeguards').select(SAFEGUARD_COLUMNS).eq('organization_id', organizationId).in('machine_id', chunk)
 
     if (!includeArchived) query = query.is('archived_at', null)
-    const { data, error } = await query.order('sort_order').order('created_at')
 
-    if (error) throw new Error(error.message)
-    rows.push(...((data || []) as any[]).map(toSafeguard))
-  }
+    return query.order('sort_order').order('created_at').order('id')
+  })
 
-  return rows
+  if (error) throw new Error(error.message)
+
+  return ((data || []) as any[]).map(toSafeguard)
 }
 
 export const loadSafeguard = async (organizationId: string, safeguardId: string) => {
@@ -395,18 +397,22 @@ export const loadInspection = async (organizationId: string, inspectionId: strin
 export const latestPreUseInspections = async (organizationId: string, machineIds: string[]) => {
   const latest = new Map<string, any>()
 
-  for (const chunk of inChunks(machineIds)) {
-    const { data } = await db()
+  const since = new Date(Date.now() - 14 * 86400_000).toISOString()
+
+  // A machine's rows all come from one slice, newest first.
+  const { data } = await selectInChunks<any>(machineIds, chunk =>
+    db()
       .from('forge_machine_inspections')
       .select('id, machine_id, kind, inspected_on, performed_at, result, inspector_name, took_out_of_service')
       .eq('organization_id', organizationId)
       .eq('kind', 'pre_use')
       .in('machine_id', chunk)
-      .gte('performed_at', new Date(Date.now() - 14 * 86400_000).toISOString())
+      .gte('performed_at', since)
       .order('performed_at', { ascending: false })
+      .order('id')
+  )
 
-    for (const row of (data || []) as any[]) if (!latest.has(row.machine_id)) latest.set(row.machine_id, row)
-  }
+  for (const row of (data || []) as any[]) if (!latest.has(row.machine_id)) latest.set(row.machine_id, row)
 
   return latest
 }
@@ -415,22 +421,20 @@ const DEFECT_COLUMNS =
   'id, machine_id, inspection_id, inspection_item_id, safeguard_id, item_label, description, critical, status, capa_id, reported_by_user_id, reported_by_personnel_id, reported_by_name, reported_at, resolved_by, resolved_at, resolution_note, maintenance_id'
 
 export const listMachineDefects = async ({ organizationId, machineIds, openOnly = false }: { organizationId: string; machineIds?: string[]; openOnly?: boolean }) => {
-  const run = async (ids?: string[]) => {
+  const build = (ids?: string[]) => {
     let query = db().from('forge_machine_defects').select(DEFECT_COLUMNS).eq('organization_id', organizationId)
 
     if (ids) query = query.in('machine_id', ids)
     if (openOnly) query = query.eq('status', 'open')
-    const { data } = await query.order('reported_at', { ascending: false }).order('id')
 
-    return (data || []) as any[]
+    return query.order('reported_at', { ascending: false }).order('id')
   }
 
-  if (!machineIds) return run()
-  const rows: any[] = []
+  const { data } = machineIds
+    ? await selectInChunks<any>(machineIds, chunk => build(chunk), byColumns('-reported_at', 'id'))
+    : await selectAllPages<any>((from, to) => build().range(from, to))
 
-  for (const chunk of inChunks(machineIds)) rows.push(...(await run(chunk)))
-
-  return rows
+  return (data || []) as any[]
 }
 
 export const loadMachineDefect = async (organizationId: string, defectId: string) => {
@@ -462,16 +466,17 @@ export const capaSummaries = async (organizationId: string, ids: (string | null 
 export const lotoProceduresForAssets = async (organizationId: string, assetIds: string[]) => {
   const rows: { id: string; asset_id: string; procedure_number: string; title: string; status: string; next_review_date: string | null }[] = []
 
-  for (const chunk of inChunks([...new Set(assetIds.filter(isUuid))])) {
-    const { data } = await db()
+  const { data } = await selectInChunks<any>(assetIds.filter(isUuid), chunk =>
+    db()
       .from('forge_loto_procedures')
       .select('id, asset_id, procedure_number, title, status, next_review_date')
       .eq('organization_id', organizationId)
       .in('asset_id', chunk)
       .order('updated_at', { ascending: false })
+      .order('id')
+  )
 
-    rows.push(...((data || []) as any[]))
-  }
+  rows.push(...((data || []) as any[]))
 
   return rows
 }
@@ -524,16 +529,14 @@ export const HAZARD_COLUMNS =
   'id, assessment_id, task, hazard, description, severity, probability, initial_risk, safeguard_ids, controls, residual_severity, residual_probability, residual_risk, recommended_action, capa_id, sort_order, pl_severity, pl_frequency, pl_avoidance, required_pl'
 
 export const listAssessments = async ({ organizationId, machineIds, status }: { organizationId: string; machineIds: string[]; status?: string }) => {
-  const rows: any[] = []
-
-  for (const chunk of inChunks([...new Set(machineIds)])) {
+  const { data } = await selectInChunks<any>(machineIds, chunk => {
     let query = db().from('forge_machine_assessments').select(ASSESSMENT_COLUMNS).eq('organization_id', organizationId).in('machine_id', chunk)
 
     if (status) query = query.eq('status', status)
-    const { data } = await query.order('created_at', { ascending: false }).order('id')
 
-    rows.push(...((data || []) as any[]))
-  }
+    return query.order('created_at', { ascending: false }).order('id')
+  })
+  const rows = (data || []) as any[]
 
   return rows.sort((a, b) => String(b.created_at).localeCompare(String(a.created_at)))
 }

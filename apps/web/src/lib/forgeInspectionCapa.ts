@@ -1,6 +1,7 @@
 import { createServiceRoleClient } from '@repo/supabase/server'
 
 import { createCapaForSource } from '@/lib/forgeCapaCreate'
+import { byColumns, selectInChunks } from '@/lib/forgeInChunks'
 import {
   INSPECTION_FINDING_CAPA_SOURCE,
   capaDueAtForFinding,
@@ -24,15 +25,22 @@ export const getFindingCapas = async ({ organizationId, findingIds }: { organiza
 
   const supabase = createServiceRoleClient() as any
 
-  const { data } = await supabase
-    .from('forge_corrective_actions')
-    .select('id, action_number, status, due_at, source_id, created_at')
-    .eq('organization_id', organizationId)
-    .eq('source_type', INSPECTION_FINDING_CAPA_SOURCE)
-    .in('source_id', findingIds)
-    .is('archived_at', null)
-    .neq('status', 'canceled')
-    .order('created_at', { ascending: true })
+  // A long checklist can fail many items: read in slices, keeping the oldest CAPA first.
+  const { data } = await selectInChunks<any>(
+    findingIds,
+    chunk =>
+      supabase
+        .from('forge_corrective_actions')
+        .select('id, action_number, status, due_at, source_id, created_at')
+        .eq('organization_id', organizationId)
+        .eq('source_type', INSPECTION_FINDING_CAPA_SOURCE)
+        .in('source_id', chunk)
+        .is('archived_at', null)
+        .neq('status', 'canceled')
+        .order('created_at', { ascending: true })
+        .order('id'),
+    byColumns('created_at', 'id')
+  )
 
   const byFinding: Record<string, FindingCapa> = {}
 

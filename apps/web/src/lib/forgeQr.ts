@@ -4,6 +4,7 @@ import type { EffectivePermission } from '@/lib/forgeEffectiveAccess'
 import { assetWithinScope, getScopedAssets } from '@/lib/forgeAssets'
 import { scopedVehicleIds, vehicleWithinScope } from '@/lib/forgeFleetAccess'
 import { vehicleDisplayName } from '@/lib/forgeFleetRules'
+import { selectAllPages, selectInChunks } from '@/lib/forgeInChunks'
 import { getTenantScopeAssignments } from '@/lib/forgeScope'
 
 export const getForgeQrBaseUrl = () => {
@@ -183,12 +184,9 @@ export const getScopedQrCodes = async ({
     allowedVehicleIds = new Set(vehicleIds || [])
   }
 
-  const { data, error } = await supabase
-    .from('forge_qr_codes')
-    .select('*')
-    .eq('organization_id', organizationId)
-    .neq('status', 'archived')
-    .order('name')
+  const { data, error } = await selectAllPages<any>((from, to) =>
+    supabase.from('forge_qr_codes').select('*').eq('organization_id', organizationId).neq('status', 'archived').order('name').order('id').range(from, to)
+  )
 
   if (error) throw new Error('Unable to load managed QR codes: ' + error.message)
 
@@ -199,11 +197,15 @@ export const getScopedQrCodes = async ({
   const mfgLineIds = warehouseIds('mfg_line')
   const stationIds = warehouseIds('supply_station')
 
+  // Target lookups by id, in slices so a company with thousands of QR codes stays under the URL and row limits.
+  const targetsById = (table: string, columns: string, ids: string[]) =>
+    selectInChunks<any>(ids, chunk => supabase.from(table).select(columns).eq('organization_id', organizationId).in('id', chunk).order('id'))
+
   const [racksResult, docksResult, linesResult, stationsResult] = await Promise.all([
-    rackIds.length ? supabase.from('forge_warehouse_racks').select('id, rack_number, label, location_id').eq('organization_id', organizationId).in('id', rackIds) : Promise.resolve({ data: [] }),
-    dockIds.length ? supabase.from('forge_warehouse_docks').select('id, door_number, location_id').eq('organization_id', organizationId).in('id', dockIds) : Promise.resolve({ data: [] }),
-    mfgLineIds.length ? supabase.from('forge_mfg_lines').select('id, line_number, name, location_id').eq('organization_id', organizationId).in('id', mfgLineIds) : Promise.resolve({ data: [] }),
-    stationIds.length ? supabase.from('forge_supply_stations').select('id, name, location_id').eq('organization_id', organizationId).in('id', stationIds) : Promise.resolve({ data: [] })
+    targetsById('forge_warehouse_racks', 'id, rack_number, label, location_id', rackIds),
+    targetsById('forge_warehouse_docks', 'id, door_number, location_id', dockIds),
+    targetsById('forge_mfg_lines', 'id, line_number, name, location_id', mfgLineIds),
+    targetsById('forge_supply_stations', 'id, name, location_id', stationIds)
   ])
 
   const warehouseLocationById = new Map<string, string>()
@@ -247,25 +249,12 @@ export const getScopedQrCodes = async ({
   const locationIds = idsOf('location')
   const formIds = idsOf('form')
   const vehicleIds = idsOf('vehicle')
-  const empty = Promise.resolve({ data: [], error: null })
 
   const [assetsResult, locationsResult, formsResult, vehiclesResult] = await Promise.all([
-    assetIds.length
-      ? supabase.from('forge_assets').select('id, asset_number, name, status, location_id, division_id').eq('organization_id', organizationId).in('id', assetIds)
-      : empty,
-    locationIds.length
-      ? supabase.from('locations').select('id, name, code').eq('organization_id', organizationId).in('id', locationIds)
-      : empty,
-    formIds.length
-      ? supabase.from('forge_form_templates').select('id, title, status').eq('organization_id', organizationId).in('id', formIds)
-      : empty,
-    vehicleIds.length
-      ? supabase
-          .from('forge_fleet_vehicles')
-          .select('id, vehicle_number, unit_number, year, make, model, status')
-          .eq('organization_id', organizationId)
-          .in('id', vehicleIds)
-      : empty
+    targetsById('forge_assets', 'id, asset_number, name, status, location_id, division_id', assetIds),
+    targetsById('locations', 'id, name, code', locationIds),
+    targetsById('forge_form_templates', 'id, title, status', formIds),
+    targetsById('forge_fleet_vehicles', 'id, vehicle_number, unit_number, year, make, model, status', vehicleIds)
   ])
 
   if (assetsResult.error) throw new Error('Unable to load QR asset targets: ' + assetsResult.error.message)
@@ -501,15 +490,19 @@ export const getQrScanEventsSince = async ({
   const supabase = createServiceRoleClient() as any
   const since = new Date(Date.now() - days * 24 * 60 * 60 * 1000).toISOString()
 
-  const { data, error } = await supabase
-    .from('forge_qr_scans')
-    .select('action, result, destination_path, scanned_at')
-    .eq('organization_id', organizationId)
-    .eq('qr_code_id', qrCodeId)
-    .gte('scanned_at', since)
-    .limit(10000)
+  // A request returns at most 1,000 rows: read page by page, up to the same 10,000 as before.
+  const { data, error } = await selectAllPages<any>((from, to) =>
+    supabase
+      .from('forge_qr_scans')
+      .select('action, result, destination_path, scanned_at')
+      .eq('organization_id', organizationId)
+      .eq('qr_code_id', qrCodeId)
+      .gte('scanned_at', since)
+      .order('id')
+      .range(from, to)
+  )
 
   if (error) throw new Error('Unable to load QR scan summary: ' + error.message)
 
-  return data || []
+  return (data || []).slice(0, 10000)
 }

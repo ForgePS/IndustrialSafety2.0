@@ -6,6 +6,7 @@ import { createServiceRoleClient } from '@repo/supabase/server'
 import AccessUsers from './AccessUsers'
 import type { AccessUserListItem } from './AccessUsers'
 import { requireForgePlatformRole } from '@/lib/forgeCreatorAuth'
+import { selectAllPages, selectInChunks } from '@/lib/forgeInChunks'
 
 export const metadata: Metadata = { title: 'Personnel Access | Forge Creator 2.0' }
 
@@ -21,23 +22,18 @@ const PersonnelAccessPage = async ({ params }: { params: Promise<{ id: string }>
     { data: overrides }
   ] = await Promise.all([
     supabase.from('organizations').select('id, name').eq('id', id).maybeSingle(),
-    supabase.from('organization_memberships').select('user_id, role, is_active').eq('organization_id', id),
-    supabase
-      .from('forge_tenant_user_roles')
-      .select('user_id, forge_tenant_roles(name)')
-      .eq('organization_id', id),
-    supabase
-      .from('forge_user_permission_overrides')
-      .select('user_id')
-      .eq('organization_id', id)
+    // A real company has over a thousand members: every list is read page by page past the 1,000-row cap.
+    selectAllPages<any>((from, to) => supabase.from('organization_memberships').select('user_id, role, is_active').eq('organization_id', id).order('user_id').range(from, to)),
+    selectAllPages<any>((from, to) =>
+      supabase.from('forge_tenant_user_roles').select('user_id, forge_tenant_roles(name)').eq('organization_id', id).order('user_id').order('role_id').range(from, to)
+    ),
+    selectAllPages<any>((from, to) => supabase.from('forge_user_permission_overrides').select('user_id').eq('organization_id', id).order('user_id').order('permission_id').range(from, to))
   ])
 
   if (!tenant) notFound()
 
   const userIds = (memberships || []).map((item: any) => item.user_id)
-  const { data: profiles } = userIds.length
-    ? await supabase.from('users').select('user_id, name, email').in('user_id', userIds)
-    : { data: [] }
+  const { data: profiles } = await selectInChunks<any>(userIds, chunk => supabase.from('users').select('user_id, name, email').in('user_id', chunk).order('user_id'))
 
   const profileById = new Map<string, any>((profiles || []).map((profile: any) => [profile.user_id, profile]))
   const rolesByUser = new Map<string, string[]>()

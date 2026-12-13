@@ -154,9 +154,46 @@ Still on Supabase after phase 0, by design: the sign-in, sign-up and sign-out sc
 - **Sign-in return.** 1.0's sign-in page should send people back to `next` (a same-origin path). Today it ignores it, so people land on 1.0's home after signing in.
 - **Revocation.** 1.0 rejects tokens issued before a user's `sessions_revoked_at`. 2.0 cannot see that, so a revoked person keeps 2.0 access until their current access token expires (Cognito's default is one hour) unless 1.0's session cookie is also gone. Shorten the access-token lifetime, or have 2.0 ask 1.0 on each refresh.
 
+## Phase 2 as built
+
+2.0 runs and its browser suite passes with no Supabase at all, on a local stack shaped like its production home in 1.0's AWS. Run 2026-12-10.
+
+| Piece | Where | What it does |
+|---|---|---|
+| Stack | `integration/aurora/stack/docker-compose.yml` | Plain Postgres 15 with pgvector 0.8.0 (`pgvector/pgvector:0.8.0-pg15`) for Aurora; PostgREST `public.ecr.aws/supabase/postgrest:v16.6` signed in as `forge2_authenticator`, serving only `forge2`, anon role `forge2_anon`, extra search path `forge2_ext`, `max_rows` 1000 like Supabase; the gateway; MinIO with a KMS key (built from its last source release, since MinIO publishes no images any more) |
+| Gateway | `integration/aurora/rest-gateway.conf.template` | nginx. Strips supabase-js's `/rest/v1` prefix and turns the `Accept-Profile`/`Content-Profile: public` header supabase-js sends on every request into `forge2`. The same file is the ECS sidecar config (`FORGE2_POSTGREST_UPSTREAM`, `FORGE2_GATEWAY_PORT`) |
+| Runner | `scripts/portability/aurora-stack.cjs` | `up` applies the shim and the translated migrations exactly as the rehearsal does (shared code in `scripts/portability/migrate.cjs`, which skips versions already in the ledger), then the translated seed, then starts PostgREST and the gateway and makes the buckets. `build` and `start` run 2.0 as a production build with `FORGE_AUTH_PROVIDER=cognito`, `FORGE_STORAGE_PROVIDER=s3` and `FORGE_S3_ENDPOINT` on MinIO, plus the Cognito stand-in. `test` runs Playwright specs against it. Keys are HS256 tokens for `forge2_anon` and `forge2_service` |
+| Test-only pieces | `integration/aurora/stack/` | Never on Aurora. `seed-auth-columns.sql` adds Supabase Auth's other columns to `forge2_auth.users` so the seed loads. `spec-compat.sql` gives the specs that prepare fixtures with psql the names they use (`public.*` views and function wrappers over `forge2`, `auth.users`, a `supabase_admin` login, an empty `storage.objects`). `auth-admin.cjs` stands in for the part of Supabase's auth admin API a few specs use to make users. The Cognito stand-in gets `--login-path /auth/login --e2e-form`, a sign-in form shaped like 2.0's, so the specs' login helpers work unchanged |
+| CI | `off-supabase` job in `.github/workflows/customer-support-validation.yml` | Brings the stack up, builds 2.0 in cognito + s3 mode and runs a cross-section of 12 specs (sign-in, tenant isolation, REST writes, S3 uploads and signed downloads, psql fixtures, the auth admin stand-in, crons) |
+
+Result on a fresh stack, every spec run on its own: **89 of 93 spec files pass**. The other 4 fail the same way on Supabase (checked on an isolated local Supabase with the same specs), so none is a Supabase dependency in 2.0. They are listed below.
+
+What the sweep found and fixed:
+
+- **Sign-in return** (2.0): in cognito mode, `/auth/login?next=<path>` dropped `next` and sent everyone to `/dashboard` after 1.0's sign-in, so a signing link opened while signed out lost its place. `cognitoMiddleware` now passes a same-origin `next` through (`port-s9-form-signing`; contract added to `cognito-signin`).
+- **Specs that assumed Supabase**, now storage- and sign-in-aware: signed download links are presigned S3 URLs off Supabase (`port-s12-library`, `port-s26-messaging`); an import's stored content type is read from S3 (`port-s23c-imports`); local MinIO credentials are not an SMS provider (`port-s26-messaging`); 2.0's own sign-in screens are skipped in cognito mode, because 1.0 owns sign-in there (`auth-signin`, `template-removal`); two specs no longer require `apps/web/.env.local`; `port-s26-messaging` cleans up tables in `forge2` as well as `public`; `nx02r-incident-finding-risk` no longer reloads over the reload the inspection page does itself after a finding is created (a race the faster production build lost every time).
+- Nothing in the shim or the translator needed changing: all 138 migrations and the whole seed apply as translated.
+
+Still failing (4), all stale specs that fail on Supabase too:
+
+| Spec | Failing test | Cause |
+|---|---|---|
+| `port-s13-reporting` | admin runs, downloads, saves and schedules a report | Expects 12 report cards; the catalog has grown to 25 with slices 16, 27 and 28d |
+| `port-s27-analytics` | the monthly safety statistics report runs in Reporting | No "Total incidents" cell in the report output |
+| `s16-food-safety` | employee records a failed CCP check | The reading form has no `select[name="controlId"]` any more |
+| `nx02h-jsa-lifecycle` | execution page has no horizontal overflow at 375x812 | The JSA execution page scrolls sideways at phone width |
+
+Run order matters for three more, on Supabase as well as off it, so the sweep runs them in this order:
+
+- `port-s15-contractors` needs exactly one location in the shared seed company; `port-s1-osha` and `port-review-fixes` add locations and leave them. It passes run first.
+- `nx02h-observation-lifecycle` and `nx02r2-closed-record-locks` need `apps/web/tests/setup-nx02r-playwright.mjs` run just before them; that setup adds a second location, so it cannot run before the rest (`aurora-stack.cjs start` leaves it out).
+- `nx02h-jsa-lifecycle`'s "create JSA" passes on a fresh stack but finds no workflow actions after the whole suite has run first; which earlier spec leaves that state is not yet found.
+
+
 ## Open items
 
-- **Aurora extensions.** Confirm the cluster's PostgreSQL 15.10 offers `vector` at a version that supports the 2.0 indexes before phase 2.
+- **Aurora extensions.** The stack runs pgvector 0.8.0, and every 2.0 migration (including the vector indexes) applies on it. Still confirm the production cluster's PostgreSQL 15.10 offers `vector` 0.8.0 or later before phase 3.
 - **1.0 work in progress.** The same person develops both repositories. Phase 3 changes to the CDK and deploy scripts must be coordinated with in-flight 1.0 work, such as the AWS cutover. The production web build currently comes from the `forge-platform-industrial-recon` worktree, not master, so menu changes must land there too.
 - **Phase 1 data layer.** PostgREST is a stopgap. Moving to a typed data layer is long-running work and should be planned module by module.
+- **Standalone builds on Windows.** With `output: 'standalone'`, `.next/standalone/node_modules` holds directory links into the real `node_modules/.pnpm`; a second `next build` that cleans `.next` follows them and empties those packages (next, react, the AWS SDK and more), so every later build or dev server fails until `pnpm install` restores them. `aurora-stack.cjs build` deletes `.next` first; a plain `pnpm build` run twice on Windows does not.
 - **Supabase leftovers.** Boilerplate pieces (JetShip billing, avatars, reviews, email templates) should be removed before the move, not ported.

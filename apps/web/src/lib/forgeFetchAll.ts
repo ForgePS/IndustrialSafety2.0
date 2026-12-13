@@ -23,8 +23,9 @@ export const fetchAllRows = async <T = any>(build: () => any, failure: string): 
   }
 }
 
-/** Splits a list for `.in()` lookups, so each request stays short and under the row cap. */
-export const inChunks = <T>(items: T[], size = 200): T[][] => {
+/** Splits a list for `.in()` lookups, so each request URL stays short. Same size as IN_CHUNK_SIZE in forgeInChunks.ts
+ *  (150 UUIDs keep a URL under 8 KB). A chunk can still return more than 1,000 rows: page it with fetchAllRows. */
+export const inChunks = <T>(items: T[], size = 150): T[][] => {
   const out: T[][] = []
 
   for (let i = 0; i < items.length; i += size) out.push(items.slice(i, i + size))

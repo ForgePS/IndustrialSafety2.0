@@ -7,6 +7,7 @@ import {
   type PatternAssignment,
   type PatternIncident
 } from '@/lib/forgeAiWatchPatterns'
+import { chunk, selectAllPages } from '@/lib/forgeInChunks'
 
 type WatchCandidate = {
   ruleKey: string
@@ -60,13 +61,17 @@ const evaluateTrainingOverdue = async (
   const minimumDays = integerConfig(config, 'days_overdue', 1, 0, 3650)
   const cutoff = new Date(Date.now() - minimumDays * 86_400_000).toISOString().slice(0, 10)
 
-  const { data, error } = await supabase
-    .from('forge_training_assignments')
-    .select('id, status, due_date, forge_training_courses(title, course_code), forge_personnel(id, first_name, last_name, employee_number, location_id, division_id)')
-    .eq('organization_id', organizationId)
-    .lt('due_date', cutoff)
-    .not('status', 'in', '(completed,canceled)')
-    .order('due_date')
+  const { data, error } = await selectAllPages<any>((from, to) =>
+    supabase
+      .from('forge_training_assignments')
+      .select('id, status, due_date, forge_training_courses(title, course_code), forge_personnel(id, first_name, last_name, employee_number, location_id, division_id)')
+      .eq('organization_id', organizationId)
+      .lt('due_date', cutoff)
+      .not('status', 'in', '(completed,canceled)')
+      .order('due_date')
+      .order('id')
+      .range(from, to)
+  )
 
   if (error) throw new Error('Overdue training watch failed: ' + error.message)
 
@@ -108,13 +113,17 @@ const evaluateCriticalInspectionFindings = async (
   supabase: any,
   organizationId: string
 ): Promise<WatchCandidate[]> => {
-  const { data, error } = await supabase
-    .from('forge_inspection_findings')
-    .select('id, title, description, severity, status, due_date, inspection_id, forge_inspections(inspection_number, location_id, division_id)')
-    .eq('organization_id', organizationId)
-    .eq('severity', 'critical')
-    .not('status', 'in', '(closed,canceled)')
-    .order('created_at')
+  const { data, error } = await selectAllPages<any>((from, to) =>
+    supabase
+      .from('forge_inspection_findings')
+      .select('id, title, description, severity, status, due_date, inspection_id, forge_inspections(inspection_number, location_id, division_id)')
+      .eq('organization_id', organizationId)
+      .eq('severity', 'critical')
+      .not('status', 'in', '(closed,canceled)')
+      .order('created_at')
+      .order('id')
+      .range(from, to)
+  )
 
   if (error) throw new Error('Critical inspection finding watch failed: ' + error.message)
 
@@ -149,13 +158,17 @@ const evaluateOverdueInspectionFindings = async (
   const minimumDays = integerConfig(config, 'days_overdue', 1, 0, 3650)
   const cutoff = new Date(Date.now() - minimumDays * 86_400_000).toISOString().slice(0, 10)
 
-  const { data, error } = await supabase
-    .from('forge_inspection_findings')
-    .select('id, title, description, severity, status, due_date, inspection_id, forge_inspections(inspection_number, location_id, division_id)')
-    .eq('organization_id', organizationId)
-    .lt('due_date', cutoff)
-    .not('status', 'in', '(closed,canceled)')
-    .order('due_date')
+  const { data, error } = await selectAllPages<any>((from, to) =>
+    supabase
+      .from('forge_inspection_findings')
+      .select('id, title, description, severity, status, due_date, inspection_id, forge_inspections(inspection_number, location_id, division_id)')
+      .eq('organization_id', organizationId)
+      .lt('due_date', cutoff)
+      .not('status', 'in', '(closed,canceled)')
+      .order('due_date')
+      .order('id')
+      .range(from, to)
+  )
 
   if (error) throw new Error('Overdue inspection finding watch failed: ' + error.message)
 
@@ -189,18 +202,20 @@ const evaluateAssetsByState = async (
   organizationId: string,
   ruleKey: 'asset.out_of_service' | 'asset.poor_condition'
 ): Promise<WatchCandidate[]> => {
-  let query = supabase
-    .from('forge_assets')
-    .select('id, asset_number, name, status, condition, criticality, location_id, division_id')
-    .eq('organization_id', organizationId)
-    .is('retired_at', null)
-    .order('name')
+  const query = () => {
+    const base = supabase
+      .from('forge_assets')
+      .select('id, asset_number, name, status, condition, criticality, location_id, division_id')
+      .eq('organization_id', organizationId)
+      .is('retired_at', null)
+      .order('name')
 
-  query = ruleKey === 'asset.out_of_service'
-    ? query.eq('status', 'out_of_service')
-    : query.in('condition', ['poor','unserviceable'])
+    return ruleKey === 'asset.out_of_service'
+      ? base.eq('status', 'out_of_service')
+      : base.in('condition', ['poor','unserviceable'])
+  }
 
-  const { data, error } = await query
+  const { data, error } = await selectAllPages<any>((from, to) => query().order('id').range(from, to))
   if (error) throw new Error('Asset condition watch failed: ' + error.message)
 
   return (data || []).map((row: any) => ({
@@ -238,13 +253,17 @@ const evaluateMaintenanceDue = async (
   const today = new Date().toISOString().slice(0, 10)
   const through = new Date(Date.now() + daysAhead * 86_400_000).toISOString().slice(0, 10)
 
-  const { data, error } = await supabase
-    .from('forge_asset_maintenance')
-    .select('id, asset_id, maintenance_type, next_due_date, description, forge_assets(asset_number, name, status, location_id, division_id, retired_at)')
-    .eq('organization_id', organizationId)
-    .not('next_due_date', 'is', null)
-    .lte('next_due_date', through)
-    .order('next_due_date')
+  const { data, error } = await selectAllPages<any>((from, to) =>
+    supabase
+      .from('forge_asset_maintenance')
+      .select('id, asset_id, maintenance_type, next_due_date, description, forge_assets(asset_number, name, status, location_id, division_id, retired_at)')
+      .eq('organization_id', organizationId)
+      .not('next_due_date', 'is', null)
+      .lte('next_due_date', through)
+      .order('next_due_date')
+      .order('id')
+      .range(from, to)
+  )
 
   if (error) throw new Error('Maintenance due watch failed: ' + error.message)
 
@@ -291,13 +310,17 @@ const evaluateIncidentsAwaitingReview = async (
   const minimumAgeHours = integerConfig(config, 'minimum_age_hours', 24, 0, 24 * 365)
   const cutoff = new Date(Date.now() - minimumAgeHours * 3_600_000).toISOString()
 
-  const { data, error } = await supabase
-    .from('forge_incidents')
-    .select('id, incident_number, summary, severity, status, submitted_at, location_id, division_id')
-    .eq('organization_id', organizationId)
-    .eq('status', 'submitted')
-    .lte('submitted_at', cutoff)
-    .order('submitted_at')
+  const { data, error } = await selectAllPages<any>((from, to) =>
+    supabase
+      .from('forge_incidents')
+      .select('id, incident_number, summary, severity, status, submitted_at, location_id, division_id')
+      .eq('organization_id', organizationId)
+      .eq('status', 'submitted')
+      .lte('submitted_at', cutoff)
+      .order('submitted_at')
+      .order('id')
+      .range(from, to)
+  )
 
   if (error) throw new Error('Incident review watch failed: ' + error.message)
 
@@ -336,14 +359,18 @@ const evaluateLotoReviewDue = async (
   const today = new Date().toISOString().slice(0, 10)
   const through = new Date(Date.now() + daysAhead * 86_400_000).toISOString().slice(0, 10)
 
-  const { data, error } = await supabase
-    .from('forge_loto_procedures')
-    .select('id, procedure_number, title, status, next_review_date, asset_id, forge_assets(asset_number, name, location_id, division_id)')
-    .eq('organization_id', organizationId)
-    .eq('status', 'approved')
-    .not('next_review_date', 'is', null)
-    .lte('next_review_date', through)
-    .order('next_review_date')
+  const { data, error } = await selectAllPages<any>((from, to) =>
+    supabase
+      .from('forge_loto_procedures')
+      .select('id, procedure_number, title, status, next_review_date, asset_id, forge_assets(asset_number, name, location_id, division_id)')
+      .eq('organization_id', organizationId)
+      .eq('status', 'approved')
+      .not('next_review_date', 'is', null)
+      .lte('next_review_date', through)
+      .order('next_review_date')
+      .order('id')
+      .range(from, to)
+  )
 
   if (error) throw new Error('LOTO periodic-review watch failed: ' + error.message)
 
@@ -390,14 +417,18 @@ const evaluateTasksOverdue = async (
   const minimumDays = integerConfig(config, 'days_overdue', 1, 0, 3650)
   const cutoff = new Date(Date.now() - minimumDays * 86_400_000).toISOString()
 
-  const { data, error } = await supabase
-    .from('forge_tasks')
-    .select('id, task_number, title, status, priority, due_at, corrective_action, location_id, division_id, source_reference')
-    .eq('organization_id', organizationId)
-    .is('archived_at', null)
-    .lt('due_at', cutoff)
-    .not('status', 'in', '(completed,canceled)')
-    .order('due_at')
+  const { data, error } = await selectAllPages<any>((from, to) =>
+    supabase
+      .from('forge_tasks')
+      .select('id, task_number, title, status, priority, due_at, corrective_action, location_id, division_id, source_reference')
+      .eq('organization_id', organizationId)
+      .is('archived_at', null)
+      .lt('due_at', cutoff)
+      .not('status', 'in', '(completed,canceled)')
+      .order('due_at')
+      .order('id')
+      .range(from, to)
+  )
 
   if (error) throw new Error('Overdue Task watch failed: ' + error.message)
 
@@ -443,13 +474,17 @@ const evaluateSeriousIncidents = async (supabase: any, organizationId: string, c
   const includeInjuries = config.include_injuries !== false
   const since = new Date(Date.now() - lookbackHours * 3_600_000).toISOString()
 
-  const { data, error } = await supabase
-    .from('forge_incidents')
-    .select('id, incident_number, summary, severity, incident_type, involves_injury, status, occurred_at, reported_at, location_id, division_id')
-    .eq('organization_id', organizationId)
-    .neq('status', 'draft')
-    .gte('reported_at', since)
-    .order('reported_at', { ascending: false })
+  const { data, error } = await selectAllPages<any>((from, to) =>
+    supabase
+      .from('forge_incidents')
+      .select('id, incident_number, summary, severity, incident_type, involves_injury, status, occurred_at, reported_at, location_id, division_id')
+      .eq('organization_id', organizationId)
+      .neq('status', 'draft')
+      .gte('reported_at', since)
+      .order('reported_at', { ascending: false })
+      .order('id')
+      .range(from, to)
+  )
 
   if (error) throw new Error('Serious incident watch failed: ' + error.message)
 
@@ -484,12 +519,17 @@ const evaluateSeriousIncidents = async (supabase: any, organizationId: string, c
 }
 
 const loadPatternIncidents = async (supabase: any, organizationId: string, days: number) => {
-  const { data, error } = await supabase
-    .from('forge_incidents')
-    .select('id, incident_number, incident_type, occurred_at, location_id, division_id')
-    .eq('organization_id', organizationId)
-    .neq('status', 'draft')
-    .gte('occurred_at', new Date(Date.now() - days * 86_400_000).toISOString())
+  const since = new Date(Date.now() - days * 86_400_000).toISOString()
+  const { data, error } = await selectAllPages<any>((from, to) =>
+    supabase
+      .from('forge_incidents')
+      .select('id, incident_number, incident_type, occurred_at, location_id, division_id')
+      .eq('organization_id', organizationId)
+      .neq('status', 'draft')
+      .gte('occurred_at', since)
+      .order('id')
+      .range(from, to)
+  )
 
   if (error) throw new Error('Incident pattern watch failed: ' + error.message)
 
@@ -574,13 +614,17 @@ const evaluateIncidentTrends = async (supabase: any, organizationId: string, con
 }
 
 const evaluateFailedInspections = async (supabase: any, organizationId: string): Promise<WatchCandidate[]> => {
-  const { data, error } = await supabase
-    .from('forge_inspections')
-    .select('id, inspection_number, template_name_snapshot, status, inspection_date, location_id, division_id')
-    .eq('organization_id', organizationId)
-    .eq('result', 'fail')
-    .not('status', 'in', '(closed,canceled)')
-    .order('inspection_date')
+  const { data, error } = await selectAllPages<any>((from, to) =>
+    supabase
+      .from('forge_inspections')
+      .select('id, inspection_number, template_name_snapshot, status, inspection_date, location_id, division_id')
+      .eq('organization_id', organizationId)
+      .eq('result', 'fail')
+      .not('status', 'in', '(closed,canceled)')
+      .order('inspection_date')
+      .order('id')
+      .range(from, to)
+  )
 
   if (error) throw new Error('Failed inspection watch failed: ' + error.message)
 
@@ -612,14 +656,18 @@ const evaluateFailedInspections = async (supabase: any, organizationId: string):
 const evaluateHighRiskObservations = async (supabase: any, organizationId: string, config: Record<string, unknown>): Promise<WatchCandidate[]> => {
   const bands = Array.isArray(config.bands) && config.bands.length ? (config.bands as string[]) : ['high', 'very_high', 'critical', 'extreme']
 
-  const { data, error } = await supabase
-    .from('forge_observations')
-    .select('id, observation_number, title, status, initial_risk_band_key, occurred_at, location_id, division_id')
-    .eq('organization_id', organizationId)
-    .is('archived_at', null)
-    .in('initial_risk_band_key', bands)
-    .not('status', 'in', '(closed,no_action,draft)')
-    .order('occurred_at')
+  const { data, error } = await selectAllPages<any>((from, to) =>
+    supabase
+      .from('forge_observations')
+      .select('id, observation_number, title, status, initial_risk_band_key, occurred_at, location_id, division_id')
+      .eq('organization_id', organizationId)
+      .is('archived_at', null)
+      .in('initial_risk_band_key', bands)
+      .not('status', 'in', '(closed,no_action,draft)')
+      .order('occurred_at')
+      .order('id')
+      .range(from, to)
+  )
 
   if (error) throw new Error('High-risk observation watch failed: ' + error.message)
 
@@ -640,14 +688,18 @@ const evaluateRiskReviewsOverdue = async (supabase: any, organizationId: string,
   const minimumDays = integerConfig(config, 'days_overdue', 0, 0, 3650)
   const cutoff = new Date(Date.now() - minimumDays * 86_400_000).toISOString()
 
-  const { data, error } = await supabase
-    .from('forge_risks')
-    .select('id, risk_number, title, status, next_review_at, residual_band_key, inherent_band_key, location_id, division_id')
-    .eq('organization_id', organizationId)
-    .is('archived_at', null)
-    .not('status', 'in', '(closed,draft)')
-    .lt('next_review_at', cutoff)
-    .order('next_review_at')
+  const { data, error } = await selectAllPages<any>((from, to) =>
+    supabase
+      .from('forge_risks')
+      .select('id, risk_number, title, status, next_review_at, residual_band_key, inherent_band_key, location_id, division_id')
+      .eq('organization_id', organizationId)
+      .is('archived_at', null)
+      .not('status', 'in', '(closed,draft)')
+      .lt('next_review_at', cutoff)
+      .order('next_review_at')
+      .order('id')
+      .range(from, to)
+  )
 
   if (error) throw new Error('Risk review watch failed: ' + error.message)
 
@@ -674,11 +726,15 @@ const evaluateTrainingGaps = async (supabase: any, organizationId: string, confi
   const minOverdue = integerConfig(config, 'min_overdue', 3, 1, 1000)
 
   const [{ data, error }, names] = await Promise.all([
-    supabase
-      .from('forge_training_assignments')
-      .select('id, due_date, status, forge_personnel(location_id, division_id, archived_at)')
-      .eq('organization_id', organizationId)
-      .not('status', 'in', '(completed,canceled)'),
+    selectAllPages<any>((from, to) =>
+      supabase
+        .from('forge_training_assignments')
+        .select('id, due_date, status, forge_personnel(location_id, division_id, archived_at)')
+        .eq('organization_id', organizationId)
+        .not('status', 'in', '(completed,canceled)')
+        .order('id')
+        .range(from, to)
+    ),
     locationNames(supabase, organizationId)
   ])
 
@@ -910,12 +966,16 @@ export const runForgeAiWatch = async ({
         }
       }
 
-      const { data: existingAlerts, error: existingError } = await supabase
-        .from('forge_ai_watch_alerts')
-        .select('id, dedupe_key, status')
-        .eq('organization_id', organizationId)
-        .eq('watch_rule_id', rule.id)
-        .in('status', ['open','acknowledged'])
+      const { data: existingAlerts, error: existingError } = await selectAllPages<any>((from, to) =>
+        supabase
+          .from('forge_ai_watch_alerts')
+          .select('id, dedupe_key, status')
+          .eq('organization_id', organizationId)
+          .eq('watch_rule_id', rule.id)
+          .in('status', ['open','acknowledged'])
+          .order('id')
+          .range(from, to)
+      )
 
       if (existingError) throw new Error(existingError.message)
 
@@ -923,7 +983,7 @@ export const runForgeAiWatch = async ({
         (alert: any) => !activeDedupeKeys.has(alert.dedupe_key)
       )
 
-      if (stale.length) {
+      for (const slice of chunk(stale.map((alert: any) => alert.id as string))) {
         const { error } = await supabase
           .from('forge_ai_watch_alerts')
           .update({
@@ -932,10 +992,10 @@ export const runForgeAiWatch = async ({
             resolved_by: null,
             updated_at: now
           })
-          .in('id', stale.map((alert: any) => alert.id))
+          .in('id', slice)
 
         if (error) throw new Error(error.message)
-        alertsResolved += stale.length
+        alertsResolved += slice.length
       }
     }
 

@@ -8,6 +8,7 @@ import { Label } from '@repo/ui/components/ui/label'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@repo/ui/components/ui/table'
 import { createServiceRoleClient } from '@repo/supabase/server'
 
+import { selectInChunks } from '@/lib/forgeInChunks'
 import { requireTenantPermission } from '@/lib/forgeTenantAuth'
 import { getScopedWcCases, wcTodayIso } from '@/lib/forgeWorkersComp'
 import { WC_STAGES, WC_STAGE_LABELS, WC_WORK_STATUS_LABELS, buildWcNextActions, thursdayWeekOf } from '@/lib/forgeWorkersCompRules'
@@ -61,9 +62,10 @@ const WorkersCompPage = async ({ searchParams }: { searchParams: Promise<Record<
 
   const supabase = createServiceRoleClient() as any
 
-  const { data: weekUpdates } = active.length
-    ? await supabase.from('forge_wc_weekly_updates').select('case_id').eq('organization_id', organizationId).eq('week_of', weekOf).in('case_id', active.map((row: any) => row.id))
-    : { data: [] }
+  const { data: weekUpdates } = await selectInChunks<any>(
+    active.map((row: any) => row.id),
+    chunk => supabase.from('forge_wc_weekly_updates').select('case_id').eq('organization_id', organizationId).eq('week_of', weekOf).in('case_id', chunk).order('id')
+  )
 
   const updated = new Set((weekUpdates || []).map((row: any) => row.case_id))
 

@@ -3,6 +3,7 @@ import { createServiceRoleClient } from '@repo/supabase/server'
 import type { EffectivePermission } from '@/lib/forgeEffectiveAccess'
 import { getEffectiveTenantAccess } from '@/lib/forgeEffectiveAccess'
 import { fetchAllRows, inChunks } from '@/lib/forgeFetchAll'
+import { selectAllPages, selectInChunks } from '@/lib/forgeInChunks'
 import { isUuid, mocBlockers } from '@/lib/forgeProcessSafetyRules'
 import { getTenantScopeAssignments } from '@/lib/forgeScope'
 
@@ -197,17 +198,28 @@ export const approverCandidates = async ({ organizationId, locationId, excluded 
   if (!permission) return []
 
   const [{ data: grants }, { data: overrides }] = await Promise.all([
-    supabase.from('forge_tenant_role_permissions').select('role_id').eq('permission_id', permission.id).eq('allowed', true),
+    // Not filtered by company (roles are), so every tenant's roles: read past the row cap.
+    selectAllPages<any>((from, to) =>
+      supabase.from('forge_tenant_role_permissions').select('role_id').eq('permission_id', permission.id).eq('allowed', true).order('role_id').range(from, to)
+    ),
     supabase.from('forge_user_permission_overrides').select('user_id').eq('organization_id', organizationId).eq('permission_id', permission.id).eq('override_state', 'allow')
   ])
 
   const roleIds = [...new Set<string>((grants || []).map((row: any) => row.role_id))]
-  const roleUsers = roleIds.length ? (await supabase.from('forge_tenant_user_roles').select('user_id').eq('organization_id', organizationId).in('role_id', roleIds)).data || [] : []
+  // Few roles, but their holders can pass the 1,000-row cap: selectInChunks reads each slice page by page.
+  const roleUsers =
+    (
+      await selectInChunks<any>(roleIds, chunk =>
+        supabase.from('forge_tenant_user_roles').select('user_id').eq('organization_id', organizationId).in('role_id', chunk).order('user_id').order('role_id')
+      )
+    ).data || []
   const candidates = [...new Set<string>([...roleUsers, ...(overrides || [])].map((row: any) => row.user_id))].filter(id => !excluded.includes(id))
 
   if (!candidates.length) return []
 
-  const { data: members } = await supabase.from('organization_memberships').select('user_id').eq('organization_id', organizationId).eq('is_active', true).in('user_id', candidates)
+  const { data: members } = await selectInChunks<any>(candidates, chunk =>
+    supabase.from('organization_memberships').select('user_id').eq('organization_id', organizationId).eq('is_active', true).in('user_id', chunk).order('user_id')
+  )
 
   const checked = await Promise.all(
     ((members || []) as any[]).map(async ({ user_id: userId }) => {
@@ -228,7 +240,9 @@ export const approverCandidates = async ({ organizationId, locationId, excluded 
 
 /** Active members of the company, for the change owner pick list. */
 export const ownerCandidates = async (organizationId: string) => {
-  const { data } = await db().from('organization_memberships').select('user_id').eq('organization_id', organizationId).eq('is_active', true)
+  const { data } = await selectAllPages<any>((from, to) =>
+    db().from('organization_memberships').select('user_id').eq('organization_id', organizationId).eq('is_active', true).order('user_id').range(from, to)
+  )
   const ids = [...new Set<string>(((data || []) as any[]).map(row => row.user_id))]
   const names = await userNameMap(ids)
 

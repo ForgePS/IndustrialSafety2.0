@@ -1,5 +1,6 @@
 import { createServiceRoleClient } from '@repo/supabase/server'
 
+import { selectAllPages, selectInChunks } from '@/lib/forgeInChunks'
 import { assignGroupRequirements, trainingTodayIso } from '@/lib/forgeTrainingLms'
 import { NOTICE_TEXT, addDaysToIso, assignmentReminder, expiringNoticeDue } from '@/lib/forgeTrainingReportRules'
 import type { NoticeSettings } from '@/lib/forgeTrainingReportRules'
@@ -73,11 +74,17 @@ export const notifyTrainingAssigned = async (organizationId: string, assignmentI
 
     if (!settings.notify_on_assign) return { queued: 0 }
 
-    const { data } = await (createServiceRoleClient() as any)
-      .from('forge_training_assignments')
-      .select('id, forge_training_courses(title), forge_personnel!inner(auth_user_id, archived_at)')
-      .eq('organization_id', organizationId)
-      .in('id', assignmentIds)
+    const supabase = createServiceRoleClient() as any
+
+    // Automatic retraining can create thousands of assignments at once.
+    const { data } = await selectInChunks<any>(assignmentIds, chunk =>
+      supabase
+        .from('forge_training_assignments')
+        .select('id, forge_training_courses(title), forge_personnel!inner(auth_user_id, archived_at)')
+        .eq('organization_id', organizationId)
+        .in('id', chunk)
+        .order('id')
+    )
 
     const items: NoticeItem[] = (data || [])
       .filter((row: any) => row.forge_personnel?.auth_user_id && !row.forge_personnel.archived_at)
@@ -103,23 +110,31 @@ export const queueTrainingReminders = async (organizationId: string, settings: T
   const horizon = addDaysToIso(todayIso, Math.max(settings.due_reminder_days, 0))
 
   const [{ data: assignments }, { data: completions }] = await Promise.all([
-    supabase
-      .from('forge_training_assignments')
-      .select('id, status, due_date, forge_training_courses(title), forge_personnel!inner(auth_user_id, archived_at, employment_status)')
-      .eq('organization_id', organizationId)
-      .in('status', ['assigned', 'in_progress', 'overdue'])
-      .not('due_date', 'is', null)
-      .lte('due_date', horizon),
+    selectAllPages<any>((from, to) =>
+      supabase
+        .from('forge_training_assignments')
+        .select('id, status, due_date, forge_training_courses(title), forge_personnel!inner(auth_user_id, archived_at, employment_status)')
+        .eq('organization_id', organizationId)
+        .in('status', ['assigned', 'in_progress', 'overdue'])
+        .not('due_date', 'is', null)
+        .lte('due_date', horizon)
+        .order('id')
+        .range(from, to)
+    ),
     settings.expiring_notice_days > 0
-      ? supabase
-          .from('forge_training_completions')
-          .select('id, course_id, personnel_id, expires_at, completed_at, forge_training_courses(title), forge_personnel!inner(auth_user_id, archived_at, employment_status)')
-          .eq('organization_id', organizationId)
-          .eq('approval_status', 'approved')
-          .in('result', ['passed', 'completed'])
-          .is('archived_at', null)
-          .gte('expires_at', todayIso)
-          .lte('expires_at', addDaysToIso(todayIso, settings.expiring_notice_days))
+      ? selectAllPages<any>((from, to) =>
+          supabase
+            .from('forge_training_completions')
+            .select('id, course_id, personnel_id, expires_at, completed_at, forge_training_courses(title), forge_personnel!inner(auth_user_id, archived_at, employment_status)')
+            .eq('organization_id', organizationId)
+            .eq('approval_status', 'approved')
+            .in('result', ['passed', 'completed'])
+            .is('archived_at', null)
+            .gte('expires_at', todayIso)
+            .lte('expires_at', addDaysToIso(todayIso, settings.expiring_notice_days))
+            .order('id')
+            .range(from, to)
+        )
       : Promise.resolve({ data: [] })
   ])
 
@@ -149,15 +164,19 @@ export const queueTrainingReminders = async (organizationId: string, settings: T
     const people = [...new Set((completions || []).map((row: any) => row.personnel_id))]
     const courses = [...new Set((completions || []).map((row: any) => row.course_id))]
 
-    const { data: later } = await supabase
-      .from('forge_training_completions')
-      .select('personnel_id, course_id, completed_at')
-      .eq('organization_id', organizationId)
-      .eq('approval_status', 'approved')
-      .in('result', ['passed', 'completed'])
-      .in('personnel_id', people)
-      .in('course_id', courses)
-      .is('archived_at', null)
+    // Courses go in the URL only when few (beside 150 person ids); rows of other courses match no key below.
+    const { data: later } = await selectInChunks<any>(people, chunk => {
+      const query = supabase
+        .from('forge_training_completions')
+        .select('personnel_id, course_id, completed_at')
+        .eq('organization_id', organizationId)
+        .eq('approval_status', 'approved')
+        .in('result', ['passed', 'completed'])
+        .in('personnel_id', chunk)
+        .is('archived_at', null)
+
+      return (courses.length <= 50 ? query.in('course_id', courses) : query).order('id')
+    })
 
     for (const row of later || []) {
       const key = row.personnel_id + ':' + row.course_id
@@ -224,19 +243,26 @@ export const runAutoRetrain = async (organizationId: string, settings: TrainingN
 export const runTrainingCron = async () => {
   const supabase = createServiceRoleClient() as any
 
+  // Every row, not the first 1,000: a cut-off list would silently skip organizations.
   const [{ data: open, error }, { data: certified }] = await Promise.all([
-    supabase.from('forge_training_assignments').select('organization_id').in('status', ['assigned', 'in_progress', 'overdue']),
+    selectAllPages<any>((from, to) =>
+      supabase.from('forge_training_assignments').select('organization_id').in('status', ['assigned', 'in_progress', 'overdue']).order('id').range(from, to)
+    ),
     supabase.from('forge_training_settings').select('organization_id')
   ])
 
   if (error) throw new Error('Unable to load training organizations: ' + error.message)
 
-  const { data: expiring } = await supabase
-    .from('forge_training_completions')
-    .select('organization_id')
-    .is('archived_at', null)
-    .gte('expires_at', trainingTodayIso())
-    .lte('expires_at', addDaysToIso(trainingTodayIso(), 120))
+  const { data: expiring } = await selectAllPages<any>((from, to) =>
+    supabase
+      .from('forge_training_completions')
+      .select('organization_id')
+      .is('archived_at', null)
+      .gte('expires_at', trainingTodayIso())
+      .lte('expires_at', addDaysToIso(trainingTodayIso(), 120))
+      .order('id')
+      .range(from, to)
+  )
 
   const rows = [...new Set([...(open || []), ...(certified || []), ...(expiring || [])].map((row: any) => row.organization_id as string))].map(organization_id => ({ organization_id }))
   const results = []

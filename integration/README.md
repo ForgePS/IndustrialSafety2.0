@@ -20,5 +20,6 @@ Every 2.0 change ships into 1.0's AWS as an update: a container image, translate
 | `node scripts/portability/rehearse-aurora.cjs` | Applies the shim and all translated migrations to a scratch database | Yes |
 | `node scripts/portability/build-manifest.cjs --check` | `manifest.json` matches the migrations and routes | Yes |
 | `node --experimental-strip-types --test apps/web/tests/platform-cognito.test.cjs` | Cognito token checks and the 1.0 session exchange, against the local stand-in | No |
+| `node scripts/portability/aurora-stack.cjs up \| build \| start \| test [spec ...]` | 2.0 with no Supabase: plain Postgres 15 + PostgREST + the `/rest/v1` gateway + MinIO + the Cognito stand-in, then Playwright specs against it ([aurora/stack](aurora/stack)) | Docker |
 
-All six run in CI. When you remove a direct Supabase use, run `check-portability.cjs --update` to lock the smaller baseline in.
+All seven run in CI (the last as the `off-supabase` job, on a cross-section of the browser specs). When you remove a direct Supabase use, run `check-portability.cjs --update` to lock the smaller baseline in.

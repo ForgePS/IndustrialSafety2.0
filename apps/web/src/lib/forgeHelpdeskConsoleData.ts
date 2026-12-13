@@ -3,6 +3,7 @@ import { createServiceRoleClient } from '@repo/supabase/server'
 import { isUuid } from '@/lib/forgeHelpdeskAccess'
 import { HELPDESK_ACTIVE_STATUSES } from '@/lib/forgeHelpdesk'
 import { getHelpdeskCatalog, getHelpdeskSettings, listAssignableStaff } from '@/lib/forgeHelpdeskData'
+import { selectAllPages, selectInChunks } from '@/lib/forgeInChunks'
 
 const db = () => createServiceRoleClient() as any
 
@@ -15,7 +16,7 @@ const names = async (ids: (string | null | undefined)[]) => {
   const unique = [...new Set(ids.filter((id): id is string => !!id))]
 
   if (!unique.length) return new Map<string, string>()
-  const { data } = await db().from('users').select('user_id,name,email').in('user_id', unique)
+  const { data } = await selectInChunks<any>(unique, chunk => db().from('users').select('user_id,name,email').in('user_id', chunk).order('user_id'))
 
   return new Map<string, string>((data || []).map((row: any) => [row.user_id, row.name || row.email || 'Forge user']))
 }
@@ -44,7 +45,9 @@ export const listIncidents = async ({ status }: { status?: string } = {}) => {
 
   if (error) fail('incidents', error)
   const ids = (data || []).map((i: any) => i.id)
-  const { data: links } = ids.length ? await db().from('forge_support_incident_tickets').select('incident_id').in('incident_id', ids).is('unlinked_at', null) : { data: [] }
+  const { data: links } = await selectInChunks<any>(ids, chunk =>
+    db().from('forge_support_incident_tickets').select('incident_id').in('incident_id', chunk).is('unlinked_at', null).order('id')
+  )
   const counts = new Map<string, number>()
 
   for (const link of links || []) counts.set(link.incident_id, (counts.get(link.incident_id) || 0) + 1)
@@ -117,9 +120,9 @@ export const listDevelopmentIssues = async ({ state, q }: { state?: string; q?: 
   if (error) fail('development issues', error)
   const ids = (data || []).map((i: any) => i.id)
 
-  const { data: links } = ids.length
-    ? await db().from('forge_support_development_links').select('development_issue_id,organization_id').in('development_issue_id', ids).is('unlinked_at', null)
-    : { data: [] }
+  const { data: links } = await selectInChunks<any>(ids, chunk =>
+    db().from('forge_support_development_links').select('development_issue_id,organization_id').in('development_issue_id', chunk).is('unlinked_at', null).order('id')
+  )
 
   return (data || []).map((issue: any) => {
     const mine = (links || []).filter((l: any) => l.development_issue_id === issue.id)
@@ -169,13 +172,17 @@ export const getTenantSupportSummaries = async () => {
 
   const [orgs, tickets, csat, incidents] = await Promise.all([
     listTenantOptions(),
-    d.from('forge_support_tickets').select('organization_id,status,priority,sla_state,created_at').is('deleted_at', null).gte('created_at', since).limit(10000),
-    d.from('forge_support_customer_satisfaction').select('organization_id,rating').gte('submitted_at', since).limit(10000),
+    selectAllPages<any>((from, to) =>
+      d.from('forge_support_tickets').select('organization_id,status,priority,sla_state,created_at').is('deleted_at', null).gte('created_at', since).order('id').range(from, to)
+    ),
+    selectAllPages<any>((from, to) => d.from('forge_support_customer_satisfaction').select('organization_id,rating').gte('submitted_at', since).order('id').range(from, to)),
     d.from('forge_support_incident_tenants').select('organization_id,incident:forge_support_platform_incidents(status)')
   ])
 
   if (tickets.error) fail('tenant tickets', tickets.error)
-  const { data: openRows } = await d.from('forge_support_tickets').select('organization_id,sla_state,priority').is('deleted_at', null).in('status', HELPDESK_ACTIVE_STATUSES).limit(10000)
+  const { data: openRows } = await selectAllPages<any>((from, to) =>
+    d.from('forge_support_tickets').select('organization_id,sla_state,priority').is('deleted_at', null).in('status', HELPDESK_ACTIVE_STATUSES).order('id').range(from, to)
+  )
 
   return orgs
     .map(org => {

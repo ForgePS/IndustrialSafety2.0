@@ -7,6 +7,7 @@ import type { DvirSubmission } from '@/lib/forgeFleetRules'
 import { DVIR_TRIP_LABELS, dvirDefects, initialDvirStatus, isRemovedStatus, todayIso, validateDvirSubmission, vehicleDisplayName } from '@/lib/forgeFleetRules'
 import type { MechanicAction } from '@/lib/forgeFleetDvirRules'
 import { dvirOutOfServiceReason, dvirSignature, odometerDecision, repairTitle, validateDriverReview, validateMechanicCertification } from '@/lib/forgeFleetDvirRules'
+import { byColumns, selectAllPages, selectInChunks } from '@/lib/forgeInChunks'
 import { getTenantScopeAssignments } from '@/lib/forgeScope'
 import { personnelDisplayName } from '@/lib/forgeScanRules'
 
@@ -76,15 +77,18 @@ const certifierIds = async (organizationId: string, vehicle: { location_id: stri
 
   const roleIds = [...new Set<string>((grants || []).map((row: any) => row.role_id))]
 
-  const { data: roleUsers } = roleIds.length
-    ? await supabase.from('forge_tenant_user_roles').select('user_id').eq('organization_id', organizationId).in('role_id', roleIds)
-    : { data: [] }
+  // Role ids come from every company's roles, so read them in slices.
+  const { data: roleUsers } = await selectInChunks<any>(roleIds, chunk =>
+    supabase.from('forge_tenant_user_roles').select('user_id').eq('organization_id', organizationId).in('role_id', chunk).order('user_id').order('role_id')
+  )
 
   const candidates = [...new Set<string>([...(roleUsers || []), ...(overrides || [])].map((row: any) => row.user_id))]
 
   if (!candidates.length) return []
 
-  const { data: members } = await supabase.from('organization_memberships').select('user_id').eq('organization_id', organizationId).eq('is_active', true).in('user_id', candidates)
+  const { data: members } = await selectInChunks<any>(candidates, chunk =>
+    supabase.from('organization_memberships').select('user_id').eq('organization_id', organizationId).eq('is_active', true).in('user_id', chunk).order('user_id')
+  )
 
   const result: string[] = []
 
@@ -529,33 +533,44 @@ export const listDvirs = async ({
 }) => {
   const vehicleIds = await scopedVehicleIds({ organizationId, userId, scope })
 
-  let query = db()
-    .from('forge_fleet_dvirs')
-    .select(
-      'id, dvir_number, vehicle_id, trip_type, inspection_date, odometer, status, condition_satisfactory, driver_name, driver_user_id, mechanic_signed_at, reviewed_at, submitted_via, created_at, vehicle:forge_fleet_vehicles!forge_fleet_dvirs_vehicle_id_fkey(id, vehicle_number, unit_number, year, make, model, status, dot_regulated), defects:forge_fleet_dvir_defects(count)'
-    )
-    .eq('organization_id', organizationId)
-    .is('archived_at', null)
-    .order('inspection_date', { ascending: false })
-    .order('created_at', { ascending: false })
-    .limit(limit)
+  const build = (vehicleSlice: string[]) => {
+    let query = db()
+      .from('forge_fleet_dvirs')
+      .select(
+        'id, dvir_number, vehicle_id, trip_type, inspection_date, odometer, status, condition_satisfactory, driver_name, driver_user_id, mechanic_signed_at, reviewed_at, submitted_via, created_at, vehicle:forge_fleet_vehicles!forge_fleet_dvirs_vehicle_id_fkey(id, vehicle_number, unit_number, year, make, model, status, dot_regulated), defects:forge_fleet_dvir_defects(count)'
+      )
+      .eq('organization_id', organizationId)
+      .is('archived_at', null)
+      .order('inspection_date', { ascending: false })
+      .order('created_at', { ascending: false })
+      .limit(limit)
 
-  if (vehicleIds !== null) {
-    // Vehicles in scope, plus the DVIRs the user signed as the driver.
-    const parts = [`driver_user_id.eq.${userId}`]
+    if (vehicleIds !== null) {
+      // Vehicles in scope, plus the DVIRs the user signed as the driver.
+      const parts = [`driver_user_id.eq.${userId}`]
 
-    if (vehicleIds.length) parts.push(`vehicle_id.in.(${vehicleIds.join(',')})`)
-    query = query.or(parts.join(','))
+      if (vehicleSlice.length) parts.push(`vehicle_id.in.(${vehicleSlice.join(',')})`)
+      query = query.or(parts.join(','))
+    }
+
+    if (filters.vehicleId && /^[0-9a-f-]{36}$/i.test(filters.vehicleId)) query = query.eq('vehicle_id', filters.vehicleId)
+    if (filters.status && ['open', 'needs_review', 'closed'].includes(filters.status)) query = query.eq('status', filters.status)
+    if (filters.status === 'follow_up') query = query.neq('status', 'closed')
+    if (filters.trip && ['pre_trip', 'post_trip'].includes(filters.trip)) query = query.eq('trip_type', filters.trip)
+    if (filters.from && /^\d{4}-\d{2}-\d{2}$/.test(filters.from)) query = query.gte('inspection_date', filters.from)
+    if (filters.to && /^\d{4}-\d{2}-\d{2}$/.test(filters.to)) query = query.lte('inspection_date', filters.to)
+
+    return query
   }
 
-  if (filters.vehicleId && /^[0-9a-f-]{36}$/i.test(filters.vehicleId)) query = query.eq('vehicle_id', filters.vehicleId)
-  if (filters.status && ['open', 'needs_review', 'closed'].includes(filters.status)) query = query.eq('status', filters.status)
-  if (filters.status === 'follow_up') query = query.neq('status', 'closed')
-  if (filters.trip && ['pre_trip', 'post_trip'].includes(filters.trip)) query = query.eq('trip_type', filters.trip)
-  if (filters.from && /^\d{4}-\d{2}-\d{2}$/.test(filters.from)) query = query.gte('inspection_date', filters.from)
-  if (filters.to && /^\d{4}-\d{2}-\d{2}$/.test(filters.to)) query = query.lte('inspection_date', filters.to)
+  // Many vehicles in scope: the newest `limit` of each slice of vehicles, joined, re-sorted and cut to `limit`. The
+  // driver's own DVIRs come back in every slice, so rows are deduplicated by id.
+  const { data: rows } =
+    vehicleIds !== null && vehicleIds.length
+      ? await selectInChunks<any>(vehicleIds, slice => build(slice), byColumns('-inspection_date', '-created_at'))
+      : await build([])
 
-  const { data } = await query
+  const data = [...new Map(((rows || []) as any[]).map(row => [row.id, row])).values()].slice(0, limit)
 
   return ((data || []) as any[]).map(row => ({ ...row, defectCount: row.defects?.[0]?.count ?? 0 }))
 }
@@ -566,17 +581,20 @@ export const dvirVehicleOptions = async ({ organizationId, userId, scope }: { or
 
   if (vehicleIds !== null && !vehicleIds.length) return []
 
-  let query = db()
-    .from('forge_fleet_vehicles')
-    .select('id, vehicle_number, unit_number, year, make, model, status, dot_regulated')
-    .eq('organization_id', organizationId)
-    .is('archived_at', null)
-    .not('status', 'in', '(removed,sold,disposed)')
-    .order('vehicle_number')
+  const base = () =>
+    db()
+      .from('forge_fleet_vehicles')
+      .select('id, vehicle_number, unit_number, year, make, model, status, dot_regulated')
+      .eq('organization_id', organizationId)
+      .is('archived_at', null)
+      .not('status', 'in', '(removed,sold,disposed)')
+      .order('vehicle_number')
+      .order('id')
 
-  if (vehicleIds !== null) query = query.in('id', vehicleIds)
-
-  const { data } = await query
+  const { data } =
+    vehicleIds !== null
+      ? await selectInChunks<any>(vehicleIds, slice => base().in('id', slice), byColumns('vehicle_number', 'id'))
+      : await selectAllPages<any>((from, to) => base().range(from, to))
 
   return (data || []) as { id: string; vehicle_number: string; unit_number: string | null; year: number | null; make: string | null; model: string | null; status: string; dot_regulated: boolean }[]
 }

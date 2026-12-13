@@ -6,6 +6,7 @@ import { Card, CardDescription, CardHeader, CardTitle } from '@repo/ui/component
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@repo/ui/components/ui/table'
 import { createServiceRoleClient } from '@repo/supabase/server'
 
+import { selectInChunks } from '@/lib/forgeInChunks'
 import { requireTenantPermission } from '@/lib/forgeTenantAuth'
 import { getScopedWcCases, wcRecordWithinScope, wcTodayIso } from '@/lib/forgeWorkersComp'
 import { WC_STAGE_LABELS, WC_WORK_STATUS_LABELS, daysBetweenIso } from '@/lib/forgeWorkersCompRules'
@@ -89,9 +90,10 @@ const WcQueuesPage = async ({ searchParams }: { searchParams: Promise<Record<str
       (row: any) => row.current_work_status === 'restricted' || row.current_work_status === 'off_work' || row.stage === 'treatment' || row.stage === 'return_to_work'
     )
 
-    const { data: activeRestrictions } = queue.length
-      ? await supabase.from('forge_wc_restrictions').select('case_id').eq('organization_id', organizationId).eq('status', 'active').in('case_id', queue.map((row: any) => row.id))
-      : { data: [] }
+    const { data: activeRestrictions } = await selectInChunks<any>(
+      queue.map((row: any) => row.id),
+      chunk => supabase.from('forge_wc_restrictions').select('case_id').eq('organization_id', organizationId).eq('status', 'active').in('case_id', chunk).order('id')
+    )
 
     const restrictionCount = new Map<string, number>()
 
@@ -133,13 +135,10 @@ const WcQueuesPage = async ({ searchParams }: { searchParams: Promise<Record<str
       await Promise.all(active.map(async (row: any) => ({ row, ok: await wcRecordWithinScope({ organizationId, userId, scope: medicalPermission.scope, record: row }) })))
     ).filter(item => item.ok).map(item => item.row)
 
-    const { data: visits } = reachable.length
-      ? await supabase
-          .from('forge_wc_medical_encounters')
-          .select('case_id, encounter_date, next_appointment_date')
-          .eq('organization_id', organizationId)
-          .in('case_id', reachable.map((row: any) => row.id))
-      : { data: [] }
+    const { data: visits } = await selectInChunks<any>(
+      reachable.map((row: any) => row.id),
+      chunk => supabase.from('forge_wc_medical_encounters').select('case_id, encounter_date, next_appointment_date').eq('organization_id', organizationId).in('case_id', chunk).order('id')
+    )
 
     const latest = new Map<string, { last: string | null; next: string | null }>()
 
@@ -191,9 +190,10 @@ const WcQueuesPage = async ({ searchParams }: { searchParams: Promise<Record<str
   if (view === 'osha') {
     const recordable = cases.filter((row: any) => row.osha_recordable)
 
-    const { data: oshaCases } = recordable.length
-      ? await supabase.from('forge_osha_cases').select('id, case_number, days_away, restricted_days').in('id', recordable.map((row: any) => row.osha_case_id).filter(Boolean))
-      : { data: [] }
+    const { data: oshaCases } = await selectInChunks<any>(
+      recordable.map((row: any) => row.osha_case_id),
+      chunk => supabase.from('forge_osha_cases').select('id, case_number, days_away, restricted_days').in('id', chunk).order('id')
+    )
 
     const byId = new Map<string, any>((oshaCases || []).map((item: any) => [item.id, item]))
 

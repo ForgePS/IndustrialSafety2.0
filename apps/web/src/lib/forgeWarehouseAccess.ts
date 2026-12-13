@@ -2,6 +2,7 @@ import { createServiceRoleClient } from '@repo/supabase/server'
 
 import type { EffectivePermission } from '@/lib/forgeEffectiveAccess'
 import { fetchAllRows, inChunks } from '@/lib/forgeFetchAll'
+import { selectInChunks } from '@/lib/forgeInChunks'
 import { getTenantScopeAssignments } from '@/lib/forgeScope'
 import type { WarehouseSettings } from '@/lib/forgeWarehouseRules'
 import { isUuid, normalizeWarehouseSettings } from '@/lib/forgeWarehouseRules'
@@ -490,16 +491,16 @@ export type ForkliftChoice = { id: string; name: string; locationId: string | nu
  * locationId come first.
  */
 export const companyForklifts = async (organizationId: string, locationId?: string | null, includeIds: (string | null | undefined)[] = []) => {
-  const { data, error } = await db()
-    .from('forge_forklifts')
-    .select('id, forge_assets!inner(asset_number, name, location_id, retired_at)')
-    .eq('organization_id', organizationId)
-    .limit(2000)
-
-  if (error) throw new Error('Unable to load forklifts: ' + error.message)
+  // .limit(2000) alone stopped at max_rows (1,000); read page by page and keep the 2,000 cap.
+  const data = (
+    await fetchAllRows(
+      () => db().from('forge_forklifts').select('id, forge_assets!inner(asset_number, name, location_id, retired_at)').eq('organization_id', organizationId).order('id'),
+      'Unable to load forklifts'
+    )
+  ).slice(0, 2000)
   const keep = new Set(includeIds.filter(Boolean) as string[])
 
-  return ((data || []) as any[])
+  return (data as any[])
     .filter(row => !row.forge_assets?.retired_at || keep.has(row.id))
     .map(row => ({ id: row.id as string, name: `${row.forge_assets.asset_number} ${row.forge_assets.name}`.trim(), locationId: (row.forge_assets.location_id as string | null) ?? null }))
     .sort((a, b) => Number(b.locationId === locationId) - Number(a.locationId === locationId) || a.name.localeCompare(b.name)) as ForkliftChoice[]
@@ -618,22 +619,22 @@ export const listDockChecks = async ({
   atDock?: boolean
   limit?: number
 }) => {
-  const rows: DockCheck[] = []
-
-  for (const chunk of inChunks([...new Set(dockIds)])) {
+  // Without a limit each slice of docks is read page by page; with one, each slice takes its newest `limit` and the
+  // joined rows are cut to `limit` again.
+  const { data, error } = await selectInChunks<any>(dockIds, chunk => {
     let query = db().from('forge_warehouse_dock_checks').select(DOCK_CHECK_COLUMNS).eq('organization_id', organizationId).in('dock_id', chunk)
 
     if (unsafeOnly) query = query.eq('result', 'unsafe')
     if (atDock) query = query.is('released_at', null)
     query = query.order('checked_at', { ascending: false }).order('id')
-    if (limit) query = query.limit(limit)
-    const { data, error } = await query
 
-    if (error) throw new Error(error.message)
-    rows.push(...((data || []) as any[]).map(toCheck))
-  }
+    return limit ? query.limit(limit) : query
+  })
 
-  return rows.sort((a, b) => b.checked_at.localeCompare(a.checked_at))
+  if (error) throw new Error(error.message)
+  const rows = ((data || []) as any[]).map(toCheck).sort((a, b) => b.checked_at.localeCompare(a.checked_at))
+
+  return limit ? rows.slice(0, limit) : rows
 }
 
 export const loadDockCheck = async (organizationId: string, checkId: string) => {

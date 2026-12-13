@@ -1,6 +1,7 @@
 import { createServiceRoleClient } from '@repo/supabase/server'
 
 import { getEffectiveTenantAccess } from '@/lib/forgeEffectiveAccess'
+import { selectAllPages, selectInChunks } from '@/lib/forgeInChunks'
 import { getTenantScopeAssignments } from '@/lib/forgeScope'
 import type { SupplyRequest } from '@/lib/forgeSupplyRequests'
 
@@ -27,12 +28,15 @@ const activeMemberIds = async (organizationId: string, userIds: string[]) => {
 
   if (!ids.length) return new Set<string>()
 
-  const { data } = await db()
-    .from('organization_memberships')
-    .select('user_id')
-    .eq('organization_id', organizationId)
-    .eq('is_active', true)
-    .in('user_id', ids)
+  const { data } = await selectInChunks<any>(ids, chunk =>
+    db()
+      .from('organization_memberships')
+      .select('user_id')
+      .eq('organization_id', organizationId)
+      .eq('is_active', true)
+      .in('user_id', chunk)
+      .order('user_id')
+  )
 
   return new Set<string>((data || []).map((row: any) => row.user_id))
 }
@@ -49,29 +53,40 @@ const issueCandidates = async (organizationId: string) => {
 
   if (!permission) return []
 
+  // Role grants are read for every company's roles, so they and the role and override holders are read page by page.
   const [{ data: grants }, { data: overrides }] = await Promise.all([
-    supabase
-      .from('forge_tenant_role_permissions')
-      .select('role_id')
-      .eq('permission_id', permission.id)
-      .eq('allowed', true),
-    supabase
-      .from('forge_user_permission_overrides')
-      .select('user_id')
-      .eq('organization_id', organizationId)
-      .eq('permission_id', permission.id)
-      .eq('override_state', 'allow')
+    selectAllPages<any>((from, to) =>
+      supabase
+        .from('forge_tenant_role_permissions')
+        .select('role_id')
+        .eq('permission_id', permission.id)
+        .eq('allowed', true)
+        .order('role_id')
+        .range(from, to)
+    ),
+    selectAllPages<any>((from, to) =>
+      supabase
+        .from('forge_user_permission_overrides')
+        .select('user_id')
+        .eq('organization_id', organizationId)
+        .eq('permission_id', permission.id)
+        .eq('override_state', 'allow')
+        .order('user_id')
+        .range(from, to)
+    )
   ])
 
   const roleIds = [...new Set<string>((grants || []).map((row: any) => row.role_id))]
 
-  const { data: roleUsers } = roleIds.length
-    ? await supabase
-        .from('forge_tenant_user_roles')
-        .select('user_id')
-        .eq('organization_id', organizationId)
-        .in('role_id', roleIds)
-    : { data: [] }
+  const { data: roleUsers } = await selectInChunks<any>(roleIds, chunk =>
+    supabase
+      .from('forge_tenant_user_roles')
+      .select('user_id')
+      .eq('organization_id', organizationId)
+      .in('role_id', chunk)
+      .order('user_id')
+      .order('role_id')
+  )
 
   return [...new Set<string>([...(roleUsers || []), ...(overrides || [])].map((row: any) => row.user_id))]
 }

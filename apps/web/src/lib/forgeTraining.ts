@@ -1,7 +1,7 @@
 import { createServiceRoleClient } from '@repo/supabase/server'
 import type { EffectivePermission } from '@/lib/forgeEffectiveAccess'
 import { getScopedPersonnel } from '@/lib/forgePersonnel'
-import { newestFirst, selectInChunks } from '@/lib/forgeInChunks'
+import { newestFirst, selectAll, selectInChunks } from '@/lib/forgeInChunks'
 
 export const getTrainingScopePersonnel = async ({
   organizationId,
@@ -35,11 +35,7 @@ export const getTrainingOverview = async ({
   // Every course (archived ones too, for the Active / Archived filter and old assignments), and active groups with
   // their members for the assignment list's group filter.
   const [{ data: courses }, assignmentsResult, completionsResult, { data: groups }, { data: members }] = await Promise.all([
-    supabase
-      .from('forge_training_courses')
-      .select('*')
-      .eq('organization_id', organizationId)
-      .order('title'),
+    selectAll<any>(supabase.from('forge_training_courses').select('*').eq('organization_id', organizationId).order('title').order('id')),
     selectInChunks<any>(
       personnelIds,
       chunk =>
@@ -48,7 +44,8 @@ export const getTrainingOverview = async ({
           .select('*, forge_training_courses(title, course_code), forge_personnel(first_name, last_name, employee_number)')
           .eq('organization_id', organizationId)
           .in('personnel_id', chunk)
-          .order('assigned_at', { ascending: false }),
+          .order('assigned_at', { ascending: false })
+          .order('id'),
       newestFirst('assigned_at')
     ),
     selectInChunks<any>(
@@ -60,11 +57,12 @@ export const getTrainingOverview = async ({
           .eq('organization_id', organizationId)
           .in('personnel_id', chunk)
           .is('archived_at', null)
-          .order('completed_at', { ascending: false }),
+          .order('completed_at', { ascending: false })
+          .order('id'),
       newestFirst('completed_at')
     ),
     supabase.from('forge_training_groups').select('id, name').eq('organization_id', organizationId).eq('is_active', true).order('name'),
-    supabase.from('forge_training_group_members').select('group_id, personnel_id').eq('organization_id', organizationId)
+    selectAll<any>(supabase.from('forge_training_group_members').select('group_id, personnel_id').eq('organization_id', organizationId).order('group_id').order('personnel_id'))
   ])
 
   if (assignmentsResult.error) throw new Error(`Unable to load training assignments: ${assignmentsResult.error.message}`)

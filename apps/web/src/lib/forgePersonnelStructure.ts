@@ -1,4 +1,5 @@
 import { createServiceRoleClient } from '@repo/supabase/server'
+import { selectAll } from '@/lib/forgeInChunks'
 
 export type DepartmentOption = {
   id: string
@@ -68,13 +69,13 @@ export const getPersonnelStructureOptions = async ({
         .eq('organization_id', organizationId)
         .order('sort_order')
         .order('name'),
-      supabase
+      selectAll<any>(supabase
         .from('forge_personnel')
         .select('id, first_name, last_name, middle_name, preferred_name, suffix, employee_number')
         .eq('organization_id', organizationId)
         .is('archived_at', null)
         .order('last_name')
-        .order('first_name')
+        .order('first_name').order('id'))
     ])
 
   if (departmentError) throw new Error(`Unable to load departments: ${departmentError.message}`)

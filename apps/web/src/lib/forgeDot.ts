@@ -2,7 +2,7 @@ import { createServiceRoleClient } from '@repo/supabase/server'
 
 import type { EffectivePermission } from '@/lib/forgeEffectiveAccess'
 import { getScopedPersonnel } from '@/lib/forgePersonnel'
-import { selectInChunks } from '@/lib/forgeInChunks'
+import { selectAll, selectInChunks } from '@/lib/forgeInChunks'
 import { getTenantScopeAssignments } from '@/lib/forgeScope'
 import {
   DOT_DEFAULT_HIDDEN_DOCUMENTS,
@@ -98,12 +98,10 @@ export const getDotFileCounts = async ({
 
   if (!ids.length) return result
 
-  const { data } = await (createServiceRoleClient() as any)
-    .from('forge_dot_files')
-    .select(`${column}, slot`)
-    .eq('organization_id', organizationId)
-    .in(column, ids)
-    .is('removed_at', null)
+  const supabase = createServiceRoleClient() as any
+  const { data } = await selectInChunks<any>(ids, chunk =>
+    supabase.from('forge_dot_files').select(`id, ${column}, slot`).eq('organization_id', organizationId).in(column, chunk).is('removed_at', null).order('id')
+  )
 
   for (const row of data || []) {
     const counts = result.get(row[column]) || {}
@@ -151,20 +149,22 @@ export const getScopedDriverFiles = async ({
   const { data: files, error } = await selectInChunks<any>([...peopleById.keys()] as string[], chunk => {
     const query = supabase.from('forge_dot_driver_files').select('*').eq('organization_id', organizationId).in('personnel_id', chunk)
 
-    return includeArchived ? query : query.is('archived_at', null)
+    return (includeArchived ? query : query.is('archived_at', null)).order('id')
   })
 
   if (error) throw new Error('Unable to load DQFs: ' + error.message)
 
   const ids = (files || []).map((file: any) => file.id)
 
-  const [settings, counts, { data: documents }] = await Promise.all([
+  const [settings, counts, { data: documents, error: documentsError }] = await Promise.all([
     getDotSettings(organizationId),
     getDotFileCounts({ organizationId, column: 'driver_file_id', ids }),
-    ids.length
-      ? supabase.from('forge_dot_dqf_documents').select('driver_file_id, document_type, placed_on, on_file, text_values').in('driver_file_id', ids)
-      : Promise.resolve({ data: [] })
+    selectInChunks<any>(ids, chunk =>
+      supabase.from('forge_dot_dqf_documents').select('id, driver_file_id, document_type, placed_on, on_file, text_values').in('driver_file_id', chunk).order('id')
+    )
   ])
+
+  if (documentsError) throw new Error('Unable to load DQF documents: ' + documentsError.message)
 
   const docsByFile = new Map<string, DotDocumentRow[]>()
 
@@ -273,11 +273,7 @@ export const getScopedCompanyDrivers = async ({
 }): Promise<CompanyDriverSummary[]> => {
   const supabase = createServiceRoleClient() as any
 
-  const { data: drivers, error } = await supabase
-    .from('forge_dot_company_drivers')
-    .select('*')
-    .eq('organization_id', organizationId)
-    .order('driver_name')
+  const { data: drivers, error } = await selectAll<any>(supabase.from('forge_dot_company_drivers').select('*').eq('organization_id', organizationId).order('driver_name').order('id'))
 
   if (error) throw new Error('Unable to load company drivers: ' + error.message)
 
@@ -354,12 +350,15 @@ export const getScopedDotRecords = async ({
 }) => {
   const supabase = createServiceRoleClient() as any
 
-  const { data, error } = await supabase
-    .from('forge_dot_records')
-    .select('*, forge_personnel(id, first_name, last_name, preferred_name), locations(name)')
-    .eq('organization_id', organizationId)
-    .order('record_date', { ascending: false, nullsFirst: false })
-    .order('created_at', { ascending: false })
+  const { data, error } = await selectAll<any>(
+    supabase
+      .from('forge_dot_records')
+      .select('*, forge_personnel(id, first_name, last_name, preferred_name), locations(name)')
+      .eq('organization_id', organizationId)
+      .order('record_date', { ascending: false, nullsFirst: false })
+      .order('created_at', { ascending: false })
+      .order('id')
+  )
 
   if (error) throw new Error('Unable to load DOT records: ' + error.message)
   if (permission.scope === 'organization') return data || []

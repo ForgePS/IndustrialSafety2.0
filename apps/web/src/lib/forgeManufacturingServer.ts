@@ -2,6 +2,7 @@ import { createServiceRoleClient } from '@repo/supabase/server'
 
 import { writeForgeAudit } from '@/lib/forgeAudit'
 import { fetchAllRows, inChunks } from '@/lib/forgeFetchAll'
+import { selectAllPages } from '@/lib/forgeInChunks'
 import { tenantPermissionOrNull } from '@/lib/forgeLotoServer'
 import type { Grant } from '@/lib/forgeManufacturingAccess'
 import { companyWide, inScope, MFG_KEYS, mfgRights, NO_ROWS, viewGrant } from '@/lib/forgeManufacturingAccess'
@@ -121,7 +122,9 @@ export const companyDepartments = async (organizationId: string) => {
 
 /** Active members, for the line supervisor. */
 export const companyMembers = async (organizationId: string) => {
-  const { data } = await db().from('organization_memberships').select('user_id').eq('organization_id', organizationId).eq('is_active', true)
+  const { data } = await selectAllPages<any>((from, to) =>
+    db().from('organization_memberships').select('user_id').eq('organization_id', organizationId).eq('is_active', true).order('user_id').range(from, to)
+  )
   const names = await userNameMap(((data || []) as any[]).map(row => row.user_id))
 
   return [...names.entries()].map(([id, name]) => ({ id, name })).sort((a, b) => a.name.localeCompare(b.name))
@@ -219,22 +222,37 @@ export const incidentSummaries = async (organizationId: string, ids: (string | n
 
 /** Machines (assets, not retired) at a location, for the line form. */
 export const companyAssets = async (organizationId: string, locationIds?: string[] | null) => {
-  let query = db().from('forge_assets').select('id, asset_number, name, status, location_id').eq('organization_id', organizationId).is('retired_at', null)
+  // .limit(2000) alone stopped at max_rows (1,000); read page by page and keep the 2,000 cap.
+  const { data } = await selectAllPages<any>((from, to) => {
+    let query = db().from('forge_assets').select('id, asset_number, name, status, location_id').eq('organization_id', organizationId).is('retired_at', null)
 
-  if (locationIds) query = query.in('location_id', locationIds.length ? locationIds : [NO_ROWS])
-  const { data } = await query.order('asset_number').limit(2000)
+    if (locationIds) query = query.in('location_id', locationIds.length ? locationIds : [NO_ROWS])
 
-  return (data || []) as { id: string; asset_number: string; name: string; status: string; location_id: string | null }[]
+    return query.order('asset_number').order('id').range(from, to)
+  })
+
+  return (data || []).slice(0, 2000) as { id: string; asset_number: string; name: string; status: string; location_id: string | null }[]
 }
 
 export const companyCourses = async (organizationId: string) => {
-  const { data } = await db().from('forge_training_courses').select('id, course_code, title, is_active').eq('organization_id', organizationId).order('title')
+  const { data } = await selectAllPages<any>((from, to) =>
+    db().from('forge_training_courses').select('id, course_code, title, is_active').eq('organization_id', organizationId).order('title').order('id').range(from, to)
+  )
 
   return (data || []) as { id: string; course_code: string | null; title: string; is_active: boolean }[]
 }
 
 export const companyJsas = async (organizationId: string) => {
-  const { data } = await db().from('forge_jsas').select('id, jsa_number, title, status, location_id').eq('organization_id', organizationId).is('archived_at', null).order('jsa_number')
+  const { data } = await selectAllPages<any>((from, to) =>
+    db()
+      .from('forge_jsas')
+      .select('id, jsa_number, title, status, location_id')
+      .eq('organization_id', organizationId)
+      .is('archived_at', null)
+      .order('jsa_number')
+      .order('id')
+      .range(from, to)
+  )
 
   return (data || []) as { id: string; jsa_number: string; title: string; status: string; location_id: string | null }[]
 }
@@ -374,15 +392,19 @@ export const lineMachines = async (organizationId: string, lineIds: string[]) =>
   const rows: LineMachine[] = []
 
   for (const chunk of inChunks([...new Set(lineIds)])) {
-    const { data, error } = await db()
-      .from('forge_mfg_line_machines')
-      .select('line_id, asset_id, station, sort_order, forge_assets(id, asset_number, name, status, location_id, retired_at)')
-      .eq('organization_id', organizationId)
-      .in('line_id', chunk)
-      .order('sort_order')
+    const data = await fetchAllRows(
+      () =>
+        db()
+          .from('forge_mfg_line_machines')
+          .select('line_id, asset_id, station, sort_order, forge_assets(id, asset_number, name, status, location_id, retired_at)')
+          .eq('organization_id', organizationId)
+          .in('line_id', chunk)
+          .order('sort_order')
+          .order('id'),
+      'Unable to load line machines'
+    )
 
-    if (error) throw new Error('Unable to load line machines: ' + error.message)
-    rows.push(...((data || []) as any[]).map(row => ({ line_id: row.line_id, asset_id: row.asset_id, station: row.station, sort_order: row.sort_order, asset: row.forge_assets || null })))
+    rows.push(...(data as any[]).map(row => ({ line_id: row.line_id, asset_id: row.asset_id, station: row.station, sort_order: row.sort_order, asset: row.forge_assets || null })))
   }
 
   return rows.sort((a, b) => a.sort_order - b.sort_order)
@@ -482,13 +504,15 @@ export const listHazards = async ({ organizationId, lineIds, includeClosed = fal
   const rows: Hazard[] = []
 
   for (const chunk of inChunks([...new Set(lineIds)])) {
-    let query = db().from('forge_mfg_hazards').select(HAZARD_COLUMNS).eq('organization_id', organizationId).in('line_id', chunk)
+    const data = await fetchAllRows(() => {
+      let query = db().from('forge_mfg_hazards').select(HAZARD_COLUMNS).eq('organization_id', organizationId).in('line_id', chunk)
 
-    if (!includeClosed) query = query.neq('status', 'closed')
-    const { data, error } = await query.order('hazard_number')
+      if (!includeClosed) query = query.neq('status', 'closed')
 
-    if (error) throw new Error('Unable to load hazards: ' + error.message)
-    rows.push(...((data || []) as any[]).map(toHazard))
+      return query.order('hazard_number').order('id')
+    }, 'Unable to load hazards')
+
+    rows.push(...(data as any[]).map(toHazard))
   }
 
   return rows
@@ -547,7 +571,10 @@ export const listStartupChecks = async ({ organizationId, lineIds, since, limit 
     }
   }
 
-  return rows.sort((a, b) => b.check_date.localeCompare(a.check_date) || b.created_at.localeCompare(a.created_at))
+  const sorted = rows.sort((a, b) => b.check_date.localeCompare(a.check_date) || b.created_at.localeCompare(a.created_at))
+
+  // The limit is per slice of lines; keep it overall once the slices are joined.
+  return limit ? sorted.slice(0, limit) : sorted
 }
 
 export const loadStartupCheck = async (organizationId: string, checkId: string) => {

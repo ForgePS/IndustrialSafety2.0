@@ -16,6 +16,7 @@ import type { AlertInput, AssessmentInput, RecommendationCandidate, Verification
 import { EVIDENCE_PERMISSIONS, evidenceVisibility, riskScopeVisibility } from '@/lib/forgeAiRisk'
 import { getScopedForgeAiWatchAlerts } from '@/lib/forgeAiWatchAccess'
 import type { EffectivePermission } from '@/lib/forgeEffectiveAccess'
+import { byColumns, selectAllPages, selectInChunks } from '@/lib/forgeInChunks'
 import { getTenantScopeAssignments } from '@/lib/forgeScope'
 
 // Days after the work is done before an unverified recommendation is flagged.
@@ -96,12 +97,18 @@ const logEvent = async ({
 }
 
 const latestAssessments = async (organizationId: string, bands?: string[]) => {
-  const { data: rows, error } = await db()
-    .from('forge_ai_risk_assessments')
-    .select('id, scope_type, scope_id, scope_name, score, band, computed_at')
-    .eq('organization_id', organizationId)
-    .order('computed_at', { ascending: false })
-    .limit(2000)
+  // The newest 2,000 assessments, read a page at a time (one request returns at most 1,000 rows).
+  const { data: rows, error } = await selectAllPages<any>((from, to) =>
+    from >= 2000
+      ? Promise.resolve({ data: [], error: null })
+      : db()
+          .from('forge_ai_risk_assessments')
+          .select('id, scope_type, scope_id, scope_name, score, band, computed_at')
+          .eq('organization_id', organizationId)
+          .order('computed_at', { ascending: false })
+          .order('id')
+          .range(from, Math.min(to, 1999))
+  )
 
   if (error) throw new Error('Unable to load risk indicators: ' + error.message)
 
@@ -117,10 +124,15 @@ const latestAssessments = async (organizationId: string, bands?: string[]) => {
 
   if (!chosen.length) return []
 
-  const { data: indicators } = await db()
-    .from('forge_ai_risk_indicators')
-    .select('assessment_id, factor_key, label, available, raw_value, normalized, contribution, detail, evidence')
-    .in('assessment_id', chosen.map(row => row.id))
+  const { data: indicators } = await selectInChunks<any>(
+    chosen.map(row => row.id),
+    chunk =>
+      db()
+        .from('forge_ai_risk_indicators')
+        .select('assessment_id, factor_key, label, available, raw_value, normalized, contribution, detail, evidence')
+        .in('assessment_id', chunk)
+        .order('id')
+  )
 
   return chosen.map(row => ({
     ...row,
@@ -170,17 +182,25 @@ export const generateForgeAiRecommendations = async ({
   const cutoff = new Date(now.getTime() - COOLDOWN_DAYS * 86_400_000).toISOString()
 
   const [{ data: live }, { data: recent }] = await Promise.all([
-    supabase
-      .from('forge_ai_recommendations')
-      .select('id, recommendation_key, status, updated_at')
-      .eq('organization_id', organizationId)
-      .in('status', LIVE_RECOMMENDATION_STATUSES),
-    supabase
-      .from('forge_ai_recommendations')
-      .select('id, recommendation_key, status, updated_at')
-      .eq('organization_id', organizationId)
-      .not('status', 'in', '(' + LIVE_RECOMMENDATION_STATUSES.join(',') + ')')
-      .gte('updated_at', cutoff)
+    selectAllPages<any>((from, to) =>
+      supabase
+        .from('forge_ai_recommendations')
+        .select('id, recommendation_key, status, updated_at')
+        .eq('organization_id', organizationId)
+        .in('status', LIVE_RECOMMENDATION_STATUSES)
+        .order('id')
+        .range(from, to)
+    ),
+    selectAllPages<any>((from, to) =>
+      supabase
+        .from('forge_ai_recommendations')
+        .select('id, recommendation_key, status, updated_at')
+        .eq('organization_id', organizationId)
+        .not('status', 'in', '(' + LIVE_RECOMMENDATION_STATUSES.join(',') + ')')
+        .gte('updated_at', cutoff)
+        .order('id')
+        .range(from, to)
+    )
   ])
 
   const fresh = selectNewRecommendations(candidates, [...(live || []), ...(recent || [])], now)
@@ -271,12 +291,10 @@ export const verifyForgeAiRecommendations = async ({ organizationId, now = new D
   const capaIds = rows.filter((row: any) => row.result_entity_type === 'corrective_action' && row.result_entity_id).map((row: any) => row.result_entity_id)
 
   const [{ data: alerts }, { data: capas }, assessments] = await Promise.all([
-    alertIds.length
-      ? supabase.from('forge_ai_watch_alerts').select('id, status').eq('organization_id', organizationId).in('id', alertIds)
-      : Promise.resolve({ data: [] }),
-    capaIds.length
-      ? supabase.from('forge_corrective_actions').select('id, status, verification_result').eq('organization_id', organizationId).in('id', capaIds)
-      : Promise.resolve({ data: [] }),
+    selectInChunks<any>(alertIds, chunk => supabase.from('forge_ai_watch_alerts').select('id, status').eq('organization_id', organizationId).in('id', chunk).order('id')),
+    selectInChunks<any>(capaIds, chunk =>
+      supabase.from('forge_corrective_actions').select('id, status, verification_result').eq('organization_id', organizationId).in('id', chunk).order('id')
+    ),
     criteria.some(item => item.type === 'factor_reduced') ? latestAssessments(organizationId) : Promise.resolve([])
   ])
 
@@ -435,18 +453,24 @@ export const getScopedForgeAiRecommendations = async ({
   const approvalIds = scoped.map(row => row.action_approval_id).filter(Boolean)
 
   const [{ data: approvals }, { data: events }] = await Promise.all([
-    approvalIds.length
-      ? supabase
-          .from('forge_ai_action_approvals')
-          .select('id, status, requested_by, approved_by, approval_expires_at, execution_result')
-          .in('id', approvalIds)
-      : Promise.resolve({ data: [] }),
+    selectInChunks<any>(approvalIds, chunk =>
+      supabase
+        .from('forge_ai_action_approvals')
+        .select('id, status, requested_by, approved_by, approval_expires_at, execution_result')
+        .in('id', chunk)
+        .order('id')
+    ),
     includeEvents
-      ? supabase
-          .from('forge_ai_recommendation_events')
-          .select('id, recommendation_id, event_type, from_status, to_status, actor_type, actor_user_id, detail, created_at')
-          .in('recommendation_id', scoped.map(row => row.id))
-          .order('id')
+      ? selectInChunks<any>(
+          scoped.map(row => row.id),
+          chunk =>
+            supabase
+              .from('forge_ai_recommendation_events')
+              .select('id, recommendation_id, event_type, from_status, to_status, actor_type, actor_user_id, detail, created_at')
+              .in('recommendation_id', chunk)
+              .order('id'),
+          byColumns('id')
+        )
       : Promise.resolve({ data: [] })
   ])
 

@@ -1,6 +1,7 @@
 import { createServiceRoleClient } from '@repo/supabase/server'
 
 import { loadFormSubmission } from '@/lib/forgeFormAccess'
+import { selectInChunks } from '@/lib/forgeInChunks'
 import { missingDirectorSignatures } from '@/lib/forgeFormRules'
 import { getSignRequest, signLinkPath } from '@/lib/forgeFormSignRequests'
 import { membersHoldingFormPermission } from '@/lib/forgeFormSigning'
@@ -42,12 +43,9 @@ const activeMemberIds = async (organizationId: string, userIds: string[]) => {
 
   if (!ids.length) return new Set<string>()
 
-  const { data, error } = await db()
-    .from('organization_memberships')
-    .select('user_id')
-    .eq('organization_id', organizationId)
-    .eq('is_active', true)
-    .in('user_id', ids)
+  const { data, error } = await selectInChunks(ids, chunk =>
+    db().from('organization_memberships').select('user_id').eq('organization_id', organizationId).eq('is_active', true).in('user_id', chunk).order('user_id')
+  )
 
   if (error) throw new Error('Unable to load organization members: ' + error.message)
 

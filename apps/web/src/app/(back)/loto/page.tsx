@@ -5,6 +5,7 @@ import { createServiceRoleClient } from '@repo/supabase/server'
 import LotoList from './LotoList'
 import type { LotoListItem } from './LotoList'
 import LotoTabs from './LotoTabs'
+import { selectInChunks } from '@/lib/forgeInChunks'
 import { getScopedLotoProcedures } from '@/lib/forgeLoto'
 import { distinctOptions, filterLotoRows, lotoListStats, paginate, parseLotoListParams, sortLotoRows } from '@/lib/forgeLotoList'
 import { isOpenLockout } from '@/lib/forgeLotoRules'
@@ -31,14 +32,11 @@ const LotoPage = async ({ searchParams }: { searchParams: Promise<Record<string,
 
   const ids = records.map((record: any) => record.id)
 
-  const { data: open } = ids.length
-    ? await (createServiceRoleClient() as any)
-        .from('forge_loto_applications')
-        .select('procedure_id, status')
-        .eq('organization_id', organizationId)
-        .in('procedure_id', ids)
-        .in('status', ['in_progress', 'verified'])
-    : { data: [] }
+  const supabase = createServiceRoleClient() as any
+
+  const { data: open } = await selectInChunks<any>(ids, chunk =>
+    supabase.from('forge_loto_applications').select('procedure_id, status').eq('organization_id', organizationId).in('procedure_id', chunk).in('status', ['in_progress', 'verified']).order('id')
+  )
 
   const openRows = (open || []).filter((row: any) => isOpenLockout(row.status))
   const lockedOut = new Set(openRows.map((row: any) => row.procedure_id))

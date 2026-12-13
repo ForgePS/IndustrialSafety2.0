@@ -32,6 +32,7 @@ import { companyTimeZone as mfgTimeZone, listHazards as listMfgHazards, listLine
 import { companyTimeZone as warehouseTimeZone, listDamage as listRackDamage, listRacks, warehouseRights } from '@/lib/forgeWarehouseAccess'
 import { todayIn as warehouseToday } from '@/lib/forgeWarehouseRules'
 import { getScopedWcCases } from '@/lib/forgeWorkersComp'
+import { selectInChunks } from '@/lib/forgeInChunks'
 import {
   SAFETY_PERIODS,
   addDaysIso,
@@ -422,15 +423,10 @@ export const getDashboardData = async ({
 
       const supabase = createServiceRoleClient() as any
 
-      const { data } = await supabase
-        .from('forge_osha_cases')
-        .select('incident_id')
-        .eq('organization_id', organizationId)
-        .neq('status', 'voided')
-        .in(
-          'incident_id',
-          injuries.map((item: any) => item.id)
-        )
+      const { data } = await selectInChunks<any>(
+        injuries.map((item: any) => item.id),
+        chunk => supabase.from('forge_osha_cases').select('incident_id, id').eq('organization_id', organizationId).neq('status', 'voided').in('incident_id', chunk).order('id')
+      )
 
       const decided = new Set((data || []).map((row: any) => row.incident_id))
 

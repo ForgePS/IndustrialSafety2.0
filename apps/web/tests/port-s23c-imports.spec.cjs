@@ -69,6 +69,20 @@ const rpc = (name, args) => rest('rpc/' + name, { method: 'POST', body: args })
 
 const psql = sql => execSync(`docker exec -i ${DB_CONTAINER} psql -U supabase_admin -d postgres -v ON_ERROR_STOP=1 -q -t -A`, { input: sql, stdio: ['pipe', 'pipe', 'pipe'] }).toString()
 
+// The content type stored with an uploaded import file: Supabase Storage's object metadata, or the S3
+// object's Content-Type off Supabase (FORGE_STORAGE_PROVIDER=s3, keys <prefix><bucket>/<path>).
+const storedContentType = async storagePath => {
+  if (process.env.FORGE_STORAGE_PROVIDER !== 's3') {
+    return psql(`select metadata->>'mimetype' from storage.objects where bucket_id = 'forge-imports' and name = '${storagePath}';`).trim()
+  }
+
+  const { S3Client, HeadObjectCommand } = require('@aws-sdk/client-s3')
+  const client = new S3Client({ region: process.env.AWS_REGION || 'us-east-1', endpoint: process.env.FORGE_S3_ENDPOINT || undefined, forcePathStyle: Boolean(process.env.FORGE_S3_ENDPOINT) })
+  const head = await client.send(new HeadObjectCommand({ Bucket: process.env.FORGE_S3_BUCKET, Key: `${process.env.FORGE_S3_KEY_PREFIX || ''}forge-imports/${storagePath}` }))
+
+  return head.ContentType
+}
+
 const open = async (page, url) => {
   await page.goto(baseURL + url, { timeout: 240000 })
   await page.waitForLoadState('networkidle')
@@ -396,7 +410,7 @@ test('an Excel workbook: the chosen sheet is read, its date cell lands as the hi
   const job = await jobRow(jobId)
 
   expect([job.file_format, job.sheet_name, job.storage_path.endsWith('.xlsx'), job.scan_verdict]).toEqual(['xlsx', 'People', true, 'clean'])
-  const stored = psql(`select metadata->>'mimetype' from storage.objects where bucket_id = 'forge-imports' and name = '${job.storage_path}';`).trim()
+  const stored = await storedContentType(job.storage_path)
 
   expect(stored).toBe('application/vnd.openxmlformats-officedocument.spreadsheetml.sheet')
   await page.locator('select[name="default_location_id"]').selectOption(LOCATION)

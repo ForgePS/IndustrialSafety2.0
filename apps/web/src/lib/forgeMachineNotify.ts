@@ -3,6 +3,7 @@ import { createServiceRoleClient } from '@repo/supabase/server'
 import { getEffectiveTenantAccess } from '@/lib/forgeEffectiveAccess'
 import { isTenantFeatureAvailable } from '@/lib/forgeFeatureAvailability'
 import { fetchAllRows } from '@/lib/forgeFetchAll'
+import { selectAllPages, selectInChunks } from '@/lib/forgeInChunks'
 import { companyTimeZone, covers, loadMachineSettings, lotoProceduresForAssets, machineRights } from '@/lib/forgeMachineAccess'
 import { daysBetween, formatDate, intervalDays, periodicDue, todayIn } from '@/lib/forgeMachineRules'
 
@@ -31,11 +32,10 @@ const machinePath = (id: string) => `/machines/${id}`
 const activeMemberIds = async (organizationId: string, userIds?: string[]) => {
   if (userIds && !userIds.length) return new Set<string>()
 
-  let query = db().from('organization_memberships').select('user_id').eq('organization_id', organizationId).eq('is_active', true)
-
-  if (userIds) query = query.in('user_id', [...new Set(userIds)])
-
-  const { data, error } = await query
+  const query = () => db().from('organization_memberships').select('user_id').eq('organization_id', organizationId).eq('is_active', true)
+  const { data, error } = userIds
+    ? await selectInChunks<any>(userIds, chunk => query().in('user_id', chunk).order('user_id'))
+    : await selectAllPages<any>((from, to) => query().order('user_id').range(from, to))
 
   if (error) throw new Error('Unable to load organization members: ' + error.message)
 
@@ -134,16 +134,29 @@ export const machineManagersAt = async (organizationId: string, locationId: stri
 
   if (!permissionIds.length) return []
 
+  // Role grants are read for every company's roles, so they and the role and override holders are read page by page.
   const [{ data: grants }, { data: overrides }] = await Promise.all([
-    supabase.from('forge_tenant_role_permissions').select('role_id').in('permission_id', permissionIds).eq('allowed', true),
-    supabase.from('forge_user_permission_overrides').select('user_id').eq('organization_id', organizationId).in('permission_id', permissionIds).eq('override_state', 'allow')
+    selectAllPages<any>((from, to) =>
+      supabase.from('forge_tenant_role_permissions').select('role_id').in('permission_id', permissionIds).eq('allowed', true).order('role_id').order('permission_id').range(from, to)
+    ),
+    selectAllPages<any>((from, to) =>
+      supabase
+        .from('forge_user_permission_overrides')
+        .select('user_id')
+        .eq('organization_id', organizationId)
+        .in('permission_id', permissionIds)
+        .eq('override_state', 'allow')
+        .order('user_id')
+        .order('permission_id')
+        .range(from, to)
+    )
   ])
 
   const roleIds = [...new Set<string>((grants || []).map((row: any) => row.role_id))]
 
-  const { data: roleUsers } = roleIds.length
-    ? await supabase.from('forge_tenant_user_roles').select('user_id').eq('organization_id', organizationId).in('role_id', roleIds)
-    : { data: [] }
+  const { data: roleUsers } = await selectInChunks<any>(roleIds, chunk =>
+    supabase.from('forge_tenant_user_roles').select('user_id').eq('organization_id', organizationId).in('role_id', chunk).order('user_id').order('role_id')
+  )
 
   const candidates = [...(await activeMemberIds(organizationId, [...new Set<string>([...(roleUsers || []), ...(overrides || [])].map((row: any) => row.user_id))]))]
 
@@ -364,7 +377,8 @@ export const queueMachineNotices = async (organizationId: string, now = new Date
 
 /** The scheduled job: every organization with machines and Machine Safety turned on. */
 export const runMachineCron = async ({ now = new Date() }: { now?: Date } = {}) => {
-  const { data, error } = await db().from('forge_machines').select('organization_id').limit(100000)
+  // .limit() can't pass max_rows (1,000), so every company's rows are read page by page.
+  const { data, error } = await selectAllPages<any>((from, to) => db().from('forge_machines').select('organization_id').order('id').range(from, to))
 
   if (error) throw new Error('Unable to load machine organizations: ' + error.message)
 

@@ -5,6 +5,7 @@ import { writeForgeAudit } from '@/lib/forgeAudit'
 import { csvResponse } from '@/lib/forgeCsv'
 import { loadVehicle, vehicleScopeFilter, vehicleWithinScope } from '@/lib/forgeFleetAccess'
 import { INVENTORY_COLUMNS, REMOVED_COLUMNS } from '@/lib/forgeFleetImportRules'
+import { selectAllPages } from '@/lib/forgeInChunks'
 import { tenantPermissionOrNull } from '@/lib/forgeLotoServer'
 
 /**
@@ -36,15 +37,18 @@ export const loadScopedVehicles = async ({ context, scope, removed = false }: { 
   const organizationId = context.activeOrganization.id
   const filter = await vehicleScopeFilter({ organizationId, userId: context.user.id, scope: scope ?? context.permission.scope ?? null })
 
-  let query = db().from('forge_fleet_vehicles').select(VEHICLE_LIST_SELECT).eq('organization_id', organizationId).is('archived_at', null)
+  // Read page by page (a request returns at most 1,000 rows), up to the same 5,000 vehicles as before.
+  const { data } = await selectAllPages<any>((from, to) => {
+    let query = db().from('forge_fleet_vehicles').select(VEHICLE_LIST_SELECT).eq('organization_id', organizationId).is('archived_at', null)
 
-  query = removed ? query.in('status', ['removed', 'sold', 'disposed']) : query.not('status', 'in', '(removed,sold,disposed)')
+    query = removed ? query.in('status', ['removed', 'sold', 'disposed']) : query.not('status', 'in', '(removed,sold,disposed)')
 
-  if (filter) query = query.or(filter)
+    if (filter) query = query.or(filter)
 
-  const { data } = await query.order('vehicle_number').limit(5000)
+    return query.order('vehicle_number').order('id').range(from, to)
+  })
 
-  return (data || []) as any[]
+  return (data || []).slice(0, 5000) as any[]
 }
 
 /** The vehicle when it exists, is not archived and is within `scope`; otherwise null. */
@@ -63,17 +67,21 @@ export const loadVehicleInScope = async ({ context, vehicleId, scope }: { contex
 
 /** Active personnel in the company, for the driver picker. */
 export const loadDriverCandidates = async (organizationId: string) => {
-  const { data } = await db()
-    .from('forge_personnel')
-    .select('id, first_name, last_name, preferred_name, employee_number, is_company_driver, is_dot_driver')
-    .eq('organization_id', organizationId)
-    .is('archived_at', null)
-    .eq('employment_status', 'active')
-    .order('last_name')
-    .order('first_name')
-    .limit(5000)
+  // A company can have more than 1,000 active people: read page by page, up to the same 5,000 as before.
+  const { data } = await selectAllPages<any>((from, to) =>
+    db()
+      .from('forge_personnel')
+      .select('id, first_name, last_name, preferred_name, employee_number, is_company_driver, is_dot_driver')
+      .eq('organization_id', organizationId)
+      .is('archived_at', null)
+      .eq('employment_status', 'active')
+      .order('last_name')
+      .order('first_name')
+      .order('id')
+      .range(from, to)
+  )
 
-  return ((data || []) as any[]).map(person => ({
+  return ((data || []).slice(0, 5000) as any[]).map(person => ({
     id: person.id as string,
     name: personName(person),
     employeeNumber: (person.employee_number as string | null) || null,

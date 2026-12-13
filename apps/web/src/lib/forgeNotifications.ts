@@ -1,4 +1,5 @@
 import { createServiceRoleClient } from '@repo/supabase/server'
+import { chunk, selectInChunks } from '@/lib/forgeInChunks'
 
 // Platform notification service. Domain modules (Help Desk today) write events and
 // deliveries in the database; this module reads inboxes and drains the email outbox
@@ -48,23 +49,28 @@ export const unreadCount = async (userId: string) => {
 
 export const markNotificationsRead = async (userId: string, ids: string[] | 'all') => {
   const db = createServiceRoleClient() as any
-  let query = db
-    .from('forge_notification_deliveries')
-    .update({ read_at: new Date().toISOString(), updated_at: new Date().toISOString() })
-    .eq('recipient_user_id', userId)
-    .eq('channel', 'in_app')
-    .is('read_at', null)
+  const markRead = () =>
+    db
+      .from('forge_notification_deliveries')
+      .update({ read_at: new Date().toISOString(), updated_at: new Date().toISOString() })
+      .eq('recipient_user_id', userId)
+      .eq('channel', 'in_app')
+      .is('read_at', null)
 
-  if (ids !== 'all') {
-    if (!ids.length) return 0
-    query = query.in('id', ids.slice(0, 200))
+  if (ids !== 'all' && !ids.length) return 0
+
+  // Up to 200 ids: one update per slice keeps each URL short.
+  const slices = ids === 'all' ? [null] : chunk([...new Set(ids.slice(0, 200))])
+  let updated = 0
+
+  for (const slice of slices) {
+    const { data, error } = await (slice ? markRead().in('id', slice) : markRead()).select('id')
+
+    if (error) throw new Error('Unable to update notifications.')
+    updated += (data || []).length
   }
 
-  const { data, error } = await query.select('id')
-
-  if (error) throw new Error('Unable to update notifications.')
-
-  return (data || []).length
+  return updated
 }
 
 // ---------------------------------------------------------------------------
@@ -203,7 +209,7 @@ export const dispatchPendingEmails = async ({ limit = 50, adapter = getEmailAdap
   if (!pending?.length) return summary
 
   const userIds = [...new Set<string>(pending.map((row: any) => row.recipient_user_id))]
-  const { data: users } = await db.from('users').select('user_id,email').in('user_id', userIds)
+  const { data: users } = await selectInChunks<any>(userIds, slice => db.from('users').select('user_id,email').in('user_id', slice).order('user_id'))
   const emails = new Map<string, string>((users || []).map((row: any) => [row.user_id, row.email]))
 
   for (const delivery of pending as any[]) {

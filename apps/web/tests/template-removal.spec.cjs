@@ -55,15 +55,21 @@ async function signIn(page, email = 'admin@forge2.local') {
   await page.waitForURL(url => !url.pathname.startsWith('/auth/login'), { timeout: 60000 })
 }
 
+
+// Off Supabase (FORGE_AUTH_PROVIDER=cognito) 1.0 owns sign-in, so 2.0's sign-in screens are not served.
+const cognito = process.env.NEXT_PUBLIC_FORGE_AUTH_PROVIDER === 'cognito'
+
 test.describe.configure({ mode: 'serial' })
 test.setTimeout(240000)
 
 test('signed-out visitors go from / to sign-in', async ({ page }) => {
+  test.skip(cognito, "2.0's own sign-in screens are 1.0's in cognito mode (/auth redirects there)")
   await page.goto(baseURL + '/')
   await expect(page).toHaveURL(/\/auth\/login/)
 })
 
 test('sign-in screen shows the Forge panel and no template branding', async ({ page }) => {
+  test.skip(cognito, "2.0's own sign-in screens are 1.0's in cognito mode (/auth redirects there)")
   for (const route of ['/auth/login', '/auth/register', '/auth/forgot-password']) {
     await page.goto(baseURL + route)
     await expect(page.getByRole('heading', { name: 'Every incident, inspection and lockout in one place.' })).toBeVisible()
@@ -75,6 +81,7 @@ test('sign-in screen shows the Forge panel and no template branding', async ({ p
 })
 
 test('the auth error page offers a way back', async ({ page }) => {
+  test.skip(cognito, "2.0's own sign-in screens are 1.0's in cognito mode (/auth redirects there)")
   await page.goto(baseURL + '/auth/error')
   await page.getByRole('link', { name: 'Back to sign in' }).click()
   await expect(page).toHaveURL(/\/auth\/login/)

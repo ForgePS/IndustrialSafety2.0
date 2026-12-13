@@ -18,6 +18,7 @@ import {
 import { countTextable, textablePersonnel, textAlert } from '@/lib/forgeEmergencySms'
 import { alertNumber, audienceWithinScope, cleanAlertInput, cleanAlertMessage, cleanAudience, cleanPlanInput, cleanResponse, EXCLUSION_LABELS, isUuid, MAX_RECIPIENTS } from '@/lib/forgeEmergencyRules'
 import { getEffectiveTenantAccess } from '@/lib/forgeEffectiveAccess'
+import { selectInChunks } from '@/lib/forgeInChunks'
 import { tenantPermissionOrNull } from '@/lib/forgeLotoServer'
 import { getTenantContext } from '@/lib/forgeTenantContext'
 
@@ -157,7 +158,11 @@ export const saveTeamMembers = async (teamId: string, members: { personnelId: st
   const supabase = db()
 
   if (unique.length) {
-    const { data: found } = await supabase.from('forge_personnel').select('id').eq('organization_id', who.organizationId).is('archived_at', null).in('id', unique.map(item => item.personnelId))
+    // Up to 200 ids is past what one URL holds: check them in slices.
+    const { data: found } = await selectInChunks<any>(
+      unique.map(item => item.personnelId),
+      chunk => supabase.from('forge_personnel').select('id').eq('organization_id', who.organizationId).is('archived_at', null).in('id', chunk).order('id')
+    )
 
     if ((found || []).length !== unique.length) return { error: 'Pick people from this company.' }
   }
@@ -330,7 +335,8 @@ export const sendAlert = async (input: Record<string, unknown> & { audience: unk
 
   for (const [table, ids] of checks) {
     if (!ids.length) continue
-    const { data } = await supabase.from(table).select('id').eq('organization_id', who.organizationId).in('id', ids)
+    // An alert can pick any number of people: check them in slices.
+    const { data } = await selectInChunks<any>(ids, chunk => supabase.from(table).select('id').eq('organization_id', who.organizationId).in('id', chunk).order('id'))
 
     if ((data || []).length !== ids.length) return { error: 'Pick locations, departments and people from this company.' }
   }

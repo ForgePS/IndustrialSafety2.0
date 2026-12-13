@@ -47,10 +47,15 @@ async function retargetActionPayload(page, pathname, from, to, onPost) {
 // Service-role REST is used only to force fixture statuses and to read back results; the code under
 // test (server action + authorization gate) is exercised through the real UI request.
 const envPath = path.join(__dirname, '..', '.env.local')
+// The process environment wins over .env.local (absent when a runner such as
+// scripts/portability/aurora-stack.cjs passes everything in the environment).
 const env = {}
-for (const line of fs.readFileSync(envPath, 'utf8').split(/\r?\n/)) {
+for (const line of fs.existsSync(envPath) ? fs.readFileSync(envPath, 'utf8').split(/\r?\n/) : []) {
   const m = line.match(/^([A-Z0-9_]+)=(.*)$/)
   if (m) env[m[1]] = m[2]
+}
+for (const name of ['SUPABASE_SERVICE_ROLE_KEY', 'NEXT_PUBLIC_SUPABASE_URL']) {
+  if (process.env[name]) env[name] = process.env[name]
 }
 
 async function rest(method, urlPath, body) {

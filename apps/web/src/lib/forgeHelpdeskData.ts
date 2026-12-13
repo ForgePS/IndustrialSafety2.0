@@ -8,6 +8,7 @@ import {
   type HelpdeskStaffAccess
 } from '@/lib/forgeHelpdeskAccess'
 import { HELPDESK_ACTIVE_STATUSES } from '@/lib/forgeHelpdesk'
+import { selectInChunks } from '@/lib/forgeInChunks'
 
 const db = () => createServiceRoleClient() as any
 
@@ -60,7 +61,7 @@ const userNames = async (ids: (string | null | undefined)[]) => {
   const unique = [...new Set(ids.filter((id): id is string => !!id))]
 
   if (!unique.length) return new Map<string, { name: string; email: string | null }>()
-  const { data } = await db().from('users').select('user_id,name,email').in('user_id', unique)
+  const { data } = await selectInChunks<any>(unique, chunk => db().from('users').select('user_id,name,email').in('user_id', chunk).order('user_id'))
 
   return new Map<string, { name: string; email: string | null }>(
     (data || []).map((row: any) => [row.user_id, { name: row.name || row.email || 'Forge user', email: row.email }])

@@ -1,6 +1,7 @@
 import { createServiceRoleClient } from '@repo/supabase/server'
 
 import { currentSdsByChemical } from '@/lib/forgeChemicalAccess'
+import { selectAllPages, selectInChunks } from '@/lib/forgeInChunks'
 import type { ScanQr, ScanTarget } from '@/lib/forgeScanContext'
 import { loadScanQr, loadScanTarget } from '@/lib/forgeScanContext'
 
@@ -23,24 +24,26 @@ export type ScanSdsEntry = {
 
 /** The chemicals in use at a location, for the location QR's SDS list. No permission check: the QR is the authority. */
 export const locationSdsEntries = async (organizationId: string, locationId: string): Promise<ScanSdsEntry[]> => {
-  const { data: containers } = await db()
-    .from('forge_chemical_containers')
-    .select('chemical_id')
-    .eq('organization_id', organizationId)
-    .eq('location_id', locationId)
-    .eq('status', 'in_use')
-    .limit(10000)
+  // A request returns at most 1,000 rows: read the containers page by page, up to the same 10,000 as before.
+  const { data: containerRows } = await selectAllPages<any>((from, to) =>
+    db().from('forge_chemical_containers').select('chemical_id').eq('organization_id', organizationId).eq('location_id', locationId).eq('status', 'in_use').order('id').range(from, to)
+  )
+
+  const containers = (containerRows || []).slice(0, 10000)
 
   const ids = [...new Set<string>(((containers || []) as any[]).map(row => row.chemical_id))]
 
   if (!ids.length) return []
 
-  const { data: chemicals } = await db()
-    .from('forge_chemicals')
-    .select('id, product_name, manufacturer, signal_word, pictograms, status')
-    .eq('organization_id', organizationId)
-    .in('id', ids)
-    .in('status', ['approved', 'restricted'])
+  const { data: chemicals } = await selectInChunks<any>(ids, slice =>
+    db()
+      .from('forge_chemicals')
+      .select('id, product_name, manufacturer, signal_word, pictograms, status')
+      .eq('organization_id', organizationId)
+      .in('id', slice)
+      .in('status', ['approved', 'restricted'])
+      .order('id')
+  )
 
   const sds = await currentSdsByChemical(
     organizationId,

@@ -1,6 +1,7 @@
 import { createServiceRoleClient } from '@repo/supabase/server'
 
 import type { EffectivePermission } from '@/lib/forgeEffectiveAccess'
+import { byColumns, selectAllPages, selectInChunks } from '@/lib/forgeInChunks'
 import { OSHA_TIME_ZONE, createOshaCaseForIncident, oshaRecordWithinScope } from '@/lib/forgeOsha'
 import { zonedDateTimeParts } from '@/lib/forgeOshaRules'
 import { calculateWorkDays, capOshaDays, currentWorkStatus, deriveOshaOutcome } from '@/lib/forgeWorkersCompRules'
@@ -17,12 +18,18 @@ export const getWcPeriods = async (organizationId: string, caseIds: string[]) =>
 
   const supabase = createServiceRoleClient() as any
 
-  const { data, error } = await supabase
-    .from('forge_wc_work_status_periods')
-    .select('id, case_id, work_status, start_date, end_date, notes, created_by')
-    .eq('organization_id', organizationId)
-    .in('case_id', caseIds)
-    .order('start_date')
+  const { data, error } = await selectInChunks<any>(
+    caseIds,
+    chunk =>
+      supabase
+        .from('forge_wc_work_status_periods')
+        .select('id, case_id, work_status, start_date, end_date, notes, created_by')
+        .eq('organization_id', organizationId)
+        .in('case_id', chunk)
+        .order('start_date')
+        .order('id'),
+    byColumns('start_date', 'id')
+  )
 
   if (error) throw new Error(`Unable to load work status periods: ${error.message}`)
 
@@ -59,16 +66,19 @@ export const getScopedWcCases = async ({
   archivedOnly?: boolean
 }) => {
   const supabase = createServiceRoleClient() as any
-  let query = supabase
-    .from('forge_wc_cases')
-    .select('*, locations(name), forge_wc_carriers(name), forge_incidents(incident_number)')
-    .eq('organization_id', organizationId)
-    .order('injury_date', { ascending: false })
+  const { data, error } = await selectAllPages<any>((from, to) => {
+    let query = supabase
+      .from('forge_wc_cases')
+      .select('*, locations(name), forge_wc_carriers(name), forge_incidents(incident_number)')
+      .eq('organization_id', organizationId)
+      .order('injury_date', { ascending: false })
+      .order('id')
 
-  if (archivedOnly) query = query.eq('status', 'archived')
-  else if (!includeArchived) query = query.neq('status', 'archived')
+    if (archivedOnly) query = query.eq('status', 'archived')
+    else if (!includeArchived) query = query.neq('status', 'archived')
 
-  const { data, error } = await query
+    return query.range(from, to)
+  })
 
   if (error) throw new Error(`Unable to load workers' comp cases: ${error.message}`)
 
@@ -251,11 +261,9 @@ export const syncWcCaseToOsha = async ({
 export const refreshWcOshaDayCounts = async () => {
   const supabase = createServiceRoleClient() as any
 
-  const { data: cases, error } = await supabase
-    .from('forge_wc_cases')
-    .select('id, organization_id')
-    .eq('status', 'active')
-    .not('osha_case_id', 'is', null)
+  const { data: cases, error } = await selectAllPages<any>((from, to) =>
+    supabase.from('forge_wc_cases').select('id, organization_id').eq('status', 'active').not('osha_case_id', 'is', null).order('id').range(from, to)
+  )
 
   if (error) throw new Error(`Unable to load linked workers' comp cases: ${error.message}`)
 
@@ -293,14 +301,10 @@ export const getWeeklyStatusReport = async ({
 
   const supabase = createServiceRoleClient() as any
 
-  const { data: updates } = cases.length
-    ? await supabase
-        .from('forge_wc_weekly_updates')
-        .select('case_id, notes, created_by')
-        .eq('organization_id', organizationId)
-        .eq('week_of', weekOf)
-        .in('case_id', cases.map((row: any) => row.id))
-    : { data: [] }
+  const { data: updates } = await selectInChunks<any>(
+    cases.map((row: any) => row.id),
+    chunk => supabase.from('forge_wc_weekly_updates').select('case_id, notes, created_by').eq('organization_id', organizationId).eq('week_of', weekOf).in('case_id', chunk).order('id')
+  )
 
   const byCase = new Map<string, any>((updates || []).map((row: any) => [row.case_id, row]))
 

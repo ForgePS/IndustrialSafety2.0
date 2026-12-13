@@ -4,6 +4,7 @@ import { getTrainingOverview } from '@/lib/forgeTraining'
 import { getScopedIncidents } from '@/lib/forgeIncidents'
 import { getScopedInspections } from '@/lib/forgeInspections'
 import { getScopedAssets } from '@/lib/forgeAssets'
+import { fetchInChunks } from '@/lib/forgeInChunks'
 
 export type ForgeAiAnalyticsRange = {
   dateFrom: string
@@ -259,14 +260,17 @@ export const getForgeAiInspectionAnalytics = async ({
   let findings: any[] = []
 
   if (inspectionIds.length) {
-    const { data, error } = await supabase
-      .from('forge_inspection_findings')
-      .select('id, inspection_id, title, severity, status, due_date, created_at')
-      .eq('organization_id', organizationId)
-      .in('inspection_id', inspectionIds)
-
-    if (error) throw new Error('Unable to analyze inspection findings: ' + error.message)
-    findings = data || []
+    findings = await fetchInChunks(
+      inspectionIds,
+      chunk =>
+        supabase
+          .from('forge_inspection_findings')
+          .select('id, inspection_id, title, severity, status, due_date, created_at')
+          .eq('organization_id', organizationId)
+          .in('inspection_id', chunk)
+          .order('id'),
+      'Unable to analyze inspection findings'
+    )
   }
 
   const today = new Date().toISOString().slice(0, 10)
@@ -333,14 +337,17 @@ export const getForgeAiAssetAnalytics = async ({
   let maintenance: any[] = []
 
   if (assetIds.length) {
-    const { data, error } = await supabase
-      .from('forge_asset_maintenance')
-      .select('id, asset_id, maintenance_type, status, performed_on, scheduled_for, total_cost, next_due_date, created_at')
-      .eq('organization_id', organizationId)
-      .in('asset_id', assetIds)
-
-    if (error) throw new Error('Unable to analyze asset maintenance: ' + error.message)
-    maintenance = data || []
+    maintenance = await fetchInChunks(
+      assetIds,
+      chunk =>
+        supabase
+          .from('forge_asset_maintenance')
+          .select('id, asset_id, maintenance_type, status, performed_on, scheduled_for, total_cost, next_due_date, created_at')
+          .eq('organization_id', organizationId)
+          .in('asset_id', chunk)
+          .order('id'),
+      'Unable to analyze asset maintenance'
+    )
   }
 
   const maintenanceInRange = maintenance.filter((row: any) =>
