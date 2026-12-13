@@ -293,7 +293,7 @@ const seedSource = () => {
       -- Drafts with no site or division, as most of a real company's unplaced cases are: placed by their incident, the
       -- employee's record, the employee's name, an establishment path naming a division; one only a room names, and a
       -- complete recordable one nothing places.
-      (${q(C_BY_INCIDENT)}, ${q(T)}, null, 'Spill', 'OPEN', null, null, ${json({ incidentId: I_NODATE, recordabilityStatus: 'PENDING', injuryDate: '2024-06-01', employeeName: 'Dock Hand' })}, now(), now(), null),
+      (${q(C_BY_INCIDENT)}, ${q(T)}, null, 'Spill', 'OPEN', null, null, ${json({ incidentId: '', awsIncidentId: I_NODATE, recordabilityStatus: 'PENDING', injuryDate: '2024-06-01', employeeName: 'Dock Hand' })}, now(), now(), null),
       (${q(C_BY_PERSON)}, ${q(T)}, null, 'Sam Ortiz', 'OPEN', null, ${q(P_SAM)}, ${json({ recordabilityStatus: 'PENDING', injuryDate: '2024-06-02' })}, now(), now(), null),
       (${q(C_BY_NAME)}, ${q(T)}, null, 'Kim', 'OPEN', null, null, ${json({ recordabilityStatus: 'PENDING', injuryDate: '2024-06-03', employeeName: 'Kim  Diaz' })}, now(), now(), null),
       (${q(C_BY_ESTABLISHMENT)}, ${q(T)}, null, 'Ana', 'OPEN', null, null, ${json({ recordabilityStatus: 'PENDING', injuryDate: '2024-06-04', employeeName: 'Ana Cruz', establishment: 'PW Legacy Mill / Shipping / Dock 2' })}, now(), now(), null),
@@ -769,7 +769,7 @@ const main = () => {
   // OSHA cases with no site or division: placed by their incident, the employee's record or name, or an establishment
   const placed = (caseId, columns) => one(`select concat_ws('|', ${columns}) from forge_osha_cases where id = ${q(linkOf('industrial_osha_cases', caseId))}`)
 
-  assert.equal(placed(C_BY_INCIDENT, `location_id = ${q(northYard)}, incident_id = ${q(linkOf('industrial_incidents', I_NODATE))}, recordability, left(case_number, 5)`), 't|t|pending|2024-', "the location its incident got in 2.0 (North Yard)")
+  assert.equal(placed(C_BY_INCIDENT, `location_id = ${q(northYard)}, incident_id = ${q(linkOf('industrial_incidents', I_NODATE))}, recordability, left(case_number, 5)`), 't|t|pending|2024-', "linked through awsIncidentId, as AWS-era cases are: the location its incident got in 2.0 (North Yard)")
   assert.equal(placed(C_BY_PERSON, `location_id = ${q(mill)}, personnel_id = ${q(sam)}`), 't|t', "Sam's 1.0 site")
   assert.equal(placed(C_BY_NAME, `location_id = ${q(northYard)}, employee_name`), 't|Kim Diaz', 'Kim Diaz is exactly one person, at North Yard')
   assert.equal(placed(C_BY_ESTABLISHMENT, `location_id = ${q(shipping)}, (select name from divisions where id = division_id)`), 't|Shipping', 'the establishment path names the Shipping division')

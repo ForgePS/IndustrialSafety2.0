@@ -131,7 +131,7 @@ If PRM never used the form in 1.0, skip steps 2 to 5 and create it in 2.0 from [
 **Incidents.** 1.0 kept most fields in the record's payload, sometimes as JSON text encoded more than once, with field names that differ between the app and spreadsheet imports; all of these are read. 1.0 had no incident numbers. They're given in the order incidents happened, per year (`INC-2025-000001`), and 2.0's numbering continues after them. 1.0 "closed" stays closed, "in workflow" becomes approved, and everything else submitted. Witnesses, the reporter and people not on file are kept as named people on the incident. Archived (deleted) incidents aren't copied. Copied incidents don't raise "incident submitted" events, so AI Watch and notifications don't fire for old records.
 
 **OSHA cases.** Each goes on the location its division maps to, else its site's location. A case with neither (most often a PENDING recordability draft) is placed, in this order, by:
-1. its incident: the location that incident got in 2.0, else the incident's 1.0 site;
+1. its incident (named by `incidentId`, or by `awsIncidentId` in cases imported from 1.0's AWS era): the location that incident got in 2.0, else the incident's 1.0 site;
 2. its employee: the person's 1.0 site (their record, or their department's site), found by the case's person link, else by a name that is exactly one person (as supervisors are matched);
 3. its establishment, when the text names exactly one mapped site (by name or site key) or OSHA division, whole or as one part of a path ("Producers Rice Mill / Stuttgart Milling Operations / Packing"). A room name ("5th Floor", "Packing") places nothing, and neither does a text naming two places.
 
