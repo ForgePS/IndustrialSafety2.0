@@ -6,7 +6,10 @@
  * field names and US dates with a zone, an archived incident and case, an employee number that clashes, a supervisor
  * known only by name, a user who never signed in and one whose access was suspended, OSHA cases kept by division
  * (one division mapped to a site, one to a new location), a recordable case missing its outcome, a duplicate case
- * number, too many days, and Form 300A details in both places 1.0 kept them.
+ * number, too many days, and Form 300A details in both places 1.0 kept them. OSHA cases with no site or division are
+ * placed by their incident, employee (record or name) or establishment, or by the mapping file's oshaUnplaced. Training
+ * (LMS courses, assignments, graded completions, training records with certificates) and photos kept inside corrective
+ * actions and form answers (data URLs, 1.0 storage keys, links) are copied too.
  *
  * It then runs inventory, plan, apply, apply again (nothing new), verify, switch, a change in 1.0 that blocks the
  * switch, and a different 1.0 company refused for the same 2.0 company. A throwaway 2.0 company is used and removed.
@@ -32,6 +35,8 @@ const CLI = path.join(__dirname, 'migrate-tenant.cjs')
 const ADMIN = '20000000-0000-4000-8000-000000000001'
 const RUN = Date.now().toString(36)
 const OUT = fs.mkdtempSync(path.join(os.tmpdir(), 'legacy-migration-'))
+// Photos the copy uploads go to a folder standing in for 2.0's forge-evidence storage.
+const EVIDENCE = path.join(OUT, 'evidence')
 
 const id = () => crypto.randomUUID()
 const T = id()
@@ -103,6 +108,29 @@ const X_RECEIVE = id()
 const X_ISSUE = id()
 const X_SCRAP = id()
 const X_RESERVE = id()
+const C_BY_INCIDENT = id()
+const C_BY_PERSON = id()
+const C_BY_NAME = id()
+const C_BY_ESTABLISHMENT = id()
+const C_UNPLACED = id()
+const C_UNPLACED_RECORDABLE = id()
+const TS_LOTO = id()
+const TA_1 = id()
+const TA_2 = id()
+const TAA_PAT = id()
+const TAA_SAM = id()
+const TAA_LOGIN = id()
+const TAA_GONE = id()
+const TC_PAT = id()
+const TR_FORK = id()
+const TR_NUMBER = id()
+const TR_NODATE = id()
+const TR_ARCHIVED = id()
+const D_CERT = id()
+const D_CERT_WRONG = id()
+// A 1x1 PNG, as 1.0's apps sent photos (data URLs).
+const PNG = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg=='
+const PNG_URL = `data:image/png;base64,${PNG}`
 const SUBJECT = `pw-legacy-sub-${RUN}`
 const DOMAIN = `pw-legacy-${RUN}.test`
 
@@ -147,9 +175,13 @@ const SOURCE_ARGS = URLS ? [] : ['--source-db', sourceDb.DATABASE]
 const rows = sql => (target(sql) ? target(sql).split('\n') : [])
 const one = sql => target(sql)
 
-const cli = (args, { fail = false } = {}) => {
+const cli = (args, { fail = false, env = {} } = {}) => {
   try {
-    const output = execFileSync(process.execPath, ['--experimental-strip-types', '--no-warnings', CLI, ...args, '--tenant', T, '--org', ORG, ...SOURCE_ARGS, '--out', OUT], { encoding: 'utf8', stdio: ['pipe', 'pipe', 'pipe'] })
+    const output = execFileSync(process.execPath, ['--experimental-strip-types', '--no-warnings', CLI, ...args, '--tenant', T, '--org', ORG, ...SOURCE_ARGS, '--out', OUT], {
+      encoding: 'utf8',
+      stdio: ['pipe', 'pipe', 'pipe'],
+      env: { ...process.env, FORGE_2X_EVIDENCE_STORE: EVIDENCE, FORGE_S3_BUCKET: '', ...env }
+    })
 
     if (fail) assert.fail(`Expected ${args[0]} to fail:\n${output}`)
 
@@ -257,7 +289,16 @@ const seedSource = () => {
        now(), now(), now()),
       (${q(C_IMPORTED)}, ${q(T)}, null, 'Jo Smith', 'OPEN', '2025-07-21', null,
        ${json({ incidentId: 'fb-incident-0001', recordability: 'NOT_RECORDABLE' })},
-       now(), now(), null);
+       now(), now(), null),
+      -- Drafts with no site or division, as most of a real company's unplaced cases are: placed by their incident, the
+      -- employee's record, the employee's name, an establishment path naming a division; one only a room names, and a
+      -- complete recordable one nothing places.
+      (${q(C_BY_INCIDENT)}, ${q(T)}, null, 'Spill', 'OPEN', null, null, ${json({ incidentId: I_NODATE, recordabilityStatus: 'PENDING', injuryDate: '2024-06-01', employeeName: 'Dock Hand' })}, now(), now(), null),
+      (${q(C_BY_PERSON)}, ${q(T)}, null, 'Sam Ortiz', 'OPEN', null, ${q(P_SAM)}, ${json({ recordabilityStatus: 'PENDING', injuryDate: '2024-06-02' })}, now(), now(), null),
+      (${q(C_BY_NAME)}, ${q(T)}, null, 'Kim', 'OPEN', null, null, ${json({ recordabilityStatus: 'PENDING', injuryDate: '2024-06-03', employeeName: 'Kim  Diaz' })}, now(), now(), null),
+      (${q(C_BY_ESTABLISHMENT)}, ${q(T)}, null, 'Ana', 'OPEN', null, null, ${json({ recordabilityStatus: 'PENDING', injuryDate: '2024-06-04', employeeName: 'Ana Cruz', establishment: 'PW Legacy Mill / Shipping / Dock 2' })}, now(), now(), null),
+      (${q(C_UNPLACED)}, ${q(T)}, null, 'Lee', 'OPEN', null, null, ${json({ recordabilityStatus: 'PENDING', injuryDate: '2024-06-05', employeeName: 'Lee Park', establishmentName: '5th Floor' })}, now(), now(), null),
+      (${q(C_UNPLACED_RECORDABLE)}, ${q(T)}, null, 'Max', 'OPEN', null, null, ${json({ recordabilityStatus: 'RECORDABLE', caseOutcome: 'OTHER_RECORDABLE', illnessCategory: '1', injuryDate: '2024-06-06', employeeName: 'Max Hill' })}, now(), now(), null);
     update industrial_incidents set source_document_id = 'fb-incident-0001' where id = ${q(I_IMPORT)};
 
     -- Incident files as 1.0 stores them (the bytes are in 1.0's S3 bucket, which 2.0 keeps).
@@ -281,12 +322,21 @@ const seedSource = () => {
                                                source_payload, created_at, updated_at, archived_at) values
       (${q(CA_INSPECTION)}, ${q(T)}, ${q(SITE_MILL)}, ${q(DEPT_PACK)}, 'INSPECTION', 'Guard missing on conveyor', 'No guard on the tail pulley', 'Fit a guard', null, 'COMPLETED',
        ${q(P_PAT)}, 'Pat Lee', '2025-08-15', '2025-08-10 15:00+00', 'Close-out link', 'Guard fitted',
-       ${json({ inspectionTitle: 'Weekly walk', photos: [{ id: 'p1', dataUrl: 'data:image/jpeg;base64,AAAA' }], closeoutPhotos: [{ id: 'p1', dataUrl: 'data:image/jpeg;base64,AAAA' }] })},
+       ${json({
+         inspectionTitle: 'Weekly walk',
+         photos: [{ id: 'p1', fileName: 'guard.png', contentType: 'image/png', dataUrl: PNG_URL }],
+         // The same photo again at close-out, one that isn't the image it claims to be, and one kept in 1.0's storage.
+         closeoutPhotos: [
+           { id: 'p1', dataUrl: PNG_URL },
+           { id: 'p2', dataUrl: 'data:image/jpeg;base64,AAAA' },
+           { id: 'p3', fileName: 'shelf.jpg', contentType: 'image/jpeg', objectKey: `tenants/${T}/sanitation/insp-1/p3.jpg`, sizeBytes: 5120 }
+         ]
+       })},
        '2025-08-01 12:00+00', '2025-08-10 15:00+00', null),
       (${q(CA_MANUAL)}, ${q(T)}, null, null, 'MANUAL', 'Repaint walkway lines', null, null, 'High', 'ACTIVE',
        null, 'Jo Who', '2025-09-01', null, null, null, ${json({ title: 'Repaint walkway lines' })}, '2025-08-02 12:00+00', '2025-08-02 12:00+00', null),
       (${q(CA_QR)}, ${q(T)}, ${q(SITE_YARD)}, null, 'QR_ISSUE', 'Leak at pump 3', null, null, 'MEDIUM', 'OPEN',
-       ${q(P_SAM)}, 'Sam Ortiz', null, null, null, null, ${json({ source: 'QR_ISSUE', category: 'Leak', immediateHazard: true })}, '2025-08-03 12:00+00', '2025-08-03 12:00+00', null),
+       ${q(P_SAM)}, 'Sam Ortiz', null, null, null, null, ${json({ source: 'QR_ISSUE', category: 'Leak', immediateHazard: true, photos: [{ id: 'f1', url: 'https://firebasestorage.example/leak.jpg' }] })}, '2025-08-03 12:00+00', '2025-08-03 12:00+00', null),
       (${q(CA_ODD)}, ${q(T)}, null, null, 'auditFinding', 'Imported action', null, null, 'P1', 'WAITING',
        null, null, null, null, null, null, '{}'::jsonb, '2025-08-04 12:00+00', '2025-08-04 12:00+00', null),
       (${q(CA_ARCHIVED)}, ${q(T)}, null, null, 'MANUAL', 'Deleted one', null, null, null, 'ARCHIVED',
@@ -309,7 +359,7 @@ const seedSource = () => {
     -- employee number; one whose form is gone; and one on the form imported into 2.0 earlier.
     insert into industrial_form_submissions (id, tenant_id, form_definition_id, site_id, title, status, answers, source_document_id, source_payload, submitted_at, created_at, updated_at) values
       (${q(S_SIGN)}, ${q(T)}, ${q(F_CHECK)}, ${q(SITE_MILL)}, 'Guarding check', 'PENDING_SIGNATURE',
-       ${json({ employee: 'EMP-0007', guards: 'NO', guards__notes: 'Missing on line 2', photos: [{ id: 'p1', fileName: 'a.jpg', contentType: 'image/jpeg', dataUrl: 'data:image/jpeg;base64,AAAA' }] })},
+       ${json({ employee: 'EMP-0007', guards: 'NO', guards__notes: 'Missing on line 2', photos: [{ id: 'p1', fileName: 'a.png', contentType: 'image/png', dataUrl: PNG_URL }] })},
        null, '{}'::jsonb, '2025-03-01 15:00+00', '2025-03-01 15:00+00', '2025-03-01 15:00+00'),
       (${q(S_PERSON)}, ${q(T)}, ${q(F_CHECK)}, null, null, 'SUBMITTED', ${json({ personnel_id: P_PAT, guards: 'YES' })}, null, '{}'::jsonb, '2025-02-01 15:00+00', '2025-02-01 15:00+00', '2025-02-01 15:00+00'),
       (${q(S_FIREBASE)}, ${q(T)}, null, null, 'Toolbox talk', 'SUBMITTED', '{}'::jsonb, 'fb-sub-1',
@@ -356,6 +406,32 @@ const seedSource = () => {
       (${q(X_ISSUE)}, ${q(T)}, ${q(IT_GLOVES)}, ${q(VA_LARGE)}, null, 'ISSUE', -2, 40, 38, ${q(R_MAIN)}, null, ${q(P_PAT)}, ${q(DEPT_PACK)}, 2.5, null, ${q(U_ADMIN)}, '2025-05-02 14:00+00'),
       (${q(X_SCRAP)}, ${q(T)}, ${q(IT_EAR)}, null, ${q(LOT_A)}, 'SCRAP', -1, 106, 105, ${q(R_MAIN)}, null, null, null, null, 'wet', null, '2025-05-03 14:00+00'),
       (${q(X_RESERVE)}, ${q(T)}, ${q(IT_GLOVES)}, ${q(VA_LARGE)}, null, 'RESERVE', 0, 38, 38, ${q(R_MAIN)}, null, null, null, null, null, null, '2025-05-04 14:00+00');
+
+    -- Training: an LMS course assigned twice (Pat finished and was graded; Sam hasn't started; Pat again through their
+    -- login; someone with no 2.0 record), and training records: Pat's forklift card with a certificate (and an upload
+    -- that belongs elsewhere in 1.0), Sam's found by employee number, one never completed and one deleted.
+    insert into industrial_training_sources (id, tenant_id, title, edition, description, status, created_at, updated_at) values
+      (${q(TS_LOTO)}, ${q(T)}, 'Lockout basics', '2024', 'LOTO for operators', 'PUBLISHED', '2025-01-01 12:00+00', '2025-01-01 12:00+00');
+    insert into industrial_training_assignments (id, tenant_id, title, source_id, due_at, passing_percent, status, created_at, updated_at) values
+      (${q(TA_1)}, ${q(T)}, 'Lockout 2025', ${q(TS_LOTO)}, '2025-02-01 05:59+00', 80, 'ACTIVE', '2025-01-05 12:00+00', '2025-01-05 12:00+00'),
+      (${q(TA_2)}, ${q(T)}, 'Lockout refresher', ${q(TS_LOTO)}, null, 80, 'ACTIVE', '2025-06-05 12:00+00', '2025-06-05 12:00+00');
+    insert into industrial_training_assignment_assignees (id, tenant_id, assignment_id, user_id, personnel_id, employee_number, status, best_percent, completed_at, created_at, updated_at) values
+      (${q(TAA_PAT)}, ${q(T)}, ${q(TA_1)}, null, ${q(P_PAT)}, 'EMP-0042', 'COMPLETED', 90, '2025-01-09 15:00+00', '2025-01-05 12:00+00', '2025-01-09 15:00+00'),
+      (${q(TAA_SAM)}, ${q(T)}, ${q(TA_1)}, null, ${q(P_SAM)}, '7', 'NOT_STARTED', null, null, '2025-01-05 12:00+00', '2025-01-05 12:00+00'),
+      (${q(TAA_LOGIN)}, ${q(T)}, ${q(TA_2)}, ${q(U_ADMIN)}, null, null, 'IN_PROGRESS', null, null, '2025-06-05 12:00+00', '2025-06-05 12:00+00'),
+      (${q(TAA_GONE)}, ${q(T)}, ${q(TA_1)}, ${q(U_NEVER)}, null, '9999', 'NOT_STARTED', null, null, '2025-01-05 12:00+00', '2025-01-05 12:00+00');
+    insert into industrial_training_completions (id, tenant_id, assignment_id, assignee_id, personnel_id, employee_number, source_id, attempt_number, score_percent, passing_percent, result, completed_at, created_at) values
+      (${q(TC_PAT)}, ${q(T)}, ${q(TA_1)}, ${q(TAA_PAT)}, ${q(P_PAT)}, 'EMP-0042', ${q(TS_LOTO)}, 2, 90, 80, 'PASSED', '2025-01-09 15:00+00', '2025-01-09 15:00+00');
+    insert into industrial_training_records (id, tenant_id, title, status, course_name, completed_at, expires_at, personnel_id, source_collection, source_payload, created_at, updated_at, archived_at) values
+      (${q(TR_FORK)}, ${q(T)}, 'Forklift', 'ACTIVE', 'Forklift  Operator', '2025-03-04 15:00+00', '2028-03-04 05:00+00', ${q(P_PAT)}, 'manual_entry',
+       ${json({ percent: 88, result: 'PASSED', courseCode: 'FL-1', instructorName: 'Dana Reyes', certificateNumber: 'FL-2025-0042', certificateUploads: [{ documentId: D_CERT, fileName: 'card.pdf', contentType: 'application/pdf' }, { documentId: D_CERT_WRONG, fileName: 'other.pdf' }] })},
+       '2025-03-04 15:00+00', '2025-03-04 15:00+00', null),
+      (${q(TR_NUMBER)}, ${q(T)}, 'Forklift operator', 'ACTIVE', null, '2025-04-04 15:00+00', null, null, 'training_database_xlsx', ${json({ employeeNumber: 'EMP-7' })}, '2025-04-04 15:00+00', '2025-04-04 15:00+00', null),
+      (${q(TR_NODATE)}, ${q(T)}, 'Ladders', 'ACTIVE', 'Ladders', null, null, ${q(P_SAM)}, 'manual_entry', '{}'::jsonb, '2025-04-05 15:00+00', '2025-04-05 15:00+00', null),
+      (${q(TR_ARCHIVED)}, ${q(T)}, 'Ladders', 'ACTIVE', 'Ladders', '2025-04-06 15:00+00', null, ${q(P_SAM)}, 'manual_entry', '{}'::jsonb, '2025-04-06 15:00+00', '2025-04-06 15:00+00', '2025-04-07 15:00+00');
+    insert into forge_documents (id, tenant_id, original_filename, stored_filename, object_key, bucket_name, mime_type, file_size_bytes, malware_scan_status, upload_status, uploaded_at, uploaded_by_user_id, source) values
+      (${q(D_CERT)}, ${q(T)}, 'card.pdf', 'card.pdf', ${q(`tenants/${T}/training-records/${TR_FORK}/card.pdf`)}, 'forge-docs-test', 'application/pdf', 20480, 'CLEAN', 'COMPLETE', '2025-03-04 16:00+00', ${q(U_ADMIN)}, 'INDUSTRIAL_TRAINING_RECORD'),
+      (${q(D_CERT_WRONG)}, ${q(T)}, 'other.pdf', 'other.pdf', ${q(`tenants/${T}/incidents/x/other.pdf`)}, 'forge-docs-test', 'application/pdf', 2048, 'CLEAN', 'COMPLETE', '2025-03-04 16:00+00', ${q(U_ADMIN)}, 'INDUSTRIAL_INCIDENT');
   `)
 }
 
@@ -405,7 +481,7 @@ const cleanup = () => {
 
   try {
     asSuperuser(`begin; set local session_replication_role = replica;
-      ${['industrial_supply_transactions', 'industrial_supply_employee_assignments', 'industrial_supply_serials', 'industrial_supply_lots', 'industrial_supply_location_inventory', 'industrial_supply_item_variants', 'industrial_supply_items', 'industrial_supply_vendors', 'industrial_supply_locations', 'industrial_supply_categories', 'industrial_form_submissions', 'industrial_form_definitions', 'industrial_corrective_actions', 'forge_documents', 'industrial_osha_cases', 'industrial_incidents', 'industrial_personnel', 'industrial_positions', 'industrial_employment_types', 'industrial_departments', 'industrial_sites', 'membership_role_assignments', 'roles', 'user_tenant_memberships', 'authentication_identities', 'users', 'persons', 'tenant_settings']
+      ${['industrial_training_completions', 'industrial_training_assignment_assignees', 'industrial_training_assignments', 'industrial_training_sources', 'industrial_training_records', 'industrial_supply_transactions', 'industrial_supply_employee_assignments', 'industrial_supply_serials', 'industrial_supply_lots', 'industrial_supply_location_inventory', 'industrial_supply_item_variants', 'industrial_supply_items', 'industrial_supply_vendors', 'industrial_supply_locations', 'industrial_supply_categories', 'industrial_form_submissions', 'industrial_form_definitions', 'industrial_corrective_actions', 'forge_documents', 'industrial_osha_cases', 'industrial_incidents', 'industrial_personnel', 'industrial_positions', 'industrial_employment_types', 'industrial_departments', 'industrial_sites', 'membership_role_assignments', 'roles', 'user_tenant_memberships', 'authentication_identities', 'users', 'persons', 'tenant_settings']
         .map(table => `delete from ${table} where tenant_id in (${q(T)}, ${q(OTHER_T)});`)
         .join('\n')}
       delete from tenants where id in (${q(T)}, ${q(OTHER_T)});
@@ -465,6 +541,8 @@ const main = () => {
   assert.match(plan, /Nothing written/)
   assert.equal(one(`select count(*) from forge_personnel where organization_id = ${q(ORG)}`), before)
   assert.match(cli(['apply'], { fail: true }), /--operator is required/)
+  assert.match(cli(['apply', '--operator', 'Test Operator'], { fail: true, env: { FORGE_2X_EVIDENCE_STORE: '' } }), /photo\(s\) kept inside 1\.0 records need uploading/, 'photos need somewhere to go')
+  assert.equal(one(`select count(*) from forge_personnel where organization_id = ${q(ORG)}`), before, 'and nothing was copied')
 
   // apply
   const applied = cli(['apply', '--operator', 'Test Operator'])
@@ -592,7 +670,7 @@ const main = () => {
   const report = JSON.parse(fs.readFileSync(fs.readdirSync(OUT).filter(name => name.includes('-apply-') && name.endsWith('.json')).map(name => path.join(OUT, name))[0], 'utf8'))
   const notes = report.problems.map(item => item.message).join('\n')
 
-  for (const expected of [/never signed in to 1\.0/, /access to this company is suspended/, /already used in 2\.0; copied without it/, /Supervisor "Nobody Known"/, /deleted \(archived\) in 1\.0/, /bad\.pdf.*malware scan flagged it/, /lost\.jpg.*no stored file with that id/, /payroll\.xlsx.*isn't an incident attachment/, /1 attachment\(s\) are listed in 1\.0 without a stored file/, /No date it happened/, /1 photo\(s\) are kept inside 1\.0's record/, /Status "WAITING" isn't a 2\.0 status/, /Priority "P1" isn't a 2\.0 severity/, /embedded photo not carried over/, /"9999" matches no person in 2\.0/, /Form "Blank" not copied: it has no fields/, /its form \(no-such-form\) isn't one of this company's 1\.0 forms/, /copied as pending/, /renumbered 2025-010/, /already has a summary for the year/, /Form 300A for Shipping 2025 was missing details/]) {
+  for (const expected of [/never signed in to 1\.0/, /access to this company is suspended/, /already used in 2\.0; copied without it/, /Supervisor "Nobody Known"/, /deleted \(archived\) in 1\.0/, /bad\.pdf.*malware scan flagged it/, /lost\.jpg.*no stored file with that id/, /payroll\.xlsx.*isn't an incident attachment/, /1 attachment\(s\) are listed in 1\.0 without a stored file/, /No date it happened/, /Photo "photo\.jpg" on industrial_corrective_actions .* bytes aren't a image\/jpeg image/, /on industrial_corrective_actions .* link to a file outside 1\.0/, /Status "WAITING" isn't a 2\.0 status/, /Priority "P1" isn't a 2\.0 severity/, /"9999" matches no person in 2\.0/, /Form "Blank" not copied: it has no fields/, /its form \(no-such-form\) isn't one of this company's 1\.0 forms/, /copied as pending/, /renumbered 2025-010/, /already has a summary for the year/, /Form 300A for Shipping 2025 was missing details/]) {
     assert.match(notes, expected)
   }
 
@@ -639,8 +717,8 @@ const main = () => {
   // submissions: numbered by year in the order submitted, around FRM-2025-000002; who it's about; signatures waiting
   assert.equal(
     submission(S_SIGN, `submission_number, status, subject_personnel_id = ${q(sam)}, location_id = ${q(mill)}, answers->>'employee', coalesce(jsonb_array_length(answers->'photos'), 0)`),
-    'FRM-2025-000003|pending_signature|t|t|EMP-0007|0',
-    'found by employee number (EMP-0007 is Sam, number 7); the inline photo is not kept'
+    'FRM-2025-000003|pending_signature|t|t|EMP-0007|1',
+    'found by employee number (EMP-0007 is Sam, number 7); the inline photo is now evidence, its id the answer'
   )
   assert.match(submission(S_SIGN, 'answers::text'), /Missing on line 2/)
   assert.equal(submission(S_PERSON, `submission_number, status, subject_personnel_id = ${q(pat)}, title`), 'FRM-2025-000001|submitted|t|Guarding check', "1.0's own person link, spelled personnel_id")
@@ -688,10 +766,84 @@ const main = () => {
   assert.equal(linkOf('industrial_supply_transactions', X_RESERVE), '', 'reservations are left out')
   assert.equal(one(`select string_agg(kind || ':' || last_value, ',' order by kind) from forge_supply_counters where organization_id = ${q(ORG)} and kind in ('FAS', 'SSI', 'VEN')`), 'FAS:3,SSI:6,VEN:1', 'copied numbers are not handed out again')
 
+  // OSHA cases with no site or division: placed by their incident, the employee's record or name, or an establishment
+  const placed = (caseId, columns) => one(`select concat_ws('|', ${columns}) from forge_osha_cases where id = ${q(linkOf('industrial_osha_cases', caseId))}`)
+
+  assert.equal(placed(C_BY_INCIDENT, `location_id = ${q(northYard)}, incident_id = ${q(linkOf('industrial_incidents', I_NODATE))}, recordability, left(case_number, 5)`), 't|t|pending|2024-', "the location its incident got in 2.0 (North Yard)")
+  assert.equal(placed(C_BY_PERSON, `location_id = ${q(mill)}, personnel_id = ${q(sam)}`), 't|t', "Sam's 1.0 site")
+  assert.equal(placed(C_BY_NAME, `location_id = ${q(northYard)}, employee_name`), 't|Kim Diaz', 'Kim Diaz is exactly one person, at North Yard')
+  assert.equal(placed(C_BY_ESTABLISHMENT, `location_id = ${q(shipping)}, (select name from divisions where id = division_id)`), 't|Shipping', 'the establishment path names the Shipping division')
+  assert.equal(linkOf('industrial_osha_cases', C_UNPLACED), '', 'a room name places nothing: skipped by default')
+  assert.equal(linkOf('industrial_osha_cases', C_UNPLACED_RECORDABLE), '')
+  for (const expected of [/placed by the location its incident has in 2\.0/, /placed by the employee's 1\.0 site/, /placed by the 1\.0 site of Kim Diaz, matched by name/, /placed by its establishment "PW Legacy Mill \/ Shipping \/ Dock 2"/, /establishment \("5th Floor"\) names one\. It is an undecided \(pending\) draft, left out by design\. It has no copied incident/, /Recordable case NOT copied: .*Needs a decision before switching OSHA: set oshaUnplaced\.recordable/]) {
+    assert.match(notes, expected)
+  }
+  assert.deepEqual(report.problems.filter(item => item.needs_decision).map(item => item.source_id), [C_UNPLACED_RECORDABLE], 'only the recordable one needs a decision')
+  assert.match(plan, new RegExp(`NEEDS A DECISION before switching osha: 1 recordable OSHA case\\(s\\)[^]*industrial_osha_cases ${C_UNPLACED_RECORDABLE}`))
+
+  // inline photos: stored as evidence on the CAPA and the submission; uploaded ones are in 2.0's storage
+  assert.deepEqual(report.counts.photos, { source: 5, copied: 0, toCopy: 3, skipped: 2 }, 'the close-out repeat of a photo counts once')
+  const inspectionCapa = linkOf('industrial_corrective_actions', CA_INSPECTION)
+  const photoRows = rows(`select concat_ws('|', file_name, storage_bucket, content_type, size_bytes, evidence_type, description, uploaded_by is null, source_system, storage_path) from forge_record_evidence where resource_type = 'corrective_action' and resource_id = ${q(inspectionCapa)} order by file_name`)
+
+  assert.equal(photoRows.length, 2)
+  assert.match(photoRows[0], new RegExp(`^guard\\.png\\|forge-evidence\\|image/png\\|70\\|photo\\|Photo from Forge 1\\.0\\|t\\|forge_1x\\|${ORG}/corrective_action/legacy-1x/${CA_INSPECTION}/[0-9a-f]{40}\\.png$`))
+  assert.equal(photoRows[1], `shelf.jpg|forge-1x-documents|image/jpeg|5120|photo|Close-out photo from Forge 1.0|t|forge_1x|tenants/${T}/sanitation/insp-1/p3.jpg`, "a photo in 1.0's storage stays where it is")
+  const uploadedPath = photoRows[0].split('|').pop()
+  const uploadedFile = path.join(EVIDENCE, 'forge-evidence', ...uploadedPath.split('/'))
+
+  assert.equal(fs.readFileSync(uploadedFile).toString('base64'), PNG, 'the decoded photo is in storage')
+  const formPhoto = one(`select answers->'photos'->>0 from forge_form_submissions where id = ${q(linkOf('industrial_form_submissions', S_SIGN))}`)
+
+  assert.equal(one(`select concat_ws('|', resource_type, resource_id = ${q(linkOf('industrial_form_submissions', S_SIGN))}, file_name, storage_bucket) from forge_record_evidence where id = ${q(formPhoto)}`), 'form_submission|t|a.png|forge-evidence', 'the answer holds the evidence id, as 2.0 keeps photo answers')
+
+  // training: courses, assignments, completions and certificates
+  assert.deepEqual(report.counts.training, { source: 9, copied: 0, toCopy: 7, skipped: 3 })
+  assert.deepEqual(report.counts.certificates, { source: 2, copied: 0, toCopy: 1, skipped: 1 })
+  const loto = linkOf('industrial_training_sources', TS_LOTO)
+
+  assert.equal(one(`select concat_ws('|', title, description, is_active, custom_data->>'source_system') from forge_training_courses where id = ${q(loto)}`), 'Lockout basics|LOTO for operators\n\nEdition: 2024|t|forge_1x')
+  const forklift = one(`select id from forge_training_courses where organization_id = ${q(ORG)} and title = 'Forklift Operator'`)
+
+  assert.equal(one(`select course_code from forge_training_courses where id = ${q(forklift)}`), 'FL-1', 'a course named by training records, with their code')
+  assert.equal(one(`select count(*) from forge_training_courses where organization_id = ${q(ORG)}`), '2', "Sam's \"Forklift operator\" is the same course")
+  assert.equal(
+    one(`select concat_ws('|', status, due_date, course_id = ${q(loto)}, personnel_id = ${q(pat)}) from forge_training_assignments where id = ${q(linkOf('industrial_training_assignment_assignees', TAA_PAT))}`),
+    'completed|2025-01-31|t|t',
+    'due at 23:59 Chicago time on the 31st'
+  )
+  assert.equal(one(`select concat_ws('|', status, personnel_id = ${q(sam)}) from forge_training_assignments where id = ${q(linkOf('industrial_training_assignment_assignees', TAA_SAM))}`), 'assigned|t')
+  assert.equal(one(`select concat_ws('|', status, personnel_id = ${q(pat)}) from forge_training_assignments where id = ${q(linkOf('industrial_training_assignment_assignees', TAA_LOGIN))}`), 'in_progress|t', 'found through their 1.0 login')
+  assert.equal(linkOf('industrial_training_assignment_assignees', TAA_GONE), '', 'no 2.0 record for that person')
+  assert.equal(
+    one(`select concat_ws('|', course_id = ${q(loto)}, personnel_id = ${q(pat)}, assignment_id = ${q(linkOf('industrial_training_assignment_assignees', TAA_PAT))}, score, result, source, approval_status, completed_at at time zone 'UTC', notes) from forge_training_completions where id = ${q(linkOf('industrial_training_completions', TC_PAT))}`),
+    't|t|t|90.00|passed|online|approved|2025-01-09 15:00:00|Attempt 2 in 1.0, passing mark 80%'
+  )
+  const fork = linkOf('industrial_training_records', TR_FORK)
+
+  assert.equal(
+    one(`select concat_ws('|', course_id = ${q(forklift)}, personnel_id = ${q(pat)}, score, result, source, instructor, certificate_number, expires_at, completed_at at time zone 'UTC') from forge_training_completions where id = ${q(fork)}`),
+    't|t|88.00|passed|manual|Dana Reyes|FL-2025-0042|2028-03-03|2025-03-04 15:00:00',
+    'completion date, score, certificate number and expiry kept (05:00 UTC on the 4th is the 3rd in Chicago)'
+  )
+  assert.equal(one(`select personnel_id = ${q(sam)} from forge_training_completions where id = ${q(linkOf('industrial_training_records', TR_NUMBER))}`), 't', 'found by employee number')
+  assert.equal(linkOf('industrial_training_records', TR_NODATE), '')
+  assert.equal(linkOf('industrial_training_records', TR_ARCHIVED), '')
+  assert.equal(
+    one(`select concat_ws('|', storage_bucket, storage_path, file_name, content_type, byte_size, uploaded_by = ${q(dana)}) from forge_training_completion_files where completion_id = ${q(fork)}`),
+    `forge-1x-documents|tenants/${T}/training-records/${TR_FORK}/card.pdf|card.pdf|application/pdf|20480|t`,
+    'the certificate stays where 1.0 stored it'
+  )
+  for (const expected of [/Assignment of "Lockout 2025" not copied: the person has no 2\.0 record/, /"Ladders" not copied: it has no completion date/, /Certificate "other\.pdf" .* isn't a training record upload in 1\.0/]) assert.match(notes, expected)
+
   // apply again: nothing new
   const again = cli(['apply', '--operator', 'Test Operator'])
 
   assert.match(again, /supplies\s+21\s+20\s+0\s+1/)
+  assert.match(again, /training\s+9\s+7\s+0\s+3/)
+  assert.match(again, /photos\s+5\s+3\s+0\s+2/)
+  assert.match(again, /certificates\s+2\s+1\s+0\s+1/)
+  assert.equal(one(`select jsonb_array_length(answers->'photos') from forge_form_submissions where id = ${q(linkOf('industrial_form_submissions', S_SIGN))}`), '1', 'the photo answer is not added twice')
 
   assert.match(again, /incidents\s+3\s+3\s+0\s+1/)
   assert.match(again, /files\s+5\s+2\s+0\s+3/)
@@ -711,6 +863,30 @@ const main = () => {
   assert.equal(one(`select switched_by from forge_legacy_module_cutover where organization_id = ${q(ORG)} and module = 'incidents'`), 'Test Operator')
   assert.match(cli(['switch', '--module', 'corrective_actions', '--operator', 'Test Operator']), /moved to 2\.0/)
   assert.match(cli(['switch', '--module', 'forms', '--operator', 'Test Operator']), /moved to 2\.0/)
+  assert.match(cli(['switch', '--module', 'training', '--operator', 'Test Operator']), /moved to 2\.0/)
+  // A recordable case with no location blocks switching OSHA until the mapping file says where it goes.
+  assert.match(cli(['switch', '--module', 'osha', '--operator', 'Test Operator'], { fail: true }), /osha can't be switched: 1 recordable OSHA case/)
+
+  // An uploaded photo missing from storage fails verify; with no store set, verify says it didn't check.
+  const photoCopy = fs.readFileSync(uploadedFile)
+
+  fs.rmSync(uploadedFile)
+  assert.match(cli(['verify', '--operator', 'Test Operator'], { fail: true }), /\[photos\] Photo industrial_corrective_actions:.* isn't in /)
+  fs.writeFileSync(uploadedFile, photoCopy)
+  assert.match(cli(['verify', '--operator', 'Test Operator'], { env: { FORGE_2X_EVIDENCE_STORE: '' } }), /Verified/)
+
+  // The user decides where unplaced drafts go: once the mapping says so, the next apply copies them there.
+  fs.writeFileSync(mapPath, JSON.stringify({ ...JSON.parse(fs.readFileSync(mapPath, 'utf8')), oshaUnplaced: { pending: `site:${SITE_MILL}`, recordable: 'skip' } }, null, 2))
+  assert.match(cli(['apply', '--operator', 'Test Operator']), /Copied/)
+  assert.equal(placed(C_UNPLACED, `location_id = ${q(mill)}, recordability`), 't|pending', "oshaUnplaced.pending put it on the Main Mill's log")
+  assert.equal(linkOf('industrial_osha_cases', C_UNPLACED_RECORDABLE), '', 'recordable ones still skipped')
+  assert.match(cli(['verify', '--operator', 'Test Operator']), /NEEDS A DECISION before switching osha/)
+  assert.match(cli(['switch', '--module', 'osha', '--operator', 'Test Operator'], { fail: true }), /osha can't be switched/)
+  fs.writeFileSync(mapPath, JSON.stringify({ ...JSON.parse(fs.readFileSync(mapPath, 'utf8')), oshaUnplaced: { pending: `site:${SITE_MILL}`, recordable: `site:${SITE_MILL}` } }, null, 2))
+  assert.match(cli(['apply', '--operator', 'Test Operator']), /Copied/)
+  assert.equal(placed(C_UNPLACED_RECORDABLE, `location_id = ${q(mill)}, recordability`), 't|recordable', 'once decided, the recordable case is on the Main Mill log')
+  assert.doesNotMatch(cli(['verify', '--operator', 'Test Operator']), /NEEDS A DECISION/)
+  assert.match(cli(['switch', '--module', 'osha', '--operator', 'Test Operator']), /moved to 2\.0/)
 
   // A change in 1.0 after the copy fails verify, and then switching is refused, until it's accepted.
   source(`update industrial_personnel set phone = '555-0199', updated_at = now() + interval '1 minute' where id = ${q(P_SAM)}`)
@@ -735,7 +911,7 @@ const main = () => {
   assert.match(cli(['verify', '--operator', 'Test Operator', '--accept-changed', 'yes']), /Verified/)
 
   // A deleted 2.0 record fails verify.
-  target(`delete from forge_incident_people where incident_id = ${q(linkOf('industrial_incidents', I_NODATE))}; delete from forge_incidents where id = ${q(linkOf('industrial_incidents', I_NODATE))};`)
+  target(`update forge_osha_cases set incident_id = null where incident_id = ${q(linkOf('industrial_incidents', I_NODATE))}; delete from forge_incident_people where incident_id = ${q(linkOf('industrial_incidents', I_NODATE))}; delete from forge_incidents where id = ${q(linkOf('industrial_incidents', I_NODATE))};`)
   assert.match(cli(['verify', '--operator', 'Test Operator'], { fail: true }), /its 2\.0 record is gone/)
 
   // The 2.0 company is paired with this 1.0 company only.

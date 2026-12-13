@@ -25,7 +25,7 @@ export async function GET(_request: Request, { params }: { params: Promise<{ pho
 
   const { data: photo } = await supabase
     .from('forge_record_evidence')
-    .select('id, resource_id, storage_path, uploaded_by')
+    .select('id, resource_id, storage_path, storage_bucket, uploaded_by')
     .eq('organization_id', organizationId)
     .eq('resource_type', 'form_submission')
     .eq('id', photoId)
@@ -50,7 +50,7 @@ export async function GET(_request: Request, { params }: { params: Promise<{ pho
     return notFound()
   }
 
-  const { url } = await storage().createSignedUrl('forge-evidence', photo.storage_path, 300)
+  const { url } = await storage().createSignedUrl(photo.storage_bucket || 'forge-evidence', photo.storage_path, 300)
 
   if (!url) return notFound()
 

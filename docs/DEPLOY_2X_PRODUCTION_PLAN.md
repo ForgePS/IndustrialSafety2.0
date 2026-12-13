@@ -116,11 +116,13 @@ New workflow `deploy-2x.yml`, using GitHub OIDC to a deploy role scoped to the V
 6. **Real company sizes.** A local copy of Producers' data (1,177 people) turned up problems our test data never reached:
    - A filter on a list of ids (`.in('personnel_id', ids)`) puts every id in the request URL, which fails with "URI too long" at about a thousand ids. `selectInChunks` (`apps/web/src/lib/forgeInChunks.ts`) splits the list. Training and DOT use it now, but about 300 other such filters need checking.
    - A request returns at most 1,000 rows (`max_rows`) without saying it stopped. `selectAllPages` reads page by page. The shared personnel query uses it now, and other lists that can pass 1,000 rows need the same.
-   - The copy left out 85 of Producers' 142 OSHA cases: in 1.0 they have no division or site, only free-text "establishment" values at most. Decide which log they go on before PRM's OSHA module is switched.
+   - The copy left out 85 of Producers' 142 OSHA cases: in 1.0 they have no division or site, only free-text "establishment" values at most (84 are PENDING recordability drafts, 1 is recordable). The copy now places a case by its incident, its employee's site, or an establishment naming one mapped site or division, and the mapping file's `oshaUnplaced` says where the rest go (default: skipped, with a note) — see [DATA_MIGRATION_1X.md](DATA_MIGRATION_1X.md#the-mapping-file). Still to do: re-run plan on the local PRM copy to see how many the new rules place, then choose the location for any recordable case still unplaced (`oshaUnplaced.recordable`). `switch --module osha` is refused until that's set. Decided: pending drafts that are still unplaced stay out. Their incidents are copied, and the OSHA decision is made from them in 2.0.
 7. **Health route.**
 8. **Finish the migration work that has to come before switching PRM's modules:**
    - merge PR #50 (forms);
-   - store the photos 1.0 kept inside CAPAs and form answers as evidence files;
+   - photos 1.0 kept inside CAPAs and form answers — done: stored as evidence on the copied records (data URLs uploaded to `forge-evidence`, 1.0 storage keys recorded where 1.0 keeps them). For the ECS task, add `FORGE_2X_EVIDENCE_STORE` (or 2.0's `FORGE_S3_BUCKET` / `FORGE_S3_KEY_PREFIX`) and `s3:PutObject` / `s3:GetObject` on `<2.0 bucket>/<prefix>forge-evidence/*` with the bucket key (DATA_MIGRATION_1X.md, "Running it on Aurora");
+   - training — done: LMS courses, assignments and graded completions, and training records with their completion dates, scores, certificate numbers, expiry and certificate files, as a `training` module the copy can verify and switch. The copy's 1.0 read-only login needs `SELECT` on the five `industrial_training_*` tables it reads. Not copied: course content (sections, quizzes, materials), quiz attempts, progress, groups and kiosk links; rebuild PRM's course content in 2.0 before assigning those courses again;
+   - re-run the PRM trial (plan → apply → verify on the local copy) with these, and review the new training and photo notes;
    - add PRM's MVR consent policy text;
    - the remaining modules, Scan next.
 

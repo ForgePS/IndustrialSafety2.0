@@ -2,7 +2,7 @@
 
 Phase 4 of [CONSOLIDATION_1X_INTO_2X_PLAN.md](CONSOLIDATION_1X_INTO_2X_PLAN.md). One 1.0 company (tenant) is copied into one 2.0 company (organization), then switched to 2.0 one module at a time.
 
-Covered so far: **structure** (sites, divisions, departments, positions), **users**, **personnel**, **incidents** (with their files), **OSHA** (cases and Form 300A), **corrective actions**, **forms** (with their submissions) and **safety supplies**. Other modules come later.
+Covered so far: **structure** (sites, divisions, departments, positions), **users**, **personnel**, **incidents** (with their files), **OSHA** (cases and Form 300A), **corrective actions** and **forms** (with their submissions, and the photos 1.0 kept inside both), **safety supplies** and **training** (courses, assignments, completions and certificates). Other modules come later.
 
 ## The tool
 
@@ -24,6 +24,7 @@ Connections:
 - **1.0** is read through `FORGE_1X_DATABASE_URL` or `FORGE_1X_DATABASE_SECRET_ARN`, and only read. The tool reads as the company being copied (`app.current_tenant_id`), so a plain read-only login is enough: 1.0's row level security shows it that company and nothing else.
 - **2.0** is written through `FORGE_2X_DATABASE_URL` or `FORGE_2X_DATABASE_SECRET_ARN` (`SUPABASE_DB_URL` still works), or the local Supabase container when none is set.
 - **`FORGE_2X_LAYOUT`** says where 2.0's tables are: `supabase` (the default: `public.*` and `auth.users`) or `aurora` (`forge2.*` and `forge2_auth.users`, inside 1.0's Aurora).
+- **Photo storage** (`--evidence-store` or `FORGE_2X_EVIDENCE_STORE`): where `apply` uploads the photos 1.0 kept inside records, 2.0's `forge-evidence` storage. `s3://<2.0 bucket>/<2.0 key prefix>` on Aurora (when unset, 2.0's own `FORGE_S3_BUCKET` and `FORGE_S3_KEY_PREFIX` give it), `supabase` for a Supabase-hosted 2.0 (`SUPABASE_URL` and `SUPABASE_SERVICE_ROLE_KEY`), or a local folder for a trial. `apply` refuses to start when there are photos to upload and none is set. `verify` checks each uploaded photo is there when one is set, and otherwise says it didn't check.
 
 See [Running it on Aurora](#running-it-on-aurora) for the secrets and the rest.
 
@@ -35,10 +36,10 @@ Output goes to `.legacy-migration/` (git-ignored), or `--out <dir>`, which may b
 2. **Inventory.** `inventory` writes `.legacy-migration/<tenant>-map.json`. It won't overwrite a file that's already there.
 3. **Review the mapping file** (below). Every OSHA division needs a location; `plan` refuses a file with a mistake in it and lists each one.
 4. **Plan.** Read the counts and the notes in the report. Notes say what was changed or left out and why (for example "No severity in 1.0; set to Minor. Review it.").
-5. **Apply.** Running it again later copies only what isn't copied yet, so it can be re-run after fixing 1.0 data or the mapping. The counts list files on their own line; they're switched with `incidents`.
+5. **Apply.** Running it again later copies only what isn't copied yet, so it can be re-run after fixing 1.0 data or the mapping. The counts list files, photos and certificates on their own lines: files are switched with `incidents`, photos with `corrective_actions` and `forms`, certificates with `training`.
 6. **Spot-check in 2.0.** A few people, incidents, OSHA logs, corrective actions, form submissions and supply rooms, side by side with 1.0. Fix anything a note asked you to review.
 7. **Verify.** It must pass before anything is switched.
-8. **Switch** each module (`structure`, `users`, `personnel`, `incidents`, `osha`, `corrective_actions`, `forms`, `supplies`), after checking it with the company. Then point the company's users at 2.0 for that module.
+8. **Switch** each module (`structure`, `users`, `personnel`, `incidents`, `osha`, `corrective_actions`, `forms`, `supplies`, `training`), after checking it with the company. Then point the company's users at 2.0 for that module.
 
 Between apply and switch, the company should stop entering data in 1.0 for those modules. If they don't, verify reports each record changed in 1.0 after it was copied. For most records it goes by 1.0's last-changed time. For users it compares their access and roles, and for Form 300A the details, because those can change without that time moving. **Records are copied once.** Bring the change across in 2.0 by hand, then run `verify --accept-changed yes`.
 
@@ -109,12 +110,14 @@ If PRM never used the form in 1.0, skip steps 2 to 5 and create it in 2.0 from [
   "sites": { "<1.0 site id>": "<2.0 location id>" , "<1.0 site id>": null },
   "oshaDivisions": { "Milling": "site:<1.0 site id>", "Shipping": "new", "Office": "<2.0 location id>" },
   "roles": { "tenant_admin": "company-administrator", "worker": "employee" },
-  "defaultRole": "employee"
+  "defaultRole": "employee",
+  "oshaUnplaced": { "pending": "skip", "recordable": "skip", "notRecordable": "skip" }
 }
 ```
 
 - **sites**: an existing 2.0 location, or `null` to create a location from the site. The draft matches by site key against location code, then by name. When it can't match, it creates a new location.
-- **oshaDivisions**: 1.0 keeps an OSHA 300 log (and a 300A) per *division*; 2.0 keeps them per *location*. Each division maps to a 2.0 location id, `site:<1.0 site id>` (the location that site becomes), or `new` (a location named after the division). The draft picks a location or site with the same name, otherwise `new`. A case with no division goes on its site's location.
+- **oshaDivisions**: 1.0 keeps an OSHA 300 log (and a 300A) per *division*; 2.0 keeps them per *location*. Each division maps to a 2.0 location id, `site:<1.0 site id>` (the location that site becomes), or `new` (a location named after the division). The draft picks a location or site with the same name, otherwise `new`. A case with no division goes on its site's location; one with neither is placed as described under [OSHA cases](#what-happens-to-the-data).
+- **oshaUnplaced** (optional): where OSHA cases go that nothing in 1.0 places, by recordability (`pending`, `recordable`, `notRecordable`): `skip` (the default), a 2.0 location id, or `site:<1.0 site id>`. The draft sets all three to `skip`. Choosing a location is the company's decision: those cases join that location's OSHA 300 log. A skipped pending (undecided) draft is left out by design: its incident is still copied, and the OSHA decision can be made from it in 2.0. A skipped **recordable** case is never dropped quietly: plan and verify print it under *NEEDS A DECISION*, and `switch --module osha` is refused until `oshaUnplaced.recordable` names a location and `apply` and `verify` have run again. After changing the setting, `apply` again copies just those cases.
 - **roles**: 1.0 role codes to 2.0 tenant roles (`company-owner`, `company-administrator`, `location-administrator`, `supervisor`, `employee`, `read-only`). The draft guesses from the code's name; check it. Users without a mapped role get `defaultRole`.
 
 ## What happens to the data
@@ -127,7 +130,14 @@ If PRM never used the form in 1.0, skip steps 2 to 5 and create it in 2.0 from [
 
 **Incidents.** 1.0 kept most fields in the record's payload, sometimes as JSON text encoded more than once, with field names that differ between the app and spreadsheet imports; all of these are read. 1.0 had no incident numbers. They're given in the order incidents happened, per year (`INC-2025-000001`), and 2.0's numbering continues after them. 1.0 "closed" stays closed, "in workflow" becomes approved, and everything else submitted. Witnesses, the reporter and people not on file are kept as named people on the incident. Archived (deleted) incidents aren't copied. Copied incidents don't raise "incident submitted" events, so AI Watch and notifications don't fire for old records.
 
-**OSHA cases.** Each goes on the location its division maps to. 1.0 case numbers are kept (`7` becomes `2025-007`); when two cases on one log share a number, the one that happened first keeps it and the other is renumbered after the highest number on that log. Days away and restricted are capped at 180, as OSHA requires. A recordable case missing its outcome or type is copied as pending, to be completed. 2.0 flags privacy only on recordable cases, so a 1.0 privacy case copied as pending gets the name "Privacy Case" instead of the worker's; mark it private when completing it. A case linked to an incident by the incident's imported (Firebase) id is matched as 1.0 matches it, and takes that incident's division when it has none of its own. An archived case is kept as voided, with the reason. Cases with no injury date, or one in the future, aren't copied.
+**OSHA cases.** Each goes on the location its division maps to, else its site's location. A case with neither (most often a PENDING recordability draft) is placed, in this order, by:
+1. its incident: the location that incident got in 2.0, else the incident's 1.0 site;
+2. its employee: the person's 1.0 site (their record, or their department's site), found by the case's person link, else by a name that is exactly one person (as supervisors are matched);
+3. its establishment, when the text names exactly one mapped site (by name or site key) or OSHA division, whole or as one part of a path ("Producers Rice Mill / Stuttgart Milling Operations / Packing"). A room name ("5th Floor", "Packing") places nothing, and neither does a text naming two places.
+
+Each placed case gets a note saying how. What's still unplaced follows the mapping file's `oshaUnplaced`. By default pending drafts are skipped with a note (their incidents are copied, so the decision can be made in 2.0), and an unplaced recordable case blocks switching OSHA until it has a location.
+
+1.0 case numbers are kept (`7` becomes `2025-007`); when two cases on one log share a number, the one that happened first keeps it and the other is renumbered after the highest number on that log. Days away and restricted are capped at 180, as OSHA requires. A recordable case missing its outcome or type is copied as pending, to be completed. 2.0 flags privacy only on recordable cases, so a 1.0 privacy case copied as pending gets the name "Privacy Case" instead of the worker's; mark it private when completing it. A case linked to an incident by the incident's imported (Firebase) id is matched as 1.0 matches it, and takes that incident's division when it has none of its own. An archived case is kept as voided, with the reason. Cases with no injury date, or one in the future, aren't copied.
 
 **Form 300A.** From the company's division settings, then the older per-site copies (the first for a location and year wins). A 300A that 1.0 shows as certified is certified again in 2.0, through 2.0's own certification, so the totals are 2.0's count of the copied cases. One missing details 2.0 needs is copied as a draft, with a note.
 
@@ -143,7 +153,7 @@ If PRM never used the form in 1.0, skip steps 2 to 5 and create it in 2.0 from [
 - **Numbering** goes in the order the CAPAs were raised (`CA-000001`…), skipping numbers 2.0 already uses, and 2.0's own numbering carries on after them.
 - No linked Task is made. 1.0 had none, and the CAPA works without one; its workflow is started the first time it's opened.
 - Archived (deleted) CAPAs aren't copied.
-- Photos 1.0 kept inside the CAPA (inspection, QR and close-out photos) aren't copied: 1.0 stored them inline in the record, not as files. Each CAPA with photos gets a note, and they stay in the copied snapshot.
+- **Photos** 1.0 kept inside the CAPA (inspection and QR report photos, and close-out photos) become photo evidence on the 2.0 CAPA, described as "Photo from Forge 1.0" or "Close-out photo from Forge 1.0". See [Photos](#photos-kept-inside-records) below.
 - After the copy, **2.0's hourly reminder sends one overdue notice** for each open copied CAPA that is past due and whose owner has a 2.0 login. Tell the company before switching, or close out stale ones in 1.0 first.
 - Corrective actions inside a 1.0 incident's root-cause analysis are part of the incident record in 1.0, not CAPAs, and aren't copied yet.
 
@@ -160,7 +170,7 @@ If PRM never used the form in 1.0, skip steps 2 to 5 and create it in 2.0 from [
 - **Who it's about:** 1.0's own link to the person when it has one. Otherwise the employee number in the answers, matched as 2.0's kiosk and import match it ("EMP-0042" is 42). A number that matches nobody in 2.0 gets a note, and the submission is copied without a person.
 - 1.0 didn't record who submitted a form (only a typed name, which stays in the answers), so 2.0 shows no submitter.
 - Firebase submissions that name their form by its Firestore id are matched to it. A submission whose form isn't there isn't copied, with a note.
-- **Photos aren't copied yet.** 1.0 kept them inside the answers, not as files, and 2.0 keeps photos as evidence files. Each submission with photos gets a note, and they stay in the copied snapshot.
+- **Photos** in photo answers become photo evidence on the 2.0 submission, and the answer holds their evidence ids, as 2.0's own photo answers do. See [Photos](#photos-kept-inside-records) below.
 - **Not carried over yet:** the policy text 1.0 adds to Producers Rice Mill's MVR consent form by code (`producers-mvr-policy.ts`). It is not part of the form in 1.0, so it has to be added to that form in 2.0 by hand.
 
 **Safety supplies.** The catalog, the supply rooms and what is in them, PPE held by people, and the stock history:
@@ -175,6 +185,21 @@ If PRM never used the form in 1.0, skip steps 2 to 5 and create it in 2.0 from [
 - 2.0's item, unit and vendor numbering carries on after the copied numbers.
 - 1.0's issue records (who signed for what, with the signature) aren't copied; each issue is in the stock history as a movement, and the signed record stays in 1.0.
 - After the copy, **2.0's daily supply reminder** sends one digest of low stock, expiring lots and replacements due to each person who handles them. Copied PPE that is overdue for replacement is in it.
+
+**Photos kept inside records.** 1.0 kept some photos inside the CAPA's or submission's own record rather than as files. Each one becomes a `forge_record_evidence` row on the copied record, of type photo, from 1.0 (`source_system` `forge_1x`, no uploader: 1.0 didn't record one):
+- A **data URL** (how 1.0's apps sent photos) is decoded and checked the way 2.0 checks a photo upload: a JPEG, PNG, WebP, GIF or HEIC whose bytes are that image, up to 10 MB. `apply` uploads it to `forge-evidence` at `<org>/<record type>/legacy-1x/<1.0 record id>/<hash of the photo>.<ext>`, before it runs the SQL. The path depends only on the record and the photo, so a failed or repeated apply writes the same object again.
+- A **1.0 storage key** (`{ objectKey, sizeBytes }`) or a **stored document** (`{ documentId }`) is recorded where 1.0 keeps it (`forge-1x-documents`), as incident files are, if the key is in the company's own 1.0 storage and the file is complete and not flagged.
+- The same photo twice on one record (1.0 copies an inspection photo into the close-out) is copied once. Links to files outside 1.0 (older imports kept only a link), entries with no image, and photos that fail the checks are left out with a note.
+- Photos are counted on their own line. A photo added in 1.0 after the copy is copied by the next `apply`, and `verify` fails while one is left. It also fails when an uploaded photo is missing from storage.
+
+**Training.** 1.0 kept training two ways, and both become 2.0 completions of a course by a person:
+- **LMS courses** (`industrial_training_sources`) become 2.0 courses, or are matched to a 2.0 course with the same name, with a note. Course content (sections, quizzes, materials) isn't copied: the course is there for the history, and its content is rebuilt in 2.0 before it's assigned again.
+- **Assignments**: each person on a 1.0 assignment becomes a 2.0 assignment of the course, with its due date (the day it was due on the company's clock). Completed or passed is completed, in progress or failed (a retry is allowed) is in progress, not started is assigned, and an archived assignment is canceled.
+- **Graded completions** keep their date, score, result (passed or failed) and pass mark, are approved, recorded as earned online (so 2.0 won't let the score be edited), and are linked to the person's assignment.
+- **Training records** (spreadsheet imports, the Firebase import and manual entries) name their course in words. Each becomes a completion of the 2.0 course with that course code, else that name (spaces and case aside), which is added when 2.0 has none. Completion date, expiry (the day it ends on the company's clock), score, result, instructor, certificate number and notes are kept, approved, as manual entries. A record with no completion date, an expiry before its completion, or a score outside 0 to 100 gets a note; the first isn't copied, the others lose that value. Archived (deleted) records aren't copied.
+- **Certificates** uploaded on a training record stay where 1.0 stored them: each is a training attachment in 2.0 (`storage_bucket` `forge-1x-documents`) that opens from the record as 2.0's own do. Files 1.0 deleted, never finished, flagged, or of a type 2.0 doesn't keep on training records (PDF and images), documents from another part of 1.0, and any past 2.0's 10 a record aren't recorded, with a note.
+- **People** are found by their copied personnel record, else their 1.0 login, else their employee number ("EMP-0042" is 42). Anything for someone with no 2.0 record isn't copied, with a note.
+- 1.0's quiz attempts, progress, acknowledgements, groups, materials and kiosk links aren't copied.
 
 **Not copied yet:** the other modules, and their files (inspection photos, discipline documents, messaging attachments). Every copied 1.0 row is kept whole in `forge_legacy_links.snapshot`, so nothing 2.0 has no field for is lost. That table, the runs and the cutover records are readable only by the server.
 
@@ -215,11 +240,12 @@ Each is one `aws ecs run-task` on the cluster `forge-<env>-ecs-platform`, launch
 
 **Database logins** (an administrator sets them up once; neither is a superuser):
 - `forge2_migrator`, created by the platform shim; ops sets its password and stores it in the secret. The copy writes 2.0 as this login, which owns every `forge2` object. It needs `TEMP` on the database (PUBLIC has it by default) for the copy's temporary table of users.
-- A 1.0 read-only login for the copy, e.g. `forge2_copy_reader`: `CONNECT`, `USAGE` on schema `public`, and `SELECT` on the tables the copy reads (`tenants`, `tenant_settings`, `users`, `persons`, `authentication_identities`, `user_tenant_memberships`, `membership_role_assignments`, `roles`, `forge_documents`, and the `industrial_*` tables of the copied modules). No `BYPASSRLS`: 1.0 forces row level security on these tables, and the copy reads as the company it is copying.
+- A 1.0 read-only login for the copy, e.g. `forge2_copy_reader`: `CONNECT`, `USAGE` on schema `public`, and `SELECT` on the tables the copy reads (`tenants`, `tenant_settings`, `users`, `persons`, `authentication_identities`, `user_tenant_memberships`, `membership_role_assignments`, `roles`, `forge_documents`, and the `industrial_*` tables of the copied modules, including `industrial_training_records`, `industrial_training_sources`, `industrial_training_assignments`, `industrial_training_assignment_assignees` and `industrial_training_completions`). No `BYPASSRLS`: 1.0 forces row level security on these tables, and the copy reads as the company it is copying.
 
 **IAM** (the task role; the execution role only pulls the image and writes the log):
 - `secretsmanager:GetSecretValue` on the two secrets, and `kms:Decrypt` on their key through Secrets Manager (`kms:ViaService` = `secretsmanager.us-east-1.amazonaws.com`).
 - `s3:GetObject` and `s3:PutObject` on `arn:aws:s3:::forge-<env>-documents-511343547817-us-east-1/forge2/migration-runs/*`, `s3:ListBucket` on the bucket with an `s3:prefix` condition of `forge2/migration-runs/*` (so a mapping file that isn't there yet reads as missing, not as forbidden), and `kms:GenerateDataKey` and `kms:Decrypt` on the bucket's key.
+- `s3:PutObject` and `s3:GetObject` (verify checks uploads with a HEAD request, which needs `GetObject`) on `arn:aws:s3:::<2.0 bucket>/<2.0 key prefix>forge-evidence/*`, and `kms:GenerateDataKey` and `kms:Decrypt` on that bucket's key: for the photos 1.0 kept inside records, uploaded to 2.0's evidence storage. Add `FORGE_2X_EVIDENCE_STORE=s3://<2.0 bucket>/<2.0 key prefix>` (or 2.0's `FORGE_S3_BUCKET` and `FORGE_S3_KEY_PREFIX`) to the task environment.
 - Nothing else: the copy records 1.0's files where 1.0 keeps them and never reads them.
 
 **Users on Aurora.** Users are created exactly as Cognito sign-in creates them, through `forge_identity_link_user`, keyed by the 1.0 user's Cognito subject. Each becomes a row in `forge2_auth.users`, with the subject in `cognito_sub`, a `forge2.users` directory row, and a `forge_identity_links` row. When the person first opens 2.0, sign-in finds that link and they are the same user. A 1.0 user who never signed in has no subject and isn't copied (as on Supabase).
@@ -232,7 +258,7 @@ node --experimental-strip-types --test scripts/legacy-migration/forge1xMap.test.
 node --experimental-strip-types scripts/legacy-migration/legacy-migration-db.cjs
 ```
 
-The first builds an empty 1.0 database (`forge1x_source`) in the local Supabase container from all of 1.0's migrations (about a minute). The second tests the field mapping. The third seeds a 1.0 company with the awkward cases real data has, runs inventory → plan → apply → apply again → verify → switch against a throwaway 2.0 company, checks the results, and removes both companies. Against your own local copy of a 1.0 company, pass `--source-db forge1x_source` instead of setting `FORGE_1X_DATABASE_URL`.
+The first builds an empty 1.0 database (`forge1x_source`) in the local Supabase container from all of 1.0's migrations (about a minute). The second tests the field mapping. The third seeds a 1.0 company with the awkward cases real data has (including unplaced OSHA drafts, training of both kinds and inline photos; uploads go to a temporary folder), runs inventory → plan → apply → apply again → verify → switch against a throwaway 2.0 company, checks the results, and removes both companies. Against your own local copy of a 1.0 company, pass `--source-db forge1x_source` instead of setting `FORGE_1X_DATABASE_URL`.
 
 On an Aurora-shaped database (plain Postgres 15 with pgvector, no Supabase), with 1.0 and 2.0 in one database as in production:
 

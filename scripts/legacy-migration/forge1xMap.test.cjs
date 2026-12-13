@@ -163,6 +163,15 @@ test('roles: a draft suggestion, and the mapping file is checked', () => {
       'defaultRole: "nobody" isn\'t a 2.0 role.'
     ]
   )
+
+  // Where OSHA cases nothing places go: skip, a 2.0 location, or a 1.0 site.
+  assert.deepEqual(map.checkMapping({ ...good, oshaUnplaced: { pending: 'skip', recordable: 'site:site-1', notRecordable: 'loc-1' } }, known), [])
+  assert.deepEqual(map.checkMapping({ ...good, oshaUnplaced: { pending: 'site-1' } }, known), [], 'a bare 1.0 site id')
+  assert.deepEqual(map.checkMapping({ ...good, oshaUnplaced: { pending: 'loc-9', voided: 'skip' } }, known), [
+    'oshaUnplaced: "pending" is "loc-9", which is neither "skip", a location of this 2.0 company nor a site of this 1.0 company.',
+    'oshaUnplaced: "voided" isn\'t one of pending, recordable, notRecordable.'
+  ])
+  assert.deepEqual(map.checkMapping({ ...good, oshaUnplaced: 'skip' }, known), ['oshaUnplaced: must be an object such as { "pending": "skip", "recordable": "skip" }.'])
 })
 
 test("a privacy case copied as pending keeps the worker's name off the log", () => {
@@ -254,7 +263,14 @@ test('corrective actions: status, severity, source and owner as 1.0 meant them',
   assert.match(inspection.capa.description, /Finding: No guard/)
   assert.doesNotMatch(inspection.capa.description, /Owner in 1\.0/, 'the owner has a 2.0 record')
   assert.match(inspection.capa.closure_notes, /Completed in Forge 1\.0 by Close-out link[\s\S]*Guard fitted/)
-  assert.deepEqual(inspection.problems, ["2 photo(s) are kept inside 1.0's record (not as files); not copied. They stay in the copied snapshot."])
+  assert.deepEqual(inspection.problems, [], 'photos are copied as evidence by migrate-tenant, not noted here')
+  assert.deepEqual(
+    map.capaPhotoLists(map.unwrapPayload(JSON.stringify({ photos: [{ id: 'a' }], closeoutPhotos: [{ id: 'b' }] }))).map(list => [list.values.length, list.label]),
+    [
+      [1, 'Photo from Forge 1.0'],
+      [1, 'Close-out photo from Forge 1.0']
+    ]
+  )
 
   const qr = map.mapCorrectiveAction(
     { title: 'x'.repeat(250), status: 'OPEN', priority: 'HIGH', parent_entity_type: 'QR_ISSUE', owner_name: 'Anonymous scanner', source_payload: { category: 'Leak', immediateHazard: true }, created_at: '2025-08-01T12:00:00Z' },
@@ -274,4 +290,153 @@ test('corrective actions: status, severity, source and owner as 1.0 meant them',
   assert.equal(odd.capa.source_reference, null)
   assert.match(odd.capa.description, /Owner in 1\.0: Sam Ortiz/)
   assert.deepEqual(odd.problems, ['Status "WAITING" isn\'t a 2.0 status; copied as Open. Review it.', 'Priority "P1" isn\'t a 2.0 severity; set to Moderate. Review it.'])
+})
+
+test('OSHA placement: an establishment naming exactly one mapped site or division', () => {
+  const places = [
+    { names: ['Main  Mill', 'MM'], locationId: 'loc-mill' },
+    { names: ['North Yard', 'NY'], locationId: 'loc-yard' },
+    { names: ['Stuttgart Milling Operations'], locationId: 'loc-stuttgart', division: 'Stuttgart Milling Operations' },
+    { names: ['Unmapped'], locationId: null }
+  ]
+
+  assert.equal(map.caseEstablishment({ establishment: '', establishmentName: ' Main   Mill ' }), 'Main Mill')
+  assert.deepEqual(map.placeFromEstablishment('main mill', places), { locationId: 'loc-mill', division: null }, 'a site by name, without case or spaces')
+  assert.deepEqual(map.placeFromEstablishment('NY', places), { locationId: 'loc-yard', division: null }, 'a site by its key')
+  assert.deepEqual(map.placeFromEstablishment('Producers Rice Mill / Stuttgart Milling Operations / Packing', places), { locationId: 'loc-stuttgart', division: 'Stuttgart Milling Operations' }, 'a path naming a division')
+  assert.deepEqual(map.placeFromEstablishment('Stuttgart Milling Operations - 5th Floor', places), { locationId: 'loc-stuttgart', division: 'Stuttgart Milling Operations' })
+  assert.equal(map.placeFromEstablishment('5th Floor', places), null, 'a room name places nothing')
+  assert.equal(map.placeFromEstablishment('Packing', places), null)
+  assert.equal(map.placeFromEstablishment('Main Mill / North Yard', places), null, 'two places is no answer')
+  assert.equal(map.placeFromEstablishment('Unmapped', places), null, 'a place with no 2.0 location')
+  assert.equal(map.placeFromEstablishment('', places), null)
+  assert.equal(map.placeFromEstablishment('Main Millwright shop', places), null, 'only whole parts count')
+
+  assert.equal(map.unplacedGroup('pending'), 'pending')
+  assert.equal(map.unplacedGroup('recordable'), 'recordable')
+  assert.equal(map.unplacedGroup('not_recordable'), 'notRecordable')
+})
+
+const PNG = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg=='
+
+test('inline photos: what each 1.0 photo entry is', () => {
+  assert.deepEqual(map.readInlinePhoto({ id: 'p1', fileName: 'a.png', contentType: 'image/png', dataUrl: `data:image/png;base64,${PNG}` }), { kind: 'data', fileName: 'a.png', contentType: 'image/png', dataUrl: `data:image/png;base64,${PNG}` })
+  assert.equal(map.readInlinePhoto(`data:image/jpeg;base64,${PNG}`).fileName, 'photo.jpg', 'a bare data URL is named by its type')
+  assert.deepEqual(map.readInlinePhoto({ id: 'q', fileName: 'shelf.jpg', contentType: 'image/jpeg', objectKey: 'tenants/t/sanitation/i/q.jpg', sizeBytes: 5120 }), {
+    kind: 'object',
+    fileName: 'shelf.jpg',
+    contentType: 'image/jpeg',
+    objectKey: 'tenants/t/sanitation/i/q.jpg',
+    sizeBytes: 5120
+  })
+  assert.equal(map.readInlinePhoto('tenants/t/x/y.jpg').kind, 'object', 'a bare storage key')
+  assert.equal(map.readInlinePhoto({ documentId: 'A0000000-0000-4000-8000-000000000001' }).documentId, 'a0000000-0000-4000-8000-000000000001')
+  assert.equal(map.readInlinePhoto({ url: 'https://firebasestorage.googleapis.com/x.jpg' }).kind, 'link')
+  assert.equal(map.readInlinePhoto('Photo of the guard').kind, 'unknown')
+  assert.equal(map.readInlinePhoto({ id: 'b' }).kind, 'unknown')
+})
+
+test('inline photos: data URLs are decoded and checked as 2.0 checks an upload', () => {
+  const png = map.decodePhotoDataUrl(`data:image/png;base64,${PNG}`)
+
+  assert.equal(png.contentType, 'image/png')
+  assert.equal(png.bytes.length, 70)
+  assert.equal(map.decodePhotoDataUrl(`data:image/jpg;name=a.jpg;base64,${Buffer.from([0xff, 0xd8, 0xff, 0xe0]).toString('base64')}`).contentType, 'image/jpeg', 'image/jpg and extra parameters')
+  assert.deepEqual(map.decodePhotoDataUrl('data:image/jpeg;base64,AAAA'), { error: "its bytes aren't a image/jpeg image" })
+  assert.deepEqual(map.decodePhotoDataUrl('data:text/plain;base64,AAAA'), { error: '"text/plain" isn\'t an image type 2.0 keeps' })
+  assert.deepEqual(map.decodePhotoDataUrl('data:image/png,abc'), { error: "it isn't a base64 data URL" })
+  assert.deepEqual(map.decodePhotoDataUrl('data:image/png;base64,'), { error: 'it is empty' })
+  assert.match(map.decodePhotoDataUrl(`data:image/png;base64,${Buffer.alloc(map.MAX_INLINE_PHOTO_BYTES + 1, 0x89).toString('base64')}`).error, /over 2\.0's 10 MB/)
+  assert.equal(map.photoExtension('image/webp'), 'webp')
+  assert.equal(map.photoExtension('application/pdf'), null)
+})
+
+test('training records: course, dates, score, certificates as 1.0 lists them', () => {
+  const record = map.readTrainingRecord(
+    {
+      id: 'r1',
+      title: 'Forklift',
+      course_name: ' Forklift   Operator ',
+      completed_at: '2025-03-04T15:00:00Z',
+      expires_at: '2028-03-04T05:00:00Z',
+      status: 'ACTIVE',
+      source_collection: 'training_database_xlsx',
+      source_payload: JSON.stringify({ percent: 92, courseCode: 'FL-1', instructorName: 'Dana Reyes', notes: 'Hands-on', certificateNumber: 'C-778', employeeNumber: 'EMP-0042', attemptNumber: 2, certificateUploads: [{ documentId: 'B0000000-0000-4000-8000-000000000001', fileName: 'card.pdf', contentType: 'application/pdf' }, { documentId: 'not-an-id' }] }),
+      created_at: '2025-03-04T15:00:00Z'
+    },
+    'America/Chicago'
+  )
+
+  assert.equal(record.courseTitle, 'Forklift Operator')
+  assert.equal(record.courseCode, 'FL-1')
+  assert.equal(record.employeeNumber, 'EMP-0042')
+  assert.equal(record.archived, false)
+  assert.deepEqual(
+    { ...record.completion, notes: undefined },
+    { completed_at: '2025-03-04T15:00:00.000Z', expires_at: '2028-03-03', score: 92, result: 'passed', instructor: 'Dana Reyes', certificate_number: 'C-778', notes: undefined, source: 'manual', approval_status: 'approved', approved_at: '2025-03-04T15:00:00.000Z', created_at: '2025-03-04T15:00:00.000Z', updated_at: '2025-03-04T15:00:00.000Z' },
+    'expiry is the day it ends on the company clock (05:00 UTC is still the 3rd in Chicago)'
+  )
+  assert.match(record.completion.notes, /Hands-on[\s\S]*Attempt 2 in 1\.0[\s\S]*training spreadsheet/)
+  assert.deepEqual(record.certificates.map(file => file.documentId), ['b0000000-0000-4000-8000-000000000001'])
+  assert.deepEqual(record.problems, [])
+
+  const odd = map.readTrainingRecord({ id: 'r2', title: 'Ladders', completed_at: null, expires_at: null, source_payload: { completedAt: '06/01/2024', scorePercent: 140, result: 'failed' }, created_at: '2024-06-01T00:00:00Z' }, 'America/Chicago')
+
+  assert.equal(odd.completion.completed_at, '2024-06-01T17:00:00.000Z', 'a date in the payload, at noon company time')
+  assert.equal(odd.completion.score, null)
+  assert.equal(odd.completion.result, 'failed')
+  assert.deepEqual(odd.problems, ['Score "140" isn\'t between 0 and 100; copied without a score.'])
+
+  const backwards = map.readTrainingRecord({ id: 'r3', title: 'X', completed_at: '2025-05-01T12:00:00Z', expires_at: '2025-04-01T12:00:00Z', source_payload: {} }, 'UTC')
+
+  assert.equal(backwards.completion.expires_at, null)
+  assert.equal(backwards.completion.result, 'completed', 'no result and no score: completed, as 1.0 shows it')
+  assert.match(backwards.problems[0], /expires \(2025-04-01\) before it was completed/)
+  assert.equal(map.readTrainingRecord({ title: 'Y', source_payload: {} }, 'UTC').completion, null, 'no completion date')
+  assert.equal(map.readTrainingRecord({ title: 'Y', archived_at: '2025-01-01', source_payload: {} }, 'UTC').archived, true)
+})
+
+test('training LMS: courses, assignments and graded completions', () => {
+  assert.deepEqual(map.mapTrainingCourse({ id: 's1', title: 'Lockout', edition: '2024', description: 'LOTO basics', status: 'PUBLISHED', created_at: '2025-01-01T00:00:00Z' }), {
+    title: 'Lockout',
+    description: 'LOTO basics\n\nEdition: 2024',
+    is_active: true,
+    custom_data: { source_system: 'forge_1x', source_id: 's1' },
+    created_at: '2025-01-01T00:00:00.000Z',
+    updated_at: '2025-01-01T00:00:00.000Z'
+  })
+  assert.equal(map.mapTrainingCourse({ title: 'Old', status: 'ARCHIVED' }).is_active, false)
+
+  const assignment = { title: 'Lockout 2025', due_at: '2025-02-01T05:59:00Z', created_at: '2025-01-05T12:00:00Z' }
+
+  assert.equal(map.assignmentStatus({ status: 'NOT_STARTED' }, assignment), 'assigned')
+  assert.equal(map.assignmentStatus({ status: 'IN_PROGRESS' }, assignment), 'in_progress')
+  assert.equal(map.assignmentStatus({ status: 'FAILED' }, assignment), 'in_progress', 'a failed attempt can be retried')
+  assert.equal(map.assignmentStatus({ status: 'PASSED' }, assignment), 'completed')
+  assert.equal(map.assignmentStatus({ status: 'NOT_STARTED', completed_at: '2025-01-09' }, assignment), 'completed')
+  assert.equal(map.assignmentStatus({ status: 'NOT_STARTED' }, { ...assignment, archived_at: '2025-03-01T00:00:00Z' }), 'canceled')
+
+  const mapped = map.mapTrainingAssignment({ status: 'NOT_STARTED', created_at: '2025-01-06T12:00:00Z' }, assignment, 'America/Chicago')
+
+  assert.equal(mapped.due_date, '2025-01-31', "due at 23:59 Chicago time is that day")
+  assert.equal(mapped.assigned_at, '2025-01-06T12:00:00.000Z')
+  assert.equal(mapped.canceled_at, null)
+  const canceled = map.mapTrainingAssignment({ status: 'NOT_STARTED' }, { ...assignment, archived_at: '2025-03-01T00:00:00Z' }, 'UTC')
+
+  assert.equal(canceled.canceled_at, '2025-03-01T00:00:00.000Z')
+  assert.match(canceled.cancel_reason, /Archived in Forge 1\.0/)
+
+  assert.deepEqual(map.mapTrainingCompletion({ score_percent: 85, passing_percent: 80, result: 'PASSED', attempt_number: 2, completed_at: '2025-01-09T15:00:00Z', created_at: '2025-01-09T15:00:00Z' }), {
+    completed_at: '2025-01-09T15:00:00.000Z',
+    score: 85,
+    result: 'passed',
+    notes: 'Attempt 2 in 1.0, passing mark 80%',
+    source: 'online',
+    approval_status: 'approved',
+    approved_at: '2025-01-09T15:00:00.000Z',
+    created_at: '2025-01-09T15:00:00.000Z'
+  })
+  assert.equal(map.mapTrainingCompletion({ score_percent: 60, passing_percent: 80, completed_at: '2025-01-09T15:00:00Z' }).result, 'failed', 'no result word: by the passing mark')
+  assert.equal(map.trainingResult('Incomplete'), 'incomplete')
+  assert.equal(map.trainingResult(''), 'completed')
 })

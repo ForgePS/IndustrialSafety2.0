@@ -757,6 +757,33 @@ export const mapOshaCase = (row: Row, context: OshaContext) => {
   }
 }
 
+/** The free-text establishment on a 1.0 case: a site's name, a room ("5th Floor"), or a path ("Company / Division / Room"). */
+export const caseEstablishment = (payload: Row) => cleanName(text(payload.establishment) || text(payload.establishmentName) || text(payload.establishment_name))
+
+export type PlaceCandidate = { names: unknown[]; locationId: string | null; division?: string | null }
+
+/**
+ * Where an establishment text puts a case: the text, and each part of it split at "/", ">", "|", "\\" or " - ", is
+ * compared (without case or extra spaces) with the names of mapped sites and OSHA divisions. Only an answer naming
+ * exactly one 2.0 location counts; a room name, or parts naming two places, give none.
+ */
+export const placeFromEstablishment = (value: unknown, candidates: PlaceCandidate[]) => {
+  const whole = cleanName(value)
+
+  if (!whole) return null
+  const parts = new Set([whole, ...whole.split(/\s*[/>|\\]\s*|\s+[-–]\s+/)].map(nameKey).filter(Boolean))
+  const matches = candidates.filter(candidate => candidate.locationId && candidate.names.some(name => nameKey(name) && parts.has(nameKey(name))))
+  const locations = new Set(matches.map(candidate => candidate.locationId))
+
+  if (locations.size !== 1) return null
+
+  return { locationId: matches[0].locationId as string, division: matches.map(candidate => candidate.division).find(Boolean) || null }
+}
+
+/** The recordability group of a case for the mapping file's oshaUnplaced setting. */
+export const unplacedGroup = (recordabilityValue: unknown) =>
+  recordabilityValue === 'recordable' ? 'recordable' : recordabilityValue === 'not_recordable' ? 'notRecordable' : 'pending'
+
 /** 1.0's Form 300A details for one establishment and year (parseOshaForm300AMeta). */
 export const read300A = (raw: unknown, establishmentName = '') => {
   const value = record(raw)
@@ -802,7 +829,14 @@ export type MappingFile = {
   roles: Record<string, string>
   /** 2.0 role for a user with no mapped 1.0 role. */
   defaultRole: string
+  /**
+   * OSHA cases no division, site, incident, employee or establishment places, by recordability: "skip" (the default,
+   * with a note) or where to put them: a 2.0 location id, "site:<1.0 site id>" or a 1.0 site id.
+   */
+  oshaUnplaced?: Partial<Record<'pending' | 'recordable' | 'notRecordable', string>>
 }
+
+export const OSHA_UNPLACED_GROUPS = ['pending', 'recordable', 'notRecordable'] as const
 
 export const TENANT_ROLE_KEYS = ['company-owner', 'company-administrator', 'location-administrator', 'supervisor', 'employee', 'read-only']
 
@@ -843,6 +877,19 @@ export const checkMapping = (mapping: MappingFile, known: { locationIds: string[
   }
 
   if (!TENANT_ROLE_KEYS.includes(mapping.defaultRole)) problems.push(`defaultRole: "${mapping.defaultRole}" isn't a 2.0 role.`)
+
+  const unplaced = mapping.oshaUnplaced
+
+  if (unplaced !== undefined && unplaced !== null && !record(unplaced)) problems.push('oshaUnplaced: must be an object such as { "pending": "skip", "recordable": "skip" }.')
+
+  for (const [group, choice] of Object.entries(record(unplaced) || {})) {
+    const value = text(choice)
+
+    if (!(OSHA_UNPLACED_GROUPS as readonly string[]).includes(group)) problems.push(`oshaUnplaced: "${group}" isn't one of ${OSHA_UNPLACED_GROUPS.join(', ')}.`)
+    else if (value !== 'skip' && !locations.has(value) && !known.siteIds.includes(value.replace(/^site:/, ''))) {
+      problems.push(`oshaUnplaced: "${group}" is "${value}", which is neither "skip", a location of this 2.0 company nor a site of this 1.0 company.`)
+    }
+  }
 
   return problems
 }
@@ -895,26 +942,11 @@ const CAPA_SOURCES: Record<string, { type: string; label: string }> = {
   SANITATION_ENV_SAMPLE: { type: 'other', label: 'Sanitation environmental sample' }
 }
 
-/** Inline photos 1.0 keeps in the CAPA's payload (inspection, QR report and close-out photos), counted once each. */
-export const capaPhotoCount = (payload: Row) => {
-  const seen = new Set<string>()
-  let count = 0
-
-  for (const list of [payload.photos, payload.closeoutPhotos]) {
-    for (const entry of Array.isArray(list) ? list : []) {
-      const item = record(entry)
-
-      if (!item) continue
-      const key = text(item.id) || text(item.dataUrl).slice(-64)
-
-      if (key && seen.has(key)) continue
-      if (key) seen.add(key)
-      count += 1
-    }
-  }
-
-  return count
-}
+/** The inline photos 1.0 keeps in a CAPA's payload: inspection and QR report photos, then close-out photos. */
+export const capaPhotoLists = (payload: Row) => [
+  { values: Array.isArray(payload.photos) ? payload.photos : [], label: 'Photo from Forge 1.0' },
+  { values: Array.isArray(payload.closeoutPhotos) ? payload.closeoutPhotos : [], label: 'Close-out photo from Forge 1.0' }
+]
 
 /** personnelName: the 1.0 person the CAPA is assigned to, used when they have no 2.0 record. */
 export type CapaContext = { locationId: string | null; divisionId: string | null; personnelId: string | null; personnelName?: string | null }
@@ -972,10 +1004,6 @@ export const mapCorrectiveAction = (row: Row, context: CapaContext) => {
       : status === 'canceled'
         ? 'Canceled in Forge 1.0.'
         : null
-
-  const photos = capaPhotoCount(payload)
-
-  if (photos) problems.push(`${photos} photo(s) are kept inside 1.0's record (not as files); not copied. They stay in the copied snapshot.`)
 
   return {
     capa: {
@@ -1263,5 +1291,255 @@ export const mapSupplyVendor = (row: Row) => {
     status: isSupplyActive(row) ? 'active' : 'inactive',
     created_at: isoOf(row.created_at),
     updated_at: isoOf(row.updated_at)
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Inline photos (corrective-action payloads and form answers)
+// ---------------------------------------------------------------------------
+//
+// 1.0 kept some photos inside the record: an inspection's or QR report's photos and a CAPA's close-out photos in its
+// payload, and form photo answers. Each is a data URL ({ id, fileName, contentType, dataUrl }, as 1.0's field and web
+// apps send them), a reference to an object in 1.0's document storage ({ objectKey, sizeBytes }, as sanitation stores
+// them), a stored document ({ documentId }) or an outside link. The copy stores the first three as 2.0 evidence.
+
+const PHOTO_EXTENSIONS: Record<string, string> = { 'image/jpeg': 'jpg', 'image/jpg': 'jpg', 'image/png': 'png', 'image/webp': 'webp', 'image/gif': 'gif', 'image/heic': 'heic', 'image/heif': 'heif' }
+
+/** 2.0's photo uploads are held to 10 MB (and the forge-evidence bucket to the same). */
+export const MAX_INLINE_PHOTO_BYTES = 10 * 1024 * 1024
+
+export const photoExtension = (contentType: unknown) => PHOTO_EXTENSIONS[text(contentType).toLowerCase()] || null
+
+export type InlinePhoto =
+  | { kind: 'data'; fileName: string; contentType: string; dataUrl: string }
+  | { kind: 'object'; fileName: string; contentType: string; objectKey: string; sizeBytes: number | null }
+  | { kind: 'document'; fileName: string; contentType: string; documentId: string }
+  | { kind: 'link' | 'unknown'; fileName: string; contentType: string }
+
+const OBJECT_KEY_FIELDS = ['objectKey', 'object_key', 'storageKey', 's3Key', 'storagePath', 'key']
+
+/** What one 1.0 photo entry is (see above). */
+export const readInlinePhoto = (entry: unknown): InlinePhoto => {
+  const item = record(entry)
+  const raw = typeof entry === 'string' ? text(entry) : ''
+  const candidates = item ? [item.dataUrl, item.dataURL, item.url, item.src, item.uri].map(text) : [raw]
+  const dataUrl = candidates.find(value => /^data:/i.test(value)) || ''
+  const link = (item ? [...candidates, text(item.downloadUrl), text(item.downloadURL)] : [raw]).find(value => /^https?:\/\//i.test(value)) || ''
+  const documentId = item ? text(item.documentId).toLowerCase() : UUID_PATTERN.test(raw) ? raw.toLowerCase() : ''
+  const objectKey = item ? firstText(item, OBJECT_KEY_FIELDS) : !dataUrl && !link && !documentId && /^tenants\//.test(raw) ? raw : ''
+  const declaredType = item ? firstText(item, ['contentType', 'mimeType', 'type']).toLowerCase() : ''
+  const dataType = /^data:([^;,]+)/i.exec(dataUrl)?.[1]?.toLowerCase() || ''
+  const contentType = (dataUrl ? dataType : declaredType) || declaredType || 'image/jpeg'
+  const named = item ? firstText(item, ['fileName', 'originalFilename', 'name']) : ''
+  const fileName = evidenceFileName(named || `photo.${photoExtension(contentType) || 'jpg'}`)
+
+  if (dataUrl) return { kind: 'data', fileName, contentType, dataUrl }
+  if (documentId && UUID_PATTERN.test(documentId)) return { kind: 'document', fileName, contentType, documentId }
+  if (objectKey && !/^https?:/i.test(objectKey)) return { kind: 'object', fileName, contentType, objectKey, sizeBytes: asInt(item?.sizeBytes ?? item?.size ?? item?.fileSizeBytes) }
+
+  return { kind: link ? 'link' : 'unknown', fileName, contentType }
+}
+
+const looksLike = (contentType: string, bytes: Uint8Array) => {
+  if (contentType === 'image/jpeg' || contentType === 'image/jpg') return bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff
+  if (contentType === 'image/png') return bytes[0] === 0x89 && bytes[1] === 0x50 && bytes[2] === 0x4e && bytes[3] === 0x47
+  if (contentType === 'image/webp') return String.fromCharCode(...bytes.slice(0, 4)) === 'RIFF' && String.fromCharCode(...bytes.slice(8, 12)) === 'WEBP'
+  if (contentType === 'image/gif') return String.fromCharCode(...bytes.slice(0, 3)) === 'GIF'
+
+  return bytes.length > 0
+}
+
+/**
+ * The image in a data URL, or why it can't be stored: not base64, not an image type 2.0 keeps, bytes that aren't the
+ * image they claim to be (as 2.0's own photo upload checks), or larger than 2.0 accepts.
+ */
+export const decodePhotoDataUrl = (value: unknown): { contentType: string; bytes: Uint8Array } | { error: string } => {
+  const match = /^data:([^;,]*)((?:;[^;,]*)*),(.*)$/is.exec(text(value))
+
+  if (!match || !/;base64/i.test(match[2])) return { error: "it isn't a base64 data URL" }
+  const contentType = match[1].toLowerCase() === 'image/jpg' ? 'image/jpeg' : match[1].toLowerCase()
+
+  if (!photoExtension(contentType)) return { error: `"${contentType || 'no type'}" isn't an image type 2.0 keeps` }
+  const bytes = Buffer.from(match[3].replace(/\s+/g, ''), 'base64')
+
+  if (!bytes.length) return { error: 'it is empty' }
+  if (bytes.length > MAX_INLINE_PHOTO_BYTES) return { error: `it is ${bytes.length} bytes, over 2.0's 10 MB` }
+  if (!looksLike(contentType, bytes)) return { error: `its bytes aren't a ${contentType} image` }
+
+  return { contentType, bytes: new Uint8Array(bytes) }
+}
+
+// ---------------------------------------------------------------------------
+// Training
+// ---------------------------------------------------------------------------
+//
+// 1.0 has two kinds of training history (legacy/forge-platform/apps/platform-api/src/modules/industrial):
+// - training records (industrial_training_records): imported spreadsheets, the Firebase import and manual entries,
+//   one completed course per row, read as industrial-training.service.ts listRecords reads them: course name or
+//   title, completed_at / expires_at, and score, result, course code, instructor and notes in the payload, with
+//   certificate uploads (payload.certificateUploads, stored documents) as industrial-training-record-attachments reads them.
+// - the LMS: courses (industrial_training_sources), assignments to people (industrial_training_assignments and their
+//   assignees) and graded completions (industrial_training_completions, with score, passing mark and result).
+
+/** A date (YYYY-MM-DD) as the company's clock shows `instant`. */
+export const localDate = (instant: unknown, timeZone: string) => {
+  if (!instant) return null
+  const at = new Date(String(instant))
+
+  if (Number.isNaN(at.getTime())) return null
+
+  return new Intl.DateTimeFormat('en-CA', { timeZone, year: 'numeric', month: '2-digit', day: '2-digit' }).format(at)
+}
+
+const percentOf = (value: unknown) => {
+  if (value === null || value === undefined || value === '') return { value: null, bad: false }
+  const number = typeof value === 'number' ? value : Number(text(value).replace(/%$/, ''))
+
+  return Number.isFinite(number) && number >= 0 && number <= 100 ? { value: Math.round(number * 100) / 100, bad: false } : { value: null, bad: true }
+}
+
+/** 1.0's result word as 2.0's: passed, failed, incomplete or completed. */
+export const trainingResult = (raw: unknown, fallback = 'completed') => {
+  const word = text(raw).toUpperCase().replace(/[\s-]+/g, '_')
+
+  if (/^PASS/.test(word)) return 'passed'
+  if (/^FAIL/.test(word)) return 'failed'
+  if (/^(INCOMPLETE|NOT_COMPLETE)/.test(word)) return 'incomplete'
+
+  return word ? 'completed' : fallback
+}
+
+const instantOf = (raw: unknown, timeZone: string) => {
+  if (!raw) return null
+  if (raw instanceof Date) return Number.isNaN(raw.getTime()) ? null : raw.toISOString()
+  const parsed = parseDateTime(raw)
+
+  if (parsed.date) return toInstant(parsed, timeZone)
+  const at = new Date(String(raw))
+
+  return Number.isNaN(at.getTime()) ? null : at.toISOString()
+}
+
+/** The certificate uploads on a 1.0 training record (readTrainingRecordAttachments). */
+export const trainingCertificates = (payload: Row) => {
+  const files: IncidentFile[] = []
+  const seen = new Set<string>()
+
+  for (const entry of Array.isArray(payload.certificateUploads) ? payload.certificateUploads : []) {
+    const item = record(entry)
+    const documentId = item ? text(item.documentId).toLowerCase() : ''
+
+    if (!item || !UUID_PATTERN.test(documentId) || seen.has(documentId)) continue
+    seen.add(documentId)
+    files.push({ documentId, fileName: firstText(item, ['fileName', 'originalFilename', 'name']) || 'Attachment', contentType: firstText(item, ['contentType', 'mimeType']), uploadedAt: text(item.uploadedAt) || null })
+  }
+
+  return files
+}
+
+/** 2.0 keeps these attachment types on a training record (forge_training_completion_files), up to 12 MB. */
+export const TRAINING_FILE_TYPES = ['application/pdf', 'image/jpeg', 'image/png', 'image/webp', 'image/heic', 'image/heif']
+export const MAX_TRAINING_FILE_BYTES = 12 * 1024 * 1024
+
+/** A 1.0 training record as a 2.0 completion of its course, or why it can't be one. */
+export const readTrainingRecord = (row: Row, timeZone: string) => {
+  const payload = unwrapPayload(row.source_payload)
+  const problems: string[] = []
+  const courseTitle = (cleanName(row.course_name) || cleanName(row.title) || cleanName(payload.courseName) || cleanName(payload.title) || 'Training').slice(0, 200)
+  const completedAt = instantOf(row.completed_at, timeZone) || instantOf(payload.completedAt ?? payload.completionDate ?? payload.dateCompleted, timeZone)
+  const score = percentOf(payload.percent ?? payload.scorePercent ?? payload.score)
+  let expiresOn = localDate(row.expires_at, timeZone) || asDate(payload.expiresAt ?? payload.expirationDate)
+
+  if (score.bad) problems.push(`Score "${text(payload.percent ?? payload.scorePercent ?? payload.score)}" isn't between 0 and 100; copied without a score.`)
+  if (expiresOn && completedAt && expiresOn < completedAt.slice(0, 10)) {
+    problems.push(`It expires (${expiresOn}) before it was completed; copied without an expiry date.`)
+    expiresOn = null
+  }
+
+  const result = typeof payload.result === 'string' && payload.result.trim() ? trainingResult(payload.result) : score.value !== null ? 'passed' : 'completed'
+  const notes = [
+    text(payload.notes),
+    asInt(payload.attemptNumber) ? `Attempt ${asInt(payload.attemptNumber)} in 1.0.` : '',
+    text(row.source_collection) === 'training_database_xlsx' ? 'Imported into 1.0 from the training spreadsheet.' : ''
+  ].filter(Boolean)
+
+  return {
+    courseTitle,
+    courseCode: text(payload.courseCode).slice(0, 40) || null,
+    employeeNumber: text(payload.employeeNumber) || null,
+    archived: Boolean(row.archived_at) || text(row.status).toUpperCase() === 'ARCHIVED',
+    completion: completedAt
+      ? {
+          completed_at: completedAt,
+          expires_at: expiresOn,
+          score: score.value,
+          result,
+          instructor: text(payload.instructorName).slice(0, 200) || null,
+          certificate_number: firstText(payload, ['certificateNumber', 'certificateNo', 'certificate_number', 'certNumber', 'completionCode']).slice(0, 100) || null,
+          notes: notes.join('\n\n').slice(0, 4000) || null,
+          source: 'manual',
+          approval_status: 'approved',
+          approved_at: completedAt,
+          created_at: isoOf(row.created_at),
+          updated_at: isoOf(row.updated_at || row.created_at)
+        }
+      : null,
+    certificates: trainingCertificates(payload),
+    problems
+  }
+}
+
+/** A 1.0 LMS course (industrial_training_sources) as a 2.0 course. */
+export const mapTrainingCourse = (row: Row) => ({
+  title: (cleanName(row.title) || 'Training course').slice(0, 200),
+  description: [text(row.description), text(row.edition) ? `Edition: ${text(row.edition)}` : ''].filter(Boolean).join('\n\n') || null,
+  is_active: !row.archived_at && ['', 'ACTIVE', 'PUBLISHED'].includes(text(row.status).toUpperCase()),
+  custom_data: { source_system: 'forge_1x', source_id: String(row.id) },
+  created_at: isoOf(row.created_at),
+  updated_at: isoOf(row.updated_at || row.created_at)
+})
+
+/** A 1.0 assignee's place in an assignment, as a 2.0 assignment's status. */
+export const assignmentStatus = (assignee: Row, assignment: Row) => {
+  const word = text(assignee.status).toUpperCase().replace(/[\s-]+/g, '_')
+
+  if (/^(COMPLET|PASS)/.test(word) || assignee.completed_at) return 'completed'
+  if (assignment.archived_at || /^(ARCHIV|CANCEL|REMOVED)/.test(word) || /^(ARCHIV|CANCEL)/.test(text(assignment.status).toUpperCase())) return 'canceled'
+  if (/^(IN_PROGRESS|STARTED|FAIL)/.test(word)) return 'in_progress'
+
+  return 'assigned'
+}
+
+/** A 1.0 assignee row as a 2.0 assignment (the course and person are resolved by the caller). */
+export const mapTrainingAssignment = (assignee: Row, assignment: Row, timeZone: string) => {
+  const status = assignmentStatus(assignee, assignment)
+  const canceledAt = status === 'canceled' ? isoOf(assignment.archived_at || assignee.updated_at || assignment.updated_at) : null
+
+  return {
+    status,
+    assigned_at: isoOf(assignee.created_at || assignment.created_at),
+    due_date: localDate(assignment.due_at, timeZone),
+    notes: [`Assigned in Forge 1.0: ${cleanName(assignment.title) || 'training'}.`, text(assignment.description)].filter(Boolean).join('\n\n').slice(0, 2000),
+    canceled_at: canceledAt,
+    cancel_reason: canceledAt ? 'Archived in Forge 1.0 before the move to 2.0.' : null,
+    created_at: isoOf(assignee.created_at || assignment.created_at),
+    updated_at: isoOf(assignee.updated_at || assignee.created_at)
+  }
+}
+
+/** A graded 1.0 completion (industrial_training_completions) as a 2.0 completion. */
+export const mapTrainingCompletion = (row: Row) => {
+  const score = percentOf(row.score_percent)
+  const completedAt = isoOf(row.completed_at || row.created_at) as string
+
+  return {
+    completed_at: completedAt,
+    score: score.value,
+    result: trainingResult(row.result, score.value !== null && row.passing_percent != null ? (score.value >= Number(row.passing_percent) ? 'passed' : 'failed') : 'completed'),
+    notes: [row.attempt_number ? `Attempt ${row.attempt_number} in 1.0` : '', row.passing_percent != null ? `passing mark ${row.passing_percent}%` : ''].filter(Boolean).join(', ').replace(/^./, c => c.toUpperCase()) || null,
+    source: 'online',
+    approval_status: 'approved',
+    approved_at: completedAt,
+    created_at: isoOf(row.created_at || row.completed_at)
   }
 }

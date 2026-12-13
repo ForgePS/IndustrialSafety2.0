@@ -7,7 +7,8 @@ import { storage } from '@/lib/platform/storage'
 
 /**
  * Opens a training attachment through a 5-minute link. Training View within scope, or the learner's own
- * record. Removed attachments are not served (1.0 served archived ones).
+ * record. Removed attachments are not served (1.0 served archived ones). Certificates copied from 1.0 are read where
+ * 1.0 stored them (storage_bucket 'forge-1x-documents').
  */
 export async function GET(_request: Request, { params }: { params: Promise<{ id: string }> }) {
   const { id } = await params
@@ -17,7 +18,7 @@ export async function GET(_request: Request, { params }: { params: Promise<{ id:
 
   const { data: file } = await (createServiceRoleClient() as any)
     .from('forge_training_completion_files')
-    .select('completion_id, storage_path')
+    .select('completion_id, storage_path, storage_bucket')
     .eq('organization_id', context.activeOrganization.id)
     .eq('id', id)
     .is('removed_at', null)
@@ -29,7 +30,7 @@ export async function GET(_request: Request, { params }: { params: Promise<{ id:
 
   if (!access) return NextResponse.json({ error: 'Not found.' }, { status: 404 })
 
-  const { url } = await storage().createSignedUrl(TRAINING_FILES_BUCKET, file.storage_path, 300)
+  const { url } = await storage().createSignedUrl(file.storage_bucket || TRAINING_FILES_BUCKET, file.storage_path, 300)
 
   if (!url) return NextResponse.json({ error: 'Unable to open the file.' }, { status: 500 })
 

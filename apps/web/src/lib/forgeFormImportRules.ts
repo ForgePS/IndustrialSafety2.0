@@ -473,7 +473,8 @@ const EMPLOYEE_NUMBER_KEYS = ['employeeNumber', 'employee_number', 'empNumber', 
 
 /**
  * Re-keys 1.0 answers onto the 2.0 fields (by 1.0 id, by slug, then by label), converts each to the 2.0
- * shape and cleans them with normalizeAnswers. 1.0 photos (embedded images or storage links) are not carried over.
+ * shape and cleans them with normalizeAnswers. 1.0 photos (embedded images or storage links) are not carried over
+ * here; `photos` gives each photo field's 1.0 values, for a caller that stores them as evidence (the 1.0 → 2.0 copy).
  */
 export const mapLegacyAnswers = (
   fields: FormField[],
@@ -512,6 +513,7 @@ export const mapLegacyAnswers = (
 
   const converted: Record<string, unknown> = {}
   let droppedPhotos = 0
+  const photos: Record<string, unknown[]> = {}
 
   for (const field of fields) {
     const notes = keyed[yesNoNotesFieldId(field.id)]
@@ -527,7 +529,10 @@ export const mapLegacyAnswers = (
       if (signature) converted[field.id] = signature
     } else if (field.type === 'photo') {
       // 2.0 photo answers are forge_record_evidence ids; 1.0 photos were embedded images or storage links.
-      droppedPhotos += (Array.isArray(value) ? value : [value]).map(flattenValue).filter(item => item != null && item !== '').length
+      const values = Array.isArray(value) ? value : [value]
+
+      droppedPhotos += values.map(flattenValue).filter(item => item != null && item !== '').length
+      if (values.some(item => item != null && item !== '')) photos[field.id] = values.filter(item => item != null && item !== '')
       converted[field.id] = []
     } else if (field.type === 'checkbox') {
       converted[field.id] = checked(flattenValue(value))
@@ -559,7 +564,7 @@ export const mapLegacyAnswers = (
 
   if (JSON.stringify(answers).length > MAX_IMPORTED_ANSWERS_CHARS) problems.push('The answers are too large to import.')
 
-  return { answers, employeeNumber, problems }
+  return { answers, employeeNumber, problems, photos }
 }
 
 export type ImportSubjectPerson = { id: string; employee_number_key: string | null }
