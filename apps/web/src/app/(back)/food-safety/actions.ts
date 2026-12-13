@@ -63,6 +63,7 @@ import {
   supplierUsable
 } from '@/lib/forgeFoodSafetyRules'
 import { tenantPermissionOrNull } from '@/lib/forgeLotoServer'
+import { chunk, selectInChunks } from '@/lib/forgeInChunks'
 
 /**
  * Slice 16: Food Safety actions. Every check is made here, whatever the page showed: signed in, active company,
@@ -1079,11 +1080,15 @@ export const reviewLogs = async (input: Record<string, unknown>): Promise<Result
 
   const supabase = db()
 
-  const { data: logs } = await supabase
-    .from('forge_food_monitoring_logs')
-    .select('id, location_id, recorded_by, reviewed_at, voided_at')
-    .eq('organization_id', who.organizationId)
-    .in('id', ids)
+  // Up to 500 ids: read and sign off a slice at a time so the URL stays under the gateway's limit.
+  const { data: logs } = await selectInChunks<any>(ids, slice =>
+    supabase
+      .from('forge_food_monitoring_logs')
+      .select('id, location_id, recorded_by, reviewed_at, voided_at')
+      .eq('organization_id', who.organizationId)
+      .in('id', slice)
+      .order('id')
+  )
 
   const eligible = (logs || []).filter(
     (log: any) =>
@@ -1095,16 +1100,17 @@ export const reviewLogs = async (input: Record<string, unknown>): Promise<Result
   if (!eligible.length)
     return { error: skippedOwn ? "You can't review your own records. Someone else has to." : 'Nothing to review.' }
 
-  const { error } = await supabase
-    .from('forge_food_monitoring_logs')
-    .update({ reviewed_by: who.userId, reviewed_at: new Date().toISOString() })
-    .in(
-      'id',
-      eligible.map((log: any) => log.id)
-    )
-    .is('reviewed_at', null)
+  const reviewedAt = new Date().toISOString()
 
-  if (error) return { error: friendly(error.message) }
+  for (const slice of chunk(eligible.map((log: any) => log.id as string))) {
+    const { error } = await supabase
+      .from('forge_food_monitoring_logs')
+      .update({ reviewed_by: who.userId, reviewed_at: reviewedAt })
+      .in('id', slice)
+      .is('reviewed_at', null)
+
+    if (error) return { error: friendly(error.message) }
+  }
 
   await audit(who, 'food_monitoring.reviewed', 'food_monitoring_log', eligible[0].id, {
     count: eligible.length,

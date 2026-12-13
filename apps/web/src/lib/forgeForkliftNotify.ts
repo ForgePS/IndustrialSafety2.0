@@ -4,6 +4,7 @@ import { getEffectiveTenantAccess } from '@/lib/forgeEffectiveAccess'
 import { isTenantFeatureAvailable } from '@/lib/forgeFeatureAvailability'
 import { companyTimeZone, covers, forkliftRights, loadForkliftSettings } from '@/lib/forgeForkliftAccess'
 import { daysBetween, formatDate, todayIn } from '@/lib/forgeForkliftRules'
+import { selectAllPages, selectInChunks } from '@/lib/forgeInChunks'
 
 /**
  * Port slice 19: forklift operator notices through the shared notification service (forge_notification_events plus
@@ -31,11 +32,11 @@ const operatorPath = (operatorId: string) => `/forklifts/operators/${operatorId}
 const activeMemberIds = async (organizationId: string, userIds?: string[]) => {
   if (userIds && !userIds.length) return new Set<string>()
 
-  let query = db().from('organization_memberships').select('user_id').eq('organization_id', organizationId).eq('is_active', true)
+  const members = () => db().from('organization_memberships').select('user_id').eq('organization_id', organizationId).eq('is_active', true)
 
-  if (userIds) query = query.in('user_id', [...new Set(userIds)])
-
-  const { data, error } = await query
+  const { data, error } = userIds
+    ? await selectInChunks<{ user_id: string }>(userIds, chunk => members().in('user_id', chunk).order('user_id'))
+    : await selectAllPages<{ user_id: string }>((from, to) => members().order('user_id').range(from, to))
 
   if (error) throw new Error('Unable to load organization members: ' + error.message)
 
@@ -142,7 +143,9 @@ export const forkliftAuthorizersAt = async (organizationId: string, locationId: 
   const roleIds = [...new Set<string>((grants || []).map((row: any) => row.role_id))]
 
   const { data: roleUsers } = roleIds.length
-    ? await supabase.from('forge_tenant_user_roles').select('user_id').eq('organization_id', organizationId).in('role_id', roleIds)
+    ? await selectAllPages((from, to) =>
+        supabase.from('forge_tenant_user_roles').select('user_id').eq('organization_id', organizationId).in('role_id', roleIds).order('user_id').order('role_id').range(from, to)
+      )
     : { data: [] }
 
   const candidates = [...(await activeMemberIds(organizationId, [...new Set<string>([...(roleUsers || []), ...(overrides || [])].map((row: any) => row.user_id))]))]
@@ -278,12 +281,16 @@ export const queueForkliftNotices = async (organizationId: string, now = new Dat
   const today = todayIn(timeZone, now)
   const until = new Date(Date.parse(today + 'T00:00:00Z') + settings.expiry_notice_days * 86400_000).toISOString().slice(0, 10)
 
-  const { data: operators, error } = await supabase
-    .from('forge_forklift_operators')
-    .select('id, personnel_id, status, expires_on, forge_personnel!forge_forklift_operators_personnel_id_fkey!inner(first_name, last_name, location_id, auth_user_id)')
-    .eq('organization_id', organizationId)
-    .eq('status', 'authorized')
-    .lte('expires_on', until)
+  const { data: operators, error } = await selectAllPages((from, to) =>
+    supabase
+      .from('forge_forklift_operators')
+      .select('id, personnel_id, status, expires_on, forge_personnel!forge_forklift_operators_personnel_id_fkey!inner(first_name, last_name, location_id, auth_user_id)')
+      .eq('organization_id', organizationId)
+      .eq('status', 'authorized')
+      .lte('expires_on', until)
+      .order('id')
+      .range(from, to)
+  )
 
   if (error) throw new Error('Unable to load forklift operators: ' + error.message)
 
@@ -348,7 +355,9 @@ export const queueForkliftNotices = async (organizationId: string, now = new Dat
 
 /** The scheduled job: every organization with authorized operators. */
 export const runForkliftCron = async ({ now = new Date() }: { now?: Date } = {}) => {
-  const { data, error } = await db().from('forge_forklift_operators').select('organization_id').eq('status', 'authorized')
+  const { data, error } = await selectAllPages((from, to) =>
+    db().from('forge_forklift_operators').select('organization_id').eq('status', 'authorized').order('organization_id').order('id').range(from, to)
+  )
 
   if (error) throw new Error('Unable to load forklift organizations: ' + error.message)
 

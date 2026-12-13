@@ -4,6 +4,7 @@ import { createCapaForSource } from '@/lib/forgeCapaCreate'
 import { loadMembers, userNames } from '@/lib/forgeDocumentLibraryServer'
 import { getEffectiveTenantAccess, type EffectivePermission } from '@/lib/forgeEffectiveAccess'
 import { fetchAllRows, inChunks } from '@/lib/forgeFetchAll'
+import { chunk as sliceIds, selectAllPages, selectInChunks } from '@/lib/forgeInChunks'
 import {
   DEFAULT_SETTINGS,
   monitoringDue,
@@ -217,12 +218,15 @@ export const openFoodCapa = async ({
 const activeMemberIds = async (organizationId: string, userIds: string[]) => {
   if (!userIds.length) return new Set<string>()
 
-  const { data } = await db()
-    .from('organization_memberships')
-    .select('user_id')
-    .eq('organization_id', organizationId)
-    .eq('is_active', true)
-    .in('user_id', [...new Set(userIds)])
+  const { data } = await selectInChunks<any>(userIds, chunk =>
+    db()
+      .from('organization_memberships')
+      .select('user_id')
+      .eq('organization_id', organizationId)
+      .eq('is_active', true)
+      .in('user_id', chunk)
+      .order('user_id')
+  )
 
   return new Set<string>((data || []).map((row: any) => row.user_id))
 }
@@ -244,11 +248,16 @@ export const membersWithFoodPermission = async (
   if (!permission) return []
 
   const [{ data: grants }, { data: overrides }] = await Promise.all([
-    supabase
-      .from('forge_tenant_role_permissions')
-      .select('role_id')
-      .eq('permission_id', permission.id)
-      .eq('allowed', true),
+    // Roles of every company that grant the permission, so read page by page.
+    selectAllPages<any>((from, to) =>
+      supabase
+        .from('forge_tenant_role_permissions')
+        .select('role_id')
+        .eq('permission_id', permission.id)
+        .eq('allowed', true)
+        .order('role_id')
+        .range(from, to)
+    ),
     supabase
       .from('forge_user_permission_overrides')
       .select('user_id')
@@ -259,13 +268,15 @@ export const membersWithFoodPermission = async (
 
   const roleIds = [...new Set<string>((grants || []).map((row: any) => row.role_id))]
 
-  const { data: roleUsers } = roleIds.length
-    ? await supabase
-        .from('forge_tenant_user_roles')
-        .select('user_id')
-        .eq('organization_id', organizationId)
-        .in('role_id', roleIds)
-    : { data: [] }
+  const { data: roleUsers } = await selectInChunks<any>(roleIds, chunk =>
+    supabase
+      .from('forge_tenant_user_roles')
+      .select('user_id')
+      .eq('organization_id', organizationId)
+      .in('role_id', chunk)
+      .order('user_id')
+      .order('role_id')
+  )
 
   const members = await activeMemberIds(
     organizationId,
@@ -524,14 +535,19 @@ export const monitoringBoard = async (organizationId: string, rights: FoodRights
   const latest = new Map<string, any>()
 
   for (const chunk of inChunks(controlIds)) {
-    const { data: logs } = await db()
-      .from('forge_food_monitoring_logs')
-      .select('control_id, recorded_at, within_limits, numeric_value, passed')
-      .in('control_id', chunk)
-      .is('voided_at', null)
-      .gte('recorded_at', new Date(Date.now() - 31 * 86_400_000).toISOString())
-      .order('recorded_at', { ascending: false })
-      .limit(5000)
+    // Every reading of the slice, page by page: a request returns at most 1,000 rows, and a cap would drop the
+    // latest reading of some controls.
+    const { data: logs } = await selectAllPages<any>((from, to) =>
+      db()
+        .from('forge_food_monitoring_logs')
+        .select('control_id, recorded_at, within_limits, numeric_value, passed')
+        .in('control_id', chunk)
+        .is('voided_at', null)
+        .gte('recorded_at', new Date(Date.now() - 31 * 86_400_000).toISOString())
+        .order('recorded_at', { ascending: false })
+        .order('id')
+        .range(from, to)
+    )
 
     for (const log of logs || []) if (!latest.has(log.control_id)) latest.set(log.control_id, log)
   }
@@ -812,7 +828,9 @@ export const traceFrom = async (
   const shipments: any[] = []
 
   for (const chunk of inChunks(visible.map(lot => lot.id))) {
-    const { data } = await db().from('forge_food_shipments').select('*').in('lot_id', chunk).is('voided_at', null)
+    const { data } = await selectAllPages<any>((from, to) =>
+      db().from('forge_food_shipments').select('*').in('lot_id', chunk).is('voided_at', null).order('id').range(from, to)
+    )
 
     shipments.push(...(data || []))
   }
@@ -856,20 +874,14 @@ export const listPrograms = async (organizationId: string, rights: FoodRights, i
   const today = todayIso()
   const settings = await loadSettings(organizationId)
 
-  const [{ data: tasks }, { data: sites }] = ids.length
-    ? await Promise.all([
-        db()
-          .from('forge_food_program_tasks')
-          .select('id, program_id, next_due_on')
-          .in('program_id', ids)
-          .is('archived_at', null),
-        db()
-          .from('forge_food_emp_sites')
-          .select('id, program_id, next_due_on')
-          .in('program_id', ids)
-          .is('archived_at', null)
-      ])
-    : [{ data: [] }, { data: [] }]
+  const [{ data: tasks }, { data: sites }] = await Promise.all([
+    selectInChunks<any>(ids, chunk =>
+      db().from('forge_food_program_tasks').select('id, program_id, next_due_on').in('program_id', chunk).is('archived_at', null).order('id')
+    ),
+    selectInChunks<any>(ids, chunk =>
+      db().from('forge_food_emp_sites').select('id, program_id, next_due_on').in('program_id', chunk).is('archived_at', null).order('id')
+    )
+  ])
 
   return (programs || []).map((program: any) => {
     const due = [...(tasks || []), ...(sites || [])].filter((row: any) => row.program_id === program.id)
@@ -1105,17 +1117,24 @@ export const foodOverview = async (organizationId: string, rights: FoodRights) =
 
       if (!ids.length) return 0
 
-      const { data: sites } = await db().from('forge_food_emp_sites').select('id').in('program_id', ids)
-      const siteIds = (sites || []).map((row: any) => row.id)
+      const { data: sites } = await selectInChunks<any>(ids, chunk => db().from('forge_food_emp_sites').select('id').in('program_id', chunk).order('id'))
+      const siteIds = [...new Set((sites || []).map((row: any) => row.id as string))]
 
       if (!siteIds.length) return 0
 
-      return countOf(
-        head('forge_food_emp_samples')
-          .in('site_id', siteIds)
-          .eq('result', 'positive')
-          .gte('sampled_at', new Date(Date.now() - 30 * 86_400_000).toISOString())
+      // One count per slice of sites, summed: the ids would pass the URL limit in one request.
+      const counts = await Promise.all(
+        sliceIds(siteIds).map(slice =>
+          countOf(
+            head('forge_food_emp_samples')
+              .in('site_id', slice)
+              .eq('result', 'positive')
+              .gte('sampled_at', new Date(Date.now() - 30 * 86_400_000).toISOString())
+          )
+        )
       )
+
+      return counts.reduce((sum, count) => sum + count, 0)
     })()
   ])
 

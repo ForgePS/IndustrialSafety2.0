@@ -2,6 +2,7 @@ import { createServiceRoleClient } from '@repo/supabase/server'
 
 import { isTenantFeatureAvailable } from '@/lib/forgeFeatureAvailability'
 import { fetchAllRows, inChunks } from '@/lib/forgeFetchAll'
+import { selectInChunks } from '@/lib/forgeInChunks'
 import { getReportDefinition } from '@/lib/forgeReportCatalog'
 import { can, reportAccessFor, runReport, todayIso, type ReportAccess } from '@/lib/forgeReportRun'
 import { describeSchedule, nextScheduleRun, type ScheduleTiming } from '@/lib/forgeReportRules'
@@ -133,7 +134,10 @@ export const companyMembers = async (organizationId: string) => {
 export const activeMemberIds = async (organizationId: string, userIds: string[]) => {
   if (!userIds.length) return new Set<string>()
 
-  const { data } = await db().from('organization_memberships').select('user_id').eq('organization_id', organizationId).eq('is_active', true).in('user_id', [...new Set(userIds)])
+  // The recipients can be the whole company: in slices, each read past the row cap.
+  const { data } = await selectInChunks<any>(userIds, chunk =>
+    db().from('organization_memberships').select('user_id').eq('organization_id', organizationId).eq('is_active', true).in('user_id', chunk).order('user_id')
+  )
 
   return new Set<string>((data || []).map((row: any) => row.user_id))
 }

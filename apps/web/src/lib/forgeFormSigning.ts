@@ -24,6 +24,7 @@ import {
   revokeSignRequest
 } from '@/lib/forgeFormSignRequests'
 import type { OpenSignRequest, SignRequestRow } from '@/lib/forgeFormSignRequests'
+import { selectAllPages, selectInChunks } from '@/lib/forgeInChunks'
 
 /**
  * Port slice 9: signing form fields, in the app and through a sign link. Server only.
@@ -92,12 +93,9 @@ const activeMemberIds = async (organizationId: string, userIds: string[]) => {
 
   if (!ids.length) return new Set<string>()
 
-  const { data } = await db()
-    .from('organization_memberships')
-    .select('user_id')
-    .eq('organization_id', organizationId)
-    .eq('is_active', true)
-    .in('user_id', ids)
+  const { data } = await selectInChunks(ids, chunk =>
+    db().from('organization_memberships').select('user_id').eq('organization_id', organizationId).eq('is_active', true).in('user_id', chunk).order('user_id')
+  )
 
   return new Set<string>((data || []).map((row: any) => row.user_id))
 }
@@ -133,7 +131,9 @@ export const membersHoldingFormPermission = async ({
   const roleIds = [...new Set<string>((grants || []).map((row: any) => row.role_id))]
 
   const { data: roleUsers } = roleIds.length
-    ? await supabase.from('forge_tenant_user_roles').select('user_id').eq('organization_id', organizationId).in('role_id', roleIds)
+    ? await selectAllPages((from, to) =>
+        supabase.from('forge_tenant_user_roles').select('user_id').eq('organization_id', organizationId).in('role_id', roleIds).order('user_id').order('role_id').range(from, to)
+      )
     : { data: [] }
 
   const candidates = [...new Set<string>([...(roleUsers || []), ...(overrides || [])].map((row: any) => row.user_id))]
@@ -158,7 +158,7 @@ const userNames = async (userIds: string[]) => {
 
   if (!ids.length) return names
 
-  const { data } = await db().from('users').select('user_id, name, email').in('user_id', ids)
+  const { data } = await selectInChunks<any>(ids, chunk => db().from('users').select('user_id, name, email').in('user_id', chunk).order('user_id'))
 
   for (const row of data || []) names.set(row.user_id, { name: row.name || null, email: row.email || null })
 
@@ -568,12 +568,15 @@ export const listEligibleSigners = async ({
           .then((result: any) => (result.data || []) as any[])
       : Promise.resolve([] as any[]),
     submission.location_id
-      ? supabase
-          .from('forge_tenant_user_location_access')
-          .select('user_id')
-          .eq('organization_id', organizationId)
-          .eq('location_id', submission.location_id)
-          .then((result: any) => ((result.data || []) as any[]).map(row => row.user_id as string))
+      ? selectAllPages((from, to) =>
+          supabase
+            .from('forge_tenant_user_location_access')
+            .select('user_id')
+            .eq('organization_id', organizationId)
+            .eq('location_id', submission.location_id)
+            .order('user_id')
+            .range(from, to)
+        ).then((result: any) => ((result.data || []) as any[]).map(row => row.user_id as string))
       : Promise.resolve([] as string[])
   ])
 

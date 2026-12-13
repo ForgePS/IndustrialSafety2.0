@@ -6,6 +6,7 @@ import { BUILT_IN_DOCUMENT_FOLDERS, REVIEW_INTERVAL_OPTIONS, compareFolderNames,
 import { getEffectiveTenantAccess } from '@/lib/forgeEffectiveAccess'
 import { getTenantScopeAssignments } from '@/lib/forgeScope'
 import { getTenantContext } from '@/lib/forgeTenantContext'
+import { selectAllPages, selectInChunks } from '@/lib/forgeInChunks'
 
 /**
  * Port slice 12: server helpers for the Document Control library and document record pages (agent A).
@@ -96,11 +97,12 @@ export type LibraryRow = { id: string; document_number: string; name: string; ca
 /** Every document the user can open (active or archived), with what they may do with each. */
 export const loadLibraryDocuments = async (context: DocumentContext, { archived = false }: { archived?: boolean } = {}): Promise<LibraryRow[]> => {
   const organizationId = context.activeOrganization.id
-  let query = db().from('forge_documents').select(DOCUMENT_COLUMNS).eq('organization_id', organizationId)
+  // A real library holds thousands of documents: read past the 1,000-row cap a page at a time.
+  const { data } = await selectAllPages<any>((from, to) => {
+    const query = db().from('forge_documents').select(DOCUMENT_COLUMNS).eq('organization_id', organizationId)
 
-  query = archived ? query.not('archived_at', 'is', null).order('archived_at', { ascending: false }) : query.is('archived_at', null).order('name')
-
-  const { data } = await query
+    return (archived ? query.not('archived_at', 'is', null).order('archived_at', { ascending: false }) : query.is('archived_at', null).order('name')).order('id').range(from, to)
+  })
   const docs = (data || []) as any[]
 
   if (!docs.length) return []
@@ -118,14 +120,10 @@ export const loadLibraryDocuments = async (context: DocumentContext, { archived 
   if (canView && published.length) {
     const [member, { data: rows }] = await Promise.all([
       loadAudienceMember(organizationId, context.user.id),
-      db()
-        .from('forge_document_distributions')
-        .select('document_id, scope_type, scope_id')
-        .eq('organization_id', organizationId)
-        .in(
-          'document_id',
-          published.map(doc => doc.id)
-        )
+      selectInChunks<any>(
+        published.map(doc => doc.id),
+        chunk => db().from('forge_document_distributions').select('id, document_id, scope_type, scope_id').eq('organization_id', organizationId).in('document_id', chunk).order('id')
+      )
     ])
 
     const byDoc = new Map<string, Distribution[]>()
@@ -173,7 +171,9 @@ export const loadDistributionOptions = async (organizationId: string) => {
 
 /** Active members of the organization (for the owner picker). */
 export const loadMembers = async (organizationId: string): Promise<NamedOption[]> => {
-  const { data: members } = await db().from('organization_memberships').select('user_id').eq('organization_id', organizationId).eq('is_active', true)
+  const { data: members } = await selectAllPages<any>((from, to) =>
+    db().from('organization_memberships').select('user_id').eq('organization_id', organizationId).eq('is_active', true).order('user_id').range(from, to)
+  )
   const ids = [...new Set<string>((members || []).map((row: any) => row.user_id))]
 
   return (await userNames(ids)).sort((a, b) => a.name.localeCompare(b.name))
@@ -185,10 +185,11 @@ export const userNames = async (ids: (string | null | undefined)[]): Promise<Nam
 
   if (!unique.length) return []
 
-  const { data } = await db().from('users').select('user_id, name, email').in('user_id', unique)
+  const { data } = await selectInChunks<any>(unique, chunk => db().from('users').select('user_id, name, email').in('user_id', chunk).order('user_id'))
+  const byId = new Map(((data || []) as any[]).map(item => [item.user_id, item]))
 
   return unique.map(id => {
-    const row = ((data || []) as any[]).find(item => item.user_id === id)
+    const row = byId.get(id)
 
     return { id, name: row?.name || row?.email || 'Unknown user' }
   })
@@ -198,7 +199,7 @@ export const userNames = async (ids: (string | null | undefined)[]): Promise<Nam
 export const loadFolderInputs = async (organizationId: string) => {
   const [{ data: stored }, { data: docs }] = await Promise.all([
     db().from('forge_document_folders').select('id, name').eq('organization_id', organizationId),
-    db().from('forge_documents').select('category, archived_at').eq('organization_id', organizationId)
+    selectAllPages<any>((from, to) => db().from('forge_documents').select('category, archived_at').eq('organization_id', organizationId).order('id').range(from, to))
   ])
 
   const counts = new Map<string, { category: string; count: number }>()

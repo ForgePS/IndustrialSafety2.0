@@ -2,6 +2,7 @@ import { createServiceRoleClient } from '@repo/supabase/server'
 
 import type { EffectivePermission } from '@/lib/forgeEffectiveAccess'
 import { recordForgeAiAudit } from '@/lib/forgeAiExecution'
+import { selectAllPages, selectInChunks } from '@/lib/forgeInChunks'
 import { getTenantScopeAssignments } from '@/lib/forgeScope'
 import { getScopedIncidents } from '@/lib/forgeIncidents'
 import { getScopedInspections } from '@/lib/forgeInspections'
@@ -443,12 +444,18 @@ export const getScopedForgeAiRiskAssessments = async ({
 
   const supabase = createServiceRoleClient() as any
 
-  const { data: rows, error } = await supabase
-    .from('forge_ai_risk_assessments')
-    .select('*')
-    .eq('organization_id', organizationId)
-    .order('computed_at', { ascending: false })
-    .limit(2000)
+  // The newest 2,000 assessments, read a page at a time (one request returns at most 1,000 rows).
+  const { data: rows, error } = await selectAllPages<any>((from, to) =>
+    from >= 2000
+      ? Promise.resolve({ data: [], error: null })
+      : supabase
+          .from('forge_ai_risk_assessments')
+          .select('*')
+          .eq('organization_id', organizationId)
+          .order('computed_at', { ascending: false })
+          .order('id')
+          .range(from, Math.min(to, 1999))
+  )
 
   if (error) throw new Error('Unable to load risk indicators: ' + error.message)
 
@@ -467,11 +474,15 @@ export const getScopedForgeAiRiskAssessments = async ({
 
   if (!includeIndicators || !visible.length) return visible.map(row => ({ ...row, indicators: [] }))
 
-  const { data: indicators } = await supabase
-    .from('forge_ai_risk_indicators')
-    .select('assessment_id, factor_key, label, available, raw_value, normalized, weight, contribution, detail, evidence')
-    .in('assessment_id', visible.map(row => row.id))
-    .order('id')
+  const { data: indicators } = await selectInChunks<any>(
+    visible.map(row => row.id),
+    chunk =>
+      supabase
+        .from('forge_ai_risk_indicators')
+        .select('assessment_id, factor_key, label, available, raw_value, normalized, weight, contribution, detail, evidence')
+        .in('assessment_id', chunk)
+        .order('id')
+  )
 
   const canSee = await evidenceVisibility({
     organizationId,

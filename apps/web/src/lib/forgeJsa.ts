@@ -7,6 +7,7 @@ import {
   getActiveRiskMatrix,
   type RiskCalculationResult
 } from '@/lib/forgeRiskMatrix'
+import { selectAllPages, selectInChunks } from '@/lib/forgeInChunks'
 import { getTenantScopeAssignments } from '@/lib/forgeScope'
 
 export type JsaRow = {
@@ -302,16 +303,21 @@ export const listJsas = async ({
 }) => {
   const supabase = createServiceRoleClient() as any
 
-  let query = supabase
-    .from('forge_jsas')
-    .select(
-      '*, forge_personnel!forge_jsas_prepared_by_personnel_id_fkey(first_name, last_name, employee_number, auth_user_id), locations(name, code), divisions(name, code)'
+  // The register is every JSA in scope, read a page at a time past the 1,000-row cap.
+  const base = () =>
+    applyListFilters(
+      supabase
+        .from('forge_jsas')
+        .select(
+          '*, forge_personnel!forge_jsas_prepared_by_personnel_id_fkey(first_name, last_name, employee_number, auth_user_id), locations(name, code), divisions(name, code)'
+        )
+        .eq('organization_id', organizationId)
+        .order('updated_at', { ascending: false })
+        .order('created_at', { ascending: false })
+        .order('id'),
+      filters
     )
-    .eq('organization_id', organizationId)
-    .order('updated_at', { ascending: false })
-    .order('created_at', { ascending: false })
-
-  query = applyListFilters(query, filters)
+  let scoped = (query: any) => query
 
   switch (permission.scope) {
     case 'organization':
@@ -326,20 +332,20 @@ export const listJsas = async ({
         .maybeSingle()
 
       if (ownPersonnel?.id) {
-        query = query.or(
+        scoped = query => query.or(
           'created_by.eq.' + userId + ',prepared_by_personnel_id.eq.' + ownPersonnel.id
         )
       } else {
-        query = query.eq('created_by', userId)
+        scoped = query => query.eq('created_by', userId)
       }
       break
     }
     case 'location': {
       const { locationIds } = await getTenantScopeAssignments({ organizationId, userId })
       if (!locationIds.length) {
-        query = query.eq('created_by', userId)
+        scoped = query => query.eq('created_by', userId)
       } else {
-        query = query.or(
+        scoped = query => query.or(
           'created_by.eq.' + userId + ',location_id.in.(' + locationIds.join(',') + ')'
         )
       }
@@ -348,9 +354,9 @@ export const listJsas = async ({
     case 'division': {
       const { divisionIds } = await getTenantScopeAssignments({ organizationId, userId })
       if (!divisionIds.length) {
-        query = query.eq('created_by', userId)
+        scoped = query => query.eq('created_by', userId)
       } else {
-        query = query.or(
+        scoped = query => query.or(
           'created_by.eq.' + userId + ',division_id.in.(' + divisionIds.join(',') + ')'
         )
       }
@@ -360,7 +366,7 @@ export const listJsas = async ({
       return []
   }
 
-  const { data, error } = await query
+  const { data, error } = await selectAllPages<any>((from, to) => scoped(base()).range(from, to))
   if (error) throw new Error('Unable to load JSAs: ' + error.message)
 
   return data || []
@@ -1497,11 +1503,9 @@ export const getJsaTrainingWarnings = async ({
 
   if (!requirements?.length) return []
 
-  const { data: personnel } = await supabase
-    .from('forge_personnel')
-    .select('id, first_name, last_name')
-    .eq('organization_id', organizationId)
-    .in('id', personnelIds)
+  const { data: personnel } = await selectInChunks<any>(personnelIds, chunk =>
+    supabase.from('forge_personnel').select('id, first_name, last_name').eq('organization_id', organizationId).in('id', chunk).order('id')
+  )
 
   const personMap = new Map(
     (personnel || []).map((p: any) => [

@@ -1,5 +1,6 @@
 import { createServiceRoleClient } from '@repo/supabase/server'
 
+import { byColumns, selectInChunks } from '@/lib/forgeInChunks'
 import { getEffectiveLookup } from '@/lib/forgeLookups'
 import { getScopedLocationIds } from '@/lib/forgeQr'
 import {
@@ -182,34 +183,32 @@ export const loadAreaSignals = async (
   const supabase = db()
   const areaIds = areas.map(area => area.id)
 
-  const { data: assetRows } = await supabase
-    .from('forge_assets')
-    .select('id, name, asset_number, status, area_id')
-    .eq('organization_id', organizationId)
-    .in('area_id', areaIds)
-    .neq('status', 'retired')
-    .order('name')
+  // Up to 500 areas and their equipment: every id list is read in slices (URL length, 1,000-row pages).
+  const { data: assetRows } = await selectInChunks<any>(
+    areaIds,
+    slice => supabase.from('forge_assets').select('id, name, asset_number, status, area_id').eq('organization_id', organizationId).in('area_id', slice).neq('status', 'retired').order('name').order('id'),
+    byColumns('name', 'id')
+  )
 
   const assets = (assetRows || []) as any[]
   const assetIds = assets.map(asset => asset.id)
   const areaOfAsset = new Map<string, string>(assets.map(asset => [asset.id, asset.area_id]))
 
-  const [{ data: lockRows }, { data: reportRows }] = await Promise.all([
-    assetIds.length
-      ? supabase
-          .from('forge_loto_applications')
-          .select('asset_id')
-          .eq('organization_id', organizationId)
-          .in('asset_id', assetIds)
-          .in('status', [...ACTIVE_LOTO_STATUSES])
-      : Promise.resolve({ data: [] }),
-    supabase
-      .from('forge_qr_issue_reports')
-      .select('id, area_id, asset_id, corrective_action_id')
-      .eq('organization_id', organizationId)
-      .not('corrective_action_id', 'is', null)
-      .or(`area_id.in.(${areaIds.join(',')})${assetIds.length ? `,asset_id.in.(${assetIds.join(',')})` : ''}`)
+  // Issue reports from the areas or from their equipment: one sliced read per column, joined without repeats.
+  const reportsBy = (column: 'area_id' | 'asset_id', ids: string[]) =>
+    selectInChunks<any>(ids, slice =>
+      supabase.from('forge_qr_issue_reports').select('id, area_id, asset_id, corrective_action_id').eq('organization_id', organizationId).not('corrective_action_id', 'is', null).in(column, slice).order('id')
+    )
+
+  const [{ data: lockRows }, { data: areaReports }, { data: assetReports }] = await Promise.all([
+    selectInChunks<any>(assetIds, slice =>
+      supabase.from('forge_loto_applications').select('asset_id').eq('organization_id', organizationId).in('asset_id', slice).in('status', [...ACTIVE_LOTO_STATUSES]).order('id')
+    ),
+    reportsBy('area_id', areaIds),
+    reportsBy('asset_id', assetIds)
   ])
+
+  const reportRows = [...new Map([...(areaReports || []), ...(assetReports || [])].map((report: any) => [report.id as string, report])).values()]
 
   const locked = new Set<string>((lockRows || []).map((row: any) => row.asset_id))
 
@@ -236,12 +235,9 @@ export const loadAreaSignals = async (
   const capaIds = [...new Set(reports.map(report => report.corrective_action_id as string))]
 
   if (capaIds.length) {
-    const { data: capaRows } = await supabase
-      .from('forge_corrective_actions')
-      .select('id')
-      .eq('organization_id', organizationId)
-      .in('id', capaIds)
-      .in('status', [...OPEN_CAPA_STATUSES])
+    const { data: capaRows } = await selectInChunks<any>(capaIds, slice =>
+      supabase.from('forge_corrective_actions').select('id').eq('organization_id', organizationId).in('id', slice).in('status', [...OPEN_CAPA_STATUSES]).order('id')
+    )
 
     const open = new Set<string>((capaRows || []).map((row: any) => row.id))
     const counted = new Set<string>()
@@ -281,18 +277,20 @@ export const loadAreaBriefing = async (organizationId: string, area: Area, { det
   let scanTokens = new Map<string, string>()
 
   if (detailed && equipment.length) {
-    const { data } = await db()
-      .from('forge_qr_codes')
-      .select('target_id, token')
-      .eq('organization_id', organizationId)
-      .eq('target_type', 'asset')
-      .eq('default_action', 'scan_menu')
-      .eq('status', 'active')
-      .is('archived_at', null)
-      .in(
-        'target_id',
-        equipment.map(item => item.id)
-      )
+    const { data } = await selectInChunks<any>(
+      equipment.map(item => item.id),
+      slice =>
+        db()
+          .from('forge_qr_codes')
+          .select('target_id, token')
+          .eq('organization_id', organizationId)
+          .eq('target_type', 'asset')
+          .eq('default_action', 'scan_menu')
+          .eq('status', 'active')
+          .is('archived_at', null)
+          .in('target_id', slice)
+          .order('id')
+    )
 
     scanTokens = new Map((data || []).map((row: any) => [row.target_id as string, row.token as string]))
   }

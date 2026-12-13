@@ -1,6 +1,7 @@
 import { createServiceRoleClient } from '@repo/supabase/server'
 import type { EffectivePermission } from '@/lib/forgeEffectiveAccess'
 import { getTenantScopeAssignments } from '@/lib/forgeScope'
+import { selectAll } from '@/lib/forgeInChunks'
 
 export const taskWithinScope = async ({
   organizationId,
@@ -65,6 +66,7 @@ export const getScopedTasks = async ({
     .eq('organization_id', organizationId)
     .order('due_at', { ascending: true, nullsFirst: false })
     .order('created_at', { ascending: false })
+    .order('id')
 
   if (!includeArchived) query = query.is('archived_at', null)
 
@@ -101,7 +103,8 @@ export const getScopedTasks = async ({
       return []
   }
 
-  const { data, error } = await query
+  // Read past the 1,000-row cap a page at a time.
+  const { data, error } = await selectAll<any>(query)
   if (error) throw new Error('Unable to load Tasks: ' + error.message)
 
   return data || []

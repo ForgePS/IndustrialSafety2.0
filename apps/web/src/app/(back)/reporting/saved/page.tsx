@@ -9,6 +9,7 @@ import { getReportDefinition } from '@/lib/forgeReportCatalog'
 import { describeSchedule } from '@/lib/forgeReportRules'
 import { listSavedReports } from '@/lib/forgeSavedReports'
 import { requireTenantPermission } from '@/lib/forgeTenantAuth'
+import { selectInChunks } from '@/lib/forgeInChunks'
 
 export const metadata: Metadata = { title: 'Saved reports' }
 
@@ -19,15 +20,12 @@ const SavedReportsPage = async () => {
   const userId = context.user.id
   const saved = await listSavedReports(organizationId, userId, context.access)
 
-  const { data: schedules } = saved.length
-    ? await (createServiceRoleClient() as any)
-        .from('forge_report_schedules')
-        .select('saved_report_id, frequency, hour, weekday, monthday, timezone, enabled')
-        .in(
-          'saved_report_id',
-          saved.map(row => row.id)
-        )
-    : { data: [] }
+  const supabase = createServiceRoleClient() as any
+  const { data: schedules } = await selectInChunks<any>(
+    saved.map(row => row.id),
+    chunk =>
+      supabase.from('forge_report_schedules').select('saved_report_id, frequency, hour, weekday, monthday, timezone, enabled').in('saved_report_id', chunk).order('saved_report_id')
+  )
 
   const scheduleFor = new Map<string, any>((schedules || []).map((row: any) => [row.saved_report_id, row]))
   const mine = saved.filter(row => row.owner_user_id === userId)

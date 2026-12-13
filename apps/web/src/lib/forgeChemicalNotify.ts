@@ -6,6 +6,7 @@ import { addDays, daysBetween, formatDate, todayIn } from '@/lib/forgeChemicalRu
 import { getEffectiveTenantAccess } from '@/lib/forgeEffectiveAccess'
 import { isTenantFeatureAvailable } from '@/lib/forgeFeatureAvailability'
 import { fetchAllRows } from '@/lib/forgeFetchAll'
+import { selectAllPages, selectInChunks } from '@/lib/forgeInChunks'
 
 /**
  * Port slice 22: chemical safety reminders through the shared notification service (forge_notification_events plus an
@@ -31,11 +32,11 @@ type Notice = { userId: string; kind: string; dedupeKey: string; title: string; 
 const activeMemberIds = async (organizationId: string, userIds?: string[]) => {
   if (userIds && !userIds.length) return new Set<string>()
 
-  let query = db().from('organization_memberships').select('user_id').eq('organization_id', organizationId).eq('is_active', true)
+  const members = () => db().from('organization_memberships').select('user_id').eq('organization_id', organizationId).eq('is_active', true)
 
-  if (userIds) query = query.in('user_id', [...new Set(userIds)])
-
-  const { data, error } = await query
+  const { data, error } = userIds
+    ? await selectInChunks<{ user_id: string }>(userIds, chunk => members().in('user_id', chunk).order('user_id'))
+    : await selectAllPages<{ user_id: string }>((from, to) => members().order('user_id').range(from, to))
 
   if (error) throw new Error('Unable to load organization members: ' + error.message)
 
@@ -128,7 +129,9 @@ const chemicalHolders = async (organizationId: string, cache: RightsCache) => {
   const roleIds = [...new Set<string>((grants || []).map((row: any) => row.role_id))]
 
   const { data: roleUsers } = roleIds.length
-    ? await supabase.from('forge_tenant_user_roles').select('user_id').eq('organization_id', organizationId).in('role_id', roleIds)
+    ? await selectAllPages((from, to) =>
+        supabase.from('forge_tenant_user_roles').select('user_id').eq('organization_id', organizationId).in('role_id', roleIds).order('user_id').order('role_id').range(from, to)
+      )
     : { data: [] }
 
   const candidates = [...(await activeMemberIds(organizationId, [...new Set<string>([...(roleUsers || []), ...(overrides || [])].map((row: any) => row.user_id))]))]
@@ -366,7 +369,7 @@ export const queueChemicalNotices = async (organizationId: string, now = new Dat
 
 /** The scheduled job: every organization with chemicals and Chemical Safety turned on. */
 export const runChemicalCron = async ({ now = new Date() }: { now?: Date } = {}) => {
-  const { data, error } = await db().from('forge_chemicals').select('organization_id').limit(100000)
+  const { data, error } = await selectAllPages((from, to) => db().from('forge_chemicals').select('organization_id').order('organization_id').order('id').range(from, to))
 
   if (error) throw new Error('Unable to load chemical organizations: ' + error.message)
 

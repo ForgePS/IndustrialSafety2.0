@@ -1,5 +1,6 @@
 import { createServiceRoleClient } from '@repo/supabase/server'
 import type { EffectivePermission } from '@/lib/forgeEffectiveAccess'
+import { selectAllPages } from '@/lib/forgeInChunks'
 import { getTenantScopeAssignments } from '@/lib/forgeScope'
 
 export const inspectionWithinScope = async ({
@@ -52,38 +53,42 @@ export const getScopedInspections = async ({
 }) => {
   const supabase = createServiceRoleClient() as any
 
-  let query = supabase
-    .from('forge_inspections')
-    .select('*, locations(name, code), divisions(name, code), forge_inspection_templates(name, inspection_type)')
-    .eq('organization_id', organizationId)
-    .order('inspection_date', { ascending: false })
+  // The register is every inspection in scope, read a page at a time past the 1,000-row cap.
+  const base = () =>
+    supabase
+      .from('forge_inspections')
+      .select('*, locations(name, code), divisions(name, code), forge_inspection_templates(name, inspection_type)')
+      .eq('organization_id', organizationId)
+      .order('inspection_date', { ascending: false })
+      .order('id')
+  let scoped = (query: any) => query
 
   switch (permission.scope) {
     case 'organization':
       break
     case 'own':
-      query = query.eq('inspector_user_id', userId)
+      scoped = query => query.eq('inspector_user_id', userId)
       break
     case 'assigned':
-      query = query.or('inspector_user_id.eq.' + userId + ',assigned_to_user_id.eq.' + userId)
+      scoped = query => query.or('inspector_user_id.eq.' + userId + ',assigned_to_user_id.eq.' + userId)
       break
     case 'location': {
       const { locationIds } = await getTenantScopeAssignments({ organizationId, userId })
       if (!locationIds.length) return []
-      query = query.in('location_id', locationIds)
+      scoped = query => query.in('location_id', locationIds)
       break
     }
     case 'division': {
       const { divisionIds } = await getTenantScopeAssignments({ organizationId, userId })
       if (!divisionIds.length) return []
-      query = query.in('division_id', divisionIds)
+      scoped = query => query.in('division_id', divisionIds)
       break
     }
     default:
       return []
   }
 
-  const { data, error } = await query
+  const { data, error } = await selectAllPages<any>((from, to) => scoped(base()).range(from, to))
   if (error) throw new Error('Unable to load inspections: ' + error.message)
   return data || []
 }

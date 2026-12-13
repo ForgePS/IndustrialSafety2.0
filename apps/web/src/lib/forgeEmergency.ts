@@ -6,6 +6,7 @@ import { getEffectiveTenantAccess } from '@/lib/forgeEffectiveAccess'
 import type { Audience, AudiencePerson, NoticeKind, Recipient, ResponseStatus } from '@/lib/forgeEmergencyRules'
 import { alertNotice, resolveAudience } from '@/lib/forgeEmergencyRules'
 import { fetchAllRows } from '@/lib/forgeFetchAll'
+import { byColumns, selectInChunks } from '@/lib/forgeInChunks'
 import { companyMembers } from '@/lib/forgeSavedReports'
 import { getTenantScopeAssignments } from '@/lib/forgeScope'
 import { getTenantContext } from '@/lib/forgeTenantContext'
@@ -207,9 +208,14 @@ export const listAlerts = async ({ organizationId, userId, access, limit = 200 }
     if (error) throw new Error('Unable to load alerts: ' + error.message)
     alerts = (data || []).filter((alert: any) => myIds.has(alert.id) || alertInScope(alert, locations, userId))
   } else if (myIds.size) {
-    const { data } = await supabase.from('forge_emergency_alerts').select(ALERT_COLUMNS).eq('organization_id', organizationId).in('id', [...myIds]).order('sent_at', { ascending: false }).limit(limit)
+    // Years of drills can send a person hundreds of alerts: read them in slices, newest first, then keep `limit`.
+    const { data } = await selectInChunks<any>(
+      [...myIds],
+      chunk => supabase.from('forge_emergency_alerts').select(ALERT_COLUMNS).eq('organization_id', organizationId).in('id', chunk).order('sent_at', { ascending: false }).order('id'),
+      byColumns('-sent_at', 'id')
+    )
 
-    alerts = data || []
+    alerts = (data || []).slice(0, limit)
   }
 
   return alerts.map(alert => ({ ...alert, isRecipient: myIds.has(alert.id) }))

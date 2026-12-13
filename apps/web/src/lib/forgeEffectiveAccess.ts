@@ -1,5 +1,7 @@
 import { createServiceRoleClient } from '@repo/supabase/server'
 
+import { selectAllPages, selectInChunks } from '@/lib/forgeInChunks'
+
 const scopeRank: Record<string, number> = {
   own: 1,
   assigned: 2,
@@ -49,12 +51,10 @@ export const getEffectiveTenantAccess = async ({
   }
 
   const basics = await Promise.all([
-    supabase
-      .from('forge_permission_registry')
-      .select('*')
-      .eq('tenant_assignable', true)
-      .order('permission_group')
-      .order('sort_order'),
+    // Hundreds of permission keys and growing: read past the 1,000-row cap so none silently reads as not granted.
+    selectAllPages<any>((from, to) =>
+      supabase.from('forge_permission_registry').select('*').eq('tenant_assignable', true).order('permission_group').order('sort_order').order('id').range(from, to)
+    ),
     supabase
       .from('forge_tenant_user_roles')
       .select('role_id, forge_tenant_roles(id, name, is_active)')
@@ -96,13 +96,10 @@ export const getEffectiveTenantAccess = async ({
     planId
       ? supabase.from('forge_plan_entitlements').select('feature_id, enabled').eq('plan_id', planId)
       : Promise.resolve({ data: [] }),
-    activeRoleIds.length
-      ? supabase
-          .from('forge_tenant_role_permissions')
-          .select('role_id, permission_id, allowed, scope')
-          .in('role_id', activeRoleIds)
-          .eq('allowed', true)
-      : Promise.resolve({ data: [] })
+    // A few roles, but each can grant hundreds of permissions: selectInChunks reads each slice past the row cap.
+    selectInChunks<any>(activeRoleIds, chunk =>
+      supabase.from('forge_tenant_role_permissions').select('role_id, permission_id, allowed, scope').in('role_id', chunk).eq('allowed', true).order('role_id').order('permission_id')
+    )
   ])
 
   check(details)

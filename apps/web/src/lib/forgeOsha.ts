@@ -2,6 +2,7 @@ import { createServiceRoleClient } from '@repo/supabase/server'
 
 import { writeForgeAudit } from '@/lib/forgeAudit'
 import type { EffectivePermission } from '@/lib/forgeEffectiveAccess'
+import { byColumns, selectAllPages, selectInChunks } from '@/lib/forgeInChunks'
 import { oshaRates, zonedDateTimeParts } from '@/lib/forgeOshaRules'
 import { getTenantScopeAssignments } from '@/lib/forgeScope'
 
@@ -92,18 +93,15 @@ export const oshaLocationIdsInScope = async ({
 
 export const getOshaLocations = async ({ organizationId, locationIds }: { organizationId: string; locationIds: string[] | null }) => {
   const supabase = createServiceRoleClient() as any
-  let query = supabase
-    .from('locations')
-    .select('id, name, code, address_line_1, city, state_region, postal_code, is_active')
-    .eq('organization_id', organizationId)
-    .order('name')
+  const query = () =>
+    supabase.from('locations').select('id, name, code, address_line_1, city, state_region, postal_code, is_active').eq('organization_id', organizationId).order('name').order('id')
 
-  if (locationIds) {
-    if (!locationIds.length) return []
-    query = query.in('id', locationIds)
-  }
+  if (locationIds && !locationIds.length) return []
 
-  const { data, error } = await query
+  // A large company's scope can list many locations: read them in slices, keeping the order by name.
+  const { data, error } = locationIds
+    ? await selectInChunks<any>(locationIds, chunk => query().in('id', chunk), byColumns('name', 'id'))
+    : await selectAllPages<any>((from, to) => query().range(from, to))
 
   if (error) throw new Error(`Unable to load establishments: ${error.message}`)
 
@@ -260,7 +258,7 @@ export const getOshaYearSummary = async ({
 
   const [{ data: totalRows, error: totalsError }, { data: summaries, error: summaryError }] = await Promise.all([
     supabase.rpc('forge_osha_300a_totals', { p_organization_id: organizationId, p_year: year, p_location_ids: ids }),
-    supabase.from('forge_osha_establishment_years').select('*').eq('organization_id', organizationId).eq('year', year).in('location_id', ids)
+    selectInChunks<any>(ids, chunk => supabase.from('forge_osha_establishment_years').select('*').eq('organization_id', organizationId).eq('year', year).in('location_id', chunk).order('id'))
   ])
 
   if (totalsError) throw new Error(`Unable to compute OSHA totals: ${totalsError.message}`)

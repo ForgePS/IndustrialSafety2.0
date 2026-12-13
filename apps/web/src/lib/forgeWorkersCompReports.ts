@@ -1,6 +1,7 @@
 import { createServiceRoleClient } from '@repo/supabase/server'
 
 import type { EffectivePermission } from '@/lib/forgeEffectiveAccess'
+import { byColumns, selectInChunks } from '@/lib/forgeInChunks'
 import { getScopedWcCases, wcRecordWithinScope } from '@/lib/forgeWorkersComp'
 import { WC_SEVERITY_LABELS, WC_STAGE_LABELS, WC_WORK_STATUS_LABELS } from '@/lib/forgeWorkersCompRules'
 
@@ -90,14 +91,17 @@ export const buildWcReport = async ({
     case 'restricted_duty': {
       const restricted = cases.filter((row: any) => row.restrictedDays > 0 || row.current_work_status === 'restricted')
 
-      const { data: restrictions } = restricted.length
-        ? await supabase
+      const { data: restrictions } = await selectInChunks<any>(
+        restricted.map((row: any) => row.id),
+        chunk =>
+          supabase
             .from('forge_wc_restrictions')
             .select('case_id, start_date, end_date, lifting_level, transitional_hours_per_day')
             .eq('organization_id', organizationId)
             .eq('status', 'active')
-            .in('case_id', restricted.map((row: any) => row.id))
-        : { data: [] }
+            .in('case_id', chunk)
+            .order('id')
+      )
 
       const active = new Map<string, string[]>()
 
@@ -123,14 +127,18 @@ export const buildWcReport = async ({
     case 'work_status_history': {
       const byId = new Map<string, any>(cases.map((row: any) => [row.id, row]))
 
-      const { data: periods } = cases.length
-        ? await supabase
+      const { data: periods } = await selectInChunks<any>(
+        cases.map((row: any) => row.id),
+        chunk =>
+          supabase
             .from('forge_wc_work_status_periods')
-            .select('case_id, work_status, start_date, end_date, notes')
+            .select('id, case_id, work_status, start_date, end_date, notes')
             .eq('organization_id', organizationId)
-            .in('case_id', cases.map((row: any) => row.id))
+            .in('case_id', chunk)
             .order('start_date')
-        : { data: [] }
+            .order('id'),
+        byColumns('start_date', 'id')
+      )
 
       return {
         header: ['Case', 'Employee', 'Work status', 'From', 'Through', 'Notes'],
@@ -173,14 +181,11 @@ export const buildWcReport = async ({
 
       const byId = new Map<string, any>(reachable.map((row: any) => [row.id, row]))
 
-      const { data: visits } = reachable.length
-        ? await supabase
-            .from('forge_wc_medical_encounters')
-            .select('*')
-            .eq('organization_id', organizationId)
-            .in('case_id', reachable.map((row: any) => row.id))
-            .order('encounter_date')
-        : { data: [] }
+      const { data: visits } = await selectInChunks<any>(
+        reachable.map((row: any) => row.id),
+        chunk => supabase.from('forge_wc_medical_encounters').select('*').eq('organization_id', organizationId).in('case_id', chunk).order('encounter_date').order('id'),
+        byColumns('encounter_date', 'id')
+      )
 
       return {
         header: ['Case', 'Employee', 'Visit date', 'Provider', 'Specialty', 'Facility', 'Diagnosis', 'Treatment', 'Medication', 'Next appointment'],

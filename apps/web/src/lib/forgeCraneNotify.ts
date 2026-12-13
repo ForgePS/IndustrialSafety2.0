@@ -5,6 +5,7 @@ import { addMonths, daysBetween, formatDate, ROLE_LABELS, todayIn } from '@/lib/
 import { getEffectiveTenantAccess } from '@/lib/forgeEffectiveAccess'
 import { isTenantFeatureAvailable } from '@/lib/forgeFeatureAvailability'
 import { fetchAllRows } from '@/lib/forgeFetchAll'
+import { selectAllPages, selectInChunks } from '@/lib/forgeInChunks'
 
 /**
  * Port slice 20: cranes & rigging notices through the shared notification service (forge_notification_events plus an
@@ -36,11 +37,11 @@ const riggingPath = (id: string) => `/cranes/rigging/${id}`
 const activeMemberIds = async (organizationId: string, userIds?: string[]) => {
   if (userIds && !userIds.length) return new Set<string>()
 
-  let query = db().from('organization_memberships').select('user_id').eq('organization_id', organizationId).eq('is_active', true)
+  const members = () => db().from('organization_memberships').select('user_id').eq('organization_id', organizationId).eq('is_active', true)
 
-  if (userIds) query = query.in('user_id', [...new Set(userIds)])
-
-  const { data, error } = await query
+  const { data, error } = userIds
+    ? await selectInChunks<{ user_id: string }>(userIds, chunk => members().in('user_id', chunk).order('user_id'))
+    : await selectAllPages<{ user_id: string }>((from, to) => members().order('user_id').range(from, to))
 
   if (error) throw new Error('Unable to load organization members: ' + error.message)
 
@@ -149,7 +150,9 @@ export const craneHoldersAt = async (organizationId: string, right: CraneRight, 
   const roleIds = [...new Set<string>((grants || []).map((row: any) => row.role_id))]
 
   const { data: roleUsers } = roleIds.length
-    ? await supabase.from('forge_tenant_user_roles').select('user_id').eq('organization_id', organizationId).in('role_id', roleIds)
+    ? await selectAllPages((from, to) =>
+        supabase.from('forge_tenant_user_roles').select('user_id').eq('organization_id', organizationId).in('role_id', roleIds).order('user_id').order('role_id').range(from, to)
+      )
     : { data: [] }
 
   const candidates = [...(await activeMemberIds(organizationId, [...new Set<string>([...(roleUsers || []), ...(overrides || [])].map((row: any) => row.user_id))]))]
@@ -506,7 +509,7 @@ export const runCraneCron = async ({ now = new Date() }: { now?: Date } = {}) =>
 
   const sources = await Promise.all(
     ['forge_cranes', 'forge_rigging_items', 'forge_crane_qualifications'].map(async table => {
-      const { data, error } = await supabase.from(table).select('organization_id').limit(100000)
+      const { data, error } = await selectAllPages((from, to) => supabase.from(table).select('organization_id').order('organization_id').order('id').range(from, to))
 
       if (error) throw new Error('Unable to load crane organizations: ' + error.message)
 

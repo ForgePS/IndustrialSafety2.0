@@ -5,6 +5,7 @@ import { Badge } from '@repo/ui/components/ui/badge'
 import { Button } from '@repo/ui/components/ui/button'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@repo/ui/components/ui/card'
 import { createServiceRoleClient } from '@repo/supabase/server'
+import { selectAll } from '@/lib/forgeInChunks'
 
 import { requireForgePlatformRole } from '@/lib/forgeCreatorAuth'
 
@@ -30,7 +31,7 @@ const TenantDetailPage = async ({ params }: { params: Promise<{ id: string }> })
     supabase.from('organizations').select('*').eq('id', id).maybeSingle(),
     supabase.from('locations').select('id, name, code, city, state_region, is_active').eq('organization_id', id).order('name'),
     supabase.from('divisions').select('id, name, code, is_active').eq('organization_id', id).order('name'),
-    supabase.from('organization_memberships').select('user_id, role, is_active').eq('organization_id', id),
+    selectAll<any>(supabase.from('organization_memberships').select('user_id, role, is_active').eq('organization_id', id).order('user_id')),
     supabase.from('forge_subscriptions').select('*, forge_plans(name)').eq('organization_id', id).order('created_at', { ascending: false }).limit(1),
     supabase.from('forge_tenant_roles').select('id, name, role_key, is_active').eq('organization_id', id).order('sort_order'),
     supabase.from('forge_tenant_entitlement_overrides').select('feature_id, enabled').eq('organization_id', id)

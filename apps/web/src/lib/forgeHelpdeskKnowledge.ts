@@ -1,6 +1,7 @@
 import { createServiceRoleClient } from '@repo/supabase/server'
 
 import { isUuid } from '@/lib/forgeHelpdeskAccess'
+import { selectAllPages } from '@/lib/forgeInChunks'
 
 const db = () => createServiceRoleClient() as any
 
@@ -181,7 +182,12 @@ export const getStaffArticle = async (id: string) => {
 
 export const getKnowledgeSearchAnalytics = async (sinceDays = 30) => {
   const since = new Date(Date.now() - sinceDays * 86400000).toISOString()
-  const { data } = await db().from('forge_support_knowledge_searches').select('query,result_count').gte('created_at', since).limit(5000)
+  // Up to 5,000 searches, read a page at a time (one request returns at most 1,000 rows).
+  const { data } = await selectAllPages<any>((from, to) =>
+    from >= 5000
+      ? Promise.resolve({ data: [], error: null })
+      : db().from('forge_support_knowledge_searches').select('query,result_count').gte('created_at', since).order('id').range(from, Math.min(to, 4999))
+  )
   const counts = new Map<string, { count: number; zero: number }>()
 
   for (const row of data || []) {

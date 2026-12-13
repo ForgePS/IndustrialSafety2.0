@@ -3,6 +3,7 @@ import { createServiceRoleClient } from '@repo/supabase/server'
 import type { EffectivePermission } from '@/lib/forgeEffectiveAccess'
 import { eventCloseBlockers, isUuid } from '@/lib/forgeEnvironmentalRules'
 import { fetchAllRows, inChunks } from '@/lib/forgeFetchAll'
+import { selectAllPages } from '@/lib/forgeInChunks'
 import { getTenantScopeAssignments } from '@/lib/forgeScope'
 
 /**
@@ -62,7 +63,9 @@ export const companyLocations = async (organizationId: string) => {
 }
 
 export const companyMembers = async (organizationId: string) => {
-  const { data } = await db().from('organization_memberships').select('user_id').eq('organization_id', organizationId).eq('is_active', true)
+  const { data } = await selectAllPages<any>((from, to) =>
+    db().from('organization_memberships').select('user_id').eq('organization_id', organizationId).eq('is_active', true).order('user_id').range(from, to)
+  )
   const names = await userNameMap(((data || []) as any[]).map(row => row.user_id))
 
   return [...names].map(([id, name]) => ({ id, name })).sort((a, b) => a.name.localeCompare(b.name))

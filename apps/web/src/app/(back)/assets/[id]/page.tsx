@@ -20,6 +20,7 @@ import { getLotoProceduresForAsset } from '@/lib/forgeLoto'
 import { isOpenLockout } from '@/lib/forgeLotoRules'
 import { getScopedPersonnel } from '@/lib/forgePersonnel'
 import { requireTenantPermission } from '@/lib/forgeTenantAuth'
+import { fetchInChunks } from '@/lib/forgeInChunks'
 import ForgeAiContextButton from '@/components/forge-ai/ForgeAiContextButton'
 import AssetScanPanels from '@/components/qr/AssetScanPanels'
 
@@ -137,11 +138,18 @@ const AssetDetailPage = async ({ params }: { params: Promise<{ id: string }> }) 
       .order('linked_at', { ascending: false })
     if (linkError) throw new Error('Unable to load related incidents: ' + linkError.message)
     if (links?.length) {
-      const { data: incidents, error: incidentError } = await supabase.from('forge_incidents')
-        .select('id, organization_id, incident_number, summary, status, reported_by_user_id, assigned_to_user_id, location_id, division_id')
-        .eq('organization_id', organizationId)
-        .in('id', links.map((link: any) => link.incident_id))
-      if (incidentError) throw new Error('Unable to load related incidents: ' + incidentError.message)
+      // In slices: an asset involved in many incidents would make one .in() list too long for the URL.
+      const incidents = await fetchInChunks<any>(
+        links.map((link: any) => link.incident_id),
+        chunk =>
+          supabase
+            .from('forge_incidents')
+            .select('id, organization_id, incident_number, summary, status, reported_by_user_id, assigned_to_user_id, location_id, division_id')
+            .eq('organization_id', organizationId)
+            .in('id', chunk)
+            .order('id'),
+        'Unable to load related incidents'
+      )
       const visible = await Promise.all((incidents || []).map(async (incident: any) => ({
         incident,
         allowed: await incidentWithinScope({

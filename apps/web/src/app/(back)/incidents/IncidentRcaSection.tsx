@@ -1,4 +1,5 @@
 import { createServiceRoleClient } from '@repo/supabase/server'
+import { selectAll } from '@/lib/forgeInChunks'
 
 import { rcaFromRow } from '@/lib/forgeIncidentRcaRules'
 import IncidentRcaPanel from './IncidentRcaPanel'
@@ -23,13 +24,13 @@ const IncidentRcaSection = async ({
   const [{ data: row, error }, { data: people }] = await Promise.all([
     supabase.from('forge_incident_rca').select('*').eq('organization_id', organizationId).eq('incident_id', incident.id).maybeSingle(),
     canEdit
-      ? supabase
+      ? selectAll<any>(supabase
           .from('forge_personnel')
           .select('id, first_name, last_name, employee_number')
           .eq('organization_id', organizationId)
           .is('archived_at', null)
           .order('last_name')
-          .order('first_name')
+          .order('first_name').order('id'))
       : Promise.resolve({ data: [] })
   ])
 

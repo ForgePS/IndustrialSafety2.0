@@ -3,6 +3,7 @@ import { redirect } from 'next/navigation'
 import type { Metadata } from 'next'
 import { Button } from '@repo/ui/components/ui/button'
 import { createServiceRoleClient } from '@repo/supabase/server'
+import { selectAll } from '@/lib/forgeInChunks'
 import AiActionQueue from './AiActionQueue'
 import { getForgeAiRuntimeContext } from '@/lib/forgeAiRuntime'
 
@@ -38,8 +39,8 @@ const ForgeAiActionsPage = async () => {
   const [{ data: approvals }, { data: registry }, { data: inspections }, { data: assets }] = await Promise.all([
     query,
     supabase.from('forge_ai_action_registry').select('*'),
-    supabase.from('forge_inspections').select('id, inspection_number').eq('organization_id', organizationId),
-    supabase.from('forge_assets').select('id, asset_number, name').eq('organization_id', organizationId)
+    selectAll<any>(supabase.from('forge_inspections').select('id, inspection_number').eq('organization_id', organizationId).order('id')),
+    selectAll<any>(supabase.from('forge_assets').select('id, asset_number, name').eq('organization_id', organizationId).order('id'))
   ])
 
   const actionByKey = new Map<string, any>((registry || []).map((item: any) => [item.action_key, item]))

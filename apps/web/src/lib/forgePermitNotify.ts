@@ -3,6 +3,7 @@ import { createServiceRoleClient } from '@repo/supabase/server'
 import { formatWhen } from '@/components/permits/format'
 import { getEffectiveTenantAccess } from '@/lib/forgeEffectiveAccess'
 import { isTenantFeatureAvailable } from '@/lib/forgeFeatureAvailability'
+import { byColumns, selectAllPages, selectInChunks } from '@/lib/forgeInChunks'
 import { companyTimeZone, covers, loadPermitSettings, PERMIT_COLUMNS, permitRights } from '@/lib/forgePermitAccess'
 import { PERMIT_TYPE_INFO, permitPath, type PermitSettings, type PermitType } from '@/lib/forgePermitRules'
 
@@ -31,11 +32,12 @@ type Notice = { userId: string; kind: string; dedupeKey: string; title: string; 
 const activeMemberIds = async (organizationId: string, userIds?: string[]) => {
   if (userIds && !userIds.length) return new Set<string>()
 
-  let query = db().from('organization_memberships').select('user_id').eq('organization_id', organizationId).eq('is_active', true)
+  const supabase = db()
+  const members = () => supabase.from('organization_memberships').select('user_id').eq('organization_id', organizationId).eq('is_active', true)
 
-  if (userIds) query = query.in('user_id', [...new Set(userIds)])
-
-  const { data, error } = await query
+  const { data, error } = userIds
+    ? await selectInChunks<any>(userIds, chunk => members().in('user_id', chunk).order('user_id'))
+    : await selectAllPages<any>((from, to) => members().order('user_id').range(from, to))
 
   if (error) throw new Error('Unable to load organization members: ' + error.message)
 
@@ -132,16 +134,22 @@ export const permitApproversAt = async (organizationId: string, locationId: stri
 
   if (!permissionIds.length) return []
 
-  const [{ data: grants }, { data: overrides }] = await Promise.all([
-    supabase.from('forge_tenant_role_permissions').select('role_id').in('permission_id', permissionIds).eq('allowed', true),
+  // The organization's role assignments first (every user can hold one, so paged), then which of those roles grant
+  // the permission: the same users as asking every role platform-wide, without sending thousands of role ids.
+  const [{ data: assigned }, { data: overrides }] = await Promise.all([
+    selectAllPages<any>((from, to) =>
+      supabase.from('forge_tenant_user_roles').select('user_id, role_id').eq('organization_id', organizationId).order('user_id').order('role_id').range(from, to)
+    ),
     supabase.from('forge_user_permission_overrides').select('user_id').eq('organization_id', organizationId).in('permission_id', permissionIds).eq('override_state', 'allow')
   ])
 
-  const roleIds = [...new Set<string>((grants || []).map((row: any) => row.role_id))]
+  const { data: grants } = await selectInChunks<any>(
+    (assigned || []).map((row: any) => row.role_id),
+    chunk => supabase.from('forge_tenant_role_permissions').select('role_id').in('role_id', chunk).in('permission_id', permissionIds).eq('allowed', true).order('role_id').order('permission_id')
+  )
 
-  const { data: roleUsers } = roleIds.length
-    ? await supabase.from('forge_tenant_user_roles').select('user_id').eq('organization_id', organizationId).in('role_id', roleIds)
-    : { data: [] }
+  const roleIds = new Set<string>((grants || []).map((row: any) => row.role_id))
+  const roleUsers = (assigned || []).filter((row: any) => roleIds.has(row.role_id))
 
   const candidates = [...(await activeMemberIds(organizationId, [...new Set<string>([...(roleUsers || []), ...(overrides || [])].map((row: any) => row.user_id))]))]
 
@@ -398,11 +406,9 @@ export const permitNoticesDue = (
 export const queuePermitNotices = async (organizationId: string, now = new Date()) => {
   const supabase = db()
 
-  const { data: permits, error } = await supabase
-    .from('forge_permits')
-    .select(PERMIT_COLUMNS)
-    .eq('organization_id', organizationId)
-    .in('status', ['approved', 'active', 'suspended'])
+  const { data: permits, error } = await selectAllPages<any>((from, to) =>
+    supabase.from('forge_permits').select(PERMIT_COLUMNS).eq('organization_id', organizationId).in('status', ['approved', 'active', 'suspended']).order('id').range(from, to)
+  )
 
   if (error) throw new Error('Unable to load open permits: ' + error.message)
 
@@ -416,20 +422,28 @@ export const queuePermitNotices = async (organizationId: string, now = new Date(
   const latestTests = new Map<string, { id: string; tested_at: string } | null>()
 
   if (spaceIds.length) {
-    const { data: entries } = await supabase.from('forge_permit_entries').select('permit_id').eq('organization_id', organizationId).in('permit_id', spaceIds).is('exited_at', null)
+    const { data: entries } = await selectInChunks<any>(spaceIds, chunk =>
+      supabase.from('forge_permit_entries').select('permit_id').eq('organization_id', organizationId).in('permit_id', chunk).is('exited_at', null).order('id')
+    )
 
     for (const row of (entries || []) as any[]) inside.set(row.permit_id, (inside.get(row.permit_id) || 0) + 1)
 
     const withPeople = [...inside.keys()]
 
     if (withPeople.length) {
-      const { data: tests } = await supabase
-        .from('forge_permit_gas_tests')
-        .select('id, permit_id, tested_at')
-        .eq('organization_id', organizationId)
-        .in('permit_id', withPeople)
-        .order('tested_at', { ascending: false })
-        .order('id', { ascending: false })
+      // A long entry gathers many gas tests; every one is read so each permit's newest is found.
+      const { data: tests } = await selectInChunks<any>(
+        withPeople,
+        chunk =>
+          supabase
+            .from('forge_permit_gas_tests')
+            .select('id, permit_id, tested_at')
+            .eq('organization_id', organizationId)
+            .in('permit_id', chunk)
+            .order('tested_at', { ascending: false })
+            .order('id', { ascending: false }),
+        byColumns('-tested_at', '-id')
+      )
 
       for (const row of (tests || []) as any[]) if (!latestTests.has(row.permit_id)) latestTests.set(row.permit_id, { id: row.id, tested_at: row.tested_at })
     }
@@ -497,7 +511,9 @@ export const queuePermitNotices = async (organizationId: string, now = new Date(
 
 /** The scheduled job: every organization with open permits. */
 export const runPermitCron = async ({ now = new Date() }: { now?: Date } = {}) => {
-  const { data, error } = await db().from('forge_permits').select('organization_id').in('status', ['approved', 'active', 'suspended'])
+  const { data, error } = await selectAllPages<any>((from, to) =>
+    db().from('forge_permits').select('organization_id').in('status', ['approved', 'active', 'suspended']).order('id').range(from, to)
+  )
 
   if (error) throw new Error('Unable to load permit organizations: ' + error.message)
 

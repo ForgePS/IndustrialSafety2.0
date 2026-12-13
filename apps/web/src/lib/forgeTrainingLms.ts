@@ -5,6 +5,7 @@ import { createServiceRoleClient } from '@repo/supabase/server'
 import type { EffectivePermission } from '@/lib/forgeEffectiveAccess'
 import { OSHA_TIME_ZONE } from '@/lib/forgeOsha'
 import { zonedDateTimeParts } from '@/lib/forgeOshaRules'
+import { selectAllPages, selectInChunks } from '@/lib/forgeInChunks'
 import { getScopedPersonnel } from '@/lib/forgePersonnel'
 import { personnelRecordWithinScope } from '@/lib/forgeScope'
 import { contentComplete, isOpenAssignment, matrixStatus } from '@/lib/forgeTrainingRules'
@@ -378,6 +379,14 @@ export const getPortalAssignments = async (organizationId: string, personnelId: 
 // Groups and the compliance matrix
 // ---------------------------------------------------------------------------
 
+/**
+ * Narrows a per-person query to `courseIds` when the list is short. A long list (every active course) beside 150 person
+ * ids would push the URL past the gateway's limit, so it is left out; callers look rows up by person and course, so the
+ * extra rows are ignored.
+ */
+const COURSE_FILTER_MAX = 50
+const courseFilter = (query: any, courseIds: string[]) => (courseIds.length <= COURSE_FILTER_MAX ? query.in('course_id', courseIds) : query)
+
 /** Creates assignments for group members who have no open assignment and no current completion. */
 export const assignGroupRequirements = async ({
   organizationId,
@@ -402,11 +411,16 @@ export const assignGroupRequirements = async ({
   const today = trainingTodayIso()
 
   const [{ data: members }, { data: requirements }] = await Promise.all([
-    supabase
-      .from('forge_training_group_members')
-      .select('personnel_id, forge_personnel!inner(organization_id, archived_at, location_id, division_id, auth_user_id, supervisor_user_id)')
-      .eq('group_id', groupId)
-      .eq('organization_id', organizationId),
+    // A group can hold every employee, more than one request returns.
+    selectAllPages<any>((from, to) =>
+      supabase
+        .from('forge_training_group_members')
+        .select('personnel_id, forge_personnel!inner(organization_id, archived_at, location_id, division_id, auth_user_id, supervisor_user_id)')
+        .eq('group_id', groupId)
+        .eq('organization_id', organizationId)
+        .order('personnel_id')
+        .range(from, to)
+    ),
 
     // Archived courses are never auto-assigned.
     supabase.from('forge_training_group_requirements').select('course_id, forge_training_courses!inner(is_active)').eq('group_id', groupId).eq('organization_id', organizationId).eq('forge_training_courses.is_active', true)
@@ -428,15 +442,33 @@ export const assignGroupRequirements = async ({
   if (!people.length || !courses.length) return { created: 0, skipped: 0, outOfScope, ids: [] as string[] }
 
   const [{ data: assignments }, { data: completions }] = await Promise.all([
-    supabase.from('forge_training_assignments').select('personnel_id, course_id, status, due_date').eq('organization_id', organizationId).in('personnel_id', people).in('course_id', courses),
-    supabase
-      .from('forge_training_completions')
-      .select('personnel_id, course_id, completed_at, expires_at, approval_status, result')
-      .eq('organization_id', organizationId)
-      .in('personnel_id', people)
-      .in('course_id', courses)
-      .is('archived_at', null)
+    selectInChunks<any>(people, chunk =>
+      courseFilter(supabase.from('forge_training_assignments').select('personnel_id, course_id, status, due_date').eq('organization_id', organizationId).in('personnel_id', chunk), courses).order('id')
+    ),
+    selectInChunks<any>(people, chunk =>
+      courseFilter(
+        supabase
+          .from('forge_training_completions')
+          .select('personnel_id, course_id, completed_at, expires_at, approval_status, result')
+          .eq('organization_id', organizationId)
+          .in('personnel_id', chunk)
+          .is('archived_at', null),
+        courses
+      ).order('id')
+    )
   ])
+
+  // Rows grouped by person and course, so a large group isn't a scan of every row per pair.
+  const pair = (personnelId: string, courseId: string) => `${personnelId}:${courseId}`
+  const group = (items: any[] | null) => {
+    const map = new Map<string, any[]>()
+
+    for (const item of items || []) map.set(pair(item.personnel_id, item.course_id), [...(map.get(pair(item.personnel_id, item.course_id)) || []), item])
+
+    return map
+  }
+  const completionsBy = group(completions)
+  const assignmentsBy = group(assignments)
 
   const rows: any[] = []
   let skipped = 0
@@ -444,8 +476,8 @@ export const assignGroupRequirements = async ({
   for (const personnelId of people) {
     for (const courseId of courses) {
       const status = matrixStatus({
-        completions: (completions || []).filter((item: any) => item.personnel_id === personnelId && item.course_id === courseId),
-        assignments: (assignments || []).filter((item: any) => item.personnel_id === personnelId && item.course_id === courseId),
+        completions: completionsBy.get(pair(personnelId, courseId)) || [],
+        assignments: assignmentsBy.get(pair(personnelId, courseId)) || [],
         required: true,
         todayIso: today
       }).status
@@ -510,8 +542,24 @@ export const getComplianceMatrix = async ({
   let people: any[] = await getScopedPersonnel({ organizationId, userId, permission: personnelPermission })
 
   const [{ data: memberships }, { data: requirements }, { data: courses }] = await Promise.all([
-    supabase.from('forge_training_group_members').select('group_id, personnel_id, forge_training_groups!inner(is_active)').eq('organization_id', organizationId),
-    supabase.from('forge_training_group_requirements').select('group_id, course_id, forge_training_groups!inner(is_active)').eq('organization_id', organizationId),
+    selectAllPages<any>((from, to) =>
+      supabase
+        .from('forge_training_group_members')
+        .select('group_id, personnel_id, forge_training_groups!inner(is_active)')
+        .eq('organization_id', organizationId)
+        .order('group_id')
+        .order('personnel_id')
+        .range(from, to)
+    ),
+    selectAllPages<any>((from, to) =>
+      supabase
+        .from('forge_training_group_requirements')
+        .select('group_id, course_id, forge_training_groups!inner(is_active)')
+        .eq('organization_id', organizationId)
+        .order('group_id')
+        .order('course_id')
+        .range(from, to)
+    ),
     supabase.from('forge_training_courses').select('id, title, course_code, validity_months').eq('organization_id', organizationId).eq('is_active', true).order('title')
   ])
 
@@ -551,19 +599,23 @@ export const getComplianceMatrix = async ({
 
   const [{ data: completions }, { data: assignments }] = personIds.length && courseIds.length
     ? await Promise.all([
-        supabase
-          .from('forge_training_completions')
-          .select('personnel_id, course_id, completed_at, expires_at, approval_status, result')
-          .eq('organization_id', organizationId)
-          .in('personnel_id', personIds)
-          .in('course_id', courseIds)
-          .is('archived_at', null),
-        supabase
-          .from('forge_training_assignments')
-          .select('personnel_id, course_id, status, due_date')
-          .eq('organization_id', organizationId)
-          .in('personnel_id', personIds)
-          .in('course_id', courseIds)
+        selectInChunks<any>(personIds, chunk =>
+          courseFilter(
+            supabase
+              .from('forge_training_completions')
+              .select('personnel_id, course_id, completed_at, expires_at, approval_status, result')
+              .eq('organization_id', organizationId)
+              .in('personnel_id', chunk)
+              .is('archived_at', null),
+            courseIds
+          ).order('id')
+        ),
+        selectInChunks<any>(personIds, chunk =>
+          courseFilter(
+            supabase.from('forge_training_assignments').select('personnel_id, course_id, status, due_date').eq('organization_id', organizationId).in('personnel_id', chunk),
+            courseIds
+          ).order('id')
+        )
       ])
     : [{ data: [] }, { data: [] }]
 

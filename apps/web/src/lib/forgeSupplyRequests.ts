@@ -2,6 +2,7 @@ import { createHash, randomBytes } from 'crypto'
 
 import { createServiceRoleClient } from '@repo/supabase/server'
 
+import { selectAllPages, selectInChunks } from '@/lib/forgeInChunks'
 import { tenantPermissionOrNull } from '@/lib/forgeLotoServer'
 import type { Grant } from '@/lib/forgeSupplyAccess'
 import { inScope } from '@/lib/forgeSupplyAccess'
@@ -304,16 +305,23 @@ export const requestCounts = async (organizationId: string, grant: Grant | null)
 
   if (!grant) return counts
 
-  const { data } = await inScope(
-    db()
-      .from('forge_supply_requests')
-      .select('status')
-      .eq('organization_id', organizationId)
-      .in('status', ['submitted', 'in_review', 'backordered', 'approved', 'ready', 'partially_fulfilled']),
-    grant
+  // One count per status, so the tabs don't stop at the 1,000 rows a request returns.
+  const results = await Promise.all(
+    ['submitted', 'in_review', 'backordered', 'approved', 'ready', 'partially_fulfilled'].map(async status => {
+      const { count } = await inScope(
+        db()
+          .from('forge_supply_requests')
+          .select('id', { count: 'exact', head: true })
+          .eq('organization_id', organizationId)
+          .eq('status', status),
+        grant
+      )
+
+      return [status, count || 0] as const
+    })
   )
 
-  for (const row of (data || []) as { status: string }[]) counts[row.status] = (counts[row.status] || 0) + 1
+  for (const [status, count] of results) if (count) counts[status] = count
 
   return counts
 }
@@ -377,16 +385,22 @@ export const requestRooms = async (organizationId: string) => {
 
 /** Active members of the company, for choosing who hears about a station's requests. */
 export const companyMembers = async (organizationId: string) => {
-  const { data } = await db()
-    .from('organization_memberships')
-    .select('user_id')
-    .eq('organization_id', organizationId)
-    .eq('is_active', true)
+  const { data } = await selectAllPages<any>((from, to) =>
+    db()
+      .from('organization_memberships')
+      .select('user_id')
+      .eq('organization_id', organizationId)
+      .eq('is_active', true)
+      .order('user_id')
+      .range(from, to)
+  )
 
   const ids = [...new Set<string>(((data || []) as any[]).map(row => row.user_id))]
 
   if (!ids.length) return [] as { id: string; name: string }[]
-  const { data: users } = await db().from('users').select('user_id, name, email').in('user_id', ids)
+  const { data: users } = await selectInChunks<any>(ids, chunk =>
+    db().from('users').select('user_id, name, email').in('user_id', chunk).order('user_id')
+  )
 
   return ((users || []) as any[])
     .map(row => ({ id: row.user_id as string, name: (row.name || row.email || 'Someone') as string }))
@@ -416,13 +430,17 @@ export const lineLabel = (
 export const linesForRequests = async (requestIds: string[]) => {
   if (!requestIds.length) return new Map<string, RequestLine[]>()
 
-  const { data } = await db()
-    .from('forge_supply_request_lines')
-    .select(
-      'id, request_id, line_number, item_id, variant_id, custom_name, custom_description, quantity_requested, quantity_approved, quantity_reserved, quantity_issued, status, expected_on, status_note'
-    )
-    .in('request_id', requestIds)
-    .order('line_number')
+  // Grouped by request below, and each request's lines come from one slice, so each keeps its line order.
+  const { data } = await selectInChunks<any>(requestIds, chunk =>
+    db()
+      .from('forge_supply_request_lines')
+      .select(
+        'id, request_id, line_number, item_id, variant_id, custom_name, custom_description, quantity_requested, quantity_approved, quantity_reserved, quantity_issued, status, expected_on, status_note'
+      )
+      .in('request_id', chunk)
+      .order('line_number')
+      .order('id')
+  )
 
   const out = new Map<string, RequestLine[]>()
 

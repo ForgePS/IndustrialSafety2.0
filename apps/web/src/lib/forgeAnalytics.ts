@@ -52,6 +52,7 @@ import { getScopedCompanyDrivers, getScopedDotRecords, getScopedDriverFiles } fr
 import { dotDueOverdueLabel } from '@/lib/forgeDotRules'
 import type { EffectivePermission } from '@/lib/forgeEffectiveAccess'
 import { fetchAllRows, inChunks } from '@/lib/forgeFetchAll'
+import { fetchInChunks } from '@/lib/forgeInChunks'
 import { formSubmissionScopeFilter } from '@/lib/forgeFormAccess'
 import { getScopedIncidents } from '@/lib/forgeIncidents'
 import { getScopedInspections } from '@/lib/forgeInspections'
@@ -228,12 +229,13 @@ export const loadSources = async ({ organizationId, userId, access, from, to, to
           const rows = (await getScopedIncidents(incidentsScope)).filter((row: any) => row.status !== 'draft')
           const people = new Map<string, string[]>()
 
-          for (const ids of inChunks(rows.map((row: any) => row.id as string))) {
-            const { data, error } = await db().from('forge_incident_people').select('incident_id, personnel_id').eq('organization_id', organizationId).in('incident_id', ids)
+          const links = await fetchInChunks<any>(
+            rows.map((row: any) => row.id as string),
+            ids => db().from('forge_incident_people').select('id, incident_id, personnel_id').eq('organization_id', organizationId).in('incident_id', ids).order('id'),
+            'Unable to load incident people'
+          )
 
-            if (error) throw new Error(error.message)
-            for (const link of data || []) if (link.personnel_id) people.set(link.incident_id, [...(people.get(link.incident_id) || []), link.personnel_id])
-          }
+          for (const link of links) if (link.personnel_id) people.set(link.incident_id, [...(people.get(link.incident_id) || []), link.personnel_id])
 
           return rows.map(
             (row: any): IncidentRow => ({

@@ -9,6 +9,7 @@ import AlertRoutesCard, { type AlertRoute } from './AlertRoutesCard'
 import { DEFAULT_ALERT_ROLE_KEYS } from '@/lib/forgeAiWatchNotify'
 import { getEffectiveTenantAccess } from '@/lib/forgeEffectiveAccess'
 import { getScopedForgeAiWatchAlerts } from '@/lib/forgeAiWatchAccess'
+import { selectAllPages, selectInChunks } from '@/lib/forgeInChunks'
 import { requireTenantPermission } from '@/lib/forgeTenantAuth'
 
 export const metadata: Metadata = { title: 'Forge AI Watch' }
@@ -59,18 +60,21 @@ const ForgeAiWatchPage = async () => {
           .eq('enabled', true)
           .order('created_at'),
         supabase.from('forge_tenant_roles').select('id, name, role_key').eq('organization_id', organizationId).order('name'),
-        supabase.from('organization_memberships').select('user_id').eq('organization_id', organizationId).eq('is_active', true)
+        selectAllPages<any>((from, to) =>
+          supabase.from('organization_memberships').select('user_id').eq('organization_id', organizationId).eq('is_active', true).order('user_id').range(from, to)
+        )
       ])
     : [{ data: [] }, { data: [] }, { data: [] }]
 
   const memberIds = (memberships || []).map((row: any) => row.user_id)
-  const { data: people } = memberIds.length
-    ? await supabase
-        .from('forge_personnel')
-        .select('auth_user_id, first_name, last_name')
-        .eq('organization_id', organizationId)
-        .in('auth_user_id', memberIds)
-    : { data: [] }
+  const { data: people } = await selectInChunks<any>(memberIds, chunk =>
+    supabase
+      .from('forge_personnel')
+      .select('auth_user_id, first_name, last_name')
+      .eq('organization_id', organizationId)
+      .in('auth_user_id', chunk)
+      .order('id')
+  )
   const nameOf = new Map((people || []).map((row: any) => [row.auth_user_id, [row.first_name, row.last_name].filter(Boolean).join(' ')]))
   const members = memberIds
     .map((id: string) => ({ id, label: nameOf.get(id) || 'Member without a personnel record' }))

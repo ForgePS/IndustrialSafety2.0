@@ -1,5 +1,6 @@
 import { createServiceRoleClient } from '@repo/supabase/server'
 import type { EffectivePermission } from '@/lib/forgeEffectiveAccess'
+import { selectAllPages } from '@/lib/forgeInChunks'
 import { getTenantScopeAssignments } from '@/lib/forgeScope'
 
 export const assetWithinScope = async ({
@@ -52,38 +53,43 @@ export const getScopedAssets = async ({
 }) => {
   const supabase = createServiceRoleClient() as any
 
-  let query = supabase
-    .from('forge_assets')
-    .select('*, locations(name, code), divisions(name, code), forge_personnel!forge_assets_custodian_personnel_id_fkey(first_name, last_name, employee_number)')
-    .eq('organization_id', organizationId)
-    .order('name')
+  // The register is every asset in scope, read a page at a time past the 1,000-row cap.
+  const base = () => {
+    const query = supabase
+      .from('forge_assets')
+      .select('*, locations(name, code), divisions(name, code), forge_personnel!forge_assets_custodian_personnel_id_fkey(first_name, last_name, employee_number)')
+      .eq('organization_id', organizationId)
+      .order('name')
+      .order('id')
 
-  if (!includeRetired) query = query.is('retired_at', null)
+    return includeRetired ? query : query.is('retired_at', null)
+  }
+  let scoped = (query: any) => query
 
   switch (permission.scope) {
     case 'organization':
       break
     case 'own':
     case 'assigned':
-      query = query.eq('custodian_user_id', userId)
+      scoped = query => query.eq('custodian_user_id', userId)
       break
     case 'location': {
       const { locationIds } = await getTenantScopeAssignments({ organizationId, userId })
       if (!locationIds.length) return []
-      query = query.in('location_id', locationIds)
+      scoped = query => query.in('location_id', locationIds)
       break
     }
     case 'division': {
       const { divisionIds } = await getTenantScopeAssignments({ organizationId, userId })
       if (!divisionIds.length) return []
-      query = query.in('division_id', divisionIds)
+      scoped = query => query.in('division_id', divisionIds)
       break
     }
     default:
       return []
   }
 
-  const { data, error } = await query
+  const { data, error } = await selectAllPages<any>((from, to) => scoped(base()).range(from, to))
   if (error) throw new Error('Unable to load assets: ' + error.message)
 
   return data || []

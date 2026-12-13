@@ -1,4 +1,5 @@
 import { createServiceRoleClient } from '@repo/supabase/server'
+import { selectAll } from '@/lib/forgeInChunks'
 import { writeForgeAudit } from './forgeAudit'
 import { writeRecordActivity } from './forgeRecordActivity'
 import {
@@ -109,13 +110,17 @@ export const listAcknowledgements = async ({
   }
 
   const supabase = createServiceRoleClient() as any
-  const { data, error } = await supabase
-    .from('forge_record_acknowledgements')
-    .select('*')
-    .eq('organization_id', organizationId)
-    .eq('resource_type', resourceType)
-    .eq('resource_id', resourceId)
-    .order('acknowledged_at', { ascending: false })
+  // One record can be acknowledged by more people than one request returns.
+  const { data, error } = await selectAll<any>(
+    supabase
+      .from('forge_record_acknowledgements')
+      .select('*')
+      .eq('organization_id', organizationId)
+      .eq('resource_type', resourceType)
+      .eq('resource_id', resourceId)
+      .order('acknowledged_at', { ascending: false })
+      .order('id')
+  )
   if (error) throw new Error(error.message)
   return (data || []) as Array<{
     id: string

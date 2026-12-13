@@ -8,6 +8,7 @@ import {
   type ReportRecord
 } from '@/lib/forgeReportRules'
 import { fetchAllRows } from '@/lib/forgeFetchAll'
+import { selectInChunks } from '@/lib/forgeInChunks'
 import type { Grant } from '@/lib/forgeSupplyAccess'
 import {
   companyTimeZone,
@@ -105,7 +106,7 @@ const userNames = async (ids: string[]) => {
   const unique = [...new Set(ids.filter(Boolean))]
 
   if (!unique.length) return new Map<string, string>()
-  const { data } = await db().from('users').select('user_id, name, email').in('user_id', unique)
+  const { data } = await selectInChunks<any>(unique, chunk => db().from('users').select('user_id, name, email').in('user_id', chunk).order('user_id'))
 
   return new Map<string, string>(((data || []) as any[]).map(row => [row.user_id, row.name || row.email]))
 }

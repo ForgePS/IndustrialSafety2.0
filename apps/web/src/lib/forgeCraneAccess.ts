@@ -4,6 +4,7 @@ import type { ChartPoint, CraneSettings, InspectionItem, LoadChart } from '@/lib
 import { isUuid, normalizeSettings } from '@/lib/forgeCraneRules'
 import type { EffectivePermission } from '@/lib/forgeEffectiveAccess'
 import { fetchAllRows, inChunks } from '@/lib/forgeFetchAll'
+import { byColumns, selectAllPages, selectInChunks } from '@/lib/forgeInChunks'
 import { getTenantScopeAssignments } from '@/lib/forgeScope'
 
 /**
@@ -287,17 +288,17 @@ export const assetsWithoutCraneProfile = async (organizationId: string, grant: G
 export const latestStatusChanges = async (organizationId: string, assetIds: string[]) => {
   const latest = new Map<string, { to_status: string; reason: string | null; notes: string | null; source: string; actor_name: string | null; actor_user_id: string | null; changed_at: string }>()
 
-  for (const chunk of inChunks(assetIds)) {
-    const { data } = await db()
+  const { data } = await selectInChunks(assetIds, chunk =>
+    db()
       .from('forge_asset_status_history')
       .select('asset_id, to_status, reason, notes, source, actor_name, actor_user_id, changed_at')
       .eq('organization_id', organizationId)
       .in('asset_id', chunk)
       .order('changed_at', { ascending: false })
-      .limit(5000)
+      .order('id')
+  )
 
-    for (const row of (data || []) as any[]) if (!latest.has(row.asset_id)) latest.set(row.asset_id, row)
-  }
+  for (const row of (data || []) as any[]) if (!latest.has(row.asset_id)) latest.set(row.asset_id, row)
 
   return latest
 }
@@ -359,19 +360,20 @@ export const loadInspection = async (organizationId: string, inspectionId: strin
 /** The latest shift (frequent) inspection per crane, from the last two weeks. */
 export const latestShiftInspections = async (organizationId: string, craneIds: string[]) => {
   const latest = new Map<string, any>()
-
-  for (const chunk of inChunks(craneIds)) {
-    const { data } = await db()
+  const since = new Date(Date.now() - 14 * 86400_000).toISOString()
+  const { data } = await selectInChunks(craneIds, chunk =>
+    db()
       .from('forge_crane_inspections')
       .select('id, crane_id, kind, inspected_on, performed_at, result, inspector_name, took_out_of_service')
       .eq('organization_id', organizationId)
       .eq('kind', 'frequent')
       .in('crane_id', chunk)
-      .gte('performed_at', new Date(Date.now() - 14 * 86400_000).toISOString())
+      .gte('performed_at', since)
       .order('performed_at', { ascending: false })
+      .order('id')
+  )
 
-    for (const row of (data || []) as any[]) if (!latest.has(row.crane_id)) latest.set(row.crane_id, row)
-  }
+  for (const row of (data || []) as any[]) if (!latest.has(row.crane_id)) latest.set(row.crane_id, row)
 
   return latest
 }
@@ -380,22 +382,20 @@ const DEFECT_COLUMNS =
   'id, crane_id, inspection_id, inspection_item_id, item_label, description, critical, status, reported_by_user_id, reported_by_personnel_id, reported_by_name, reported_at, resolved_by, resolved_at, resolution_note, maintenance_id'
 
 export const listCraneDefects = async ({ organizationId, craneIds, openOnly = false }: { organizationId: string; craneIds?: string[]; openOnly?: boolean }) => {
-  const run = async (ids?: string[]) => {
+  const query = (ids?: string[]) => {
     let query = db().from('forge_crane_defects').select(DEFECT_COLUMNS).eq('organization_id', organizationId)
 
     if (ids) query = query.in('crane_id', ids)
     if (openOnly) query = query.eq('status', 'open')
-    const { data } = await query.order('reported_at', { ascending: false }).order('id')
 
-    return (data || []) as any[]
+    return query.order('reported_at', { ascending: false }).order('id')
   }
 
-  if (!craneIds) return run()
-  const rows: any[] = []
+  const { data } = craneIds
+    ? await selectInChunks<any>(craneIds, chunk => query(chunk), byColumns('-reported_at', 'id'))
+    : await selectAllPages<any>((from, to) => query().range(from, to))
 
-  for (const chunk of inChunks(craneIds)) rows.push(...(await run(chunk)))
-
-  return rows
+  return (data || []) as any[]
 }
 
 export const loadCraneDefect = async (organizationId: string, defectId: string) => {

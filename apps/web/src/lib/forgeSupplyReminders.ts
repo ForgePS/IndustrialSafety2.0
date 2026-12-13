@@ -3,6 +3,7 @@ import { createServiceRoleClient } from '@repo/supabase/server'
 import { getEffectiveTenantAccess } from '@/lib/forgeEffectiveAccess'
 import { isTenantFeatureAvailable } from '@/lib/forgeFeatureAvailability'
 import { fetchAllRows } from '@/lib/forgeFetchAll'
+import { chunk, fetchInChunks, selectAllPages, selectInChunks } from '@/lib/forgeInChunks'
 import { nextScheduleRun, type ScheduleTiming } from '@/lib/forgeReportRules'
 import {
   companyTimeZone,
@@ -47,16 +48,20 @@ const activeMembers = async (organizationId: string, userIds: string[]) => {
 
   if (!ids.length) return [] as string[]
 
-  const { data, error } = await db()
-    .from('organization_memberships')
-    .select('user_id')
-    .eq('organization_id', organizationId)
-    .eq('is_active', true)
-    .in('user_id', ids)
+  const data = await fetchInChunks(
+    ids,
+    slice =>
+      db()
+        .from('organization_memberships')
+        .select('user_id')
+        .eq('organization_id', organizationId)
+        .eq('is_active', true)
+        .in('user_id', slice)
+        .order('user_id'),
+    'Unable to load organization members'
+  )
 
-  if (error) throw new Error('Unable to load organization members: ' + error.message)
-
-  return ((data || []) as any[]).map(row => row.user_id as string)
+  return (data as any[]).map(row => row.user_id as string)
 }
 
 /** Active members holding any of the given supplies permissions, with their supplies rights. */
@@ -67,29 +72,42 @@ const supplyHolders = async (organizationId: string, keys: string[] = Object.val
 
   if (!permissionIds.length) return [] as SupplyRights[]
 
+  // Role grants are read for every company's roles, so they and the role and override holders are read page by page.
   const [{ data: grants }, { data: overrides }] = await Promise.all([
-    supabase
-      .from('forge_tenant_role_permissions')
-      .select('role_id')
-      .in('permission_id', permissionIds)
-      .eq('allowed', true),
-    supabase
-      .from('forge_user_permission_overrides')
-      .select('user_id')
-      .eq('organization_id', organizationId)
-      .in('permission_id', permissionIds)
-      .eq('override_state', 'allow')
+    selectAllPages<any>((from, to) =>
+      supabase
+        .from('forge_tenant_role_permissions')
+        .select('role_id')
+        .in('permission_id', permissionIds)
+        .eq('allowed', true)
+        .order('role_id')
+        .order('permission_id')
+        .range(from, to)
+    ),
+    selectAllPages<any>((from, to) =>
+      supabase
+        .from('forge_user_permission_overrides')
+        .select('user_id')
+        .eq('organization_id', organizationId)
+        .in('permission_id', permissionIds)
+        .eq('override_state', 'allow')
+        .order('user_id')
+        .order('permission_id')
+        .range(from, to)
+    )
   ])
 
   const roleIds = [...new Set<string>(((grants || []) as any[]).map(row => row.role_id))]
 
-  const { data: roleUsers } = roleIds.length
-    ? await supabase
-        .from('forge_tenant_user_roles')
-        .select('user_id')
-        .eq('organization_id', organizationId)
-        .in('role_id', roleIds)
-    : { data: [] }
+  const { data: roleUsers } = await selectInChunks<any>(roleIds, slice =>
+    supabase
+      .from('forge_tenant_user_roles')
+      .select('user_id')
+      .eq('organization_id', organizationId)
+      .in('role_id', slice)
+      .order('user_id')
+      .order('role_id')
+  )
 
   const members = await activeMembers(
     organizationId,
@@ -447,17 +465,21 @@ export const queueSupplyReminders = async (organizationId: string, now = new Dat
     reminders.filter(item => item.kind === 'stock').map(item => `${item.subjectId}|${item.stage}`)
   )
 
-  const { data: stockLog } = await supabase
-    .from('forge_supply_notice_log')
-    .select('id, subject_id, stage')
-    .eq('organization_id', organizationId)
-    .eq('subject_kind', 'stock')
+  const { data: stockLog } = await selectAllPages<any>((from, to) =>
+    supabase
+      .from('forge_supply_notice_log')
+      .select('id, subject_id, stage')
+      .eq('organization_id', organizationId)
+      .eq('subject_kind', 'stock')
+      .order('id')
+      .range(from, to)
+  )
 
   const stale = ((stockLog || []) as any[])
     .filter(row => !current.has(`${row.subject_id}|${row.stage}`))
     .map(row => row.id)
 
-  if (stale.length) await supabase.from('forge_supply_notice_log').delete().in('id', stale)
+  for (const slice of chunk(stale)) await supabase.from('forge_supply_notice_log').delete().in('id', slice)
 
   if (!reminders.length) return { due: 0, sent: 0 }
 
@@ -517,11 +539,10 @@ export const queueSupplyReminders = async (organizationId: string, now = new Dat
 
 /** The scheduled job: every company with supply rooms and Safety Supplies turned on. */
 export const runSupplyReminderCron = async ({ now = new Date() }: { now?: Date } = {}) => {
-  const { data, error } = await db()
-    .from('forge_supply_locations')
-    .select('organization_id')
-    .is('archived_at', null)
-    .limit(100000)
+  // .limit() can't pass max_rows (1,000), so every company's rooms are read page by page.
+  const { data, error } = await selectAllPages<any>((from, to) =>
+    db().from('forge_supply_locations').select('organization_id').is('archived_at', null).order('id').range(from, to)
+  )
 
   if (error) throw new Error('Unable to load supplies organizations: ' + error.message)
 

@@ -8,6 +8,7 @@ import { DocumentPageHeader } from '@/components/documents/DocumentPageHeader'
 import VersionWorkflowButtons from '@/components/documents/VersionWorkflowButtons'
 import { documentWithinScope, grantFor, loadDocumentSettings, DOCUMENT_COLUMNS, VERSION_COLUMNS, type DocumentContext } from '@/lib/forgeDocumentAccess'
 import { canDecideVersion, formatBytes } from '@/lib/forgeDocumentRules'
+import { selectAllPages, selectInChunks } from '@/lib/forgeInChunks'
 import { requireTenantPermission } from '@/lib/forgeTenantAuth'
 
 export const metadata: Metadata = { title: 'Document Approvals' }
@@ -25,16 +26,25 @@ const ApprovalsPage = async () => {
   const supabase = createServiceRoleClient() as any
 
   const [{ data: versions }, settings] = await Promise.all([
-    supabase.from('forge_document_versions').select(VERSION_COLUMNS).eq('organization_id', organizationId).eq('status', 'in_review').order('submitted_at', { ascending: true }),
+    selectAllPages((from, to) =>
+      supabase
+        .from('forge_document_versions')
+        .select(VERSION_COLUMNS)
+        .eq('organization_id', organizationId)
+        .eq('status', 'in_review')
+        .order('submitted_at', { ascending: true })
+        .order('id')
+        .range(from, to)
+    ),
     loadDocumentSettings(organizationId)
   ])
 
   const list = (versions || []) as any[]
   const docIds = [...new Set(list.map(version => version.document_id as string))]
 
-  const { data: docRows } = docIds.length
-    ? await supabase.from('forge_documents').select(DOCUMENT_COLUMNS).eq('organization_id', organizationId).is('archived_at', null).in('id', docIds)
-    : { data: [] }
+  const { data: docRows } = await selectInChunks(docIds, chunk =>
+    supabase.from('forge_documents').select(DOCUMENT_COLUMNS).eq('organization_id', organizationId).is('archived_at', null).in('id', chunk).order('id')
+  )
 
   const approveGrant = grantFor(context, 'documents.approve')
   const manageGrant = grantFor(context, 'documents.manage')
@@ -47,7 +57,7 @@ const ApprovalsPage = async () => {
   const items = list.filter(version => docs.has(version.document_id))
   const submitterIds = [...new Set(items.map(version => version.submitted_by).filter(Boolean))]
 
-  const { data: users } = submitterIds.length ? await supabase.from('users').select('user_id, name, email').in('user_id', submitterIds) : { data: [] }
+  const { data: users } = await selectInChunks(submitterIds, chunk => supabase.from('users').select('user_id, name, email').in('user_id', chunk).order('user_id'))
   const names = new Map<string, string>(((users || []) as any[]).map(row => [row.user_id, row.name || row.email || 'Unknown user']))
 
   const rows = await Promise.all(

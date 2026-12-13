@@ -8,6 +8,7 @@ import { runForgeAiWatch } from '@/lib/forgeAiWatch'
 import { getScopedForgeAiWatchAlerts } from '@/lib/forgeAiWatchAccess'
 import { severityAtLeast } from '@/lib/forgeAiWatchPatterns'
 import { getEffectiveTenantAccess } from '@/lib/forgeEffectiveAccess'
+import { chunk, selectAllPages, selectInChunks } from '@/lib/forgeInChunks'
 
 type Route = {
   id: string | null
@@ -75,10 +76,12 @@ export const notifyForgeAiWatchAlerts = async ({ organizationId }: { organizatio
   const roleIds = routes.filter(route => route.tenant_role_id).map(route => route.tenant_role_id)
 
   const [{ data: roleMembers }, { data: memberships }] = await Promise.all([
-    roleIds.length
-      ? supabase.from('forge_tenant_user_roles').select('user_id, role_id').eq('organization_id', organizationId).in('role_id', roleIds)
-      : Promise.resolve({ data: [] }),
-    supabase.from('organization_memberships').select('user_id').eq('organization_id', organizationId).eq('is_active', true)
+    selectInChunks<any>(roleIds, slice =>
+      supabase.from('forge_tenant_user_roles').select('user_id, role_id').eq('organization_id', organizationId).in('role_id', slice).order('user_id').order('role_id')
+    ),
+    selectAllPages<any>((from, to) =>
+      supabase.from('organization_memberships').select('user_id').eq('organization_id', organizationId).eq('is_active', true).order('user_id').range(from, to)
+    )
   ])
 
   const active = new Set((memberships || []).map((row: any) => row.user_id))
@@ -209,11 +212,11 @@ export const notifyForgeAiWatchAlerts = async ({ organizationId }: { organizatio
       .eq('id', alert.id)
   }
 
-  if (quiet.length) {
+  for (const slice of chunk(quiet.map((alert: any) => alert.id as string))) {
     await supabase
       .from('forge_ai_watch_alerts')
       .update({ notified_at: now, notified_recipients: 0 })
-      .in('id', quiet.map((alert: any) => alert.id))
+      .in('id', slice)
       .is('notified_at', null)
   }
 

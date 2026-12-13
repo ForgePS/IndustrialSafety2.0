@@ -1,0 +1,216 @@
+/**
+ * A real company's size against the real server functions. Seeds a fresh organization with more people, incidents,
+ * training assignments and documents than one PostgREST request returns (max_rows = 1000), then calls the server
+ * code the pages use and checks that every row comes back, with no "URI too long" from a long .in() list:
+ * - getScopedPersonnel (personnel list), getScopedIncidents (incident list), getTrainingOverview (training),
+ *   loadLibraryDocuments (document library);
+ * - getDashboardData: its panels swallow errors and come back null, so each one is checked for a value and a count.
+ * Synthetic data only. The organization is deleted at the end (its rows cascade).
+ *
+ * Run: node --experimental-strip-types apps/web/tests/scale-db.cjs
+ * Needs NEXT_PUBLIC_SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY (read from apps/web/.env.local or .env if not set).
+ */
+const fs = require('fs')
+const path = require('path')
+const { register } = require('node:module')
+const { pathToFileURL } = require('node:url')
+
+for (const name of ['.env.local', '.env']) {
+  const envPath = path.join(__dirname, '..', name)
+
+  if (!fs.existsSync(envPath)) continue
+  for (const line of fs.readFileSync(envPath, 'utf8').split(/\r?\n/)) {
+    const match = line.match(/^([A-Z0-9_]+)=(.*)$/)
+
+    if (match && !process.env[match[1]]) process.env[match[1]] = match[2].replace(/^"|"$/g, '')
+  }
+}
+
+process.env.NEXT_PUBLIC_SUPABASE_URL ||= process.env.API_URL
+process.env.SUPABASE_SERVICE_ROLE_KEY ||= process.env.SERVICE_ROLE_KEY
+
+const API_URL = process.env.NEXT_PUBLIC_SUPABASE_URL
+const SERVICE_ROLE_KEY = process.env.SUPABASE_SERVICE_ROLE_KEY
+const ADMIN = '20000000-0000-4000-8000-000000000001'
+const RUN = Date.now().toString().slice(-7)
+
+// Sizes: each one passes the 1,000-row cap; 1,200 people make 8 slices of ids; 7 assignments per person put
+// 1,050 rows in one slice of 150 people, so a slice has to be paged too.
+const PEOPLE = 1200
+const INCIDENTS = 1100
+const COURSES = 7
+const DOCUMENTS = 1100
+
+register(pathToFileURL(path.join(__dirname, 'support/ts-alias-hooks.mjs')).href)
+
+const lib = name => import(pathToFileURL(path.join(__dirname, '../src/lib', name + '.ts')).href)
+
+async function request(pathname, options = {}) {
+  const response = await fetch(API_URL + pathname, {
+    method: options.method || 'GET',
+    headers: { apikey: SERVICE_ROLE_KEY, Authorization: 'Bearer ' + SERVICE_ROLE_KEY, 'Content-Type': 'application/json', Prefer: options.prefer || 'return=representation' },
+    body: options.body ? JSON.stringify(options.body) : undefined
+  })
+  const text = await response.text()
+  const data = text ? JSON.parse(text) : null
+
+  if (!response.ok) throw new Error(`${options.method || 'GET'} ${pathname.split('?')[0]}: ${(data && data.message) || response.status}`)
+
+  return data
+}
+
+/** Inserts rows 500 at a time and returns them (ids included) in insert order. */
+async function insertMany(table, rows) {
+  const out = []
+
+  for (let index = 0; index < rows.length; index += 500) out.push(...(await request('/rest/v1/' + table + '?select=id', { method: 'POST', body: rows.slice(index, index + 500) })))
+
+  return out
+}
+
+function assert(condition, message) {
+  if (!condition) throw new Error('FAIL: ' + message)
+  console.log('  ok - ' + message)
+}
+
+const pad = (n, width = 5) => String(n).padStart(width, '0')
+
+/** An organization-wide grant for each key, shaped like getEffectiveTenantAccess's rows. */
+const grants = keys =>
+  keys.map(permissionKey => ({
+    permissionId: permissionKey,
+    permissionKey,
+    name: permissionKey,
+    group: permissionKey.split('.')[0],
+    featureKey: null,
+    allowed: true,
+    scope: 'organization',
+    source: 'role',
+    assignedRoles: [],
+    overrideState: 'inherit'
+  }))
+
+async function main() {
+  if (!API_URL || !SERVICE_ROLE_KEY) throw new Error('Set NEXT_PUBLIC_SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY (or apps/web/.env.local).')
+
+  console.log('Scale checks: a company past the 1,000-row cap')
+
+  const [org] = await request('/rest/v1/organizations', { method: 'POST', body: { name: 'Scale Check ' + RUN, slug: 'scale-check-' + RUN, status: 'active', created_by: ADMIN } })
+  const ORG = org.id
+
+  try {
+    const today = new Date().toISOString().slice(0, 10)
+    const year = today.slice(0, 4)
+    const [location] = await request('/rest/v1/locations', { method: 'POST', body: { organization_id: ORG, name: 'Main plant', code: 'MAIN' } })
+
+    console.log(`  seeding ${PEOPLE} people, ${INCIDENTS} incidents, ${PEOPLE * COURSES} assignments, ${DOCUMENTS} documents ...`)
+
+    const people = await insertMany(
+      'forge_personnel',
+      Array.from({ length: PEOPLE }, (_, i) => ({
+        organization_id: ORG,
+        location_id: location.id,
+        first_name: 'Person',
+        last_name: 'Scale ' + pad(i),
+        employee_number: 'S' + pad(i),
+        employment_status: 'active',
+        created_by: ADMIN,
+        updated_by: ADMIN
+      }))
+    )
+
+    // Injuries this year, each awaiting review: the dashboard counts them and checks every one for an OSHA decision.
+    await insertMany(
+      'forge_incidents',
+      Array.from({ length: INCIDENTS }, (_, i) => ({
+        organization_id: ORG,
+        location_id: location.id,
+        incident_number: `SC-${RUN}-${pad(i)}`,
+        occurred_at: `${year}-01-01T00:00:00Z`,
+        summary: 'Scale incident ' + i,
+        status: 'submitted',
+        incident_type: 'injury',
+        involves_injury: true,
+        reported_by_user_id: ADMIN
+      }))
+    )
+
+    const courses = await insertMany(
+      'forge_training_courses',
+      Array.from({ length: COURSES }, (_, i) => ({ organization_id: ORG, title: `Scale course ${i}`, created_by: ADMIN, updated_by: ADMIN }))
+    )
+
+    // Every assignment is overdue, so the dashboard's overdue count must equal all of them.
+    await insertMany(
+      'forge_training_assignments',
+      people.flatMap(person => courses.map(course => ({ organization_id: ORG, course_id: course.id, personnel_id: person.id, status: 'assigned', due_date: '2020-01-01', assigned_by: ADMIN })))
+    )
+
+    await insertMany(
+      'forge_documents',
+      Array.from({ length: DOCUMENTS }, (_, i) => ({ organization_id: ORG, document_number: `SC-${pad(i)}`, name: `Scale document ${pad(i)}`, created_by: ADMIN, updated_by: ADMIN }))
+    )
+
+    const [{ getScopedPersonnel }, { getScopedIncidents }, { getTrainingOverview }, { loadLibraryDocuments }, { getDashboardData }] = await Promise.all([
+      lib('forgePersonnel'),
+      lib('forgeIncidents'),
+      lib('forgeTraining'),
+      lib('forgeDocumentLibraryServer'),
+      lib('forgeDashboard')
+    ])
+    const permission = grants(['x'])[0]
+    const scope = { organizationId: ORG, userId: ADMIN, permission }
+
+    const personnel = await getScopedPersonnel(scope)
+
+    assert(personnel.length === PEOPLE && new Set(personnel.map(row => row.id)).size === PEOPLE, `personnel list returns all ${PEOPLE} people, once each`)
+    assert(personnel.every((row, i) => i === 0 || personnel[i - 1].last_name <= row.last_name), 'personnel stay in name order across pages')
+
+    const incidents = await getScopedIncidents(scope)
+
+    assert(incidents.length === INCIDENTS && new Set(incidents.map(row => row.id)).size === INCIDENTS, `incident list returns all ${INCIDENTS} incidents, once each`)
+
+    const training = await getTrainingOverview(scope)
+
+    assert(training.assignments.length === PEOPLE * COURSES, `training returns all ${PEOPLE * COURSES} assignments (${PEOPLE} people in slices, each slice paged)`)
+    assert(new Set(training.assignments.map(row => row.id)).size === PEOPLE * COURSES, 'no assignment repeats across slices or pages')
+    assert(training.courses.length === COURSES, 'training returns the courses')
+
+    const documents = await loadLibraryDocuments({
+      user: { id: ADMIN },
+      activeOrganization: { id: ORG },
+      permission: { scope: 'organization' },
+      access: { effective: grants(['documents.view', 'documents.manage']) }
+    })
+
+    assert(documents.length === DOCUMENTS && new Set(documents.map(row => row.id)).size === DOCUMENTS, `document library returns all ${DOCUMENTS} documents, once each`)
+    assert(documents.every((row, i) => i === 0 || documents[i - 1].name <= row.name), 'documents stay in name order across pages')
+
+    const dashboard = await getDashboardData({
+      organizationId: ORG,
+      userId: ADMIN,
+      access: { effective: grants(['incidents.view', 'training.view', 'osha.view', 'tasks.view', 'corrective_actions.view', 'inspections.view', 'observations.view']) },
+      modules: []
+    })
+    const attention = Object.fromEntries((dashboard.attention || []).map(item => [item.key, item.count]))
+
+    assert(attention['incidents-review'] === INCIDENTS, `dashboard counts all ${INCIDENTS} incidents awaiting review`)
+    assert(attention['training-overdue'] === PEOPLE * COURSES, `dashboard counts all ${PEOPLE * COURSES} overdue assignments`)
+    assert(attention['osha-awaiting'] === INCIDENTS, `dashboard checks all ${INCIDENTS} injuries for an OSHA decision (a long id list, in slices)`)
+    assert(dashboard.incidentTrend && dashboard.incidentYears && dashboard.injuryHistory, 'dashboard incident panels load')
+    assert(dashboard.taskScheduler && dashboard.safetyIndex, 'dashboard task and safety index panels load')
+
+    console.log('All scale checks passed.')
+  } finally {
+    // One cascading delete of the organization passes the statement timeout at this size: empty the big tables first.
+    for (const table of ['forge_training_assignments', 'forge_training_courses', 'forge_documents', 'forge_incidents', 'forge_personnel', 'locations']) {
+      await request(`/rest/v1/${table}?organization_id=eq.${ORG}`, { method: 'DELETE', prefer: 'return=minimal' }).catch(error => console.error('cleanup: ' + error.message))
+    }
+    await request(`/rest/v1/organizations?id=eq.${ORG}`, { method: 'DELETE', prefer: 'return=minimal' }).catch(error => console.error('cleanup: ' + error.message))
+  }
+}
+
+main().catch(error => {
+  console.error(error.message)
+  process.exit(1)
+})

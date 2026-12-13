@@ -3,6 +3,7 @@ import type { Metadata } from 'next'
 import { Button } from '@repo/ui/components/ui/button'
 import { createServiceRoleClient } from '@repo/supabase/server'
 import KnowledgeManager, { type KnowledgeVersion } from './KnowledgeManager'
+import { byColumns, selectInChunks } from '@/lib/forgeInChunks'
 import { requireTenantPermission } from '@/lib/forgeTenantAuth'
 
 export const metadata: Metadata = { title: 'Forge AI Knowledge' }
@@ -20,15 +21,20 @@ const ForgeAiKnowledgePage = async () => {
     .order('updated_at', { ascending: false })
 
   const sourceIds = (sources || []).map((source: any) => source.id)
-  const { data: versions } = sourceIds.length
-    ? await supabase
+  // Versions of every source, newest version numbers first, then the first 500 (as one request with .limit(500) did).
+  const { data: allVersions } = await selectInChunks<any>(
+    sourceIds,
+    chunk =>
+      supabase
         .from('forge_ai_knowledge_source_versions')
         .select('source_id, version_number, origin, file_name, extractor, page_count, change_note, created_at')
         .eq('organization_id', organizationId)
-        .in('source_id', sourceIds)
+        .in('source_id', chunk)
         .order('version_number', { ascending: false })
-        .limit(500)
-    : { data: [] }
+        .order('id'),
+    byColumns('-version_number')
+  )
+  const versions = (allVersions || []).slice(0, 500)
 
   return (
     <div className='flex flex-col gap-6'>

@@ -2,6 +2,7 @@ import Link from 'next/link'
 import type { Metadata } from 'next'
 import { Button } from '@repo/ui/components/ui/button'
 import { createServiceRoleClient } from '@repo/supabase/server'
+import { selectAll } from '@/lib/forgeInChunks'
 
 import GroupManager from './GroupManager'
 import { personnelDisplayName } from '@/lib/forgePersonnelStructure'
@@ -17,14 +18,14 @@ const TrainingGroupsPage = async ({ searchParams }: { searchParams: Promise<Reco
 
   const [{ data: groups }, { data: memberCounts }, { data: requirementCounts }, { data: people }, { data: courses }] = await Promise.all([
     supabase.from('forge_training_groups').select('*').eq('organization_id', organizationId).order('is_active', { ascending: false }).order('name'),
-    supabase.from('forge_training_group_members').select('group_id').eq('organization_id', organizationId),
+    selectAll<any>(supabase.from('forge_training_group_members').select('group_id').eq('organization_id', organizationId).order('group_id').order('personnel_id')),
     supabase.from('forge_training_group_requirements').select('group_id').eq('organization_id', organizationId),
-    supabase
+    selectAll<any>(supabase
       .from('forge_personnel')
       .select('id, first_name, last_name, middle_name, preferred_name, suffix, employee_number')
       .eq('organization_id', organizationId)
       .is('archived_at', null)
-      .order('last_name'),
+      .order('last_name').order('id')),
     supabase.from('forge_training_courses').select('id, title, course_code').eq('organization_id', organizationId).eq('is_active', true).order('title')
   ])
 

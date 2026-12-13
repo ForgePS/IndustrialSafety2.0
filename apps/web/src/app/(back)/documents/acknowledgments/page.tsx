@@ -7,6 +7,7 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@
 import AcknowledgeButton from '@/components/documents/AcknowledgeButton'
 import { DocumentPageHeader } from '@/components/documents/DocumentPageHeader'
 import { pendingAcknowledgments } from '@/lib/forgeDocumentAccess'
+import { selectInChunks } from '@/lib/forgeInChunks'
 import { requireTenantPermission } from '@/lib/forgeTenantAuth'
 
 export const metadata: Metadata = { title: 'Documents To Read' }
@@ -36,9 +37,9 @@ const AcknowledgmentsPage = async () => {
 
   const versionIds = pending.map(doc => doc.current_version_id as string)
 
-  const { data: versions } = versionIds.length
-    ? await supabase.from('forge_document_versions').select('id, version_number, file_name, effective_on, change_summary').eq('organization_id', organizationId).in('id', versionIds)
-    : { data: [] }
+  const { data: versions } = await selectInChunks(versionIds, chunk =>
+    supabase.from('forge_document_versions').select('id, version_number, file_name, effective_on, change_summary').eq('organization_id', organizationId).in('id', chunk).order('id')
+  )
 
   const versionById = new Map<string, any>(((versions || []) as any[]).map(row => [row.id, row]))
   const done = ((history || []) as any[]).filter(row => row.forge_documents && !row.forge_documents.archived_at)

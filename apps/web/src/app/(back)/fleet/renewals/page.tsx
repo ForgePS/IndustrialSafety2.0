@@ -9,6 +9,7 @@ import { VehiclePill } from '@/components/fleet/VehicleStatusBadge'
 import { loadFleetSettings } from '@/lib/forgeFleetAccess'
 import { daysUntil, registrationDueDate, renewalBucket, RENEWAL_BUCKET_LABELS, vehicleDisplayName } from '@/lib/forgeFleetRules'
 import { DOCUMENT_TYPE_LABELS, allowedKeys, loadScopedVehicles } from '@/lib/forgeFleetVehicles'
+import { selectInChunks } from '@/lib/forgeInChunks'
 import { requireTenantPermission } from '@/lib/forgeTenantAuth'
 
 export const metadata: Metadata = { title: 'Fleet Renewals' }
@@ -36,15 +37,18 @@ const RenewalsPage = async ({ searchParams }: { searchParams: Promise<{ kind?: s
   const warningDays = settings.renewal_warning_days
   const byId = new Map(vehicles.map(vehicle => [vehicle.id as string, vehicle]))
 
-  const { data: documents } = byId.size
-    ? await (createServiceRoleClient() as any)
-        .from('forge_fleet_documents')
-        .select('id, vehicle_id, document_type, title, file_name, expires_on')
-        .eq('organization_id', organizationId)
-        .is('archived_at', null)
-        .not('expires_on', 'is', null)
-        .in('vehicle_id', [...byId.keys()])
-    : { data: [] }
+  const supabase = createServiceRoleClient() as any
+
+  const { data: documents } = await selectInChunks<any>([...byId.keys()], slice =>
+    supabase
+      .from('forge_fleet_documents')
+      .select('id, vehicle_id, document_type, title, file_name, expires_on')
+      .eq('organization_id', organizationId)
+      .is('archived_at', null)
+      .not('expires_on', 'is', null)
+      .in('vehicle_id', slice)
+      .order('id')
+  )
 
   const items: Item[] = []
 

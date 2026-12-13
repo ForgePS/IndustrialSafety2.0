@@ -6,6 +6,7 @@ import { runOpenAiForgeAssistant } from '@/lib/forgeAiProvider'
 import { searchKnowledge, parseKnowledgeBody } from '@/lib/forgeHelpdeskKnowledge'
 import { findSimilarTickets, getHelpdeskSettings } from '@/lib/forgeHelpdeskData'
 import { aiSuggestionLabels, priorityLabels, HELPDESK_ACTIVE_STATUSES } from '@/lib/forgeHelpdesk'
+import { selectInChunks } from '@/lib/forgeInChunks'
 
 const db = () => createServiceRoleClient() as any
 
@@ -382,7 +383,9 @@ export const generateTicketSuggestion = async ({
       if (ticket.assigned_team_id) memberQuery = memberQuery.eq('team_id', ticket.assigned_team_id)
       const { data: members } = await memberQuery
       const ids = [...new Set((members || []).map((m: any) => m.user_id))]
-      const { data: load } = ids.length ? await db().from('forge_support_tickets').select('assigned_user_id').in('assigned_user_id', ids).in('status', HELPDESK_ACTIVE_STATUSES) : { data: [] }
+      const { data: load } = await selectInChunks<any>(ids as string[], chunk =>
+        db().from('forge_support_tickets').select('assigned_user_id').in('assigned_user_id', chunk).in('status', HELPDESK_ACTIVE_STATUSES).order('id')
+      )
       const { data: names } = ids.length ? await db().from('users').select('user_id,name').in('user_id', ids) : { data: [] }
 
       const ranked = ids

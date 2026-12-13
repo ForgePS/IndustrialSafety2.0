@@ -3,6 +3,7 @@ import { createServiceRoleClient } from '@repo/supabase/server'
 import { getEffectiveTenantAccess } from '@/lib/forgeEffectiveAccess'
 import { isTenantFeatureAvailable } from '@/lib/forgeFeatureAvailability'
 import { fetchAllRows } from '@/lib/forgeFetchAll'
+import { fetchInChunks, selectAllPages, selectInChunks } from '@/lib/forgeInChunks'
 import { covers, mfgRights } from '@/lib/forgeManufacturingAccess'
 import type { MfgRights } from '@/lib/forgeManufacturingAccess'
 import type { DueGap, DueHazard, DueLine, DueStop } from '@/lib/forgeManufacturingRules'
@@ -104,21 +105,38 @@ const mfgHolders = async (organizationId: string) => {
 
   if (!permissionIds.length) return [] as MfgRights[]
 
+  // Role grants are read for every company's roles, so they and the role and override holders are read page by page.
   const [{ data: grants }, { data: overrides }] = await Promise.all([
-    supabase.from('forge_tenant_role_permissions').select('role_id').in('permission_id', permissionIds).eq('allowed', true),
-    supabase.from('forge_user_permission_overrides').select('user_id').eq('organization_id', organizationId).in('permission_id', permissionIds).eq('override_state', 'allow')
+    selectAllPages<any>((from, to) =>
+      supabase.from('forge_tenant_role_permissions').select('role_id').in('permission_id', permissionIds).eq('allowed', true).order('role_id').order('permission_id').range(from, to)
+    ),
+    selectAllPages<any>((from, to) =>
+      supabase
+        .from('forge_user_permission_overrides')
+        .select('user_id')
+        .eq('organization_id', organizationId)
+        .in('permission_id', permissionIds)
+        .eq('override_state', 'allow')
+        .order('user_id')
+        .order('permission_id')
+        .range(from, to)
+    )
   ])
 
   const roleIds = [...new Set<string>((grants || []).map((row: any) => row.role_id))]
-  const { data: roleUsers } = roleIds.length ? await supabase.from('forge_tenant_user_roles').select('user_id').eq('organization_id', organizationId).in('role_id', roleIds) : { data: [] }
+  const { data: roleUsers } = await selectInChunks<any>(roleIds, chunk =>
+    supabase.from('forge_tenant_user_roles').select('user_id').eq('organization_id', organizationId).in('role_id', chunk).order('user_id').order('role_id')
+  )
   const userIds = [...new Set<string>([...(roleUsers || []), ...(overrides || [])].map((row: any) => row.user_id))]
 
   if (!userIds.length) return []
-  const { data: members, error } = await supabase.from('organization_memberships').select('user_id').eq('organization_id', organizationId).eq('is_active', true).in('user_id', userIds)
+  const members = await fetchInChunks(
+    userIds,
+    chunk => supabase.from('organization_memberships').select('user_id').eq('organization_id', organizationId).eq('is_active', true).in('user_id', chunk).order('user_id'),
+    'Unable to load organization members'
+  )
 
-  if (error) throw new Error('Unable to load organization members: ' + error.message)
-
-  return Promise.all(((members || []) as any[]).map(async row => mfgRights(organizationId, row.user_id, await getEffectiveTenantAccess({ organizationId, userId: row.user_id }))))
+  return Promise.all((members as any[]).map(async row => mfgRights(organizationId, row.user_id, await getEffectiveTenantAccess({ organizationId, userId: row.user_id }))))
 }
 
 /** Scheduled notices for one organization. */
@@ -250,7 +268,10 @@ export const queueMfgNotices = async (organizationId: string, now = new Date()) 
 
 /** The scheduled job: every organization with production lines and Manufacturing Safety turned on. */
 export const runMfgCron = async ({ now = new Date() }: { now?: Date } = {}) => {
-  const { data, error } = await db().from('forge_mfg_lines').select('organization_id').neq('status', 'archived').limit(100000)
+  // .limit() can't pass max_rows (1,000), so every company's rows are read page by page.
+  const { data, error } = await selectAllPages<any>((from, to) =>
+    db().from('forge_mfg_lines').select('organization_id').neq('status', 'archived').order('id').range(from, to)
+  )
 
   if (error) throw new Error('Unable to load manufacturing organizations: ' + error.message)
 

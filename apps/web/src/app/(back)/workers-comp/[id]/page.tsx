@@ -4,6 +4,7 @@ import type { Metadata } from 'next'
 import { Badge } from '@repo/ui/components/ui/badge'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@repo/ui/components/ui/card'
 import { createServiceRoleClient } from '@repo/supabase/server'
+import { selectAll } from '@/lib/forgeInChunks'
 
 import { WcCaseEditor, WcMedicalPanel, WcRestrictionsPanel, WcWeeklyPanel, WcWorkStatusPanel } from './WcCasePanels'
 import WcFormsPanel from './forms/WcFormsPanel'
@@ -107,12 +108,12 @@ const WcCasePage = async ({ params }: { params: Promise<{ id: string }> }) => {
 
   const [{ data: personnelRows }, { data: incidentRows }, { data: locationRows }] = editable
     ? await Promise.all([
-        supabase
+        selectAll<any>(supabase
           .from('forge_personnel')
           .select('id, first_name, middle_name, last_name, suffix, employee_number, archived_at')
           .eq('organization_id', organizationId)
           .order('last_name')
-          .order('first_name'),
+          .order('first_name').order('id')),
         incidentView
           ? supabase
               .from('forge_incidents')
