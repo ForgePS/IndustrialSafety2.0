@@ -14,6 +14,7 @@ import {
 } from '@/lib/forgeFleetNotifyRules'
 import type { FleetNotice, NoticeVehicle, RecipientScope, ScopeGrant } from '@/lib/forgeFleetNotifyRules'
 import { REMOVED_STATUSES, todayIso } from '@/lib/forgeFleetRules'
+import { chunk, selectAllPages, selectInChunks } from '@/lib/forgeInChunks'
 import { getTenantScopeAssignments } from '@/lib/forgeScope'
 
 /**
@@ -50,15 +51,18 @@ const permissionCandidates = async (organizationId: string) => {
 
   const roleIds = [...new Set<string>((grants || []).map((row: any) => row.role_id))]
 
-  const { data: roleUsers } = roleIds.length
-    ? await supabase.from('forge_tenant_user_roles').select('user_id').eq('organization_id', organizationId).in('role_id', roleIds)
-    : { data: [] }
+  // Role ids come from every company's roles, so read them in slices.
+  const { data: roleUsers } = await selectInChunks<any>(roleIds, slice =>
+    supabase.from('forge_tenant_user_roles').select('user_id').eq('organization_id', organizationId).in('role_id', slice).order('user_id').order('role_id')
+  )
 
   const ids = [...new Set<string>([...(roleUsers || []), ...(overrides || [])].map((row: any) => row.user_id))]
 
   if (!ids.length) return []
 
-  const { data: members } = await supabase.from('organization_memberships').select('user_id').eq('organization_id', organizationId).eq('is_active', true).in('user_id', ids)
+  const { data: members } = await selectInChunks<any>(ids, slice =>
+    supabase.from('organization_memberships').select('user_id').eq('organization_id', organizationId).eq('is_active', true).in('user_id', slice).order('user_id')
+  )
 
   return [...new Set<string>((members || []).map((row: any) => row.user_id))]
 }
@@ -102,14 +106,18 @@ export const collectFleetNotices = async (organizationId: string, now = new Date
   const settings = await loadFleetSettings(organizationId)
   const warningDays = settings.renewal_warning_days
 
-  const { data: vehicleRows, error } = await supabase
-    .from('forge_fleet_vehicles')
-    .select(
-      'id, organization_id, vehicle_number, unit_number, year, make, model, status, mileage, location_id, division_id, assigned_driver_personnel_id, registration_renewal_date, registration_renewal_month, insurance_expires_on, annual_inspection_due_on'
-    )
-    .eq('organization_id', organizationId)
-    .is('archived_at', null)
-    .not('status', 'in', `(${REMOVED_STATUSES.join(',')})`)
+  const { data: vehicleRows, error } = await selectAllPages<any>((from, to) =>
+    supabase
+      .from('forge_fleet_vehicles')
+      .select(
+        'id, organization_id, vehicle_number, unit_number, year, make, model, status, mileage, location_id, division_id, assigned_driver_personnel_id, registration_renewal_date, registration_renewal_month, insurance_expires_on, annual_inspection_due_on'
+      )
+      .eq('organization_id', organizationId)
+      .is('archived_at', null)
+      .not('status', 'in', `(${REMOVED_STATUSES.join(',')})`)
+      .order('id')
+      .range(from, to)
+  )
 
   if (error) throw new Error('Unable to load vehicles: ' + error.message)
 
@@ -122,25 +130,37 @@ export const collectFleetNotices = async (organizationId: string, now = new Date
   const dvirCutoff = new Date(now.getTime() - 24 * 3_600_000).toISOString()
 
   const [{ data: maintenance }, { data: dvirs }, { data: documents }] = await Promise.all([
-    supabase
-      .from('forge_fleet_maintenance')
-      .select('id, vehicle_id, maintenance_number, title, status, due_on, due_mileage')
-      .eq('organization_id', organizationId)
-      .eq('status', 'open'),
-    supabase
-      .from('forge_fleet_dvirs')
-      .select('id, vehicle_id, dvir_number, status, created_at, archived_at')
-      .eq('organization_id', organizationId)
-      .eq('status', 'open')
-      .is('archived_at', null)
-      .lt('created_at', dvirCutoff),
-    supabase
-      .from('forge_fleet_documents')
-      .select('id, vehicle_id, title, file_name, document_type, expires_on, archived_at')
-      .eq('organization_id', organizationId)
-      .is('archived_at', null)
-      .not('expires_on', 'is', null)
-      .lte('expires_on', horizon)
+    selectAllPages<any>((from, to) =>
+      supabase
+        .from('forge_fleet_maintenance')
+        .select('id, vehicle_id, maintenance_number, title, status, due_on, due_mileage')
+        .eq('organization_id', organizationId)
+        .eq('status', 'open')
+        .order('id')
+        .range(from, to)
+    ),
+    selectAllPages<any>((from, to) =>
+      supabase
+        .from('forge_fleet_dvirs')
+        .select('id, vehicle_id, dvir_number, status, created_at, archived_at')
+        .eq('organization_id', organizationId)
+        .eq('status', 'open')
+        .is('archived_at', null)
+        .lt('created_at', dvirCutoff)
+        .order('id')
+        .range(from, to)
+    ),
+    selectAllPages<any>((from, to) =>
+      supabase
+        .from('forge_fleet_documents')
+        .select('id, vehicle_id, title, file_name, document_type, expires_on, archived_at')
+        .eq('organization_id', organizationId)
+        .is('archived_at', null)
+        .not('expires_on', 'is', null)
+        .lte('expires_on', horizon)
+        .order('id')
+        .range(from, to)
+    )
   ])
 
   for (const vehicle of vehicles.values()) notices.push(...vehicleNotices(vehicle, warningDays, now))
@@ -191,7 +211,9 @@ const queueDigest = async (organizationId: string, userId: string, notices: Flee
   const claimed = new Set(fresh.map(row => `${row.kind}|${row.subject_id}|${row.due_key}`))
   const items = notices.filter(notice => claimed.has(`${notice.kind}|${notice.subjectId}|${notice.dueKey}`))
   const logIds = fresh.map(row => row.id)
-  const release = () => supabase.from('forge_fleet_notice_log').delete().in('id', logIds)
+  const release = async () => {
+    for (const ids of chunk(logIds)) await supabase.from('forge_fleet_notice_log').delete().in('id', ids)
+  }
   const digest = fleetDigest(items, now)
 
   const { data: event, error } = await supabase
@@ -243,7 +265,7 @@ const queueDigest = async (organizationId: string, userId: string, notices: Flee
     throw new Error('Unable to queue the fleet reminder delivery: ' + deliveryError.message)
   }
 
-  await supabase.from('forge_fleet_notice_log').update({ event_id: event.id }).in('id', logIds)
+  for (const ids of chunk(logIds)) await supabase.from('forge_fleet_notice_log').update({ event_id: event.id }).in('id', ids)
 
   return items.length
 }
@@ -284,7 +306,9 @@ export const queueFleetReminders = async (organizationId: string, now = new Date
 
 /** The scheduled job: every organization with fleet vehicles and the Fleet feature turned on. */
 export const runFleetCron = async ({ now = new Date() }: { now?: Date } = {}) => {
-  const { data, error } = await db().from('forge_fleet_vehicles').select('organization_id').is('archived_at', null)
+  const { data, error } = await selectAllPages<any>((from, to) =>
+    db().from('forge_fleet_vehicles').select('organization_id').is('archived_at', null).order('id').range(from, to)
+  )
 
   if (error) throw new Error('Unable to load fleet organizations: ' + error.message)
 

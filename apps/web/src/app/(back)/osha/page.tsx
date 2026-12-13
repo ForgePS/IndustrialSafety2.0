@@ -23,6 +23,7 @@ import { OSHA_CASE_OUTCOME_LABELS, OSHA_RECORDABILITY_LABELS, form300PrintIssues
 import type { OshaCaseOutcome, OshaRecordability } from '@/lib/forgeOshaRules'
 import { getPersonnelStructureOptions } from '@/lib/forgePersonnelStructure'
 import { requireTenantPermission } from '@/lib/forgeTenantAuth'
+import { byColumns, selectInChunks } from '@/lib/forgeInChunks'
 
 export const metadata: Metadata = { title: 'OSHA Recordkeeping' }
 
@@ -47,19 +48,24 @@ const OshaPage = async ({ searchParams }: { searchParams: Promise<Record<string,
   // any UTC offset, then narrowed exactly, so every incident lands in exactly one year.
   const supabase = createServiceRoleClient() as any
 
-  const pendingIncidents = selectedIds.length
-    ? (
-        await supabase
-          .from('forge_incidents')
-          .select('id, incident_number, summary, occurred_at, location_id, division_id, reported_by_personnel_id, locations(name), forge_osha_cases(id, status)')
-          .eq('organization_id', organizationId)
-          .in('location_id', selectedIds)
-          .or('involves_injury.eq.true,incident_type.eq.injury,osha_review_flag.eq.true')
-          .gte('occurred_at', `${year - 1}-12-31`)
-          .lt('occurred_at', `${year + 1}-01-02`)
-          .order('occurred_at', { ascending: false })
-      ).data || []
-    : []
+  const pendingIncidents =
+    (
+      await selectInChunks<any>(
+        selectedIds,
+        chunk =>
+          supabase
+            .from('forge_incidents')
+            .select('id, incident_number, summary, occurred_at, location_id, division_id, reported_by_personnel_id, locations(name), forge_osha_cases(id, status)')
+            .eq('organization_id', organizationId)
+            .in('location_id', chunk)
+            .or('involves_injury.eq.true,incident_type.eq.injury,osha_review_flag.eq.true')
+            .gte('occurred_at', `${year - 1}-12-31`)
+            .lt('occurred_at', `${year + 1}-01-02`)
+            .order('occurred_at', { ascending: false })
+            .order('id'),
+        byColumns('-occurred_at', 'id')
+      )
+    ).data || []
 
   const awaitingReview = pendingIncidents.filter(
     (incident: any) =>
@@ -89,14 +95,20 @@ const OshaPage = async ({ searchParams }: { searchParams: Promise<Record<string,
 
   const [{ data: injuredPeople }, structure] = anyOpenable
     ? await Promise.all([
-        supabase
-          .from('forge_incident_people')
-          .select('incident_id, personnel_id, created_at')
-          .eq('organization_id', organizationId)
-          .in('incident_id', awaitingReview.map((incident: any) => incident.id))
-          .eq('role', 'injured')
-          .not('personnel_id', 'is', null)
-          .order('created_at'),
+        selectInChunks<any>(
+          awaitingReview.map((incident: any) => incident.id),
+          chunk =>
+            supabase
+              .from('forge_incident_people')
+              .select('incident_id, personnel_id, created_at')
+              .eq('organization_id', organizationId)
+              .in('incident_id', chunk)
+              .eq('role', 'injured')
+              .not('personnel_id', 'is', null)
+              .order('created_at')
+              .order('id'),
+          byColumns('created_at', 'id')
+        ),
         getPersonnelStructureOptions({ organizationId })
       ])
     : [{ data: [] }, null]

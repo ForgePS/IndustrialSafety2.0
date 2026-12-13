@@ -2,6 +2,7 @@ import { createServiceRoleClient } from '@repo/supabase/server'
 
 import { vehicleScopeFilter } from '@/lib/forgeFleetAccess'
 import { REMOVED_STATUSES, vehicleDisplayName } from '@/lib/forgeFleetRules'
+import { selectAllPages } from '@/lib/forgeInChunks'
 import { getQrConfigOptions, getScopedLocationIds } from '@/lib/forgeQr'
 
 /** Locations and fleet vehicles in the user's scope, published forms and active inspection templates for the QR form. */
@@ -43,17 +44,20 @@ export const loadQrFormOptions = async ({
   }
 
   // Fleet vehicles: not removed, not archived, inside the user's QR Management scope (fleet scope rules).
-  let vehicleQuery = supabase
-    .from('forge_fleet_vehicles')
-    .select('id, vehicle_number, unit_number, year, make, model, status')
-    .eq('organization_id', organizationId)
-    .is('archived_at', null)
-    .not('status', 'in', `(${REMOVED_STATUSES.join(',')})`)
-    .order('vehicle_number')
+  const { data: vehicleRows } = await selectAllPages<any>((from, to) => {
+    let vehicleQuery = supabase
+      .from('forge_fleet_vehicles')
+      .select('id, vehicle_number, unit_number, year, make, model, status')
+      .eq('organization_id', organizationId)
+      .is('archived_at', null)
+      .not('status', 'in', `(${REMOVED_STATUSES.join(',')})`)
+      .order('vehicle_number')
+      .order('id')
 
-  if (vehicleFilter !== null) vehicleQuery = vehicleQuery.or(vehicleFilter)
+    if (vehicleFilter !== null) vehicleQuery = vehicleQuery.or(vehicleFilter)
 
-  const { data: vehicleRows } = await vehicleQuery
+    return vehicleQuery.range(from, to)
+  })
 
   const vehicles = (vehicleRows || []).map((item: any) => ({ id: item.id as string, label: (item.vehicle_number + ' · ' + vehicleDisplayName(item)) as string }))
 
@@ -61,11 +65,13 @@ export const loadQrFormOptions = async ({
   let areas: Array<{ id: string; label: string }> = []
 
   if (locationIds === null || locationIds.length) {
-    let areaQuery = supabase.from('forge_areas').select('id, name, code, locations(name)').eq('organization_id', organizationId).is('archived_at', null).order('name')
+    const { data: areaRows } = await selectAllPages<any>((from, to) => {
+      let areaQuery = supabase.from('forge_areas').select('id, name, code, locations(name)').eq('organization_id', organizationId).is('archived_at', null).order('name').order('id')
 
-    if (locationIds) areaQuery = areaQuery.in('location_id', locationIds)
+      if (locationIds) areaQuery = areaQuery.in('location_id', locationIds)
 
-    const { data: areaRows } = await areaQuery
+      return areaQuery.range(from, to)
+    })
 
     areas = (areaRows || []).map((item: any) => ({ id: item.id as string, label: [item.name, item.locations?.name].filter(Boolean).join(' · ') as string }))
   }

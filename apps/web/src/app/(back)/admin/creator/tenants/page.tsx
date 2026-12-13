@@ -1,5 +1,6 @@
 import type { Metadata } from 'next'
 import { createServiceRoleClient } from '@repo/supabase/server'
+import { selectAll } from '@/lib/forgeInChunks'
 import Tenants from './Tenants'
 import type { TenantListItem } from './Tenants'
 import { requireForgePlatformRole } from '@/lib/forgeCreatorAuth'
@@ -18,8 +19,8 @@ const TenantsPage = async () => {
     { data: plans }
   ] = await Promise.all([
     supabase.from('organizations').select('*').order('name'),
-    supabase.from('locations').select('organization_id'),
-    supabase.from('organization_memberships').select('organization_id').eq('is_active', true),
+    selectAll<any>(supabase.from('locations').select('organization_id').order('id')),
+    selectAll<any>(supabase.from('organization_memberships').select('organization_id').eq('is_active', true).order('organization_id').order('user_id')),
     supabase.from('forge_subscriptions').select('organization_id, plan_id, status, created_at').order('created_at', { ascending: false }),
     supabase.from('forge_plans').select('id, name')
   ])

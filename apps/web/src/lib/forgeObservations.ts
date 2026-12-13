@@ -7,6 +7,7 @@ import {
   type RiskCalculationResult
 } from '@/lib/forgeRiskMatrix'
 import { getTenantScopeAssignments } from '@/lib/forgeScope'
+import { selectAll } from '@/lib/forgeInChunks'
 
 export type ObservationRow = {
   id: string
@@ -209,6 +210,7 @@ export const listObservations = async ({
     .eq('organization_id', organizationId)
     .order('occurred_at', { ascending: false })
     .order('created_at', { ascending: false })
+    .order('id')
 
   query = applyListFilters(query, filters)
 
@@ -282,7 +284,8 @@ export const listObservations = async ({
       return []
   }
 
-  const { data, error } = await query
+  // Read past the 1,000-row cap a page at a time.
+  const { data, error } = await selectAll<any>(query)
   if (error) throw new Error('Unable to load Observations: ' + error.message)
 
   return data || []

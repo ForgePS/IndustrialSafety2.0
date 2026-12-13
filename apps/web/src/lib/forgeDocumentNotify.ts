@@ -15,6 +15,7 @@ import {
   type NoticeText
 } from '@/lib/forgeDocumentNotifyRules'
 import { todayIso } from '@/lib/forgeDocumentRules'
+import { selectAllPages, selectInChunks } from '@/lib/forgeInChunks'
 
 /**
  * Port slice 12: Document Control notices through the shared notification service (forge_notification_events
@@ -39,11 +40,11 @@ type Notice = NoticeText & { userId: string; kind: string; dedupeKey: string }
 const activeMemberIds = async (organizationId: string, userIds?: string[]) => {
   if (userIds && !userIds.length) return new Set<string>()
 
-  let query = db().from('organization_memberships').select('user_id').eq('organization_id', organizationId).eq('is_active', true)
+  const members = () => db().from('organization_memberships').select('user_id').eq('organization_id', organizationId).eq('is_active', true)
 
-  if (userIds) query = query.in('user_id', [...new Set(userIds)])
-
-  const { data, error } = await query
+  const { data, error } = userIds
+    ? await selectInChunks<{ user_id: string }>(userIds, chunk => members().in('user_id', chunk).order('user_id'))
+    : await selectAllPages<{ user_id: string }>((from, to) => members().order('user_id').range(from, to))
 
   if (error) throw new Error('Unable to load organization members: ' + error.message)
 
@@ -148,7 +149,9 @@ const permissionCandidates = async (organizationId: string, permissionKeys: stri
   const roleIds = [...new Set<string>((grants || []).map((row: any) => row.role_id))]
 
   const { data: roleUsers } = roleIds.length
-    ? await supabase.from('forge_tenant_user_roles').select('user_id').eq('organization_id', organizationId).in('role_id', roleIds)
+    ? await selectAllPages((from, to) =>
+        supabase.from('forge_tenant_user_roles').select('user_id').eq('organization_id', organizationId).in('role_id', roleIds).order('user_id').order('role_id').range(from, to)
+      )
     : { data: [] }
 
   const ids = [...new Set<string>([...(roleUsers || []), ...(overrides || [])].map((row: any) => row.user_id))]
@@ -300,14 +303,18 @@ export const queueDocumentReviewReminders = async (organizationId: string, now =
   const settings = await loadDocumentSettings(organizationId)
   const warningDays = settings.review_warning_days
 
-  const { data: docs, error } = await supabase
-    .from('forge_documents')
-    .select('id, organization_id, document_number, name, status, archived_at, review_due_on, owner_user_id, created_by, location_id')
-    .eq('organization_id', organizationId)
-    .eq('status', 'published')
-    .is('archived_at', null)
-    .not('review_due_on', 'is', null)
-    .lte('review_due_on', addDays(todayIso(now), warningDays))
+  const { data: docs, error } = await selectAllPages((from, to) =>
+    supabase
+      .from('forge_documents')
+      .select('id, organization_id, document_number, name, status, archived_at, review_due_on, owner_user_id, created_by, location_id')
+      .eq('organization_id', organizationId)
+      .eq('status', 'published')
+      .is('archived_at', null)
+      .not('review_due_on', 'is', null)
+      .lte('review_due_on', addDays(todayIso(now), warningDays))
+      .order('id')
+      .range(from, to)
+  )
 
   if (error) throw new Error('Unable to load documents due for review: ' + error.message)
 
@@ -373,7 +380,17 @@ export const queueDocumentReviewReminders = async (organizationId: string, now =
 
 /** The scheduled job: every organization with published documents that have a review date. */
 export const runDocumentCron = async ({ now = new Date() }: { now?: Date } = {}) => {
-  const { data, error } = await db().from('forge_documents').select('organization_id').eq('status', 'published').is('archived_at', null).not('review_due_on', 'is', null)
+  const { data, error } = await selectAllPages((from, to) =>
+    db()
+      .from('forge_documents')
+      .select('organization_id')
+      .eq('status', 'published')
+      .is('archived_at', null)
+      .not('review_due_on', 'is', null)
+      .order('organization_id')
+      .order('id')
+      .range(from, to)
+  )
 
   if (error) throw new Error('Unable to load document organizations: ' + error.message)
 

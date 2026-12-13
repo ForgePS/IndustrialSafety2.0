@@ -17,6 +17,7 @@ import {
   type VehicleType
 } from '@/lib/forgeFleetRules'
 import { allowedKeys, loadScopedVehicles, personName } from '@/lib/forgeFleetVehicles'
+import { selectInChunks } from '@/lib/forgeInChunks'
 import { requireTenantPermission } from '@/lib/forgeTenantAuth'
 
 export const metadata: Metadata = { title: 'Fleet' }
@@ -50,12 +51,14 @@ const FleetDashboardPage = async () => {
   const ids = vehicles.map(vehicle => vehicle.id as string)
   const mileageById = new Map(vehicles.map(vehicle => [vehicle.id as string, vehicle.mileage as number | null]))
 
-  const [defects, maintenance] = ids.length
-    ? await Promise.all([
-        supabase.from('forge_fleet_dvir_defects').select('id, vehicle_id').eq('organization_id', organizationId).eq('status', 'open').in('vehicle_id', ids),
-        supabase.from('forge_fleet_maintenance').select('id, vehicle_id, status, due_on, due_mileage').eq('organization_id', organizationId).eq('status', 'open').in('vehicle_id', ids)
-      ])
-    : [{ data: [] }, { data: [] }]
+  const [defects, maintenance] = await Promise.all([
+    selectInChunks<any>(ids, slice =>
+      supabase.from('forge_fleet_dvir_defects').select('id, vehicle_id').eq('organization_id', organizationId).eq('status', 'open').in('vehicle_id', slice).order('id')
+    ),
+    selectInChunks<any>(ids, slice =>
+      supabase.from('forge_fleet_maintenance').select('id, vehicle_id, status, due_on, due_mileage').eq('organization_id', organizationId).eq('status', 'open').in('vehicle_id', slice).order('id')
+    )
+  ])
 
   const count = (status: string) => vehicles.filter(vehicle => vehicle.status === status).length
   const insured = vehicles.filter(vehicle => vehicle.insurance_status === 'insured').length

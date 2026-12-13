@@ -1,5 +1,6 @@
 import type { Metadata } from 'next'
 import { createServiceRoleClient } from '@repo/supabase/server'
+import { selectAll } from '@/lib/forgeInChunks'
 
 import StructureManager from './StructureManager'
 import type { DepartmentRow, PositionRow } from './StructureManager'
@@ -25,17 +26,17 @@ const PersonnelStructurePage = async () => {
     supabase.from('forge_positions').select('*').eq('organization_id', organizationId).order('is_active', { ascending: false }).order('name'),
     supabase.from('locations').select('id, name, code').eq('organization_id', organizationId).eq('is_active', true).order('name'),
     supabase.from('divisions').select('id, name, code').eq('organization_id', organizationId).eq('is_active', true).order('name'),
-    supabase
+    selectAll<any>(supabase
       .from('forge_personnel')
       .select('id, first_name, last_name, middle_name, preferred_name, suffix')
       .eq('organization_id', organizationId)
       .is('archived_at', null)
-      .order('last_name'),
-    supabase
+      .order('last_name').order('id')),
+    selectAll<any>(supabase
       .from('forge_personnel')
       .select('department_id, position_id')
       .eq('organization_id', organizationId)
-      .is('archived_at', null)
+      .is('archived_at', null).order('id'))
   ])
 
   const departmentCounts = new Map<string, number>()

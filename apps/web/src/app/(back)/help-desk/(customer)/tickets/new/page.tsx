@@ -3,6 +3,7 @@ import { createServiceRoleClient } from '@repo/supabase/server'
 
 import { isUuid, requireHelpdeskCustomer } from '@/lib/forgeHelpdeskAccess'
 import { getHelpdeskCatalog, getHelpdeskSettings } from '@/lib/forgeHelpdeskData'
+import { byColumns, selectInChunks } from '@/lib/forgeInChunks'
 import NewTicketForm from './NewTicketForm'
 
 export const metadata: Metadata = { title: 'Submit a Ticket' }
@@ -16,11 +17,13 @@ const NewTicketPage = async ({ searchParams }: { searchParams: Promise<{ assist?
     getHelpdeskCatalog(),
     getHelpdeskSettings(),
     (() => {
-      let query = db.from('locations').select('id,name').eq('organization_id', access.organizationId).eq('is_active', true).order('name')
+      const query = () => db.from('locations').select('id,name').eq('organization_id', access.organizationId).eq('is_active', true).order('name')
 
-      if (!access.has('helpdesk.ticket.view_tenant')) query = query.in('id', access.locationIds.length ? access.locationIds : ['00000000-0000-0000-0000-000000000000'])
+      if (!access.has('helpdesk.ticket.view_tenant')) {
+        return selectInChunks<any>(access.locationIds, chunk => query().in('id', chunk).order('id'), byColumns('name', 'id')).then((r: any) => r.data || [])
+      }
 
-      return query.then((r: any) => r.data || [])
+      return query().then((r: any) => r.data || [])
     })(),
     isUuid(params.assist)
       ? db

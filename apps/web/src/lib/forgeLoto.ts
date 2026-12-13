@@ -3,6 +3,7 @@ import { createServiceRoleClient } from '@repo/supabase/server'
 import type { EffectivePermission } from '@/lib/forgeEffectiveAccess'
 import { assetWithinScope, getScopedAssets } from '@/lib/forgeAssets'
 import { fetchAllRows } from '@/lib/forgeFetchAll'
+import { byColumns, fetchInChunks, selectInChunks } from '@/lib/forgeInChunks'
 import { lockHolderFromKey, lockHolderKey, searchTermForIlike, type LockoutSearch } from '@/lib/forgeLotoList'
 import { getScopedPersonnel } from '@/lib/forgePersonnel'
 import { storage } from '@/lib/platform/storage'
@@ -66,20 +67,22 @@ export const getScopedLotoProcedures = async ({
 
   if (!assetIds.length) return []
 
-  let query = supabase
-    .from('forge_loto_procedures')
-    .select('*, forge_assets(id, asset_number, name, status, condition, location_id, division_id, locations(name, code), divisions(name, code))')
-    .eq('organization_id', organizationId)
-    .in('asset_id', assetIds)
-    .order('updated_at', { ascending: false })
+  return fetchInChunks(
+    assetIds,
+    chunk => {
+      let query = supabase
+        .from('forge_loto_procedures')
+        .select('*, forge_assets(id, asset_number, name, status, condition, location_id, division_id, locations(name, code), divisions(name, code))')
+        .eq('organization_id', organizationId)
+        .in('asset_id', chunk)
 
-  if (!includeRetired) query = query.neq('status', 'retired')
+      if (!includeRetired) query = query.neq('status', 'retired')
 
-  const { data, error } = await query
-
-  if (error) throw new Error('Unable to load LOTO procedures: ' + error.message)
-
-  return data || []
+      return query.order('updated_at', { ascending: false }).order('id')
+    },
+    'Unable to load LOTO procedures',
+    byColumns('-updated_at', 'id')
+  )
 }
 
 export const getLotoProcedureDetail = async ({
@@ -190,18 +193,23 @@ export const getLotoPhotos = async ({
 
   const supabase = createServiceRoleClient() as any
 
-  const { data, error } = await supabase
-    .from('forge_loto_photos')
-    .select('id, procedure_id, energy_source_id, storage_path, file_name, content_type, caption, annotations, sort_order, created_at')
-    .eq('organization_id', organizationId)
-    .in('procedure_id', procedureIds)
-    .order('sort_order')
-    .order('created_at')
-
-  if (error) throw new Error('Unable to load LOTO photos: ' + error.message)
+  const data = await fetchInChunks(
+    procedureIds,
+    chunk =>
+      supabase
+        .from('forge_loto_photos')
+        .select('id, procedure_id, energy_source_id, storage_path, file_name, content_type, caption, annotations, sort_order, created_at')
+        .eq('organization_id', organizationId)
+        .in('procedure_id', chunk)
+        .order('sort_order')
+        .order('created_at')
+        .order('id'),
+    'Unable to load LOTO photos',
+    byColumns('sort_order', 'created_at', 'id')
+  )
 
   return Promise.all(
-    (data || []).map(async (photo: any) => {
+    data.map(async (photo: any) => {
       const { url } = await storage().createSignedUrl('forge-loto', photo.storage_path, 60 * 30)
 
       return {
@@ -275,9 +283,27 @@ export const getScopedLockouts = async ({
   if (!assetIds.length) return []
 
   const supabase = createServiceRoleClient() as any
+  const inScope = new Set(assetIds)
 
-  // Filters are kept as steps so the query can be rebuilt for each page (`all` pages through everything).
-  const filters: ((query: any) => any)[] = []
+  // A company can have thousands of assets, too many for one URL, so the lockout query runs per slice of asset ids.
+  // Id lists found by the searches below are grouped by asset, so each slice only carries the ids on its own assets.
+  // Filters are kept as steps so the query can be rebuilt for each slice and page.
+  const filters: ((query: any, chunk: Set<string>) => any)[] = []
+
+  /** Ids per asset, from rows carrying the id and its asset. */
+  const idsByAsset = (rows: Array<{ id: string; asset_id: string | null }>) => {
+    const map = new Map<string, Set<string>>()
+
+    for (const row of rows) {
+      if (!row.asset_id || !inScope.has(row.asset_id)) continue
+      if (!map.has(row.asset_id)) map.set(row.asset_id, new Set())
+      map.get(row.asset_id)!.add(row.id)
+    }
+
+    return map
+  }
+
+  const idsIn = (map: Map<string, Set<string>>, chunk: Set<string>) => [...chunk].flatMap(assetId => [...(map.get(assetId) || [])])
 
   if (search?.procedure) filters.push(query => query.eq('procedure_id', search.procedure))
 
@@ -285,18 +311,22 @@ export const getScopedLockouts = async ({
   const holder = search?.holder ? lockHolderFromKey(search.holder) : null
 
   if (holder) {
-    let locks = supabase.from('forge_loto_application_locks').select('application_id').eq('organization_id', organizationId)
+    const lockRows = await fetchAllRows(() => {
+      const locks = supabase.from('forge_loto_application_locks').select('id, application_id, forge_loto_applications!inner(asset_id)').eq('organization_id', organizationId)
 
-    locks = 'personnelId' in holder ? locks.eq('personnel_id', holder.personnelId) : locks.is('personnel_id', null).ilike('holder_name', holder.name.replace(/\*/g, '').replace(/[\\%_]/g, match => '\\' + match))
+      return ('personnelId' in holder
+        ? locks.eq('personnel_id', holder.personnelId)
+        : locks.is('personnel_id', null).ilike('holder_name', holder.name.replace(/\*/g, '').replace(/[\\%_]/g, match => '\\' + match))
+      ).order('id')
+    }, 'Unable to search lockouts')
 
-    const { data: lockRows, error: lockError } = await locks
+    const held = idsByAsset(lockRows.map((row: any) => ({ id: row.application_id, asset_id: row.forge_loto_applications?.asset_id })))
 
-    if (lockError) throw new Error('Unable to search lockouts: ' + lockError.message)
+    if (!held.size) return []
 
-    const ids = Array.from(new Set((lockRows || []).map((row: any) => row.application_id as string)))
-
-    if (!ids.length) return []
-    filters.push(query => query.in('id', ids))
+    // Only assets where that holder had a lock can match.
+    assetIds = assetIds.filter(id => held.has(id))
+    filters.push((query, chunk) => query.in('id', idsIn(held, chunk)))
   }
 
   // Text: lockout number, work, equipment, procedure, holder name or lock / tag ID.
@@ -308,15 +338,16 @@ export const getScopedLockouts = async ({
     const [{ data: lockRows }, { data: procedureRows }] = await Promise.all([
       supabase
         .from('forge_loto_application_locks')
-        .select('application_id')
+        .select('application_id, forge_loto_applications!inner(asset_id)')
         .eq('organization_id', organizationId)
         .or(`holder_name.ilike.${like},lock_tag_id.ilike.${like}`)
         .limit(1000),
+
+      // Procedures on assets in scope; the scope is checked below rather than sent as an asset id list.
       supabase
         .from('forge_loto_procedures')
-        .select('id')
+        .select('id, asset_id')
         .eq('organization_id', organizationId)
-        .in('asset_id', assetIds)
         .or(`procedure_number.ilike.${like},title.ilike.${like}`)
         .limit(1000)
     ])
@@ -324,41 +355,50 @@ export const getScopedLockouts = async ({
     const lower = term.toLowerCase()
 
     const matchingAssets = assets
-      .filter((asset: any) => assetIds.includes(asset.id))
+      .filter((asset: any) => inScope.has(asset.id))
       .filter((asset: any) => [asset.name, asset.asset_number].some(value => String(value || '').toLowerCase().includes(lower)))
       .map((asset: any) => asset.id as string)
 
-    const clauses = [`lockout_number.ilike.${like}`, `work_description.ilike.${like}`]
-    const lockIds = Array.from(new Set((lockRows || []).map((row: any) => row.application_id as string)))
+    const lockIds = idsByAsset((lockRows || []).map((row: any) => ({ id: row.application_id, asset_id: row.forge_loto_applications?.asset_id })))
+    const procedureIds = idsByAsset(procedureRows || [])
 
-    if (lockIds.length) clauses.push(`id.in.(${lockIds.join(',')})`)
-    if (procedureRows?.length) clauses.push(`procedure_id.in.(${procedureRows.map((row: any) => row.id).join(',')})`)
-    if (matchingAssets.length) clauses.push(`asset_id.in.(${matchingAssets.join(',')})`)
+    filters.push((query, chunk) => {
+      const clauses = [`lockout_number.ilike.${like}`, `work_description.ilike.${like}`]
+      const chunkLocks = idsIn(lockIds, chunk)
+      const chunkProcedures = idsIn(procedureIds, chunk)
+      const chunkAssets = matchingAssets.filter(id => chunk.has(id))
 
-    filters.push(query => query.or(clauses.join(',')))
+      if (chunkLocks.length) clauses.push(`id.in.(${chunkLocks.join(',')})`)
+      if (chunkProcedures.length) clauses.push(`procedure_id.in.(${chunkProcedures.join(',')})`)
+      if (chunkAssets.length) clauses.push(`asset_id.in.(${chunkAssets.join(',')})`)
+
+      return query.or(clauses.join(','))
+    })
   }
 
-  const build = () =>
-    filters.reduce(
-      (query, apply) => apply(query),
-      supabase
-        .from('forge_loto_applications')
-        .select(LOCKOUT_SELECT)
-        .eq('organization_id', organizationId)
-        .in('asset_id', assetIds)
-        .order('started_at', { ascending: false })
-        .order('id')
+  const build = (chunk: string[]) => {
+    const slice = new Set(chunk)
+
+    return filters.reduce(
+      (query, apply) => apply(query, slice),
+      supabase.from('forge_loto_applications').select(LOCKOUT_SELECT).eq('organization_id', organizationId).in('asset_id', chunk)
     )
+  }
 
-  // `all` (reports): every status, paged past the API's 1,000-row cap.
-  if (view === 'all') return fetchAllRows(build, 'Unable to load lockouts')
+  const newest = byColumns('-started_at', 'id')
+  const ordered = (query: any) => query.order('started_at', { ascending: false }).order('id')
 
-  const query = view === 'open' ? build().in('status', ['in_progress', 'verified']) : build().in('status', ['completed', 'canceled']).limit(200)
-  const { data, error } = await query
+  // `all` (reports): every status, each slice paged past the API's 1,000-row cap.
+  if (view === 'all') return fetchInChunks(assetIds, chunk => ordered(build(chunk)), 'Unable to load lockouts', newest)
 
-  if (error) throw new Error('Unable to load lockouts: ' + error.message)
+  // `history`: the newest 200 of each slice hold the newest 200 overall.
+  if (view === 'history') {
+    const rows = await fetchInChunks(assetIds, chunk => ordered(build(chunk).in('status', ['completed', 'canceled'])).limit(200), 'Unable to load lockouts', newest)
 
-  return data || []
+    return rows.slice(0, 200)
+  }
+
+  return fetchInChunks(assetIds, chunk => ordered(build(chunk).in('status', ['in_progress', 'verified'])), 'Unable to load lockouts', newest)
 }
 
 /** Choices for the lockout search: lock holders, equipment and procedures that have had lockouts in scope. */
@@ -384,15 +424,19 @@ export const getLockoutSearchOptions = async ({
 
   const supabase = createServiceRoleClient() as any
 
-  const { data, error } = await supabase
-    .from('forge_loto_applications')
-    .select('id, asset_id, forge_assets(asset_number, name), forge_loto_procedures(id, procedure_number, title), forge_loto_application_locks(personnel_id, holder_name)')
-    .eq('organization_id', organizationId)
-    .in('asset_id', assetIds)
-    .limit(5000)
+  const rows = await fetchInChunks(
+    assetIds,
+    chunk =>
+      supabase
+        .from('forge_loto_applications')
+        .select('id, asset_id, forge_assets(asset_number, name), forge_loto_procedures(id, procedure_number, title), forge_loto_application_locks(personnel_id, holder_name)')
+        .eq('organization_id', organizationId)
+        .in('asset_id', chunk)
+        .order('id'),
+    'Unable to load lockout search options'
+  )
 
-  if (error) throw new Error('Unable to load lockout search options: ' + error.message)
-
+  const data = rows.slice(0, 5000)
   const holders = new Map<string, string>()
   const assetMap = new Map<string, string>()
   const procedureMap = new Map<string, string>()
@@ -442,18 +486,16 @@ export const getUserNames = async ({ organizationId, userIds }: { organizationId
 
   const supabase = createServiceRoleClient() as any
 
-  const { data: people } = await supabase
-    .from('forge_personnel')
-    .select('auth_user_id, first_name, last_name')
-    .eq('organization_id', organizationId)
-    .in('auth_user_id', ids)
+  const { data: people } = await selectInChunks<any>(ids, chunk =>
+    supabase.from('forge_personnel').select('auth_user_id, first_name, last_name').eq('organization_id', organizationId).in('auth_user_id', chunk).order('id')
+  )
 
   for (const person of people || []) names[person.auth_user_id] = `${person.first_name} ${person.last_name}`.trim()
 
   const missing = ids.filter(id => !names[id])
 
   if (missing.length) {
-    const { data: users } = await supabase.from('users').select('user_id, name, email').in('user_id', missing)
+    const { data: users } = await selectInChunks<any>(missing, chunk => supabase.from('users').select('user_id, name, email').in('user_id', chunk).order('user_id'))
 
     for (const user of users || []) names[user.user_id] = user.name || user.email || 'User'
   }
@@ -487,15 +529,20 @@ export const getLockHolderOptions = async ({
     const supabase = createServiceRoleClient() as any
     const today = new Date().toISOString().slice(0, 10)
 
-    const { data } = await supabase
-      .from('forge_training_completions')
-      .select('personnel_id, expires_at')
-      .eq('organization_id', organizationId)
-      .eq('course_id', settings.authorized_course_id)
-      .eq('approval_status', 'approved')
-      .is('archived_at', null)
-      .in('result', ['passed', 'completed'])
-      .in('personnel_id', active.map((person: any) => person.id))
+    const { data } = await selectInChunks<any>(
+      active.map((person: any) => person.id),
+      chunk =>
+        supabase
+          .from('forge_training_completions')
+          .select('personnel_id, expires_at')
+          .eq('organization_id', organizationId)
+          .eq('course_id', settings.authorized_course_id)
+          .eq('approval_status', 'approved')
+          .is('archived_at', null)
+          .in('result', ['passed', 'completed'])
+          .in('personnel_id', chunk)
+          .order('id')
+    )
 
     authorized = new Set((data || []).filter((row: any) => !row.expires_at || row.expires_at >= today).map((row: any) => row.personnel_id))
   }

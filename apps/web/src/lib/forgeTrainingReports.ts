@@ -1,6 +1,7 @@
 import { createServiceRoleClient } from '@repo/supabase/server'
 
 import type { EffectivePermission } from '@/lib/forgeEffectiveAccess'
+import { byColumns, selectAllPages, selectInChunks } from '@/lib/forgeInChunks'
 import { getScopedPersonnel } from '@/lib/forgePersonnel'
 import { getCompletionFiles } from '@/lib/forgeTrainingFiles'
 import { trainingTodayIso } from '@/lib/forgeTrainingLms'
@@ -26,9 +27,22 @@ const scopedPeople = async ({ organizationId, userId, permission }: Scope, inclu
   return new Map<string, any>(people.map((person: any) => [person.id, person]))
 }
 
-/** Filters a query to people in scope; organization scope needs no filter (and no long id list). */
-const inScope = (query: any, permission: EffectivePermission, people: Map<string, any>) =>
-  permission.scope === 'organization' ? query : query.in('personnel_id', people.size ? [...people.keys()] : ['00000000-0000-0000-0000-000000000000'])
+/**
+ * At most `limit` rows of `build()` (a query whose order ends in a unique column), read page by page. When `restrict`,
+ * only rows of the people in scope: the query runs per slice of their ids (a thousand ids don't fit one URL) and
+ * `compare` puts the joined rows back in the query's order before the limit is applied. Organization scope needs no
+ * id list.
+ */
+const scopedRows = async (
+  build: () => any,
+  { restrict, people, limit, compare }: { restrict: boolean; people: Map<string, any>; limit: number; compare?: (a: any, b: any) => number }
+): Promise<{ data: any[] | null; error: { message: string } | null }> => {
+  if (!restrict) return selectAllPages<any>((from, to) => (from >= limit ? Promise.resolve({ data: [], error: null }) : build().range(from, Math.min(to, limit - 1))))
+
+  const { data, error } = await selectInChunks<any>([...people.keys()], chunk => build().in('personnel_id', chunk), compare)
+
+  return { data: data ? data.slice(0, limit) : null, error }
+}
 
 export const getActiveCourses = async (organizationId: string) => {
   const { data } = await (createServiceRoleClient() as any).from('forge_training_courses').select('id, title, course_code, is_active').eq('organization_id', organizationId).order('title')
@@ -52,22 +66,28 @@ export const searchTrainingRecords = async (scope: Scope, filters: RecordFilters
   const supabase = createServiceRoleClient() as any
   const people = await scopedPeople(scope)
 
-  let query = supabase
-    .from('forge_training_completions')
-    .select('id, course_id, personnel_id, completed_at, expires_at, result, score, source, certificate_number, approval_status, instructor, notes, forge_training_courses(title, course_code)')
-    .eq('organization_id', scope.organizationId)
-    .is('archived_at', null)
-    .order('completed_at', { ascending: false })
-    .limit(PAGE_LIMIT)
+  const build = () => {
+    let query = supabase
+      .from('forge_training_completions')
+      .select('id, course_id, personnel_id, completed_at, expires_at, result, score, source, certificate_number, approval_status, instructor, notes, forge_training_courses(title, course_code)')
+      .eq('organization_id', scope.organizationId)
+      .is('archived_at', null)
 
-  query = inScope(query, scope.permission, people)
-  if (filters.courseId) query = query.eq('course_id', filters.courseId)
-  if (filters.from) query = query.gte('completed_at', filters.from + 'T00:00:00Z')
-  if (filters.to) query = query.lte('completed_at', filters.to + 'T23:59:59Z')
-  if (filters.source) query = query.eq('source', filters.source)
-  if (filters.result) query = query.eq('result', filters.result)
+    if (filters.courseId) query = query.eq('course_id', filters.courseId)
+    if (filters.from) query = query.gte('completed_at', filters.from + 'T00:00:00Z')
+    if (filters.to) query = query.lte('completed_at', filters.to + 'T23:59:59Z')
+    if (filters.source) query = query.eq('source', filters.source)
+    if (filters.result) query = query.eq('result', filters.result)
 
-  const { data, error } = await query
+    return query.order('completed_at', { ascending: false }).order('id')
+  }
+
+  const { data, error } = await scopedRows(build, {
+    restrict: scope.permission.scope !== 'organization',
+    people,
+    limit: PAGE_LIMIT,
+    compare: byColumns('-completed_at', 'id')
+  })
 
   if (error) throw new Error('Unable to search training records: ' + error.message)
 
@@ -162,17 +182,16 @@ export const getOverdueTraining = async (scope: Scope) => {
   const supabase = createServiceRoleClient() as any
   const today = trainingTodayIso()
   const people = await scopedPeople(scope, false)
-  let query = supabase
-    .from('forge_training_assignments')
-    .select('id, course_id, personnel_id, status, due_date, assigned_at, forge_training_courses(title)')
-    .eq('organization_id', scope.organizationId)
-    .in('status', ['assigned', 'in_progress', 'overdue'])
-    .lt('due_date', today)
-    .limit(PAGE_LIMIT)
+  const build = () =>
+    supabase
+      .from('forge_training_assignments')
+      .select('id, course_id, personnel_id, status, due_date, assigned_at, forge_training_courses(title)')
+      .eq('organization_id', scope.organizationId)
+      .in('status', ['assigned', 'in_progress', 'overdue'])
+      .lt('due_date', today)
+      .order('id')
 
-  query = inScope(query, scope.permission, people)
-
-  const { data, error } = await query
+  const { data, error } = await scopedRows(build, { restrict: scope.permission.scope !== 'organization', people, limit: PAGE_LIMIT, compare: byColumns('id') })
 
   if (error) throw new Error('Unable to load overdue training: ' + error.message)
 
@@ -201,34 +220,39 @@ export const getTrainingActivity = async (scope: Scope, { from, to, locationId, 
   if (locationId) for (const [id, person] of people) if (person.location_id !== locationId) people.delete(id)
 
   if (groupId) {
-    const { data: members } = await supabase.from('forge_training_group_members').select('personnel_id').eq('organization_id', scope.organizationId).eq('group_id', groupId)
+    const { data: members } = await selectAllPages<any>((start, end) =>
+      supabase.from('forge_training_group_members').select('personnel_id').eq('organization_id', scope.organizationId).eq('group_id', groupId).order('personnel_id').range(start, end)
+    )
     const inGroup = new Set((members || []).map((row: any) => row.personnel_id))
 
     for (const id of [...people.keys()]) if (!inGroup.has(id)) people.delete(id)
   }
 
-  const filtered = scope.permission.scope !== 'organization' || locationId || groupId
-  const restrict = (query: any) => (filtered ? query.in('personnel_id', people.size ? [...people.keys()] : ['00000000-0000-0000-0000-000000000000']) : query)
+  const restrict = Boolean(scope.permission.scope !== 'organization' || locationId || groupId)
 
   const [{ data: assignments }, { data: completions }, courses] = await Promise.all([
-    restrict(
-      supabase
-        .from('forge_training_assignments')
-        .select('id, course_id, personnel_id, status, due_date, assigned_at, updated_at')
-        .eq('organization_id', scope.organizationId)
-        .neq('status', 'canceled')
-        .or(`assigned_at.gte.${from}T00:00:00Z,updated_at.gte.${from}T00:00:00Z`)
-        .limit(PAGE_LIMIT)
+    scopedRows(
+      () =>
+        supabase
+          .from('forge_training_assignments')
+          .select('id, course_id, personnel_id, status, due_date, assigned_at, updated_at')
+          .eq('organization_id', scope.organizationId)
+          .neq('status', 'canceled')
+          .or(`assigned_at.gte.${from}T00:00:00Z,updated_at.gte.${from}T00:00:00Z`)
+          .order('id'),
+      { restrict, people, limit: PAGE_LIMIT, compare: byColumns('id') }
     ),
-    restrict(
-      supabase
-        .from('forge_training_completions')
-        .select('course_id, personnel_id, completed_at')
-        .eq('organization_id', scope.organizationId)
-        .is('archived_at', null)
-        .gte('completed_at', from + 'T00:00:00Z')
-        .lte('completed_at', to + 'T23:59:59Z')
-        .limit(PAGE_LIMIT)
+    scopedRows(
+      () =>
+        supabase
+          .from('forge_training_completions')
+          .select('id, course_id, personnel_id, completed_at')
+          .eq('organization_id', scope.organizationId)
+          .is('archived_at', null)
+          .gte('completed_at', from + 'T00:00:00Z')
+          .lte('completed_at', to + 'T23:59:59Z')
+          .order('id'),
+      { restrict, people, limit: PAGE_LIMIT, compare: byColumns('id') }
     ),
     getActiveCourses(scope.organizationId)
   ])
@@ -252,33 +276,34 @@ export const QC_DAY_OPTIONS = [30, 90, 180, 365, 0] as const
 export const getTrainingQc = async (scope: Scope, { courseId, days }: { courseId?: string; days: number }) => {
   const supabase = createServiceRoleClient() as any
   const people = await scopedPeople(scope)
-  let query = supabase
-    .from('forge_training_attempts')
-    .select('id, course_id, personnel_id, attempt_number, status, question_ids, answers, score_percent, passed, submitted_at, started_at')
-    .eq('organization_id', scope.organizationId)
-    .order('started_at', { ascending: false })
-    .limit(20000)
+  const build = () => {
+    let query = supabase
+      .from('forge_training_attempts')
+      .select('id, course_id, personnel_id, attempt_number, status, question_ids, answers, score_percent, passed, submitted_at, started_at')
+      .eq('organization_id', scope.organizationId)
 
-  query = inScope(query, scope.permission, people)
-  if (courseId) query = query.eq('course_id', courseId)
-  if (days > 0) query = query.gte('started_at', addDaysToIso(trainingTodayIso(), -days) + 'T00:00:00Z')
+    if (courseId) query = query.eq('course_id', courseId)
+    if (days > 0) query = query.gte('started_at', addDaysToIso(trainingTodayIso(), -days) + 'T00:00:00Z')
 
-  const { data: attempts, error } = await query
+    return query.order('started_at', { ascending: false }).order('id')
+  }
+
+  const { data: attempts, error } = await scopedRows(build, {
+    restrict: scope.permission.scope !== 'organization',
+    people,
+    limit: 20000,
+    compare: byColumns('-started_at', 'id')
+  })
 
   if (error) throw new Error('Unable to load quiz attempts: ' + error.message)
 
   const mine = (attempts || []).filter((row: any) => people.has(row.personnel_id))
   const questionIds = [...new Set(mine.flatMap((row: any) => row.question_ids || []))]
-  const questions: any[] = []
 
-  for (let start = 0; start < questionIds.length; start += 300) {
-    const { data } = await supabase
-      .from('forge_training_questions')
-      .select('id, stem, correct_index, forge_training_course_versions!inner(course_id)')
-      .in('id', questionIds.slice(start, start + 300))
-
-    questions.push(...(data || []))
-  }
+  const { data: questionRows } = await selectInChunks<any>(questionIds, chunk =>
+    supabase.from('forge_training_questions').select('id, stem, correct_index, forge_training_course_versions!inner(course_id)').in('id', chunk).order('id')
+  )
+  const questions: any[] = questionRows || []
 
   const report = trainingQc({
     attempts: mine,
@@ -293,12 +318,18 @@ export const getTrainingQc = async (scope: Scope, { courseId, days }: { courseId
 // ---------------------------------------------------------------------------
 
 export const getTrainingLibrary = async (organizationId: string) => {
-  const { data } = await (createServiceRoleClient() as any)
-    .from('forge_training_materials')
-    .select('id, course_id, title, description, file_name, content_type, size_bytes, topic, uploaded_at, forge_training_courses!inner(title, is_active), forge_training_material_folders(name)')
-    .eq('organization_id', organizationId)
-    .is('archived_at', null)
-    .order('uploaded_at', { ascending: false })
+  const supabase = createServiceRoleClient() as any
+
+  const { data } = await selectAllPages<any>((from, to) =>
+    supabase
+      .from('forge_training_materials')
+      .select('id, course_id, title, description, file_name, content_type, size_bytes, topic, uploaded_at, forge_training_courses!inner(title, is_active), forge_training_material_folders(name)')
+      .eq('organization_id', organizationId)
+      .is('archived_at', null)
+      .order('uploaded_at', { ascending: false })
+      .order('id')
+      .range(from, to)
+  )
 
   return (data || []) as any[]
 }

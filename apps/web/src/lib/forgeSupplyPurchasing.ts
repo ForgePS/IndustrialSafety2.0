@@ -1,6 +1,7 @@
 import { createServiceRoleClient } from '@repo/supabase/server'
 
 import { fetchAllRows } from '@/lib/forgeFetchAll'
+import { fetchInChunks, selectAllPages, selectInChunks } from '@/lib/forgeInChunks'
 import type { Grant } from '@/lib/forgeSupplyAccess'
 import { inScope } from '@/lib/forgeSupplyAccess'
 
@@ -11,8 +12,6 @@ import { inScope } from '@/lib/forgeSupplyAccess'
  */
 
 const db = () => createServiceRoleClient() as any
-
-const NO_ROWS = '00000000-0000-0000-0000-000000000000'
 
 const numbers = <T extends Record<string, any>>(row: T, keys: string[]): T => {
   const out: Record<string, any> = { ...row }
@@ -91,16 +90,20 @@ export const listVendorItems = async (
   organizationId: string,
   { vendorId, itemId }: { vendorId?: string; itemId?: string } = {}
 ) => {
-  let query = db()
-    .from('forge_supply_vendor_items')
-    .select(
-      'id, vendor_id, item_id, variant_id, vendor_part_number, package_size, unit_cost, minimum_order, lead_time_days, preferred, last_purchased_on, last_cost, notes'
-    )
-    .eq('organization_id', organizationId)
+  // A builder is changed by each call on it, so every page starts a fresh query.
+  const { data } = await selectAllPages<any>((from, to) => {
+    let query = db()
+      .from('forge_supply_vendor_items')
+      .select(
+        'id, vendor_id, item_id, variant_id, vendor_part_number, package_size, unit_cost, minimum_order, lead_time_days, preferred, last_purchased_on, last_cost, notes'
+      )
+      .eq('organization_id', organizationId)
 
-  if (vendorId) query = query.eq('vendor_id', vendorId)
-  if (itemId) query = query.eq('item_id', itemId)
-  const { data } = await query.order('created_at')
+    if (vendorId) query = query.eq('vendor_id', vendorId)
+    if (itemId) query = query.eq('item_id', itemId)
+
+    return query.order('created_at').order('id').range(from, to)
+  })
 
   return ((data || []) as any[]).map(row =>
     numbers(row, ['package_size', 'unit_cost', 'minimum_order', 'last_cost'])
@@ -205,14 +208,16 @@ export const orderLines = async (orderIds: string[]) => {
 
   if (!orderIds.length) return out
 
-  const rows = await fetchAllRows(
-    () =>
+  // Grouped by order below, and each order's lines come from one slice, so each order keeps its line order.
+  const rows = await fetchInChunks(
+    orderIds,
+    chunk =>
       db()
         .from('forge_supply_purchase_order_lines')
         .select(
           'id, purchase_order_id, line_number, item_id, variant_id, description, vendor_part_number, quantity_ordered, quantity_received, unit_cost, line_total, purchase_request_line_id, note'
         )
-        .in('purchase_order_id', orderIds)
+        .in('purchase_order_id', chunk)
         .order('line_number')
         .order('id'),
     'Unable to load order lines'
@@ -363,13 +368,16 @@ export const purchaseRequestLines = async (requestIds: string[]) => {
 
   if (!requestIds.length) return out
 
-  const { data } = await db()
-    .from('forge_supply_purchase_request_lines')
-    .select(
-      'id, purchase_request_id, line_number, item_id, variant_id, description, quantity, estimated_unit_cost, note'
-    )
-    .in('purchase_request_id', requestIds)
-    .order('line_number')
+  const { data } = await selectInChunks<any>(requestIds, chunk =>
+    db()
+      .from('forge_supply_purchase_request_lines')
+      .select(
+        'id, purchase_request_id, line_number, item_id, variant_id, description, quantity, estimated_unit_cost, note'
+      )
+      .in('purchase_request_id', chunk)
+      .order('line_number')
+      .order('id')
+  )
 
   for (const row of (data || []) as any[]) {
     const line = numbers(row, ['quantity', 'estimated_unit_cost']) as PrLine
@@ -457,14 +465,15 @@ export const countLines = async (countIds: string[]) => {
 
   if (!countIds.length) return out
 
-  const rows = await fetchAllRows(
-    () =>
+  const rows = await fetchInChunks(
+    countIds,
+    chunk =>
       db()
         .from('forge_supply_count_lines')
         .select(
           'id, count_id, line_number, item_id, variant_id, lot_id, expected, counted, variance, note, counted_by, counted_at, adjusted'
         )
-        .in('count_id', countIds)
+        .in('count_id', chunk)
         .order('line_number')
         .order('id'),
     'Unable to load count lines'
@@ -561,10 +570,14 @@ const KIT_COLUMNS =
 
 export const listKits = async (organizationId: string, grant: Grant | null, { archived = false } = {}) => {
   if (!grant) return [] as Kit[]
-  let query = db().from('forge_supply_kits').select(KIT_COLUMNS).eq('organization_id', organizationId)
+  const { data } = await selectAllPages<any>((from, to) => {
+    const query = db().from('forge_supply_kits').select(KIT_COLUMNS).eq('organization_id', organizationId)
 
-  query = archived ? query.eq('status', 'archived') : query.neq('status', 'archived')
-  const { data } = await inScope(query, grant).order('name')
+    return inScope(archived ? query.eq('status', 'archived') : query.neq('status', 'archived'), grant)
+      .order('name')
+      .order('id')
+      .range(from, to)
+  })
 
   return (data || []) as Kit[]
 }
@@ -595,11 +608,13 @@ export const kitContents = async (kitIds: string[]) => {
 
   if (!kitIds.length) return out
 
-  const { data } = await db()
-    .from('forge_supply_kit_contents')
-    .select('id, kit_id, item_id, variant_id, expected_quantity, current_quantity, expires_on')
-    .in('kit_id', kitIds.length ? kitIds : [NO_ROWS])
-    .order('id')
+  const { data } = await selectInChunks<any>(kitIds, chunk =>
+    db()
+      .from('forge_supply_kit_contents')
+      .select('id, kit_id, item_id, variant_id, expected_quantity, current_quantity, expires_on')
+      .in('kit_id', chunk)
+      .order('id')
+  )
 
   for (const row of (data || []) as any[]) {
     const content = numbers(row, ['expected_quantity', 'current_quantity']) as KitContent
@@ -705,15 +720,17 @@ export const recallMatches = async (recallIds: string[], grant: Grant | null) =>
 
   if (!grant || !recallIds.length) return out
 
-  const rows = await fetchAllRows(
-    () =>
+  // Grouped by recall below, and each recall's matches come from one slice, so each recall keeps its order.
+  const rows = await fetchInChunks(
+    recallIds,
+    chunk =>
       inScope(
         db()
           .from('forge_supply_recall_matches')
           .select(
             'id, recall_id, match_kind, lot_id, serial_id, stock_id, assignment_id, item_id, variant_id, supply_location_id, location_id, personnel_id, quantity, status, note, resolved_by, resolved_at'
           )
-          .in('recall_id', recallIds),
+          .in('recall_id', chunk),
         grant
       )
         .order('created_at')
@@ -734,12 +751,15 @@ export const recallMatches = async (recallIds: string[], grant: Grant | null) =>
 export const loadRecallMatches = async (organizationId: string, recallId: string, matchIds: string[]) => {
   if (!matchIds.length) return [] as RecallMatch[]
 
-  const { data } = await db()
-    .from('forge_supply_recall_matches')
-    .select('id, recall_id, match_kind, location_id, lot_id, serial_id, stock_id, assignment_id, status')
-    .eq('organization_id', organizationId)
-    .eq('recall_id', recallId)
-    .in('id', matchIds)
+  const { data } = await selectInChunks<any>(matchIds, chunk =>
+    db()
+      .from('forge_supply_recall_matches')
+      .select('id, recall_id, match_kind, location_id, lot_id, serial_id, stock_id, assignment_id, status')
+      .eq('organization_id', organizationId)
+      .eq('recall_id', recallId)
+      .in('id', chunk)
+      .order('id')
+  )
 
   return (data || []) as RecallMatch[]
 }
@@ -760,8 +780,11 @@ export const liveMatchLocations = async (
     list.length
       ? new Map(
           (
-            ((await db().from(table).select('id, location_id').eq('organization_id', organizationId).in('id', list))
-              .data || []) as any[]
+            ((
+              await selectInChunks<any>(list, chunk =>
+                db().from(table).select('id, location_id').eq('organization_id', organizationId).in('id', chunk).order('id')
+              )
+            ).data || []) as any[]
           ).map(row => [row.id as string, row.location_id as string | null])
         )
       : new Map<string, string | null>()
@@ -792,20 +815,12 @@ export const heldStatus = async (organizationId: string, matches: RecallMatch[])
   const assignmentIds = matches.map(match => match.assignment_id).filter(Boolean) as string[]
 
   const [serials, assignments] = await Promise.all([
-    serialIds.length
-      ? db()
-          .from('forge_supply_serials')
-          .select('id, status, asset_number')
-          .eq('organization_id', organizationId)
-          .in('id', serialIds)
-      : Promise.resolve({ data: [] }),
-    assignmentIds.length
-      ? db()
-          .from('forge_supply_assignments')
-          .select('id, status')
-          .eq('organization_id', organizationId)
-          .in('id', assignmentIds)
-      : Promise.resolve({ data: [] })
+    selectInChunks<any>(serialIds, chunk =>
+      db().from('forge_supply_serials').select('id, status, asset_number').eq('organization_id', organizationId).in('id', chunk).order('id')
+    ),
+    selectInChunks<any>(assignmentIds, chunk =>
+      db().from('forge_supply_assignments').select('id, status').eq('organization_id', organizationId).in('id', chunk).order('id')
+    )
   ])
 
   const held = new Set<string>()

@@ -5,6 +5,7 @@ import { Card, CardContent } from '@repo/ui/components/ui/card'
 import { createServiceRoleClient } from '@repo/supabase/server'
 
 import { AreaStatusDot } from '@/components/waypoint/AreaBriefing'
+import { selectInChunks } from '@/lib/forgeInChunks'
 import { requireTenantPermission } from '@/lib/forgeTenantAuth'
 import {
   listAreas,
@@ -47,18 +48,19 @@ const WaypointPage = async ({
 
   const [signals, { data: qrRows }] = await Promise.all([
     archived ? Promise.resolve(new Map()) : loadAreaSignals(organizationId, areas),
-    areas.length
-      ? (createServiceRoleClient() as any)
+    // Up to 500 areas: read their Area Cards in slices of ids.
+    selectInChunks<{ target_id: string }>(
+      areas.map(area => area.id),
+      slice =>
+        (createServiceRoleClient() as any)
           .from('forge_qr_codes')
           .select('target_id')
           .eq('organization_id', organizationId)
           .eq('target_type', 'area')
           .is('archived_at', null)
-          .in(
-            'target_id',
-            areas.map(area => area.id)
-          )
-      : Promise.resolve({ data: [] })
+          .in('target_id', slice)
+          .order('id')
+    )
   ])
 
   const qrCount = new Map<string, number>()

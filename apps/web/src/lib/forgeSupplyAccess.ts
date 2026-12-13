@@ -2,6 +2,7 @@ import { createServiceRoleClient } from '@repo/supabase/server'
 
 import type { EffectivePermission } from '@/lib/forgeEffectiveAccess'
 import { fetchAllRows } from '@/lib/forgeFetchAll'
+import { byColumns, selectAllPages, selectInChunks } from '@/lib/forgeInChunks'
 import { getTenantScopeAssignments } from '@/lib/forgeScope'
 import type { SupplySettings } from '@/lib/forgeSupplyRules'
 import { normalizeSupplySettings } from '@/lib/forgeSupplyRules'
@@ -315,14 +316,20 @@ export type Variant = {
 }
 
 export const listVariants = async (organizationId: string, itemIds?: string[]) => {
-  let query = db()
-    .from('forge_supply_variants')
-    .select('id, item_id, code, name, sku, barcode, sort_order')
-    .eq('organization_id', organizationId)
-    .is('archived_at', null)
+  const query = () =>
+    db()
+      .from('forge_supply_variants')
+      .select('id, item_id, code, name, sku, barcode, sort_order')
+      .eq('organization_id', organizationId)
+      .is('archived_at', null)
 
-  if (itemIds) query = query.in('item_id', itemIds.length ? itemIds : [NO_ROWS])
-  const { data } = await query.order('sort_order').order('name')
+  const { data } = itemIds
+    ? await selectInChunks<Variant>(
+        itemIds,
+        chunk => query().in('item_id', chunk).order('sort_order').order('name').order('id'),
+        byColumns('sort_order', 'name', 'id')
+      )
+    : await selectAllPages<Variant>((from, to) => query().order('sort_order').order('name').order('id').range(from, to))
 
   return (data || []) as Variant[]
 }
@@ -808,7 +815,7 @@ export const userNames = async (userIds: string[]) => {
   const ids = [...new Set(userIds.filter(Boolean))]
 
   if (!ids.length) return new Map<string, string>()
-  const { data } = await db().from('users').select('user_id, name, email').in('user_id', ids)
+  const { data } = await selectInChunks<any>(ids, chunk => db().from('users').select('user_id, name, email').in('user_id', chunk).order('user_id'))
 
   return new Map<string, string>(((data || []) as any[]).map(row => [row.user_id, row.name || row.email || 'Someone']))
 }
@@ -857,20 +864,17 @@ export const unitAndLotLabels = async (organizationId: string, unitIds: string[]
   const lots = [...new Set(lotIds.filter(Boolean))]
 
   const [unitRows, lotRows] = await Promise.all([
-    units.length
-      ? db()
-          .from('forge_supply_serials')
-          .select('id, asset_number, manufacturer_serial')
-          .eq('organization_id', organizationId)
-          .in('id', units)
-      : Promise.resolve({ data: [] }),
-    lots.length
-      ? db()
-          .from('forge_supply_lots')
-          .select('id, lot_number, expires_on')
-          .eq('organization_id', organizationId)
-          .in('id', lots)
-      : Promise.resolve({ data: [] })
+    selectInChunks<any>(units, chunk =>
+      db()
+        .from('forge_supply_serials')
+        .select('id, asset_number, manufacturer_serial')
+        .eq('organization_id', organizationId)
+        .in('id', chunk)
+        .order('id')
+    ),
+    selectInChunks<any>(lots, chunk =>
+      db().from('forge_supply_lots').select('id, lot_number, expires_on').eq('organization_id', organizationId).in('id', chunk).order('id')
+    )
   ])
 
   return {
@@ -890,12 +894,12 @@ export const itemLabels = async (organizationId: string, itemIds: string[], vari
   const variants = [...new Set(variantIds.filter(Boolean))]
 
   const [itemRows, variantRows] = await Promise.all([
-    items.length
-      ? db().from('forge_supply_items').select('id, name').eq('organization_id', organizationId).in('id', items)
-      : { data: [] },
-    variants.length
-      ? db().from('forge_supply_variants').select('id, name').eq('organization_id', organizationId).in('id', variants)
-      : { data: [] }
+    selectInChunks<any>(items, chunk =>
+      db().from('forge_supply_items').select('id, name').eq('organization_id', organizationId).in('id', chunk).order('id')
+    ),
+    selectInChunks<any>(variants, chunk =>
+      db().from('forge_supply_variants').select('id, name').eq('organization_id', organizationId).in('id', chunk).order('id')
+    )
   ])
 
   return {

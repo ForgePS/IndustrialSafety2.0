@@ -2,6 +2,7 @@ import { createServiceRoleClient } from '@repo/supabase/server'
 
 import { correctiveActionWithinScope } from '@/lib/forgeCorrectiveActions'
 import { getEffectiveTenantAccess } from '@/lib/forgeEffectiveAccess'
+import { selectAllPages, selectInChunks } from '@/lib/forgeInChunks'
 import {
   CAPA_DUE_SOON_DAYS,
   CAPA_NOTIFY_SOURCE,
@@ -47,12 +48,10 @@ const activeMemberIds = async (supabase: any, organizationId: string, userIds: s
 
   if (!ids.length) return new Set<string>()
 
-  const { data, error } = await supabase
-    .from('organization_memberships')
-    .select('user_id')
-    .eq('organization_id', organizationId)
-    .eq('is_active', true)
-    .in('user_id', ids)
+  // Everyone holding a role can be most of the company: in slices, each read past the row cap.
+  const { data, error } = await selectInChunks<any>(ids, chunk =>
+    supabase.from('organization_memberships').select('user_id').eq('organization_id', organizationId).eq('is_active', true).in('user_id', chunk).order('user_id')
+  )
 
   if (error) throw new Error('Unable to load organization members: ' + error.message)
 
@@ -220,7 +219,10 @@ export const getCapaVerifierIds = async (organizationId: string, capa: any): Pro
 
   // Cheap prefilter: members holding a role that grants the permission, or an explicit allow override.
   const [{ data: grants }, { data: overrides }] = await Promise.all([
-    supabase.from('forge_tenant_role_permissions').select('role_id').eq('permission_id', permission.id).eq('allowed', true),
+    // Not filtered by company (roles are), so every tenant's roles: read past the row cap.
+    selectAllPages<any>((from, to) =>
+      supabase.from('forge_tenant_role_permissions').select('role_id').eq('permission_id', permission.id).eq('allowed', true).order('role_id').range(from, to)
+    ),
     supabase
       .from('forge_user_permission_overrides')
       .select('user_id')
@@ -231,9 +233,10 @@ export const getCapaVerifierIds = async (organizationId: string, capa: any): Pro
 
   const roleIds = [...new Set<string>((grants || []).map((row: any) => row.role_id))]
 
-  const { data: roleUsers } = roleIds.length
-    ? await supabase.from('forge_tenant_user_roles').select('user_id').eq('organization_id', organizationId).in('role_id', roleIds)
-    : { data: [] }
+  // Few roles, but their holders can pass the 1,000-row cap: selectInChunks reads each slice page by page.
+  const { data: roleUsers } = await selectInChunks<any>(roleIds, chunk =>
+    supabase.from('forge_tenant_user_roles').select('user_id').eq('organization_id', organizationId).in('role_id', chunk).order('user_id').order('role_id')
+  )
 
   const candidates = [...new Set<string>([...(roleUsers || []), ...(overrides || [])].map((row: any) => row.user_id))]
   const members = await activeMemberIds(supabase, organizationId, candidates)

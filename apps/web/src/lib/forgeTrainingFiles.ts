@@ -1,6 +1,7 @@
 import { createServiceRoleClient } from '@repo/supabase/server'
 
 import { getEffectiveTenantAccess } from '@/lib/forgeEffectiveAccess'
+import { byColumns, selectInChunks } from '@/lib/forgeInChunks'
 import { personnelRecordWithinScope } from '@/lib/forgeScope'
 
 /**
@@ -58,13 +59,21 @@ export const getCompletionFiles = async (organizationId: string, completionIds: 
 
   if (!completionIds.length) return result
 
-  const { data } = await (createServiceRoleClient() as any)
-    .from('forge_training_completion_files')
-    .select('id, completion_id, file_name, content_type, created_at')
-    .eq('organization_id', organizationId)
-    .in('completion_id', completionIds)
-    .is('removed_at', null)
-    .order('created_at')
+  const supabase = createServiceRoleClient() as any
+
+  const { data } = await selectInChunks<any>(
+    completionIds,
+    chunk =>
+      supabase
+        .from('forge_training_completion_files')
+        .select('id, completion_id, file_name, content_type, created_at')
+        .eq('organization_id', organizationId)
+        .in('completion_id', chunk)
+        .is('removed_at', null)
+        .order('created_at')
+        .order('id'),
+    byColumns('created_at', 'id')
+  )
 
   for (const row of data || []) {
     const list = result.get(row.completion_id) || []

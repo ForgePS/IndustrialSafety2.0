@@ -6,6 +6,7 @@ import { completionWritesReading, sortMaintenance } from '@/lib/forgeFleetMainte
 import type { CompletionValues, MaintenanceValues } from '@/lib/forgeFleetMaintenanceRules'
 import { maintenanceDueState, nextRepeat, todayIso } from '@/lib/forgeFleetRules'
 import type { MaintenanceDueState } from '@/lib/forgeFleetRules'
+import { byColumns, selectInChunks } from '@/lib/forgeInChunks'
 
 /**
  * Port slice 11: fleet maintenance on the server (loaders and the create / complete steps). The caller checks
@@ -68,19 +69,26 @@ export const listMaintenance = async ({
   if (ids && !ids.length) return []
   if (ids && vehicleId && !ids.includes(vehicleId)) return []
 
-  let query = db()
-    .from('forge_fleet_maintenance')
-    .select(`*, vehicle:forge_fleet_vehicles!forge_fleet_maintenance_vehicle_id_fkey(${VEHICLE_FIELDS}), dvir:forge_fleet_dvirs!forge_fleet_maintenance_dvir_id_fkey(id, dvir_number)`)
-    .eq('organization_id', organizationId)
-    .order('due_on', { ascending: true, nullsFirst: false })
-    .limit(1000)
+  const build = () => {
+    let query = db()
+      .from('forge_fleet_maintenance')
+      .select(`*, vehicle:forge_fleet_vehicles!forge_fleet_maintenance_vehicle_id_fkey(${VEHICLE_FIELDS}), dvir:forge_fleet_dvirs!forge_fleet_maintenance_dvir_id_fkey(id, dvir_number)`)
+      .eq('organization_id', organizationId)
+      .order('due_on', { ascending: true, nullsFirst: false })
+      .limit(1000)
 
-  if (vehicleId) query = query.eq('vehicle_id', vehicleId)
-  else if (ids) query = query.in('vehicle_id', ids)
-  if (status && status !== 'all') query = query.eq('status', status)
-  if (type) query = query.eq('maintenance_type', type)
+    if (status && status !== 'all') query = query.eq('status', status)
+    if (type) query = query.eq('maintenance_type', type)
 
-  const { data, error } = await query
+    return query
+  }
+
+  // Scoped to many vehicles: the first 1,000 of each slice of vehicles, joined, re-sorted and cut to 1,000.
+  const { data, error } = vehicleId
+    ? await build().eq('vehicle_id', vehicleId)
+    : ids
+      ? await selectInChunks<any>(ids, slice => build().in('vehicle_id', slice), byColumns('due_on')).then(result => ({ ...result, data: result.data?.slice(0, 1000) ?? null }))
+      : await build()
 
   if (error) throw new Error('Unable to load maintenance: ' + error.message)
 

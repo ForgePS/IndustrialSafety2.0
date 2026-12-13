@@ -3,6 +3,7 @@ import { createServiceRoleClient } from '@repo/supabase/server'
 
 import ScanIssueList from '@/components/scan/ScanIssueList'
 import type { ScanIssueRow } from '@/components/scan/ScanIssueList'
+import { selectInChunks } from '@/lib/forgeInChunks'
 import { getTenantScopeAssignments } from '@/lib/forgeScope'
 import { requireTenantPermission } from '@/lib/forgeTenantAuth'
 import { storage } from '@/lib/platform/storage'
@@ -59,10 +60,14 @@ const ScanIssuesPage = async () => {
   const capaIds = [...new Set(rows.map(row => row.corrective_action_id).filter(Boolean))]
   const formIds = [...new Set(rows.filter(row => row.target_type === 'form').map(row => row.target_id))]
 
+  // Up to 200 reports' ids per list: read in slices so the URL stays short.
+  const byIds = (table: string, columns: string, ids: string[]) =>
+    selectInChunks<any>(ids, slice => supabase.from(table).select(columns).eq('organization_id', organizationId).in('id', slice).order('id'))
+
   const [{ data: assets }, { data: capas }, { data: forms }] = await Promise.all([
-    assetIds.length ? supabase.from('forge_assets').select('id, name, asset_number').eq('organization_id', organizationId).in('id', assetIds) : { data: [] },
-    capaIds.length ? supabase.from('forge_corrective_actions').select('id, action_number, status').eq('organization_id', organizationId).in('id', capaIds) : { data: [] },
-    formIds.length ? supabase.from('forge_form_templates').select('id, title').eq('organization_id', organizationId).in('id', formIds) : { data: [] }
+    byIds('forge_assets', 'id, name, asset_number', assetIds),
+    byIds('forge_corrective_actions', 'id, action_number, status', capaIds),
+    byIds('forge_form_templates', 'id, title', formIds)
   ])
 
   const assetById = new Map<string, any>((assets || []).map((row: any) => [row.id, row]))

@@ -8,6 +8,7 @@ import { DocumentPageHeader } from '@/components/documents/DocumentPageHeader'
 import ReviewConfirmButton from '@/components/documents/ReviewConfirmButton'
 import { documentScopeFilter, grantFor, loadDocumentSettings, DOCUMENT_COLUMNS, type DocumentContext } from '@/lib/forgeDocumentAccess'
 import { daysUntil, reviewState, todayIso } from '@/lib/forgeDocumentRules'
+import { selectAllPages, selectInChunks } from '@/lib/forgeInChunks'
 import { requireTenantPermission } from '@/lib/forgeTenantAuth'
 
 export const metadata: Metadata = { title: 'Document Reviews' }
@@ -29,23 +30,26 @@ const ReviewsPage = async () => {
   const warningDays = settings.review_warning_days
   const scope = await documentScopeFilter({ organizationId, userId, scope: grantFor(context, 'documents.manage')?.scope ?? null })
 
-  let query = (createServiceRoleClient() as any)
-    .from('forge_documents')
-    .select(DOCUMENT_COLUMNS + ', locations(name)')
-    .eq('organization_id', organizationId)
-    .eq('status', 'published')
-    .is('archived_at', null)
-    .not('review_due_on', 'is', null)
-    .lte('review_due_on', addDays(todayIso(), warningDays))
-    .order('review_due_on', { ascending: true })
+  const { data } = await selectAllPages((from, to) => {
+    let query = (createServiceRoleClient() as any)
+      .from('forge_documents')
+      .select(DOCUMENT_COLUMNS + ', locations(name)')
+      .eq('organization_id', organizationId)
+      .eq('status', 'published')
+      .is('archived_at', null)
+      .not('review_due_on', 'is', null)
+      .lte('review_due_on', addDays(todayIso(), warningDays))
+      .order('review_due_on', { ascending: true })
+      .order('id')
 
-  if (scope) query = query.or(scope)
+    if (scope) query = query.or(scope)
 
-  const { data } = await query
+    return query.range(from, to)
+  })
   const docs = (data || []) as any[]
   const ownerIds = [...new Set(docs.map(doc => doc.owner_user_id).filter(Boolean))]
 
-  const { data: users } = ownerIds.length ? await (createServiceRoleClient() as any).from('users').select('user_id, name, email').in('user_id', ownerIds) : { data: [] }
+  const { data: users } = await selectInChunks(ownerIds, chunk => (createServiceRoleClient() as any).from('users').select('user_id, name, email').in('user_id', chunk).order('user_id'))
   const names = new Map<string, string>(((users || []) as any[]).map(row => [row.user_id, row.name || row.email || 'Unknown user']))
 
   const groups = [

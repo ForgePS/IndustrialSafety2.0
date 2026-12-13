@@ -4,6 +4,7 @@ import type { FormField } from '@/lib/forgeFormRules'
 import { normalizeFormSchema } from '@/lib/forgeFormRules'
 import type { ImportSubjectPerson, ParsedImportTemplate } from '@/lib/forgeFormImportRules'
 import { FORM_IMPORT_SOURCE_SYSTEM, linkImportSubjects, mapLegacyAnswers, parseFormCatalog, subjectNumberKeys } from '@/lib/forgeFormImportRules'
+import { fetchInChunks } from '@/lib/forgeInChunks'
 
 /**
  * Port slice 9: imports a Forge 1.0 form catalog (templates and submissions) into forge_form_templates /
@@ -106,18 +107,13 @@ export const runFormCatalogImport = async ({
   const latestVersions = new Map<string, { id: string; version: number; schema: unknown }>()
   const existingIds = [...existing.values()].map(row => row.id)
 
-  for (const part of chunks(existingIds)) {
-    const { data, error } = await supabase
-      .from('forge_form_template_versions')
-      .select('id, template_id, version, schema')
-      .eq('organization_id', organizationId)
-      .in('template_id', part)
-      .order('version', { ascending: false })
+  const versionRows = await fetchInChunks(
+    existingIds,
+    part => supabase.from('forge_form_template_versions').select('id, template_id, version, schema').eq('organization_id', organizationId).in('template_id', part).order('version', { ascending: false }).order('id'),
+    'Unable to read form versions'
+  )
 
-    if (error) throw new Error('Unable to read form versions: ' + error.message)
-
-    for (const row of data || []) if (!latestVersions.has(row.template_id)) latestVersions.set(row.template_id, row)
-  }
+  for (const row of versionRows) if (!latestVersions.has(row.template_id)) latestVersions.set(row.template_id, row)
 
   const targets = new Map<string, TemplateTarget>()
   const now = new Date().toISOString()

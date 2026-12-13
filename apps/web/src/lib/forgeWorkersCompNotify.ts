@@ -2,6 +2,7 @@ import { createServiceRoleClient } from '@repo/supabase/server'
 
 import { getEffectiveTenantAccess } from '@/lib/forgeEffectiveAccess'
 import type { EffectivePermission } from '@/lib/forgeEffectiveAccess'
+import { selectAllPages, selectInChunks } from '@/lib/forgeInChunks'
 import { zonedDateTimeParts } from '@/lib/forgeOshaRules'
 import { getWeeklyStatusReport } from '@/lib/forgeWorkersComp'
 import { buildWeeklyStatusNotice, reportWeekOf, weekdayOf, weeklyEmailDue } from '@/lib/forgeWorkersCompEmail'
@@ -41,17 +42,15 @@ export const wcViewPermissionFor = async (organizationId: string, userId: string
 export const getWcRecipientCandidates = async (organizationId: string): Promise<WcRecipientCandidate[]> => {
   const supabase = createServiceRoleClient() as any
 
-  const { data: members } = await supabase
-    .from('organization_memberships')
-    .select('user_id')
-    .eq('organization_id', organizationId)
-    .eq('is_active', true)
+  const { data: members } = await selectAllPages((from, to) =>
+    supabase.from('organization_memberships').select('user_id').eq('organization_id', organizationId).eq('is_active', true).order('user_id').range(from, to)
+  )
 
   const ids = [...new Set<string>((members || []).map((row: any) => row.user_id))]
 
   if (!ids.length) return []
 
-  const { data: users } = await supabase.from('users').select('user_id, name, email').in('user_id', ids)
+  const { data: users } = await selectInChunks<any>(ids, chunk => supabase.from('users').select('user_id, name, email').in('user_id', chunk).order('user_id'))
   const byId = new Map<string, any>((users || []).map((row: any) => [row.user_id, row]))
 
   const checked = await Promise.all(

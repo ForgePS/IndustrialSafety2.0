@@ -2,6 +2,7 @@ import { createServiceRoleClient } from '@repo/supabase/server'
 
 import type { EffectivePermission } from '@/lib/forgeEffectiveAccess'
 import { fetchAllRows, inChunks } from '@/lib/forgeFetchAll'
+import { byColumns, selectAllPages, selectInChunks } from '@/lib/forgeInChunks'
 import type { CheckItem, ForkliftSettings } from '@/lib/forgeForkliftRules'
 import { isUuid, normalizeSettings } from '@/lib/forgeForkliftRules'
 import { getTenantScopeAssignments } from '@/lib/forgeScope'
@@ -309,18 +310,19 @@ export const loadCheck = async (organizationId: string, checkId: string) => {
 /** The latest check per truck. */
 export const latestChecks = async (organizationId: string, forkliftIds: string[]) => {
   const latest = new Map<string, any>()
-
-  for (const chunk of inChunks(forkliftIds)) {
-    const { data } = await db()
+  const since = new Date(Date.now() - 14 * 86400_000).toISOString()
+  const { data } = await selectInChunks(forkliftIds, chunk =>
+    db()
       .from('forge_forklift_checks')
       .select('id, forklift_id, performed_at, result, operator_name, took_out_of_service')
       .eq('organization_id', organizationId)
       .in('forklift_id', chunk)
-      .gte('performed_at', new Date(Date.now() - 14 * 86400_000).toISOString())
+      .gte('performed_at', since)
       .order('performed_at', { ascending: false })
+      .order('id')
+  )
 
-    for (const row of (data || []) as any[]) if (!latest.has(row.forklift_id)) latest.set(row.forklift_id, row)
-  }
+  for (const row of (data || []) as any[]) if (!latest.has(row.forklift_id)) latest.set(row.forklift_id, row)
 
   return latest
 }
@@ -329,22 +331,20 @@ const DEFECT_COLUMNS =
   'id, forklift_id, check_id, check_item_id, item_label, description, critical, status, reported_by_user_id, reported_by_personnel_id, reported_by_name, reported_at, resolved_by, resolved_at, resolution_note, maintenance_id'
 
 export const listDefects = async ({ organizationId, forkliftIds, openOnly = false }: { organizationId: string; forkliftIds?: string[]; openOnly?: boolean }) => {
-  const run = async (ids?: string[]) => {
+  const query = (ids?: string[]) => {
     let query = db().from('forge_forklift_defects').select(DEFECT_COLUMNS).eq('organization_id', organizationId)
 
     if (ids) query = query.in('forklift_id', ids)
     if (openOnly) query = query.eq('status', 'open')
-    const { data } = await query.order('reported_at', { ascending: false }).order('id')
 
-    return (data || []) as any[]
+    return query.order('reported_at', { ascending: false }).order('id')
   }
 
-  if (!forkliftIds) return run()
-  const rows: any[] = []
+  const { data } = forkliftIds
+    ? await selectInChunks<any>(forkliftIds, chunk => query(chunk), byColumns('-reported_at', 'id'))
+    : await selectAllPages<any>((from, to) => query().range(from, to))
 
-  for (const chunk of inChunks(forkliftIds)) rows.push(...(await run(chunk)))
-
-  return rows
+  return (data || []) as any[]
 }
 
 export const loadDefect = async (organizationId: string, defectId: string) => {
@@ -444,9 +444,8 @@ export const currentlyTrained = async (organizationId: string, settings: Forklif
   if (!settings.require_training || !settings.training_course_id) return null
   const today = new Date().toISOString().slice(0, 10)
   const trained = new Set<string>()
-
-  for (const chunk of inChunks(personnelIds)) {
-    const { data } = await db()
+  const { data } = await selectInChunks(personnelIds, chunk =>
+    db()
       .from('forge_training_completions')
       .select('personnel_id, expires_at')
       .eq('organization_id', organizationId)
@@ -455,9 +454,10 @@ export const currentlyTrained = async (organizationId: string, settings: Forklif
       .eq('approval_status', 'approved')
       .is('archived_at', null)
       .in('personnel_id', chunk)
+      .order('id')
+  )
 
-    for (const row of (data || []) as any[]) if (!row.expires_at || row.expires_at >= today) trained.add(row.personnel_id)
-  }
+  for (const row of (data || []) as any[]) if (!row.expires_at || row.expires_at >= today) trained.add(row.personnel_id)
 
   return trained
 }
@@ -514,17 +514,17 @@ export const forkliftRpc = async <T = unknown>(name: string, params: Record<stri
 export const latestStatusChanges = async (organizationId: string, assetIds: string[]) => {
   const latest = new Map<string, { to_status: string; reason: string | null; notes: string | null; source: string; actor_name: string | null; actor_user_id: string | null; changed_at: string }>()
 
-  for (const chunk of inChunks(assetIds)) {
-    const { data } = await db()
+  const { data } = await selectInChunks(assetIds, chunk =>
+    db()
       .from('forge_asset_status_history')
       .select('asset_id, to_status, reason, notes, source, actor_name, actor_user_id, changed_at')
       .eq('organization_id', organizationId)
       .in('asset_id', chunk)
       .order('changed_at', { ascending: false })
-      .limit(5000)
+      .order('id')
+  )
 
-    for (const row of (data || []) as any[]) if (!latest.has(row.asset_id)) latest.set(row.asset_id, row)
-  }
+  for (const row of (data || []) as any[]) if (!latest.has(row.asset_id)) latest.set(row.asset_id, row)
 
   return latest
 }

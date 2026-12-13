@@ -5,7 +5,8 @@ import type { Chemical, Container } from '@/lib/forgeChemicalAccess'
 import { chemicalRpc, companyTimeZone, loadChemical, loadComponents, loadContainer } from '@/lib/forgeChemicalAccess'
 import { todayIn } from '@/lib/forgeChemicalRules'
 import type { EffectivePermission } from '@/lib/forgeEffectiveAccess'
-import { fetchAllRows, inChunks } from '@/lib/forgeFetchAll'
+import { fetchAllRows } from '@/lib/forgeFetchAll'
+import { selectAllPages, selectInChunks } from '@/lib/forgeInChunks'
 import { runFleetImport } from '@/lib/forgeFleetImport'
 import { mapCsvHeaders, mapCsvRow, VEHICLE_FIELD_BY_KEY } from '@/lib/forgeFleetImportRules'
 import { companyWideGrant } from '@/lib/forgeImportAccess'
@@ -781,13 +782,11 @@ const trainingAdapter: Adapter = {
     })
 
     const ids = [...new Set(prepared.map(row => row.mapped.personnel_id).filter(Boolean) as string[])]
-    const existing: { id: string; personnel_id: string; course_id: string; completed_at: string }[] = []
-
-    for (const chunk of inChunks(ids)) {
-      const { data } = await db().from('forge_training_completions').select('id, personnel_id, course_id, completed_at').eq('organization_id', ctx.organizationId).in('personnel_id', chunk).is('archived_at', null).limit(20000)
-
-      existing.push(...((data || []) as any[]))
-    }
+    // Each slice is read page by page: 150 people can have well over 1,000 completions between them.
+    const { data: completions } = await selectInChunks<{ id: string; personnel_id: string; course_id: string; completed_at: string }>(ids, chunk =>
+      db().from('forge_training_completions').select('id, personnel_id, course_id, completed_at').eq('organization_id', ctx.organizationId).in('personnel_id', chunk).is('archived_at', null).order('id')
+    )
+    const existing = completions || []
 
     const index = matchIndex(
       'training_completions',
@@ -1780,7 +1779,7 @@ const supplyStockAdapter: Adapter = {
 
     const [roomsResult, variantsResult, stock] = await Promise.all([
       db().from('forge_supply_locations').select('id, code, name, location_id').eq('organization_id', ctx.organizationId).is('archived_at', null),
-      db().from('forge_supply_variants').select('id, item_id, code, name').eq('organization_id', ctx.organizationId).is('archived_at', null),
+      selectAllPages((from, to) => db().from('forge_supply_variants').select('id, item_id, code, name').eq('organization_id', ctx.organizationId).is('archived_at', null).order('id').range(from, to)),
       fetchAllRows<{ item_id: string; variant_id: string | null; supply_location_id: string; on_hand: number }>(
         () => db().from('forge_supply_stock').select('item_id, variant_id, supply_location_id, on_hand').eq('organization_id', ctx.organizationId).order('id'),
         'Unable to load stock'

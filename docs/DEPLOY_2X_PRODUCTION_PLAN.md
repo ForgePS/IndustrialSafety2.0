@@ -114,9 +114,26 @@ New workflow `deploy-2x.yml`, using GitHub OIDC to a deploy role scoped to the V
    - **The core `roles` rows came only from `seed.sql`.** On a database built by migrations alone, creating any user failed on `user_roles`: both Cognito sign-in and the copy's users. Migration `20261219100100_core_roles_reference_data.sql` adds them.
    - **`forge2_auth.users.cognito_sub` was never filled in.** Migration `20261219100000_identity_link_cognito_sub.sql` records the Cognito subject on users that sign-in or the copy creates or links.
 5. **Manifest:** list all 17 scheduled jobs.
-6. **Real company sizes.** A local copy of Producers' data (1,177 people) turned up problems our test data never reached:
-   - A filter on a list of ids (`.in('personnel_id', ids)`) puts every id in the request URL, which fails with "URI too long" at about a thousand ids. `selectInChunks` (`apps/web/src/lib/forgeInChunks.ts`) splits the list. Training and DOT use it now, but about 300 other such filters need checking.
-   - A request returns at most 1,000 rows (`max_rows`) without saying it stopped. `selectAllPages` reads page by page. The shared personnel query uses it now, and other lists that can pass 1,000 rows need the same.
+6. **Real company sizes** — swept. A local copy of Producers' data (1,177 people) turned up two PostgREST limits that our test data never reached:
+   - A filter on a list of ids (`.in('personnel_id', ids)`) puts every id in the request URL, which fails with "URI too long" at about a thousand ids.
+   - A request returns at most 1,000 rows (`max_rows`) without saying it stopped.
+
+   Both are handled by the helpers in [forgeInChunks.ts](../apps/web/src/lib/forgeInChunks.ts):
+   - `selectInChunks` / `fetchInChunks` send 150 ids per request (about 6 KB of URL), at most 6 at a time, and page any slice that passes 1,000 rows.
+   - `selectAllPages` / `selectAll` read a whole list page by page.
+
+   Every `.in(` in `apps/web/src` was checked. The ones that grow with company size go through these helpers, and so do the registers, reports, crons and pickers that must see every row. The rest take small lists: statuses, permission keys, one form's ids, one record's children, or one user's assigned locations. The PR lists each of them with its reason. The sweep also fixed silent cut-offs:
+   - `.limit(5000)` / `.limit(100000)` quietly returned 1,000 rows. Because of that, the notification crons skipped whole companies, the fleet driver picker was missing people, and AI Watch auto-resolved alerts it never saw.
+   - A user's role permissions past 1,000 rows were dropped.
+   - Machine status lost its latest change.
+
+   [tests/scale-db.cjs](../apps/web/tests/scale-db.cjs) seeds a company with 1,200 people, 1,100 incidents, 8,400 training assignments and 1,100 documents. It then calls the real server functions behind the personnel list, incident list, training, document library and dashboard, and checks that every row comes back. [tests/forge-in-chunks.test.cjs](../apps/web/tests/forge-in-chunks.test.cjs) covers the helpers.
+
+   Known limits left as they are:
+   - deliberate UI caps (the form submissions list shows the newest 500, the SDS document picker 2,000, the form-signing supervisor and workers' comp staff pickers 500);
+   - RPC results are capped at 1,000 rows too, and `trainingGapsFromDb` (the chemical notify cron) could reach that;
+   - a user assigned to several hundred locations would still put them all in one URL;
+   - `forge_tenant_role_permissions` is read with no company filter (now paged).
    - The copy left out 85 of Producers' 142 OSHA cases: in 1.0 they have no division or site, only free-text "establishment" values at most. Decide which log they go on before PRM's OSHA module is switched.
 7. **Health route.**
 8. **Finish the migration work that has to come before switching PRM's modules:**

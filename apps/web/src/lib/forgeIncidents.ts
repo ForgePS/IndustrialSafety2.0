@@ -1,6 +1,7 @@
 import { createServiceRoleClient } from '@repo/supabase/server'
 import type { EffectivePermission } from '@/lib/forgeEffectiveAccess'
 import { getTenantScopeAssignments } from '@/lib/forgeScope'
+import { selectAllPages } from '@/lib/forgeInChunks'
 
 export const incidentWithinScope = async ({
   organizationId,
@@ -57,35 +58,32 @@ export const getScopedIncidents = async ({
 }) => {
   const supabase = createServiceRoleClient() as any
 
-  let query = supabase
-    .from('forge_incidents')
-    .select('*, locations(name, code), divisions(name, code), forge_personnel!forge_incidents_reported_by_personnel_id_fkey(first_name, last_name, employee_number)')
-    .eq('organization_id', organizationId)
-    .order('occurred_at', { ascending: false })
+  // Scope filters, applied to a fresh query for each page. The location and division ids are one user's assignments.
+  let narrow = (query: any) => query
 
   switch (permission.scope) {
     case 'organization':
       break
 
     case 'own':
-      query = query.eq('reported_by_user_id', userId)
+      narrow = query => query.eq('reported_by_user_id', userId)
       break
 
     case 'assigned':
-      query = query.or('reported_by_user_id.eq.' + userId + ',assigned_to_user_id.eq.' + userId)
+      narrow = query => query.or('reported_by_user_id.eq.' + userId + ',assigned_to_user_id.eq.' + userId)
       break
 
     case 'location': {
       const { locationIds } = await getTenantScopeAssignments({ organizationId, userId })
       if (!locationIds.length) return []
-      query = query.in('location_id', locationIds)
+      narrow = query => query.in('location_id', locationIds)
       break
     }
 
     case 'division': {
       const { divisionIds } = await getTenantScopeAssignments({ organizationId, userId })
       if (!divisionIds.length) return []
-      query = query.in('division_id', divisionIds)
+      narrow = query => query.in('division_id', divisionIds)
       break
     }
 
@@ -93,7 +91,18 @@ export const getScopedIncidents = async ({
       return []
   }
 
-  const { data, error } = await query
+  // Years of incidents pass the 1,000-row cap, so read them a page at a time (newest first, id breaks ties).
+  const { data, error } = await selectAllPages<any>((from, to) =>
+    narrow(
+      supabase
+        .from('forge_incidents')
+        .select('*, locations(name, code), divisions(name, code), forge_personnel!forge_incidents_reported_by_personnel_id_fkey(first_name, last_name, employee_number)')
+        .eq('organization_id', organizationId)
+    )
+      .order('occurred_at', { ascending: false })
+      .order('id')
+      .range(from, to)
+  )
   if (error) throw new Error('Unable to load incidents: ' + error.message)
 
   return data || []
