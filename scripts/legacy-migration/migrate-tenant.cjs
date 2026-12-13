@@ -17,9 +17,12 @@
  *   --out <dir>         Where reports, SQL and the draft mapping go. Default: .legacy-migration/ (git-ignored)
  *                       Both may be s3://bucket/prefix/ locations (an ECS task's own disk doesn't outlive it).
  *   --operator <name>   Who is running it, recorded on each run (apply, verify, switch).
- *   --module <name>     For switch: structure, users, personnel, incidents, osha, corrective_actions, forms or supplies.
+ *   --module <name>     For switch: structure, users, personnel, incidents, osha, corrective_actions, forms, supplies or training.
  *   --accept-changed yes  For verify: accept records changed in 1.0 since they were copied (after bringing the changes across).
  *   --source-db <name>  Local only: the 1.0 database inside the local Supabase container (e.g. forge1x_source).
+ *   --evidence-store <location>  Where apply uploads photos 1.0 kept inside records (FORGE_2X_EVIDENCE_STORE; on Aurora
+ *                       2.0's FORGE_S3_BUCKET / FORGE_S3_KEY_PREFIX): s3://bucket/prefix, supabase or a folder
+ *                       (evidence-store.cjs). Verify checks the uploads are there when one is set.
  *
  * Connections (scripts/aurora/connection.cjs; both through psql, and 1.0 is only ever read):
  *   1.0  FORGE_1X_DATABASE_URL or FORGE_1X_DATABASE_SECRET_ARN (Secrets Manager); locally, --source-db.
@@ -36,16 +39,20 @@ const { execFileSync } = require('child_process')
 
 const { LAYOUTS, layoutNamed, toLayout, resolveConnection, describe, pgOptions, runPsql } = require('../aurora/connection.cjs')
 const files = require('../aurora/files.cjs')
+const { openEvidenceStore } = require('./evidence-store.cjs')
 
 const map = require('./forge1xMap.ts')
 // The same mapping 2.0's own forms import uses (Forms → Import from 1.0), so a form means the same either way.
 const formRules = require('../../apps/web/src/lib/forgeFormImportRules.ts')
 const formSchema = require('../../apps/web/src/lib/forgeFormRules.ts')
 
-const MODULES = ['structure', 'users', 'personnel', 'incidents', 'osha', 'corrective_actions', 'forms', 'supplies']
+const MODULES = ['structure', 'users', 'personnel', 'incidents', 'osha', 'corrective_actions', 'forms', 'supplies', 'training']
 
-/** Counted apart in reports; files belong to the incidents module when it's switched. */
-const COUNTED = [...MODULES, 'files']
+/**
+ * Counted apart in reports. Files belong to the incidents module when it's switched, photos (kept inside 1.0's
+ * corrective actions and form answers) to corrective_actions and forms, certificates (on training records) to training.
+ */
+const COUNTED = [...MODULES, 'files', 'photos', 'certificates']
 
 /** 1.0's document storage, which 2.0 keeps: files are recorded in 2.0 where 1.0 stored them (see storage.ts). */
 const LEGACY_DOCUMENTS_BUCKET = 'forge-1x-documents'
@@ -161,7 +168,25 @@ const loadSource = (db, tenantId) => {
   )
 
   const incidents = db.rows(`select * from industrial_incidents where tenant_id = ${t} order by created_at, id`)
-  const documentIds = [...new Set(incidents.flatMap(row => map.incidentFiles(row).files.map(file => file.documentId)))]
+  const correctiveActions = db.rows(`select * from industrial_corrective_actions where tenant_id = ${t} order by created_at, id`)
+  const formSubmissions = db.rows(`select * from industrial_form_submissions where tenant_id = ${t} order by created_at, id`)
+  const training = loadTrainingSource(db, t)
+
+  // Stored files records point at: incident attachments, training certificates, and photos kept as a document or a
+  // storage key inside corrective actions and form answers (looked up for their size and state).
+  const photos = [...correctiveActions.flatMap(row => map.capaPhotoLists(map.unwrapPayload(row.source_payload)).flatMap(list => list.values)), ...formSubmissions.flatMap(photoCandidates)].map(map.readInlinePhoto)
+  const documentIds = [
+    ...new Set([
+      ...incidents.flatMap(row => map.incidentFiles(row).files.map(file => file.documentId)),
+      ...training.trainingRecords.flatMap(row => map.trainingCertificates(map.unwrapPayload(row.source_payload)).map(file => file.documentId)),
+      ...photos.filter(photo => photo.kind === 'document').map(photo => photo.documentId)
+    ])
+  ]
+  const objectKeys = [...new Set(photos.filter(photo => photo.kind === 'object').map(photo => photo.objectKey))]
+  const documents = [
+    ...inBatches(documentIds, ids => db.rows(`select * from forge_documents where tenant_id = ${t} and id in (${ids.map(lit).join(', ')})`)),
+    ...inBatches(objectKeys, keys => db.rows(`select * from forge_documents where tenant_id = ${t} and object_key in (${keys.map(lit).join(', ')})`))
+  ]
 
   return {
     tenant,
@@ -172,14 +197,13 @@ const loadSource = (db, tenantId) => {
     employmentTypes: db.rows(`select id, name from industrial_employment_types where tenant_id = ${t}`),
     personnel: db.rows(`select * from industrial_personnel where tenant_id = ${t} order by created_at, id`),
     incidents,
-    // The stored files incidents list (1.0 serves only those that belong to the company).
-    documents: documentIds.length
-      ? db.rows(`select * from forge_documents where tenant_id = ${t} and id in (${documentIds.map(lit).join(', ')}) order by created_at, id`)
-      : [],
+    // The stored files above (1.0 serves only those that belong to the company).
+    documents: [...new Map(documents.map(row => [row.id, row])).values()],
     oshaCases: db.rows(`select * from industrial_osha_cases where tenant_id = ${t} order by created_at, id`),
-    correctiveActions: db.rows(`select * from industrial_corrective_actions where tenant_id = ${t} order by created_at, id`),
+    correctiveActions,
     formDefinitions: db.rows(`select * from industrial_form_definitions where tenant_id = ${t} order by created_at, id`),
-    formSubmissions: db.rows(`select * from industrial_form_submissions where tenant_id = ${t} order by created_at, id`),
+    formSubmissions,
+    ...training,
     // Safety Supplies (port slice 28d), when this 1.0 has the module.
     ...loadSupplySource(db, t),
     users: db.rows(`
@@ -196,6 +220,44 @@ const loadSource = (db, tenantId) => {
       order by m.created_at, u.id`)
   }
 }
+
+/** Lists of a few thousand ids at a time, so one query never grows without bound. */
+const inBatches = (values, query, size = 2000) => {
+  const rows = []
+
+  for (let index = 0; index < values.length; index += size) rows.push(...query(values.slice(index, index + size)))
+
+  return rows
+}
+
+/** Every array in a submission's answers and payload (and the payload's answer records): where photo answers are. */
+const photoCandidates = row => {
+  const payload = map.unwrapPayload(row.source_payload)
+  const bags = [map.unwrapPayload(row.answers), payload, ...['answers', 'responses', 'fields', 'data'].map(key => map.record(payload[key])).filter(Boolean)]
+
+  return bags.flatMap(bag => Object.values(bag).flatMap(value => (Array.isArray(value) ? value : [value])).filter(value => map.record(value) || typeof value === 'string'))
+}
+
+/**
+ * Training, when this 1.0 has it: training records (one completed course each), and the LMS's courses, assignments
+ * with their assignees, and graded completions.
+ */
+const TRAINING_SOURCE = {
+  trainingRecords: 'industrial_training_records',
+  trainingCourses: 'industrial_training_sources',
+  trainingAssignments: 'industrial_training_assignments',
+  trainingAssignees: 'industrial_training_assignment_assignees',
+  trainingCompletions: 'industrial_training_completions'
+}
+
+const loadTrainingSource = (db, t) =>
+  Object.fromEntries(
+    Object.entries(TRAINING_SOURCE).map(([key, table]) => {
+      const [present] = db.rows(`select to_regclass('public.${table}') is not null as ok`)
+
+      return [key, present?.ok ? db.rows(`select * from ${table} where tenant_id = ${t} order by created_at, id`) : []]
+    })
+  )
 
 const SUPPLY_SOURCE = {
   supplyCategories: 'industrial_supply_categories',
@@ -263,7 +325,12 @@ const loadTarget = (db, organizationId) => {
     supplyVendors: db.rows(`select id, vendor_number, name from forge_supply_vendors where organization_id = ${o}`),
     supplyUnits: db.rows(`select asset_number from forge_supply_serials where organization_id = ${o}`).map(row => row.asset_number),
     supplyStock: db.rows(`select item_id, variant_id, supply_location_id from forge_supply_stock where organization_id = ${o}`),
-    courses: db.rows(`select id, course_code from forge_training_courses where organization_id = ${o} and course_code is not null`)
+    courses: db.rows(`select id, title, course_code from forge_training_courses where organization_id = ${o}`),
+    trainingAssignmentKeys: db.rows(`select course_id, personnel_id, assigned_at from forge_training_assignments where organization_id = ${o}`).map(row => `${row.course_id}|${row.personnel_id}|${Date.parse(row.assigned_at)}`),
+    // Where incidents copied before landed, for OSHA cases placed by their incident.
+    incidentLocations: db.rows(`select i.id, i.location_id from forge_incidents i where i.organization_id = ${o} and i.id in (select target_id from forge_legacy_links where organization_id = ${o} and target_table = 'forge_incidents')`),
+    // 1.0 objects already recorded in 2.0: each storage path is recorded once.
+    legacyPaths: db.rows(`select storage_path from forge_record_evidence where organization_id = ${o} and storage_bucket = 'forge-1x-documents' union all select storage_path from forge_training_completion_files where organization_id = ${o} and storage_bucket = 'forge-1x-documents'`).map(row => row.storage_path)
   }
 }
 
@@ -312,7 +379,10 @@ const draftMapping = (source, target) => {
       oshaDivisions(source).map(name => [name, byName.get(map.nameKey(name)) || (siteByName.has(map.nameKey(name)) ? `site:${siteByName.get(map.nameKey(name))}` : 'new')])
     ),
     roles: Object.fromEntries(roleCodes.map(code => [code, map.suggestRole(code)])),
-    defaultRole: 'employee'
+    defaultRole: 'employee',
+    // OSHA cases nothing in 1.0 places (no division, site, incident, employee or establishment): "skip" leaves them
+    // out with a note; a 2.0 location id or "site:<1.0 site id>" puts them there. Decide per company.
+    oshaUnplaced: { pending: 'skip', recordable: 'skip', notRecordable: 'skip' }
   }
 }
 
@@ -331,7 +401,7 @@ const buildPlan = ({ source, target, mapping, runId, operator, today }) => {
   const newLinks = []
   const linked = new Map(target.links.map(row => [`${row.source_table}|${row.source_id}|${row.target_table}`, row.target_id]))
 
-  const problem = (module, sourceTable, sourceId, message) => problems.push({ module, source_table: sourceTable, source_id: sourceId, message })
+  const problem = (module, sourceTable, sourceId, message, extra = {}) => problems.push({ module, source_table: sourceTable, source_id: sourceId, message, ...extra })
   const existing = (sourceTable, sourceId, targetTable) => linked.get(`${sourceTable}|${sourceId}|${targetTable}`) || null
 
   /** Records a 1.0 row as copied to `targetId` (an id, or SQL that yields one). */
@@ -634,6 +704,7 @@ const buildPlan = ({ source, target, mapping, runId, operator, today }) => {
   const nextNumber = { ...target.incidentSequences }
   const newIncidents = []
   const pending = []
+  const incidentLocation = new Map(target.incidentLocations.map(row => [row.id, row.location_id || null]))
 
   for (const row of source.incidents) {
     readIncidents.set(row.id, map.readIncident(row))
@@ -686,6 +757,7 @@ const buildPlan = ({ source, target, mapping, runId, operator, today }) => {
     }
 
     incidentIds.set(item.row.id, item.id)
+    incidentLocation.set(item.id, item.mapped.incident.location_id || null)
     newIncidents.push(item.id)
     link('industrial_incidents', item.row, 'forge_incidents', item.id)
     counts.incidents.toCopy += 1
@@ -769,6 +841,120 @@ const buildPlan = ({ source, target, mapping, runId, operator, today }) => {
     }
   }
 
+  // ---- inline photos: kept inside 1.0's corrective actions and form answers, stored as evidence on the 2.0 record -----
+  // A data URL is decoded and uploaded to forge-evidence by apply (uploads, below) at a path fixed by the 1.0 record
+  // and the photo's bytes; an object in 1.0's storage or a stored document is recorded where 1.0 keeps it, as incident
+  // files are. Links are keyed by the 1.0 record and the photo, so a photo added in 1.0 later is copied on its own.
+  const uploads = []
+  const photoSeen = new Set()
+  const legacyPaths = new Set(target.legacyPaths)
+  const tenantPrefix = `tenants/${source.tenant.id}/`
+  const documentsByKey = new Map(source.documents.filter(row => row.object_key).map(row => [row.object_key, row]))
+
+  /** Why a stored 1.0 document can't be recorded in 2.0, or null. */
+  const documentProblem = (document, maxBytes) =>
+    !document
+      ? '1.0 has no stored file for it'
+      : document.archived_at
+        ? 'deleted in 1.0'
+        : map.text(document.upload_status).toUpperCase() !== 'COMPLETE'
+          ? 'its upload never finished in 1.0'
+          : map.text(document.malware_scan_status).toUpperCase() === 'INFECTED'
+            ? "1.0's malware scan flagged it"
+            : !(Number(document.file_size_bytes) >= 1 && Number(document.file_size_bytes) <= maxBytes)
+              ? `its size (${document.file_size_bytes} bytes) isn't between 1 byte and ${Math.round(maxBytes / 1048576)} MB`
+              : null
+
+  /**
+   * Records the photos `values` of a copied 1.0 record as evidence on its 2.0 record. Returns the new evidence ids,
+   * for form photo answers (2.0 keeps a photo answer as evidence ids).
+   */
+  const copyPhotos = ({ module, resourceType, resourceId, sourceTable, row, values, label }) => {
+    const added = []
+
+    for (const value of values) {
+      const photo = map.readInlinePhoto(value)
+      const what = `Photo "${photo.fileName}" on ${sourceTable} ${row.id}`
+      let identity = null
+      let stored = null
+      let why = null
+
+      if (photo.kind === 'data') {
+        const decoded = map.decodePhotoDataUrl(photo.dataUrl)
+
+        if ('error' in decoded) why = decoded.error
+        else {
+          identity = crypto.createHash('sha256').update(decoded.bytes).digest('hex').slice(0, 40)
+          stored = { bucket: 'forge-evidence', path: `${org}/${resourceType}/legacy-1x/${row.id}/${identity}.${map.photoExtension(decoded.contentType)}`, contentType: decoded.contentType, size: decoded.bytes.length, bytes: decoded.bytes }
+        }
+      } else if (photo.kind === 'object') {
+        const document = documentsByKey.get(photo.objectKey)
+        const size = photo.sizeBytes > 0 ? photo.sizeBytes : document ? Number(document.file_size_bytes) : null
+
+        identity = photo.objectKey
+        if (!photo.objectKey.startsWith(tenantPrefix)) why = "its storage key isn't in this company's 1.0 storage"
+        else if (document && documentProblem(document, map.MAX_FILE_BYTES)) why = documentProblem(document, map.MAX_FILE_BYTES)
+        else if (!(size >= 1 && size <= map.MAX_FILE_BYTES)) why = size ? `its size (${size} bytes) is over 25 MB` : "1.0 recorded no size for it, and it isn't a stored document"
+        else stored = { bucket: LEGACY_DOCUMENTS_BUCKET, path: photo.objectKey, contentType: map.text(document?.mime_type) || photo.contentType, size }
+      } else if (photo.kind === 'document') {
+        const document = documents.get(photo.documentId)
+
+        identity = photo.documentId
+        why = documentProblem(document, map.MAX_FILE_BYTES)
+        if (!why) stored = { bucket: LEGACY_DOCUMENTS_BUCKET, path: document.object_key, contentType: map.text(document.mime_type) || photo.contentType, size: Number(document.file_size_bytes) }
+      } else why = photo.kind === 'link' ? 'it is a link to a file outside 1.0 (older imports kept only the link)' : 'it holds no image or stored file'
+
+      const sourceId = `${sourceTable}:${row.id}:${identity || `#${values.indexOf(value)}`}`
+
+      // The same photo twice on one record (1.0 copies an inspection photo into the close-out) is one photo.
+      if (photoSeen.has(sourceId)) continue
+      photoSeen.add(sourceId)
+      counts.photos.source += 1
+
+      if (existing('inline_photos', sourceId, 'forge_record_evidence')) {
+        counts.photos.copied += 1
+        continue
+      }
+
+      if (!why && stored.bucket === LEGACY_DOCUMENTS_BUCKET && legacyPaths.has(stored.path)) why = 'that 1.0 file is already recorded on another 2.0 record'
+
+      if (why) {
+        problem(module, 'inline_photos', sourceId, `${what} not copied: ${why}.`)
+        counts.photos.skipped += 1
+        continue
+      }
+
+      const id = crypto.randomUUID()
+
+      if (stored.bytes) uploads.push({ path: stored.path, bytes: stored.bytes, contentType: stored.contentType })
+      else legacyPaths.add(stored.path)
+      sql.push(
+        insert('public.forge_record_evidence', {
+          id,
+          organization_id: org,
+          resource_type: resourceType,
+          resource_id: resourceId,
+          file_name: photo.fileName,
+          storage_bucket: stored.bucket,
+          storage_path: stored.path,
+          content_type: stored.contentType,
+          size_bytes: stored.size,
+          evidence_type: 'photo',
+          description: label,
+          uploaded_by: null,
+          uploaded_at: new Date(String(row.updated_at || row.created_at)).toISOString(),
+          source_system: 'forge_1x'
+        })
+      )
+      link('inline_photos', { id: sourceId, updated_at: null }, 'forge_record_evidence', id)
+      newLinks[newLinks.length - 1].snapshot = { source_table: sourceTable, source_id: String(row.id), kind: photo.kind, file_name: photo.fileName, bucket: stored.bucket, path: stored.path, size: stored.size }
+      added.push(id)
+      counts.photos.toCopy += 1
+    }
+
+    return added
+  }
+
   // ---- corrective actions ------------------------------------------------------------------------------------------
   // Numbered CA-000001… in the order they were raised, after any 2.0 already has.
   const capaIds = new Map(target.links.filter(row => row.source_table === 'industrial_corrective_actions').map(row => [row.source_id, row.target_id]))
@@ -839,6 +1025,16 @@ const buildPlan = ({ source, target, mapping, runId, operator, today }) => {
     newCapas.push(id)
     link('industrial_corrective_actions', row, 'forge_corrective_actions', id)
     counts.corrective_actions.toCopy += 1
+  }
+
+  // Photos of every copied CAPA (copied now or before): inspection or QR report photos, then close-out photos.
+  for (const row of source.correctiveActions) {
+    const capaId = capaIds.get(row.id)
+
+    if (!capaId) continue
+    for (const list of map.capaPhotoLists(map.unwrapPayload(row.source_payload))) {
+      copyPhotos({ module: 'corrective_actions', resourceType: 'corrective_action', resourceId: capaId, sourceTable: 'industrial_corrective_actions', row, values: list.values, label: list.label })
+    }
   }
 
   if (newCapas.length) {
@@ -932,21 +1128,40 @@ const buildPlan = ({ source, target, mapping, runId, operator, today }) => {
   const usedFormNumbers = new Set(target.formNumbers)
   const formNext = { ...target.formSequences }
   const pendingSubmissions = []
+  const copiedSubmissions = []
+
+  /** The 1.0 form a submission belongs to, and what its 2.0 form needs. */
+  const formOf = row => {
+    const payload = map.unwrapPayload(row.source_payload)
+    const formId = row.form_definition_id || [payload.templateId, payload.formTemplateId, payload.formDefinitionId].map(map.text).find(Boolean)
+    const definition = formId ? definitionByAnyId.get(String(formId)) : null
+
+    return { payload, formId, definition, form: definition ? formTargets.get(definition.id) : null }
+  }
+
+  /** A submission's answers as 2.0's form keys them (and its photo answers' 1.0 values, field by field). */
+  const answersOf = (row, payload, definition, form) => {
+    const parsed = formRules.parseFormCatalog({
+      formSubmissions: [
+        { id: row.id, form_definition_id: definition.id, title: map.text(row.title) || map.text(payload.formTitle) || map.text(payload.templateName), status: row.status, answers: row.answers, source_payload: row.source_payload, submitted_at: row.submitted_at, created_at: row.created_at, archived_at: row.archived_at }
+      ]
+    }).submissions[0]
+
+    return { parsed, mapped: formRules.mapLegacyAnswers(form.fields, form.idMap, parsed.rawAnswers, parsed.submittedAt) }
+  }
 
   for (const row of source.formSubmissions) {
     const done = submissionIds.get(row.id) || importedSubmission.get(String(row.id)) || (row.source_document_id ? importedSubmission.get(String(row.source_document_id)) : null)
 
     if (done) {
       if (!submissionIds.has(row.id)) link('industrial_form_submissions', row, 'forge_form_submissions', done)
+      copiedSubmissions.push({ row, id: done })
       counts.forms.source += 1
       counts.forms.copied += 1
       continue
     }
 
-    const payload = map.unwrapPayload(row.source_payload)
-    const formId = row.form_definition_id || [payload.templateId, payload.formTemplateId, payload.formDefinitionId].map(map.text).find(Boolean)
-    const definition = formId ? definitionByAnyId.get(String(formId)) : null
-    const form = definition ? formTargets.get(definition.id) : null
+    const { payload, formId, definition, form } = formOf(row)
 
     if (!form) {
       problem('forms', 'industrial_form_submissions', row.id, `Submission not copied: its form (${formId || 'none named'}) isn't one of this company's 1.0 forms that could be copied.`)
@@ -954,12 +1169,7 @@ const buildPlan = ({ source, target, mapping, runId, operator, today }) => {
       continue
     }
 
-    const parsed = formRules.parseFormCatalog({
-      formSubmissions: [
-        { id: row.id, form_definition_id: definition.id, title: map.text(row.title) || map.text(payload.formTitle) || map.text(payload.templateName), status: row.status, answers: row.answers, source_payload: row.source_payload, submitted_at: row.submitted_at, created_at: row.created_at, archived_at: row.archived_at }
-      ]
-    }).submissions[0]
-    const mapped = formRules.mapLegacyAnswers(form.fields, form.idMap, parsed.rawAnswers, parsed.submittedAt)
+    const { parsed, mapped } = answersOf(row, payload, definition, form)
 
     if (mapped.problems.some(message => /too large/.test(message))) {
       problem('forms', 'industrial_form_submissions', row.id, 'Submission not copied: its answers are too large for 2.0.')
@@ -967,7 +1177,8 @@ const buildPlan = ({ source, target, mapping, runId, operator, today }) => {
       continue
     }
 
-    for (const message of mapped.problems) problem('forms', 'industrial_form_submissions', row.id, message)
+    // Photos are copied as evidence below, so 2.0's own import note about leaving them out doesn't apply.
+    for (const message of mapped.problems.filter(message => !/embedded photo/.test(message))) problem('forms', 'industrial_form_submissions', row.id, message)
     counts.forms.source += 1
 
     // Who it's about: 1.0's own link to the person first, then the employee number, matched as 2.0's kiosk and import do.
@@ -993,6 +1204,7 @@ const buildPlan = ({ source, target, mapping, runId, operator, today }) => {
 
     pendingSubmissions.push({
       row,
+      photos: mapped.photos,
       sortAt: submittedAt || createdAt,
       values: {
         template_id: form.id,
@@ -1041,7 +1253,29 @@ const buildPlan = ({ source, target, mapping, runId, operator, today }) => {
       })
     )
     link('industrial_form_submissions', item.row, 'forge_form_submissions', id)
+    copiedSubmissions.push({ row: item.row, id, photos: item.photos })
     counts.forms.toCopy += 1
+  }
+
+  // Photo answers of every copied submission (copied now or before): stored as evidence, their ids put in the answer.
+  for (const item of copiedSubmissions) {
+    let photos = item.photos
+
+    if (!photos) {
+      const { payload, definition, form } = formOf(item.row)
+
+      photos = definition && form ? answersOf(item.row, payload, definition, form).mapped.photos : {}
+    }
+
+    for (const [fieldId, values] of Object.entries(photos || {})) {
+      const ids = copyPhotos({ module: 'forms', resourceType: 'form_submission', resourceId: item.id, sourceTable: 'industrial_form_submissions', row: item.row, values, label: 'Form photo from Forge 1.0' })
+
+      if (ids.length) {
+        sql.push(
+          `update public.forge_form_submissions set answers = jsonb_set(coalesce(answers, '{}'::jsonb), array[${lit(fieldId)}], case when jsonb_typeof(answers->${lit(fieldId)}) = 'array' then answers->${lit(fieldId)} else '[]'::jsonb end || ${lit(ids)}) where id = ${lit(item.id)};`
+        )
+      }
+    }
   }
 
   for (const [year, value] of Object.entries(formNext)) {
@@ -1063,6 +1297,52 @@ const buildPlan = ({ source, target, mapping, runId, operator, today }) => {
 
   const locationForDivision = (division, siteId) => (division && divisionLocation.get(map.nameKey(division))) || (siteId ? siteLocation.get(siteId) : null) || null
 
+  // Cases with no division or site in 1.0 (mostly PENDING drafts) are placed, in this order, by: the location their
+  // incident got in 2.0, else that 1.0 incident's site; the employee's 1.0 site (their record, else a display name
+  // that is exactly one person, as supervisors are matched); an establishment naming exactly one mapped site or
+  // OSHA division. What's left follows the mapping file's oshaUnplaced setting (default: skip, with a note).
+  const incidentRows = new Map(source.incidents.map(row => [String(row.id), row]))
+  const departmentSite = new Map(source.departments.map(row => [row.id, row.site_id || null]))
+  const personSite = new Map(source.personnel.map(row => [row.id, row.site_id || (row.department_id ? departmentSite.get(row.department_id) : null) || null]))
+  const establishmentPlaces = [
+    ...source.sites.map(site => ({ names: [site.name, site.site_key], locationId: siteLocation.get(site.id) || null })),
+    ...Object.keys(mapping.oshaDivisions || {}).map(name => ({ names: [name], locationId: divisionLocation.get(map.nameKey(name)) || null, division: name }))
+  ]
+  const unplacedLocation = choice => {
+    const value = map.text(choice)
+
+    if (!value || value === 'skip') return null
+
+    return siteLocation.get(value.replace(/^site:/, '')) || (target.locations.some(row => row.id === value) ? value : null)
+  }
+
+  const placeCase = (payload, preview, sourceIncident, sourcePersonnel) => {
+    const incidentRow = sourceIncident ? incidentRows.get(sourceIncident) : null
+
+    if (incidentRow) {
+      const copied = incidentIds.get(sourceIncident)
+      const read = readIncidents.get(incidentRow.id)
+      const siteId = incidentRow.site_id || (read && UUID.test(read.siteId) ? read.siteId : null)
+
+      if (copied && incidentLocation.get(copied)) return { locationId: incidentLocation.get(copied), how: 'the location its incident has in 2.0' }
+      if (siteId && siteLocation.get(siteId)) return { locationId: siteLocation.get(siteId), how: "its incident's 1.0 site" }
+    }
+
+    const byName = ['Privacy Case', 'Unknown employee'].includes(preview.oshaCase.employee_name) ? null : names.get(map.nameKey(preview.oshaCase.employee_name))
+    const person = sourcePersonnel && personSite.has(sourcePersonnel) ? sourcePersonnel : byName
+
+    if (person && personSite.get(person) && siteLocation.get(personSite.get(person))) {
+      return { locationId: siteLocation.get(personSite.get(person)), how: person === sourcePersonnel ? "the employee's 1.0 site" : `the 1.0 site of ${map.cleanName(preview.oshaCase.employee_name)}, matched by name` }
+    }
+
+    const establishment = map.caseEstablishment(payload)
+    const named = map.placeFromEstablishment(establishment, establishmentPlaces)
+
+    if (named) return { locationId: named.locationId, division: named.division, how: `its establishment "${establishment}"` }
+
+    return null
+  }
+
   // Cases that carry a 1.0 number claim it first, earliest injury first; a later case with the same number is
   // renumbered, and cases without one are numbered after them. created_at alone isn't a reliable order (imports).
   const hasNumber = row => Boolean(map.text(map.unwrapPayload(row.source_payload).caseNumber))
@@ -1083,15 +1363,44 @@ const buildPlan = ({ source, target, mapping, runId, operator, today }) => {
     const linkedIncident = readIncidents.get(sourceIncident)
     const sourcePersonnel = row.personnel_id || (UUID.test(map.text(payload.personnelId)) ? map.text(payload.personnelId) : null)
     const preview = map.mapOshaCase(row, { locationId: null, divisionId: null, personnelId: null, incidentId: null, linkedIncident: linkedIncident ? { ...linkedIncident.payload, ...linkedIncident } : null, personnelName: personnelName.get(sourcePersonnel), today })
-    const locationId = locationForDivision(preview.division, row.site_id)
     const skip = message => {
       problem('osha', 'industrial_osha_cases', row.id, `Not copied: ${message}`)
       counts.osha.skipped += 1
     }
 
+    let locationId = locationForDivision(preview.division, row.site_id)
+    let placedDivision = null
+
     if (!locationId) {
-      skip(`no 2.0 location for its division "${preview.division || '(none)'}" or site.`)
-      continue
+      const placed = placeCase(payload, preview, sourceIncident, sourcePersonnel)
+      const group = map.unplacedGroup(preview.oshaCase.recordability)
+      const fallback = unplacedLocation(mapping.oshaUnplaced?.[group])
+
+      if (placed) {
+        locationId = placed.locationId
+        placedDivision = placed.division || null
+        problem('osha', 'industrial_osha_cases', row.id, `No division or site in 1.0${preview.division ? ` that maps to a location ("${preview.division}")` : ''}; placed by ${placed.how}.`)
+      } else if (fallback) {
+        locationId = fallback
+        problem('osha', 'industrial_osha_cases', row.id, `Nothing in 1.0 places this ${group === 'notRecordable' ? 'not recordable' : group} case; put where the mapping file's oshaUnplaced.${group} says.`)
+      } else {
+        const establishment = map.caseEstablishment(payload)
+        const why = `no 2.0 location: no division${preview.division ? ` mapped ("${preview.division}")` : ''} or site, and neither its incident, its employee nor its establishment${establishment ? ` ("${establishment}")` : ''} names one.`
+        const copiedIncident = sourceIncident ? incidentIds.get(sourceIncident) : null
+
+        if (group === 'recordable') {
+          // A recordable case belongs on an OSHA 300 log: it is never left out quietly. Plan and verify call it out,
+          // and switch refuses the osha module until oshaUnplaced.recordable says where it goes.
+          problem('osha', 'industrial_osha_cases', row.id, `Recordable case NOT copied: ${why} Needs a decision before switching OSHA: set oshaUnplaced.recordable to the location whose log it belongs on, then apply again.`, { needs_decision: true })
+          counts.osha.skipped += 1
+        } else if (group === 'pending') {
+          skip(
+            `${why} It is an undecided (pending) draft, left out by design.` +
+              (copiedIncident ? ' Its incident was copied, so the OSHA decision can be made from the incident in 2.0.' : ' It has no copied incident: if it needs an OSHA decision, make it in 2.0 from the incident report.')
+          )
+        } else skip(`${why} To place not recordable cases like it, set oshaUnplaced.notRecordable in the mapping file.`)
+        continue
+      }
     }
 
     if (!preview.oshaCase.injury_date) {
@@ -1106,7 +1415,7 @@ const buildPlan = ({ source, target, mapping, runId, operator, today }) => {
 
     const mapped = map.mapOshaCase(row, {
       locationId,
-      divisionId: divisionOf(preview.division),
+      divisionId: divisionOf(preview.division) || divisionOf(placedDivision),
       personnelId: sourcePersonnel ? personnelIds.get(sourcePersonnel) || null : null,
       incidentId: sourceIncident ? incidentIds.get(sourceIncident) || null : null,
       linkedIncident: linkedIncident ? { ...linkedIncident.payload, ...linkedIncident } : null,
@@ -1209,6 +1518,240 @@ const buildPlan = ({ source, target, mapping, runId, operator, today }) => {
 
     link('osha_form300a', { id: summary.sourceId, updated_at: null, ...summary.meta, year: summary.year }, 'forge_osha_establishment_years', id)
     counts.osha.toCopy += 1
+  }
+
+  // ---- training: courses, assignments, graded completions, then training records with their certificates ---------
+  // 2.0 keeps one kind of history: a completion of a course by a person. 1.0's LMS courses become courses; its
+  // training records name their course in words, and become completions of the course with that name (or code),
+  // which is added when 2.0 has none. People are found by their copied personnel record, else their 1.0 login, else
+  // their employee number. Certificate uploads stay where 1.0 stored them, as incident files do.
+  const courseIds = new Map(target.courses.map(row => [map.nameKey(row.title), row.id]))
+  const courseByCode = new Map(target.courses.filter(row => row.course_code).map(row => [map.nameKey(row.course_code), row.id]))
+  const sourceCourse = new Map()
+
+  for (const row of source.trainingCourses) {
+    counts.training.source += 1
+    const done = existing('industrial_training_sources', row.id, 'forge_training_courses')
+
+    if (done) {
+      sourceCourse.set(row.id, done)
+      counts.training.copied += 1
+      continue
+    }
+
+    const course = map.mapTrainingCourse(row)
+    let id = courseIds.get(map.nameKey(course.title))
+
+    if (id) problem('training', 'industrial_training_sources', row.id, `Matched to the 2.0 course "${course.title}" that already exists.`)
+    else {
+      id = crypto.randomUUID()
+      sql.push(insert('public.forge_training_courses', { id, organization_id: org, ...course }))
+      courseIds.set(map.nameKey(course.title), id)
+    }
+
+    sourceCourse.set(row.id, id)
+    link('industrial_training_sources', row, 'forge_training_courses', id)
+    counts.training.toCopy += 1
+  }
+
+  /** The 2.0 course for a course named in words (and maybe a code): by code, then by name, else a new course. */
+  const courseFor = (title, code) => {
+    const byCode = code ? courseByCode.get(map.nameKey(code)) : null
+
+    if (byCode) return byCode
+    const key = map.nameKey(title)
+    const done = existing('training_course_name', key, 'forge_training_courses') || courseIds.get(key)
+
+    if (done) {
+      if (code && !courseByCode.has(map.nameKey(code))) courseByCode.set(map.nameKey(code), done)
+      return done
+    }
+
+    const id = crypto.randomUUID()
+    const freeCode = code && !courseByCode.has(map.nameKey(code)) ? code : null
+
+    sql.push(insert('public.forge_training_courses', { id, organization_id: org, title: map.cleanName(title).slice(0, 200) || 'Training', course_code: freeCode, is_active: true, custom_data: { source_system: 'forge_1x', named_in: 'training records' } }))
+    courseIds.set(key, id)
+    if (freeCode) courseByCode.set(map.nameKey(freeCode), id)
+    link('training_course_name', { id: key, updated_at: null }, 'forge_training_courses', id)
+
+    return id
+  }
+
+  const personnelByLogin = new Map(source.personnel.filter(row => UUID.test(map.text(row.user_auth_id))).map(row => [map.text(row.user_auth_id), row.id]))
+
+  /** A person's 2.0 record: an id, SQL that finds one by employee number, or null. */
+  const trainee = ({ personnelId, userId, employeeNumber }) => {
+    const direct = (personnelId && personnelIds.get(personnelId)) || (userId && personnelByLogin.has(userId) ? personnelIds.get(personnelByLogin.get(userId)) : null)
+
+    if (direct) return { id: direct, key: direct }
+    const key = map.employeeNumberKey(employeeNumber)
+
+    if (key && numberKeys.has(key)) return { id: raw(`(select id from public.forge_personnel where organization_id = ${lit(org)} and archived_at is null and employee_number_key = ${lit(key)} limit 1)`), key: `number:${key}` }
+
+    return null
+  }
+
+  const assignmentKeys = new Set(target.trainingAssignmentKeys)
+  const assignments = new Map(source.trainingAssignments.map(row => [row.id, row]))
+  const assigneeTarget = new Map()
+
+  for (const row of source.trainingAssignees) {
+    const assignment = assignments.get(row.assignment_id)
+
+    counts.training.source += 1
+    const done = existing('industrial_training_assignment_assignees', row.id, 'forge_training_assignments')
+
+    if (done) {
+      assigneeTarget.set(row.id, done)
+      counts.training.copied += 1
+      continue
+    }
+
+    const person = trainee({ personnelId: row.personnel_id, userId: row.user_id, employeeNumber: row.employee_number })
+    const courseId = assignment ? (assignment.source_id && sourceCourse.get(assignment.source_id)) || courseFor(assignment.title, null) : null
+
+    if (!assignment || !person) {
+      problem('training', 'industrial_training_assignment_assignees', row.id, `Assignment of "${map.cleanName(assignment?.title) || 'training'}" not copied: ${!assignment ? 'its assignment is gone in 1.0' : 'the person has no 2.0 record'}.`)
+      counts.training.skipped += 1
+      continue
+    }
+
+    const mapped = map.mapTrainingAssignment(row, assignment, timeZone)
+    let at = Date.parse(mapped.assigned_at)
+
+    // 2.0 keeps one assignment of a course to a person at a time stamp; a second one a moment apart is the same in 1.0's eyes.
+    while (assignmentKeys.has(`${courseId}|${person.key}|${at}`)) at += 1
+    assignmentKeys.add(`${courseId}|${person.key}|${at}`)
+    const id = crypto.randomUUID()
+
+    sql.push(insert('public.forge_training_assignments', { id, organization_id: org, course_id: courseId, personnel_id: person.id, ...mapped, assigned_at: new Date(at).toISOString() }))
+    assigneeTarget.set(row.id, id)
+    link('industrial_training_assignment_assignees', row, 'forge_training_assignments', id)
+    counts.training.toCopy += 1
+  }
+
+  for (const row of source.trainingCompletions) {
+    counts.training.source += 1
+    if (existing('industrial_training_completions', row.id, 'forge_training_completions')) {
+      counts.training.copied += 1
+      continue
+    }
+
+    const assignment = row.assignment_id ? assignments.get(row.assignment_id) : null
+    const sourceId = row.source_id || assignment?.source_id
+    const courseId = (sourceId && sourceCourse.get(sourceId)) || (assignment ? courseFor(assignment.title, null) : null)
+    const person = trainee({ personnelId: row.personnel_id, employeeNumber: row.employee_number })
+
+    if (!courseId || !person) {
+      problem('training', 'industrial_training_completions', row.id, `Completion not copied: ${!courseId ? 'its course is gone in 1.0' : 'the person has no 2.0 record'}.`)
+      counts.training.skipped += 1
+      continue
+    }
+
+    const id = crypto.randomUUID()
+    const assignmentId = row.assignee_id ? assigneeTarget.get(row.assignee_id) || null : null
+
+    sql.push(insert('public.forge_training_completions', { id, organization_id: org, assignment_id: assignmentId, course_id: courseId, personnel_id: person.id, ...map.mapTrainingCompletion(row) }))
+    link('industrial_training_completions', row, 'forge_training_completions', id)
+    counts.training.toCopy += 1
+  }
+
+  const recordCompletion = new Map(target.links.filter(row => row.source_table === 'industrial_training_records').map(row => [row.source_id, row.target_id]))
+  const recordRead = new Map()
+
+  for (const row of source.trainingRecords) {
+    const read = map.readTrainingRecord(row, timeZone)
+
+    recordRead.set(row.id, read)
+    if (read.archived) {
+      if (!recordCompletion.has(row.id)) {
+        problem('training', 'industrial_training_records', row.id, 'Not copied: deleted (archived) in 1.0.')
+        counts.training.skipped += 1
+      }
+      continue
+    }
+
+    counts.training.source += 1
+    if (recordCompletion.has(row.id)) {
+      counts.training.copied += 1
+      continue
+    }
+
+    const person = trainee({ personnelId: row.personnel_id, employeeNumber: read.employeeNumber })
+
+    if (!read.completion || !person) {
+      problem('training', 'industrial_training_records', row.id, `"${read.courseTitle}" not copied: ${!read.completion ? 'it has no completion date in 1.0' : `the person ${read.employeeNumber ? `(employee number ${read.employeeNumber}) ` : ''}has no 2.0 record`}.`)
+      counts.training.skipped += 1
+      continue
+    }
+
+    for (const message of read.problems) problem('training', 'industrial_training_records', row.id, message)
+    const id = crypto.randomUUID()
+
+    sql.push(insert('public.forge_training_completions', { id, organization_id: org, course_id: courseFor(read.courseTitle, read.courseCode), personnel_id: person.id, ...read.completion }))
+    recordCompletion.set(row.id, id)
+    link('industrial_training_records', row, 'forge_training_completions', id)
+    counts.training.toCopy += 1
+  }
+
+  // Certificates on every copied training record (copied now or before), at most 10 a record as 2.0 allows.
+  for (const row of source.trainingRecords) {
+    const completionId = recordCompletion.get(row.id)
+
+    if (!completionId || recordRead.get(row.id).archived) continue
+    let kept = 0
+
+    for (const file of recordRead.get(row.id).certificates) {
+      counts.certificates.source += 1
+      if (existing('forge_documents', file.documentId, 'forge_training_completion_files')) {
+        counts.certificates.copied += 1
+        kept += 1
+        continue
+      }
+
+      const document = documents.get(file.documentId)
+      const contentType = map.text(document?.mime_type).toLowerCase() || file.contentType.toLowerCase()
+      const why =
+        documentProblem(document, map.MAX_TRAINING_FILE_BYTES) ||
+        (map.text(document.source).toUpperCase() !== 'INDUSTRIAL_TRAINING_RECORD'
+          ? "it isn't a training record upload in 1.0"
+          : !map.TRAINING_FILE_TYPES.includes(contentType)
+            ? `2.0 doesn't keep "${contentType}" files on training records`
+            : legacyPaths.has(document.object_key)
+              ? 'that 1.0 file is already recorded on another 2.0 record'
+              : kept >= 10
+                ? '2.0 keeps at most 10 attachments a training record'
+                : null)
+
+      if (why) {
+        problem('certificates', 'forge_documents', file.documentId, `Certificate "${file.fileName}" on training record ${row.id} not copied: ${why}.`)
+        counts.certificates.skipped += 1
+        continue
+      }
+
+      const id = crypto.randomUUID()
+      const uploader = document.uploaded_by_user_id ? userTarget.get(String(document.uploaded_by_user_id)) : null
+
+      sql.push(
+        insert('public.forge_training_completion_files', {
+          id,
+          organization_id: org,
+          completion_id: completionId,
+          storage_bucket: LEGACY_DOCUMENTS_BUCKET,
+          storage_path: document.object_key,
+          file_name: map.evidenceFileName(document.original_filename || file.fileName),
+          content_type: contentType,
+          byte_size: Number(document.file_size_bytes),
+          uploaded_by: uploader ? raw(uploader) : null,
+          created_at: document.uploaded_at || document.created_at
+        })
+      )
+      legacyPaths.add(document.object_key)
+      link('forge_documents', document, 'forge_training_completion_files', id)
+      kept += 1
+      counts.certificates.toCopy += 1
+    }
   }
 
   // ---- safety supplies: catalog, supply rooms, vendors, stock, lots, units, PPE assignments, then the history -------
@@ -1339,7 +1882,6 @@ const buildPlan = ({ source, target, mapping, runId, operator, today }) => {
 
   const itemIds = new Map()
   const itemNumbers = new Set(target.supplyItems.map(row => map.nameKey(row.item_number)))
-  const courseByCode = new Map(target.courses.map(row => [map.nameKey(row.course_code), row.id]))
   const itemPrimary = []
 
   for (const row of source.supplyItems) {
@@ -1715,7 +2257,7 @@ const buildPlan = ({ source, target, mapping, runId, operator, today }) => {
 
   const footer = [`update public.forge_legacy_migration_runs set status = 'succeeded', finished_at = now(), counts = ${lit(counts)}, problems = ${lit(problems)} where id = ${lit(runId)};`, 'commit;']
 
-  return { sql: [...header, ...sql, ...footer].join('\n') + '\n', counts, problems, inserts: newLinks.length, form300A: new Map(summaries.map(summary => [summary.sourceId, summary.meta])) }
+  return { sql: [...header, ...sql, ...footer].join('\n') + '\n', counts, problems, inserts: newLinks.length, form300A: new Map(summaries.map(summary => [summary.sourceId, summary.meta])), uploads }
 }
 
 // ---------------------------------------------------------------------------
@@ -1745,12 +2287,16 @@ const TARGET_TABLES = {
   'forge_supply_lots.merged': 'public.forge_supply_lots',
   forge_supply_serials: 'public.forge_supply_serials',
   forge_supply_assignments: 'public.forge_supply_assignments',
-  forge_supply_movements: 'public.forge_supply_movements'
+  forge_supply_movements: 'public.forge_supply_movements',
+  forge_training_courses: 'public.forge_training_courses',
+  forge_training_assignments: 'public.forge_training_assignments',
+  forge_training_completions: 'public.forge_training_completions',
+  forge_training_completion_files: 'public.forge_training_completion_files'
 }
 
-const MODULE_OF = { industrial_sites: 'structure', industrial_departments: 'structure', industrial_positions: 'structure', users: 'users', industrial_personnel: 'personnel', industrial_incidents: 'incidents', industrial_osha_cases: 'osha', osha_form300a: 'osha', forge_documents: 'files', industrial_corrective_actions: 'corrective_actions', industrial_form_definitions: 'forms', industrial_form_submissions: 'forms', ...Object.fromEntries(Object.values(SUPPLY_SOURCE).map(table => [table, 'supplies'])) }
+const MODULE_OF = { industrial_sites: 'structure', industrial_departments: 'structure', industrial_positions: 'structure', users: 'users', industrial_personnel: 'personnel', industrial_incidents: 'incidents', industrial_osha_cases: 'osha', osha_form300a: 'osha', forge_documents: 'files', industrial_corrective_actions: 'corrective_actions', industrial_form_definitions: 'forms', industrial_form_submissions: 'forms', inline_photos: 'photos', training_course_name: 'training', ...Object.fromEntries(Object.values(SUPPLY_SOURCE).map(table => [table, 'supplies'])), ...Object.fromEntries(Object.values(TRAINING_SOURCE).map(table => [table, 'training'])) }
 
-const verify = ({ source, targetDb, organizationId, plan, acceptChanged }) => {
+const verify = async ({ source, targetDb, organizationId, plan, acceptChanged, evidenceStore }) => {
   const failures = []
   const notes = []
   const o = lit(organizationId)
@@ -1760,12 +2306,22 @@ const verify = ({ source, targetDb, organizationId, plan, acceptChanged }) => {
   for (const [table, qualified] of Object.entries(TARGET_TABLES)) {
     const missing = targetDb.rows(`select l.source_table, l.source_id from forge_legacy_links l where l.organization_id = ${o} and l.target_table = ${lit(table)} and not exists (select 1 from ${qualified} t where t.id = l.target_id)`)
 
-    for (const row of missing) failures.push({ module: MODULE_OF[row.source_table], message: `${row.source_table} ${row.source_id} was copied, but its 2.0 record is gone.` })
+    for (const row of missing) failures.push({ module: table === 'forge_training_completion_files' ? 'certificates' : MODULE_OF[row.source_table], message: `${row.source_table} ${row.source_id} was copied, but its 2.0 record is gone.` })
+  }
+
+  // Photos apply uploaded: each must be in 2.0's storage (1.0's own files are where 1.0 keeps them).
+  const uploaded = targetDb.rows(`select l.source_id, e.storage_path from forge_legacy_links l join forge_record_evidence e on e.id = l.target_id where l.organization_id = ${o} and l.source_table = 'inline_photos' and e.storage_bucket = 'forge-evidence'`)
+
+  if (uploaded.length && !evidenceStore) notes.push({ module: 'photos', message: `${uploaded.length} uploaded photo(s) not checked in storage: no evidence store is set (--evidence-store).` })
+  else {
+    for (const row of uploaded) {
+      if (!(await evidenceStore.exists(row.storage_path))) failures.push({ module: 'photos', message: `Photo ${row.source_id} is recorded in 2.0, but ${row.storage_path} isn't in ${evidenceStore.describe}.` })
+    }
   }
 
   const current = new Map()
 
-  for (const [table, rows] of [['industrial_sites', source.sites], ['industrial_departments', source.departments], ['industrial_positions', source.positions], ['industrial_personnel', source.personnel], ['industrial_incidents', source.incidents], ['industrial_osha_cases', source.oshaCases], ['users', source.users], ['forge_documents', source.documents], ['industrial_corrective_actions', source.correctiveActions], ['industrial_form_definitions', source.formDefinitions], ['industrial_form_submissions', source.formSubmissions], ...Object.entries(SUPPLY_SOURCE).map(([key, table]) => [table, source[key]])]) {
+  for (const [table, rows] of [['industrial_sites', source.sites], ['industrial_departments', source.departments], ['industrial_positions', source.positions], ['industrial_personnel', source.personnel], ['industrial_incidents', source.incidents], ['industrial_osha_cases', source.oshaCases], ['users', source.users], ['forge_documents', source.documents], ['industrial_corrective_actions', source.correctiveActions], ['industrial_form_definitions', source.formDefinitions], ['industrial_form_submissions', source.formSubmissions], ...Object.entries(SUPPLY_SOURCE).map(([key, table]) => [table, source[key]]), ...Object.entries(TRAINING_SOURCE).map(([key, table]) => [table, source[key]])]) {
     for (const row of rows) current.set(`${table}|${row.id}`, row.updated_at)
   }
 
@@ -1846,6 +2402,11 @@ const main = async () => {
     const [run] = targetDb.rows(`select id, mode, status from forge_legacy_migration_runs where organization_id = ${lit(organizationId)} order by started_at desc limit 1`)
 
     if (!run || run.mode !== 'verify' || run.status !== 'succeeded') throw new Error('The latest run must be a successful verify. Run verify first.')
+    if (options.module === 'osha') {
+      const [open] = targetDb.rows(`select count(*)::int as n from forge_legacy_migration_runs r, jsonb_array_elements(r.problems) p where r.id = ${lit(run.id)} and (p->>'needs_decision')::boolean`)
+
+      if (Number(open.n) > 0) throw new Error(`osha can't be switched: ${open.n} recordable OSHA case(s) have no 2.0 location. Set oshaUnplaced.recordable in the mapping file, apply, and verify again.`)
+    }
     targetDb.run(
       insert('public.forge_legacy_module_cutover', { organization_id: organizationId, module: options.module, source_tenant_id: tenantId, verified_run_id: run.id, switched_by: operator }, ' on conflict (organization_id, module) do update set verified_run_id = excluded.verified_run_id, switched_by = excluded.switched_by, switched_at = now()')
     )
@@ -1867,7 +2428,7 @@ const main = async () => {
     await files.write(mapPath, JSON.stringify(draft, null, 2) + '\n', 'application/json')
     console.log(`1.0 company: ${source.tenant.display_name} (${source.tenant.id})`)
     console.log(`2.0 company: ${target.organization.name} (${target.organization.id})`)
-    console.log(`sites ${source.sites.length}, departments ${source.departments.length}, positions ${source.positions.length}, people ${source.personnel.length}, users ${source.users.length}, incidents ${source.incidents.length}, OSHA cases ${source.oshaCases.length}, corrective actions ${source.correctiveActions.length}, forms ${source.formDefinitions.length}, form submissions ${source.formSubmissions.length}, supply items ${source.supplyItems.length}, supply transactions ${source.supplyTransactions.length}`)
+    console.log(`sites ${source.sites.length}, departments ${source.departments.length}, positions ${source.positions.length}, people ${source.personnel.length}, users ${source.users.length}, incidents ${source.incidents.length}, OSHA cases ${source.oshaCases.length}, corrective actions ${source.correctiveActions.length}, forms ${source.formDefinitions.length}, form submissions ${source.formSubmissions.length}, supply items ${source.supplyItems.length}, supply transactions ${source.supplyTransactions.length}, training records ${source.trainingRecords.length}, training courses ${source.trainingCourses.length}, training assignments ${source.trainingAssignees.length}, training completions ${source.trainingCompletions.length}`)
     console.log(`Draft mapping written to ${mapPath}. Review the sites, OSHA divisions and roles before running plan.`)
 
     return
@@ -1888,6 +2449,7 @@ const main = async () => {
 
   const runId = crypto.randomUUID()
   const plan = buildPlan({ source, target, mapping, runId, operator: operator || 'plan', today })
+  const evidenceStore = openEvidenceStore(options['evidence-store'])
   const stamp = new Date().toISOString().replace(/[:.]/g, '-')
   const base = files.join(out, `${tenantId}-${command}-${stamp}`)
 
@@ -1896,6 +2458,12 @@ const main = async () => {
   if (command === 'plan' || command === 'apply') await files.write(`${base}.sql`, plan.sql, 'application/sql')
   printCounts(plan.counts)
   console.log(`${plan.problems.length} note(s); report: ${base}.json`)
+  const decisions = plan.problems.filter(item => item.needs_decision)
+
+  if (decisions.length) {
+    console.log(`NEEDS A DECISION before switching osha: ${decisions.length} recordable OSHA case(s) have no 2.0 location (set oshaUnplaced.recordable in the mapping file):`)
+    for (const item of decisions.slice(0, 50)) console.log(`- ${item.source_table} ${item.source_id}`)
+  }
 
   if (command === 'plan') {
     console.log(`Nothing written. The SQL apply would run: ${base}.sql`)
@@ -1904,6 +2472,14 @@ const main = async () => {
   }
 
   if (command === 'apply') {
+    // Photos first, at paths fixed by their 1.0 record and bytes: if the transaction then fails, the next apply writes
+    // the same objects again and nothing points at a stray one.
+    if (plan.uploads.length) {
+      if (!evidenceStore) throw new Error(`${plan.uploads.length} photo(s) kept inside 1.0 records need uploading: set --evidence-store or FORGE_2X_EVIDENCE_STORE (see the header). Nothing was copied.`)
+      for (const upload of plan.uploads) await evidenceStore.put(upload.path, upload.bytes, upload.contentType)
+      console.log(`${plan.uploads.length} photo(s) uploaded to ${evidenceStore.describe}`)
+    }
+
     try {
       targetDb.run(plan.sql)
     } catch (failure) {
@@ -1921,7 +2497,7 @@ const main = async () => {
   }
 
   // verify
-  const { failures, notes } = verify({ source, targetDb, organizationId, plan, acceptChanged: options['accept-changed'] === 'yes' })
+  const { failures, notes } = await verify({ source, targetDb, organizationId, plan, acceptChanged: options['accept-changed'] === 'yes', evidenceStore })
 
   targetDb.run(
     insert('public.forge_legacy_migration_runs', {
@@ -1943,6 +2519,10 @@ const main = async () => {
     for (const failure of failures.slice(0, 50)) console.log(`- [${failure.module}] ${failure.message}`)
     process.exitCode = 1
   } else console.log(`Verified: everything is copied and unchanged. Run ${runId}. Modules can now be switched.`)
+
+  const openDecisions = plan.problems.filter(item => item.needs_decision)
+
+  if (openDecisions.length) console.log(`NEEDS A DECISION before switching osha: ${openDecisions.length} recordable OSHA case(s) have no 2.0 location (oshaUnplaced.recordable). osha can't be switched until then.`)
 }
 
 if (require.main === module) {
