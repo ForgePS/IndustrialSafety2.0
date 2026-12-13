@@ -15,6 +15,11 @@ import { impersonateUser, stopImpersonatingUser } from '@repo/auth/action'
 // Var
 const IMPERSONATION_STATE_COOKIE = 'impersonation_state'
 
+// Inside 1.0 (cognito) 2.0 has no Supabase session in the browser, and its database API is reachable only from
+// 2.0's own server, so this hook must not call Supabase from the browser there. Pages read the signed-in person
+// on the server (currentUser()); here only the impersonation cookie state is kept.
+const cognito = process.env.NEXT_PUBLIC_FORGE_AUTH_PROVIDER === 'cognito'
+
 type AuthState = {
   user: Database['public']['Tables']['users']['Row'] | null
   isImpersonating: boolean
@@ -42,7 +47,7 @@ export function useAuth() {
   // Hooks
   const [cookieState, setCookieState] = useObjectCookie<ImpersonationState>(IMPERSONATION_STATE_COOKIE)
 
-  const supabase = createClient()
+  const supabase = cognito ? null : createClient()
 
   // Initialize state from cookie only if there's an active impersonation
   useEffect(() => {
@@ -64,6 +69,8 @@ export function useAuth() {
   // Check for active impersonation on initial load
   useEffect(() => {
     const checkImpersonation = async () => {
+      if (!supabase) return
+
       try {
         // First check if we have an active session
         const {
@@ -93,6 +100,9 @@ export function useAuth() {
 
   useEffect(() => {
     let mounted = true
+
+    if (!supabase) return
+
     const broadcastChannel = typeof window !== 'undefined' ? new BroadcastChannel('auth_state_channel') : null
 
     // Function to update auth state
@@ -188,6 +198,8 @@ export function useAuth() {
   // Separate effect for session recovery
   useEffect(() => {
     const recoverSession = async () => {
+      if (!supabase) return
+
       try {
         const {
           data: { session }
@@ -213,6 +225,9 @@ export function useAuth() {
   }, [])
 
   const startImpersonation = async (usersRecord: Database['public']['Tables']['users']['Row'][], userId: string) => {
+    // This template impersonation signs in through Supabase Auth, which doesn't exist inside 1.0.
+    if (cognito) throw new Error('Impersonation through this menu is not available when signed in through Forge 1.0')
+
     const permissions = await getUserPermissions()
 
     if (!permissions?.includes('impersonate_users')) {

@@ -46,7 +46,7 @@ All new AWS resources go in a **new CDK stack**, `Forge-<Env>-V2`, deployed on i
 - **Log groups and alarms:**
   - logs under `/forge/<env>/forge2-*`;
   - alarms `forge-<env>-alarm-forge2-*` for 5xx rate, unhealthy targets and task restarts, wired to the existing alerting topic.
-- **Health route** `/v2/api/health`. It checks the database through PostgREST and S3 reachability.
+- **Health route** `/v2/api/health` ([route](../apps/web/src/app/api/health/route.ts)). It answers 200 when the database answers through PostgREST within 3 seconds, and 503 otherwise. It skips sign-in, and doesn't check S3, so a storage blip can't take every task out of service.
 
 ### Database (one-off, scripted)
 
@@ -113,7 +113,7 @@ New workflow `deploy-2x.yml`, using GitHub OIDC to a deploy role scoped to the V
    - **1.0 forces row level security** (`app.current_tenant_id`), and on Aurora no login is a true superuser. The copy now reads as the company it is copying, so a read-only login without `BYPASSRLS` sees exactly that company.
    - **The core `roles` rows came only from `seed.sql`.** On a database built by migrations alone, creating any user failed on `user_roles`: both Cognito sign-in and the copy's users. Migration `20261219100100_core_roles_reference_data.sql` adds them.
    - **`forge2_auth.users.cognito_sub` was never filled in.** Migration `20261219100000_identity_link_cognito_sub.sql` records the Cognito subject on users that sign-in or the copy creates or links.
-5. **Manifest:** list all 17 scheduled jobs.
+5. **Manifest** — done: `scheduledJobs` is built from `apps/web/scripts/forge-cron-jobs.json`, the same list GitHub's cron runner uses (19 jobs on 18 routes, with EventBridge schedules matching `forge-crons.yml`). The build fails if a cron route has no job.
 6. **Real company sizes.** A local copy of Producers' data (1,177 people) turned up problems our test data never reached:
    - A filter on a list of ids (`.in('personnel_id', ids)`) puts every id in the request URL, which fails with "URI too long" at about a thousand ids. `selectInChunks` (`apps/web/src/lib/forgeInChunks.ts`) splits the list. Training and DOT use it now, but about 300 other such filters need checking.
    - A request returns at most 1,000 rows (`max_rows`) without saying it stopped. `selectAllPages` reads page by page. The shared personnel query uses it now, and other lists that can pass 1,000 rows need the same.
@@ -138,7 +138,8 @@ New workflow `deploy-2x.yml`, using GitHub OIDC to a deploy role scoped to the V
    - RPC results are capped at 1,000 rows too, and `trainingGapsFromDb` (the chemical notify cron) could reach that;
    - a user assigned to several hundred locations would still put them all in one URL;
    - `forge_tenant_role_permissions` is read with no company filter (now paged).
-7. **Health route.**
+7. **Health route** — done (see above).
+7a. **No database calls from the browser inside 1.0** — done. 2.0's database API is reachable only from its own server there. The shared sign-in hook (`packages/auth/src/hooks/useAuth.ts`) no longer touches Supabase in cognito mode. My Profile shows the name and email read-only and links to 1.0, which owns them.
 8. **Finish the migration work that has to come before switching PRM's modules:**
    - merge PR #50 (forms);
    - photos 1.0 kept inside CAPAs and form answers — done: stored as evidence on the copied records (data URLs uploaded to `forge-evidence`, 1.0 storage keys recorded where 1.0 keeps them). For the ECS task, add `FORGE_2X_EVIDENCE_STORE` (or 2.0's `FORGE_S3_BUCKET` / `FORGE_S3_KEY_PREFIX`) and `s3:PutObject` / `s3:GetObject` on `<2.0 bucket>/<prefix>forge-evidence/*` with the bucket key (DATA_MIGRATION_1X.md, "Running it on Aurora");

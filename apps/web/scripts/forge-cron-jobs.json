@@ -1,0 +1,116 @@
+[
+  {
+    "name": "helpdesk",
+    "path": "/api/helpdesk/cron",
+    "cadence": "frequent",
+    "secret": "HELPDESK_CRON_SECRET"
+  },
+  {
+    "name": "permits",
+    "path": "/api/permits/cron",
+    "cadence": "frequent",
+    "secret": "FORGE_CRON_SECRET"
+  },
+  {
+    "name": "reporting",
+    "path": "/api/reporting/cron",
+    "cadence": "frequent",
+    "secret": "FORGE_CRON_SECRET"
+  },
+  {
+    "name": "forge-ai-events",
+    "path": "/api/forge-ai/watch/cron?mode=events",
+    "cadence": "frequent",
+    "secret": "FORGE_AI_CRON_SECRET"
+  },
+  {
+    "name": "messaging",
+    "path": "/api/messaging/cron",
+    "cadence": "frequent",
+    "secret": "FORGE_CRON_SECRET"
+  },
+  {
+    "name": "imports",
+    "path": "/api/imports/cron",
+    "cadence": "frequent",
+    "secret": "FORGE_CRON_SECRET"
+  },
+  {
+    "name": "corrective-actions",
+    "path": "/api/corrective-actions/cron",
+    "cadence": "hourly",
+    "secret": "FORGE_CRON_SECRET"
+  },
+  {
+    "name": "training",
+    "path": "/api/training/cron",
+    "cadence": "hourly",
+    "secret": "FORGE_CRON_SECRET"
+  },
+  {
+    "name": "workers-comp",
+    "path": "/api/workers-comp/cron",
+    "cadence": "hourly",
+    "secret": "FORGE_CRON_SECRET"
+  },
+  {
+    "name": "fleet",
+    "path": "/api/fleet/cron",
+    "cadence": "hourly",
+    "secret": "FORGE_CRON_SECRET"
+  },
+  {
+    "name": "warehouse",
+    "path": "/api/warehouse/cron",
+    "cadence": "hourly",
+    "secret": "FORGE_CRON_SECRET"
+  },
+  {
+    "name": "manufacturing",
+    "path": "/api/manufacturing/cron",
+    "cadence": "hourly",
+    "secret": "FORGE_CRON_SECRET"
+  },
+  {
+    "name": "documents",
+    "path": "/api/documents/cron",
+    "cadence": "daily",
+    "secret": "FORGE_CRON_SECRET"
+  },
+  {
+    "name": "forklifts",
+    "path": "/api/forklifts/cron",
+    "cadence": "daily",
+    "secret": "FORGE_CRON_SECRET"
+  },
+  {
+    "name": "cranes",
+    "path": "/api/cranes/cron",
+    "cadence": "daily",
+    "secret": "FORGE_CRON_SECRET"
+  },
+  {
+    "name": "machines",
+    "path": "/api/machines/cron",
+    "cadence": "daily",
+    "secret": "FORGE_CRON_SECRET"
+  },
+  {
+    "name": "chemicals",
+    "path": "/api/chemicals/cron",
+    "cadence": "daily",
+    "secret": "FORGE_CRON_SECRET"
+  },
+  {
+    "name": "supplies",
+    "path": "/api/supplies/cron",
+    "cadence": "daily",
+    "secret": "FORGE_CRON_SECRET"
+  },
+  {
+    "name": "forge-ai",
+    "path": "/api/forge-ai/watch/cron",
+    "cadence": "daily",
+    "secret": "FORGE_AI_CRON_SECRET"
+  }
+]
