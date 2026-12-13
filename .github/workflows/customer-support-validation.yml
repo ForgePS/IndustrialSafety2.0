@@ -12,9 +12,13 @@ permissions:
 jobs:
   database:
     runs-on: ubuntu-latest
-    timeout-minutes: 25
+    timeout-minutes: 40
     steps:
       - uses: actions/checkout@v7
+      # The 1.0 copy's tests load TypeScript with --experimental-strip-types.
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '22'
       - uses: supabase/setup-cli@v2
         with:
           version: 3.5.0
@@ -28,6 +32,20 @@ jobs:
       # Postgres database as the forge2 migrator (docs/INTEGRATION_2X_INTO_1X_PLAN.md).
       - name: Aurora rehearsal
         run: node scripts/portability/rehearse-aurora.cjs
+      # The 1.0 -> 2.0 copy (scripts/legacy-migration/migrate-tenant.cjs) on 2.0's own layout: public.* and auth.users.
+      - name: 1.0 copy on the Supabase layout
+        run: node --experimental-strip-types scripts/legacy-migration/legacy-migration-db.cjs
+      # The production tools on a plain Postgres 15 (no Supabase roles or schemas), with 1.0 and 2.0 in one database as
+      # on 1.0's Aurora: migrate-aurora (run twice, dry run, a failing migration) and the copy on the aurora layout.
+      - name: migrate-aurora and the 1.0 copy on an Aurora-shaped database
+        run: |
+          docker run -d --name forge2-aurora-tools -e POSTGRES_PASSWORD=postgres pgvector/pgvector:pg15
+          # TCP only answers once the image's first-start initialisation has finished.
+          for i in $(seq 1 60); do
+            docker exec forge2-aurora-tools pg_isready -h 127.0.0.1 -U postgres && break
+            sleep 1
+          done
+          node --experimental-strip-types scripts/aurora/aurora-tools-db.cjs
 
   web:
     runs-on: ubuntu-latest
@@ -45,7 +63,7 @@ jobs:
       - name: Portability guard (new SQL and code stay deployable into 1.0)
         run: node scripts/portability/check-portability.cjs
       - run: node scripts/portability/translate-migrations.cjs --check
-      - run: node --test scripts/portability/sql.test.cjs
+      - run: node --test scripts/portability/sql.test.cjs scripts/aurora/connection.test.cjs
       - run: node --experimental-strip-types --test apps/web/tests/forge-ai-foundation.test.cjs apps/web/tests/forge-ai-agents.test.cjs apps/web/tests/forge-ai-risk-monitoring.test.cjs apps/web/tests/forge-ai-recommendations.test.cjs apps/web/tests/forge-ai-command-center.test.cjs apps/web/tests/platform-cognito.test.cjs apps/web/tests/platform-storage-s3.test.cjs apps/web/tests/navigation-groups.test.cjs apps/web/tests/waypoint-rules.test.cjs scripts/legacy-migration/forge1xMap.test.cjs
       - run: pnpm --filter forge-industrial-safety-2.0-web type-check
       - run: pnpm --filter forge-industrial-safety-2.0-web build

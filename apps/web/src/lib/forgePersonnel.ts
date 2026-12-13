@@ -2,6 +2,7 @@ import { createServiceRoleClient } from '@repo/supabase/server'
 
 import type { EffectivePermission } from '@/lib/forgeEffectiveAccess'
 import { getTenantScopeAssignments } from '@/lib/forgeScope'
+import { selectAllPages } from '@/lib/forgeInChunks'
 
 export const getScopedPersonnel = async ({
   organizationId,
@@ -15,33 +16,26 @@ export const getScopedPersonnel = async ({
   includeArchived?: boolean
 }) => {
   const supabase = createServiceRoleClient() as any
-
-  let query = supabase
-    .from('forge_personnel')
-    .select('*, locations(name, code), divisions(name, code), department:forge_departments!forge_personnel_department_id_fkey(name, code), position:forge_positions!forge_personnel_position_id_fkey(name)')
-    .eq('organization_id', organizationId)
-    .order('last_name')
-    .order('first_name')
-
-  if (!includeArchived) query = query.is('archived_at', null)
+  let scoped: (query: any) => any
 
   switch (permission.scope) {
     case 'organization':
+      scoped = query => query
       break
 
     case 'own':
-      query = query.eq('auth_user_id', userId)
+      scoped = query => query.eq('auth_user_id', userId)
       break
 
     case 'assigned':
-      query = query.or(`auth_user_id.eq.${userId},supervisor_user_id.eq.${userId}`)
+      scoped = query => query.or(`auth_user_id.eq.${userId},supervisor_user_id.eq.${userId}`)
       break
 
     case 'location': {
       const { locationIds } = await getTenantScopeAssignments({ organizationId, userId })
 
       if (!locationIds.length) return []
-      query = query.in('location_id', locationIds)
+      scoped = query => query.in('location_id', locationIds)
       break
     }
 
@@ -49,7 +43,7 @@ export const getScopedPersonnel = async ({
       const { divisionIds } = await getTenantScopeAssignments({ organizationId, userId })
 
       if (!divisionIds.length) return []
-      query = query.in('division_id', divisionIds)
+      scoped = query => query.in('division_id', divisionIds)
       break
     }
 
@@ -57,7 +51,17 @@ export const getScopedPersonnel = async ({
       return []
   }
 
-  const { data, error } = await query
+  // A company can have more people than one request returns, so read them a page at a time.
+  const { data, error } = await selectAllPages<any>((from, to) => {
+    const query = scoped(
+      supabase
+        .from('forge_personnel')
+        .select('*, locations(name, code), divisions(name, code), department:forge_departments!forge_personnel_department_id_fkey(name, code), position:forge_positions!forge_personnel_position_id_fkey(name)')
+        .eq('organization_id', organizationId)
+    )
+
+    return (includeArchived ? query : query.is('archived_at', null)).order('last_name').order('first_name').order('id').range(from, to)
+  })
 
   if (error) throw new Error(`Unable to load personnel: ${error.message}`)
 

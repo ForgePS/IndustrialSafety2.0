@@ -1,6 +1,7 @@
 import { createServiceRoleClient } from '@repo/supabase/server'
 import type { EffectivePermission } from '@/lib/forgeEffectiveAccess'
 import { getScopedPersonnel } from '@/lib/forgePersonnel'
+import { newestFirst, selectInChunks } from '@/lib/forgeInChunks'
 
 export const getTrainingScopePersonnel = async ({
   organizationId,
@@ -39,23 +40,29 @@ export const getTrainingOverview = async ({
       .select('*')
       .eq('organization_id', organizationId)
       .order('title'),
-    personnelIds.length
-      ? supabase
+    selectInChunks<any>(
+      personnelIds,
+      chunk =>
+        supabase
           .from('forge_training_assignments')
           .select('*, forge_training_courses(title, course_code), forge_personnel(first_name, last_name, employee_number)')
           .eq('organization_id', organizationId)
-          .in('personnel_id', personnelIds)
-          .order('assigned_at', { ascending: false })
-      : Promise.resolve({ data: [], error: null }),
-    personnelIds.length
-      ? supabase
+          .in('personnel_id', chunk)
+          .order('assigned_at', { ascending: false }),
+      newestFirst('assigned_at')
+    ),
+    selectInChunks<any>(
+      personnelIds,
+      chunk =>
+        supabase
           .from('forge_training_completions')
           .select('*, forge_training_courses(title, course_code), forge_personnel(first_name, last_name, employee_number)')
           .eq('organization_id', organizationId)
-          .in('personnel_id', personnelIds)
+          .in('personnel_id', chunk)
           .is('archived_at', null)
-          .order('completed_at', { ascending: false })
-      : Promise.resolve({ data: [], error: null }),
+          .order('completed_at', { ascending: false }),
+      newestFirst('completed_at')
+    ),
     supabase.from('forge_training_groups').select('id, name').eq('organization_id', organizationId).eq('is_active', true).order('name'),
     supabase.from('forge_training_group_members').select('group_id, personnel_id').eq('organization_id', organizationId)
   ])

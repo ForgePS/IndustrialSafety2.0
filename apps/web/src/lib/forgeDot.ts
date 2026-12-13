@@ -2,6 +2,7 @@ import { createServiceRoleClient } from '@repo/supabase/server'
 
 import type { EffectivePermission } from '@/lib/forgeEffectiveAccess'
 import { getScopedPersonnel } from '@/lib/forgePersonnel'
+import { selectInChunks } from '@/lib/forgeInChunks'
 import { getTenantScopeAssignments } from '@/lib/forgeScope'
 import {
   DOT_DEFAULT_HIDDEN_DOCUMENTS,
@@ -147,15 +148,11 @@ export const getScopedDriverFiles = async ({
   if (!peopleById.size) return []
 
   const supabase = createServiceRoleClient() as any
-  let query = supabase
-    .from('forge_dot_driver_files')
-    .select('*')
-    .eq('organization_id', organizationId)
-    .in('personnel_id', [...peopleById.keys()])
+  const { data: files, error } = await selectInChunks<any>([...peopleById.keys()] as string[], chunk => {
+    const query = supabase.from('forge_dot_driver_files').select('*').eq('organization_id', organizationId).in('personnel_id', chunk)
 
-  if (!includeArchived) query = query.is('archived_at', null)
-
-  const { data: files, error } = await query
+    return includeArchived ? query : query.is('archived_at', null)
+  })
 
   if (error) throw new Error('Unable to load DQFs: ' + error.message)
 

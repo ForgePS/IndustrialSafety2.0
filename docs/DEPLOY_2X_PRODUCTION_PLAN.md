@@ -54,9 +54,13 @@ All new AWS resources go in a **new CDK stack**, `Forge-<Env>-V2`, deployed on i
    - the `forge2` and `forge2_auth` schemas;
    - the roles `forge2_migrator`, `forge2_authenticator` and `forge2_service`;
    - the `forge2.schema_migrations` ledger.
-2. **Migrations.** A real `migrate-aurora` command, built from the CI rehearsal (`scripts/portability/`), applies the translated migrations as `forge2_migrator`.
-   - It runs as an ECS one-off task, the same way 1.0 runs its own migrations (`scripts/run-ecs-migrate.mjs`). There is no bastion.
-   - It is idempotent: it reads the ledger.
+2. **Migrations.** [`scripts/aurora/migrate-aurora.cjs`](../scripts/aurora/migrate-aurora.cjs) applies the translated migrations as `forge2_migrator`.
+   - It runs as an ECS one-off task from the tools image ([scripts/aurora/Dockerfile](../scripts/aurora/Dockerfile)), the same way 1.0 runs its own migrations (`scripts/run-ecs-migrate.mjs`). There is no bastion. Its connection comes from `FORGE_2X_DATABASE_SECRET_ARN`, read with the AWS SDK.
+   - It refuses to run until the shim is in place, and refuses a login that isn't `forge2_migrator` (or a member of it).
+   - It is idempotent: it skips every migration already in `forge2.schema_migrations`.
+   - Each migration runs in its own transaction together with its ledger row. It stops at the first failure: that migration rolls back, and the ones before it stay applied.
+   - An advisory lock keeps two runs from overlapping. `--dry-run` lists what would run.
+3. **The 1.0 copy** runs from the same image and task definition, with `FORGE_2X_LAYOUT=aurora`. Its command, environment, logins and IAM are in [DATA_MIGRATION_1X.md, "Running it on Aurora"](DATA_MIGRATION_1X.md#running-it-on-aurora).
 
 ### Secrets (Secrets Manager, KMS)
 
@@ -65,6 +69,8 @@ All new AWS resources go in a **new CDK stack**, `Forge-<Env>-V2`, deployed on i
 | `forge-<env>-secrets-forge2-app` | `SESSION_SECRET`, `FORGE_CRON_SECRET`, `HELPDESK_CRON_SECRET`, `FORGE_AI_CRON_SECRET` |
 | `forge-<env>-secrets-forge2-postgrest` | JWT secret, service key, `forge2_authenticator` password |
 | `forge-<env>-secrets-forge2-openai` | `OPENAI_API_KEY` |
+| `forge-<env>-secrets-forge2-migrator` | the `forge2_migrator` login (migrations and the 1.0 copy's writes) |
+| `forge-<env>-secrets-forge2-copy-reader` | a read-only 1.0 login for the copy (no `BYPASSRLS`) |
 | reuse `forge-<env>-secrets-resend-api-key` | Resend, from `noreply@forgepublicsafety.com` |
 
 Cognito values aren't secret: pool `forge-<env>-cognito-users`, the industrial client id, and the platform origins. They go in task environment variables.
@@ -102,11 +108,18 @@ New workflow `deploy-2x.yml`, using GitHub OIDC to a deploy role scoped to the V
    - PostgREST is pinned to `public.ecr.aws/supabase/postgrest:v16.6`, the version the local Supabase stack and the tests run against;
    - **decided: an nginx sidecar** in front of it, configured by [rest-gateway.conf.template](../integration/aurora/rest-gateway.conf.template). supabase-js calls `<url>/rest/v1/...` (Supabase's gateway strips that) and sends `Accept-Profile`/`Content-Profile: public` on every request, while 2.0's tables are in `forge2`. The sidecar strips the prefix and maps `public` to `forge2`, so 2.0's code is unchanged. A rewrite inside the web container was ruled out: server-side supabase-js calls never pass through Next's rewrites, and the profile header would still need changing. The local stack runs this exact file.
 2. **Phase 2 test sweep** — done 2026-12-10: [integration/aurora/stack](../integration/aurora/stack), run with `node scripts/portability/aurora-stack.cjs up | build | start | test`. 89 of 93 spec files pass on a fresh stack; the 4 others fail on Supabase too and are listed with their cause in the [integration plan](INTEGRATION_2X_INTO_1X_PLAN.md#phase-2-as-built). The sweep fixed one real bug (sign-in links lost their `next` in cognito mode). CI job `off-supabase` keeps a cross-section of 12 specs proven on every pull request. Not covered by the sweep: the app under `BASEPATH=/v2` and the container image itself (the stack runs `next start` at `/`), the 64 database regression suites (`*-db.cjs`, which still use Supabase's container), and 2.0's own sign-in screens, which 1.0 replaces.
-3. **`migrate-aurora` command** built from the rehearsal, with a dry-run mode.
-4. **Copy tool on Aurora.** `scripts/legacy-migration/migrate-tenant.cjs` writes `public.*` and `auth.users`. It has to target `forge2` and `forge2_auth`, and run as an ECS one-off task inside the VPC.
+3. **`migrate-aurora` command** — done: [scripts/aurora/migrate-aurora.cjs](../scripts/aurora/migrate-aurora.cjs) (see Database above), in the tools image [scripts/aurora/Dockerfile](../scripts/aurora/Dockerfile). The CI rehearsal and the off-Supabase stack apply migrations through it too ([scripts/portability/migrate.cjs](../scripts/portability/migrate.cjs)), so there is one code path.
+4. **Copy tool on Aurora** — done: `FORGE_2X_LAYOUT=aurora` writes `forge2.*` and `forge2_auth.users`. Connections come from Secrets Manager, and the mapping file and reports go to S3. CI runs both tools against a plain Postgres 15 with 1.0 and 2.0 in one database ([scripts/aurora/aurora-tools-db.cjs](../scripts/aurora/aurora-tools-db.cjs)). Building it turned up three things that only worked on Supabase, all fixed:
+   - **1.0 forces row level security** (`app.current_tenant_id`), and on Aurora no login is a true superuser. The copy now reads as the company it is copying, so a read-only login without `BYPASSRLS` sees exactly that company.
+   - **The core `roles` rows came only from `seed.sql`.** On a database built by migrations alone, creating any user failed on `user_roles`: both Cognito sign-in and the copy's users. Migration `20261219100100_core_roles_reference_data.sql` adds them.
+   - **`forge2_auth.users.cognito_sub` was never filled in.** Migration `20261219100000_identity_link_cognito_sub.sql` records the Cognito subject on users that sign-in or the copy creates or links.
 5. **Manifest:** list all 17 scheduled jobs.
-6. **Health route.**
-7. **Finish the migration work that has to come before switching PRM's modules:**
+6. **Real company sizes.** A local copy of Producers' data (1,177 people) turned up problems our test data never reached:
+   - A filter on a list of ids (`.in('personnel_id', ids)`) puts every id in the request URL, which fails with "URI too long" at about a thousand ids. `selectInChunks` (`apps/web/src/lib/forgeInChunks.ts`) splits the list. Training and DOT use it now, but about 300 other such filters need checking.
+   - A request returns at most 1,000 rows (`max_rows`) without saying it stopped. `selectAllPages` reads page by page. The shared personnel query uses it now, and other lists that can pass 1,000 rows need the same.
+   - The copy left out 85 of Producers' 142 OSHA cases: in 1.0 they have no division or site, only free-text "establishment" values at most. Decide which log they go on before PRM's OSHA module is switched.
+7. **Health route.**
+8. **Finish the migration work that has to come before switching PRM's modules:**
    - merge PR #50 (forms);
    - store the photos 1.0 kept inside CAPAs and form answers as evidence files;
    - add PRM's MVR consent policy text;
