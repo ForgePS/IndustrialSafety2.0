@@ -17,7 +17,7 @@ import {
 import { Button } from '@repo/ui/components/ui/button'
 
 import { FoodHeader, Pill, RecordLink, Section, Table, Td, fmtTime } from '@/components/food-safety/ui'
-import { foodOverview, foodPage } from '@/lib/forgeFoodSafety'
+import { covers, foodOverview, foodPage } from '@/lib/forgeFoodSafety'
 import { describeLimits, frequencyLabel } from '@/lib/forgeFoodSafetyRules'
 
 export const metadata: Metadata = { title: 'Food Safety' }
@@ -113,6 +113,10 @@ const FoodSafetyPage = async () => {
     }
   ].map(tile => ({ ...tile, tone: tile.value > 0 ? 'warning' : 'muted' }))
 
+  // Monitoring shows its record form only for controls on approved plans in the person's record scope;
+  // offer the shortcut only when that form will be there.
+  const canRecord = overview.board.some((row: any) => covers(rights.record, row.plan?.location_id))
+
   const attention = overview.board
     .filter((row: any) => row.due !== 'ok')
     .sort((a: any, b: any) => (a.due === 'overdue' ? -1 : 1) - (b.due === 'overdue' ? -1 : 1))
@@ -125,7 +129,7 @@ const FoodSafetyPage = async () => {
         current='overview'
         rights={rights}
         actions={
-          rights.record ? (
+          canRecord ? (
             <Button asChild>
               <Link href='/food-safety/monitoring#record'>
                 <TbPlus aria-hidden />
