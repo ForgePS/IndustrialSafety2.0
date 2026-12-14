@@ -1165,7 +1165,7 @@ const MOVEMENT_KINDS: Record<string, string> = {
 
 /**
  * A 1.0 stock transaction's 2.0 movement kind, and a reason when it becomes an adjustment (counts, scrap, damage,
- * expiry). Reservations are left out: 2.0 keeps them on open requests, which are not copied.
+ * expiry). Reservations are left out: 2.0 keeps them on the request lines, which are copied with their requests.
  */
 export const supplyMovement = (row: Row): { kind: string; reason: string | null } | null => {
   const type = text(row.transaction_type).toUpperCase().replace(/[\s-]+/g, '_')
@@ -1291,6 +1291,267 @@ export const mapSupplyVendor = (row: Row) => {
     status: isSupplyActive(row) ? 'active' : 'inactive',
     created_at: isoOf(row.created_at),
     updated_at: isoOf(row.updated_at)
+  }
+}
+
+// ---- open and closed work: requests, purchasing, counts, kits, inspections, settings ----------------------------
+//
+// Read as 1.0's industrial-safety-supplies.service.ts and industrial-supply-request-qr.service.ts write them.
+
+const pick = (raw: unknown, table: Record<string, string>, fallback: string) => table[text(raw).toUpperCase().replace(/[\s-]+/g, '_')] || fallback
+
+const REQUEST_STATUSES: Record<string, string> = {
+  SUBMITTED: 'submitted',
+  PENDING: 'submitted',
+  UNDER_REVIEW: 'in_review',
+  APPROVED: 'approved',
+  PARTIALLY_APPROVED: 'approved',
+  READY_FOR_PICKUP: 'ready',
+  PARTIALLY_FULFILLED: 'partially_fulfilled',
+  BACKORDERED: 'backordered',
+  FULFILLED: 'fulfilled',
+  DENIED: 'denied',
+  CANCELLED: 'cancelled',
+  CANCELED: 'cancelled'
+}
+
+/** A 1.0 request status as 2.0's (anything unknown is a new request, to be reviewed again). */
+export const supplyRequestStatus = (raw: unknown) => pick(raw, REQUEST_STATUSES, 'submitted')
+
+/** Requests that are over: nothing stays reserved for them. */
+export const SUPPLY_REQUEST_CLOSED = ['fulfilled', 'denied', 'cancelled']
+
+const PRIORITIES: Record<string, string> = { LOW: 'routine', NORMAL: 'routine', ROUTINE: 'routine', HIGH: 'soon', SOON: 'soon', URGENT: 'urgent', EMERGENCY: 'urgent' }
+
+/** A 1.0 supply request (who asked, where, how urgent, where it stands); the caller places it and names the requester. */
+export const mapSupplyRequest = (row: Row) => {
+  const status = supplyRequestStatus(row.status)
+  const kind = pick(row.requestor_type, { EMPLOYEE: 'employee', CONTRACTOR: 'contractor', VISITOR: 'visitor' }, 'employee')
+  const closedAt = isoOf(row.fulfilled_at || row.denied_at || row.cancelled_at || (SUPPLY_REQUEST_CLOSED.includes(status) ? row.updated_at : null))
+  const hash = text(row.public_status_token_hash).toLowerCase()
+
+  return {
+    request_number: text(row.request_number),
+    source: /^QR/.test(text(row.source).toUpperCase()) ? 'qr' : 'app',
+    requester_kind: kind,
+    requester_company: text(row.contractor_company) || null,
+    requester_phone: text(row.contractor_phone) || null,
+    work_area: text(row.work_area) || null,
+    priority: pick(row.priority, PRIORITIES, 'routine'),
+    needed_by: dayOf(row.needed_by),
+    notes:
+      [text(row.reason) && `Reason: ${text(row.reason)}`, text(row.notes), text(row.internal_notes) && `Internal notes in 1.0: ${text(row.internal_notes)}`, text(row.contractor_email) && `Email: ${text(row.contractor_email)}`]
+        .filter(Boolean)
+        .join('\n\n')
+        .slice(0, 4000) || null,
+    status,
+    employee_message: text(row.employee_message) || null,
+    denial_reason: status === 'denied' ? text(row.denial_reason) || 'Denied in 1.0.' : null,
+    cancel_reason: status === 'cancelled' ? 'Cancelled in 1.0.' : null,
+    // 1.0 and 2.0 both keep the SHA-256 of the requester's status link.
+    status_token_hash: /^[0-9a-f]{64}$/.test(hash) ? hash : null,
+    submitted_at: isoOf(row.submitted_at || row.created_at),
+    reviewed_at: isoOf(row.review_started_at),
+    approved_at: isoOf(row.approved_at),
+    ready_at: isoOf(row.ready_at),
+    closed_at: closedAt,
+    updated_at: isoOf(row.updated_at || row.created_at)
+  }
+}
+
+const LINE_STATUSES: Record<string, string> = {
+  PENDING: 'pending',
+  APPROVED: 'approved',
+  PARTIALLY_APPROVED: 'approved',
+  RESERVED: 'approved',
+  READY: 'approved',
+  READY_FOR_PICKUP: 'approved',
+  PARTIALLY_FULFILLED: 'approved',
+  BACKORDERED: 'backordered',
+  DENIED: 'denied',
+  FULFILLED: 'fulfilled',
+  CANCELLED: 'cancelled',
+  CANCELED: 'cancelled'
+}
+
+/**
+ * A request line's amounts as 2.0 holds them: approved covers what was issued and reserved (lines from before 1.0
+ * kept an approved amount record none), and nothing stays reserved on a closed request.
+ */
+export const mapSupplyRequestLine = (row: Row, requestStatus: string) => {
+  const requested = positive(row.quantity_requested)
+
+  if (!requested) return null
+  const issued = Math.min(amountOrNull(row.quantity_issued) ?? 0, requested)
+  const reserved = SUPPLY_REQUEST_CLOSED.includes(requestStatus) ? 0 : Math.min(amountOrNull(row.quantity_reserved) ?? 0, requested)
+  const approved = Math.min(requested, Math.max(amountOrNull(row.quantity_approved) ?? 0, issued, reserved))
+  let status = pick(row.status, LINE_STATUSES, 'pending')
+
+  if (requestStatus === 'fulfilled' && status === 'pending') status = 'fulfilled'
+  if (requestStatus === 'cancelled' && status === 'pending') status = 'cancelled'
+  if (requestStatus === 'denied' && status === 'pending') status = 'denied'
+
+  return {
+    custom_description: text(row.custom_item_description) || null,
+    quantity_requested: requested,
+    quantity_approved: approved,
+    quantity_reserved: Math.min(reserved, approved),
+    quantity_issued: Math.min(issued, approved),
+    status,
+    expected_on: dayOf(row.expected_availability_date),
+    status_note: [text(row.denial_reason), text(row.backorder_reason), text(row.notes)].filter(Boolean).join('\n').slice(0, 1000) || null,
+    updated_at: isoOf(row.updated_at || row.created_at)
+  }
+}
+
+const EVENT_KINDS: Record<string, string> = {
+  REQUEST_CREATED: 'submitted',
+  REQUEST_SUBMITTED: 'submitted',
+  REVIEW_STARTED: 'in_review',
+  REQUEST_ASSIGNED: 'assigned',
+  REQUEST_APPROVED: 'approved',
+  REQUEST_BACKORDERED: 'backordered',
+  REQUEST_DENIED: 'denied',
+  REQUEST_READY: 'ready',
+  REQUEST_FULFILLED: 'fulfilled',
+  REQUEST_CANCELLED: 'cancelled'
+}
+
+/** One step in a request's history. */
+export const mapSupplyRequestEvent = (row: Row) => {
+  const metadata = record(row.metadata_json) || {}
+  const kind = pick(row.event_type, EVENT_KINDS, 'note')
+
+  return {
+    kind,
+    from_status: row.previous_status ? supplyRequestStatus(row.previous_status) : null,
+    to_status: row.new_status ? supplyRequestStatus(row.new_status) : null,
+    message: (text(metadata.message) || text(metadata.note) || text(metadata.reason) || (kind === 'note' ? `${text(row.event_type) || 'Event'} in 1.0.` : '')).slice(0, 2000) || null,
+    metadata: { ...metadata, source_system: 'forge_1x', source_event: text(row.event_type) },
+    created_at: isoOf(row.created_at)
+  }
+}
+
+const PO_STATUSES: Record<string, string> = {
+  DRAFT: 'draft',
+  PENDING_APPROVAL: 'draft',
+  APPROVED: 'approved',
+  ORDERED: 'ordered',
+  PARTIAL: 'partially_received',
+  PARTIALLY_RECEIVED: 'partially_received',
+  RECEIVED: 'received',
+  CLOSED: 'closed',
+  CANCELLED: 'cancelled',
+  CANCELED: 'cancelled'
+}
+
+/** A purchase order's header. 1.0 had no step between "waiting for approval" and a draft, so those are drafts. */
+export const mapSupplyPurchaseOrder = (row: Row) => {
+  const status = pick(row.status, PO_STATUSES, 'draft')
+  const ordered = ['ordered', 'partially_received', 'received', 'closed'].includes(status)
+
+  return {
+    po_number: text(row.po_number),
+    status,
+    order_date: dayOf(row.order_date),
+    expected_on: dayOf(row.expected_delivery),
+    notes: [text(row.notes), text(row.status).toUpperCase() === 'PENDING_APPROVAL' ? 'Waiting for approval in 1.0.' : ''].filter(Boolean).join('\n\n') || null,
+    subtotal: amountOrNull(row.subtotal) ?? 0,
+    tax: amountOrNull(row.tax_amount) ?? 0,
+    shipping: amountOrNull(row.shipping_amount) ?? 0,
+    approved_at: status !== 'draft' && status !== 'cancelled' ? isoOf(row.updated_at || row.created_at) : null,
+    ordered_at: ordered ? isoOf(row.order_date || row.updated_at || row.created_at) : null,
+    received_at: status === 'received' || status === 'closed' ? isoOf(row.updated_at) : null,
+    closed_at: status === 'closed' || status === 'cancelled' ? isoOf(row.updated_at) : null,
+    close_reason: status === 'cancelled' ? 'Cancelled in 1.0.' : status === 'closed' ? 'Closed in 1.0.' : null,
+    created_at: isoOf(row.created_at),
+    updated_at: isoOf(row.updated_at || row.created_at)
+  }
+}
+
+/** A purchase order line, or null when nothing was ordered. */
+export const mapSupplyPurchaseOrderLine = (row: Row) => {
+  const ordered = positive(row.quantity_ordered)
+
+  if (!ordered) return null
+  // 2.0 works out the line total (and the order's total) itself.
+  return {
+    quantity_ordered: ordered,
+    quantity_received: Math.min(amountOrNull(row.quantity_received) ?? 0, ordered),
+    unit_cost: amountOrNull(row.unit_price) ?? 0
+  }
+}
+
+const COUNT_STATUSES: Record<string, string> = { DRAFT: 'in_progress', IN_PROGRESS: 'in_progress', PENDING_APPROVAL: 'submitted', SUBMITTED: 'submitted', APPROVED: 'completed', COMPLETED: 'completed', CANCELLED: 'cancelled', CANCELED: 'cancelled' }
+
+/** An inventory count's header. */
+export const mapSupplyCount = (row: Row) => {
+  const status = row.archived_at ? 'cancelled' : pick(row.status, COUNT_STATUSES, 'in_progress')
+
+  return {
+    count_number: text(row.count_number),
+    count_type: pick(row.count_type, { CYCLE: 'cycle', FULL: 'full', SPOT: 'spot' }, 'cycle'),
+    blind: Boolean(row.blind),
+    status,
+    note: text(row.notes) || null,
+    started_at: isoOf(row.created_at),
+    submitted_at: status === 'submitted' || status === 'completed' ? isoOf(row.submitted_at || row.updated_at) : null,
+    completed_at: status === 'completed' ? isoOf(row.approved_at || row.submitted_at || row.updated_at) : null,
+    cancelled_at: status === 'cancelled' ? isoOf(row.archived_at || row.updated_at) : null,
+    cancel_reason: status === 'cancelled' ? (row.archived_at ? 'Archived in 1.0.' : 'Cancelled in 1.0.') : null,
+    updated_at: isoOf(row.updated_at || row.created_at)
+  }
+}
+
+const KIT_STATUSES: Record<string, string> = { READY: 'ready', NEEDS_RESTOCK: 'needs_restock', LOW: 'needs_restock', EXPIRED: 'expired', OUT_OF_SERVICE: 'out_of_service', ARCHIVED: 'archived', INACTIVE: 'archived' }
+const KIT_TYPES: Record<string, string> = { FIRST_AID: 'first_aid', SPILL: 'spill', SPILL_KIT: 'spill', EYEWASH: 'eyewash', EYE_WASH: 'eyewash', AED: 'aed', FIRE: 'fire', FIRE_EXTINGUISHER: 'fire', TRAUMA: 'trauma', BLEED: 'trauma' }
+
+/** A kit's header. 1.0 didn't count what is in a kit, only what should be; a ready kit is taken as full. */
+export const mapSupplyKit = (row: Row) => ({
+  kit_number: text(row.kit_number),
+  name: cleanName(row.name) || text(row.kit_number) || 'Kit',
+  kit_type: pick(row.kit_type, KIT_TYPES, 'other'),
+  status: row.archived_at ? 'archived' : pick(row.status, KIT_STATUSES, 'ready'),
+  notes: text(row.notes) || null,
+  created_at: isoOf(row.created_at),
+  updated_at: isoOf(row.updated_at || row.created_at)
+})
+
+const INSPECTION_TYPES: Record<string, string> = { PERIODIC: 'periodic', PRE_USE: 'pre_use', PREUSE: 'pre_use', ANNUAL: 'annual', POST_INCIDENT: 'post_incident' }
+const INSPECTION_CONDITIONS: Record<string, string> = { NEW: 'new', GOOD: 'good', FAIR: 'fair', POOR: 'fair', DAMAGED: 'damaged', UNSAFE: 'unsafe' }
+
+/** A unit inspection. 2.0 records pass or fail; anything but a pass is a fail, and a fail says what was wrong. */
+export const mapSupplyInspection = (row: Row) => {
+  const result = /^PASS/.test(text(row.result).toUpperCase()) ? 'pass' : 'fail'
+  const photos = Array.isArray(row.photos_json) ? row.photos_json.length : 0
+  const deficiencies = text(row.deficiencies) || (result === 'fail' ? `Recorded as ${text(row.result).toLowerCase() || 'failed'} in 1.0.` : '')
+
+  return {
+    inspection_type: pick(row.inspection_type, INSPECTION_TYPES, 'other'),
+    inspected_on: dayOf(row.inspection_date) || dayOf(row.created_at),
+    result,
+    condition: pick(row.condition, INSPECTION_CONDITIONS, 'good'),
+    deficiencies: deficiencies || null,
+    corrective_action: text(row.corrective_action) || null,
+    next_inspection_on: dayOf(row.next_inspection_date),
+    created_at: isoOf(row.created_at),
+    photos
+  }
+}
+
+/** 1.0's supply settings as 2.0's; 1.0 warned at several days before expiry, 2.0 at one (the earliest). */
+export const mapSupplySettings = (row: Row) => {
+  const days = (Array.isArray(row.expiration_warning_days) ? row.expiration_warning_days : []).map(Number).filter(day => Number.isInteger(day) && day >= 1 && day <= 365)
+
+  return {
+    allow_negative_stock: Boolean(row.allow_negative_inventory),
+    require_signature: row.require_employee_acknowledgment !== false,
+    allow_training_override: Boolean(row.allow_ppe_issue_override),
+    require_count_approval: Boolean(row.require_adjustment_approval),
+    blind_counts: Boolean(row.require_blind_inventory_count),
+    require_po_approval: row.require_po_approval !== false,
+    enable_purchase_requests: row.enable_purchase_requests !== false,
+    ...(days.length ? { expiry_warning_days: Math.max(...days) } : {})
   }
 }
 

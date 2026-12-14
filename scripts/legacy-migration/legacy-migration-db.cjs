@@ -108,6 +108,25 @@ const X_RECEIVE = id()
 const X_ISSUE = id()
 const X_SCRAP = id()
 const X_RESERVE = id()
+const R_SIDE = id()
+const TF_1 = id()
+const X_TOUT = id()
+const X_TIN = id()
+const PO_1 = id()
+const POL_1 = id()
+const RC_1 = id()
+const CN_1 = id()
+const CNL_1 = id()
+const CNL_OTHER = id()
+const RQ_1 = id()
+const RQL_1 = id()
+const RQL_CUSTOM = id()
+const RQ_2 = id()
+const RQL_2 = id()
+const KT_1 = id()
+const KT_NOSITE = id()
+const IN_1 = id()
+const X_COUNT_ADJ = id()
 const C_BY_INCIDENT = id()
 const C_BY_PERSON = id()
 const C_BY_NAME = id()
@@ -407,6 +426,60 @@ const seedSource = () => {
       (${q(X_SCRAP)}, ${q(T)}, ${q(IT_EAR)}, null, ${q(LOT_A)}, 'SCRAP', -1, 106, 105, ${q(R_MAIN)}, null, null, null, null, 'wet', null, '2025-05-03 14:00+00'),
       (${q(X_RESERVE)}, ${q(T)}, ${q(IT_GLOVES)}, ${q(VA_LARGE)}, null, 'RESERVE', 0, 38, 38, ${q(R_MAIN)}, null, null, null, null, null, null, '2025-05-04 14:00+00');
 
+    -- The work around the stock, open and closed: a second room and a transfer into it, the issue signed for, a
+    -- purchase order part received (its receipt written with the RECEIVE above), a count waiting for approval (one
+    -- line counted in another room), Pat's approved request holding the 2 reserved above (and a custom line), a
+    -- contractor's QR request already fulfilled, a ready first-aid kit and one in the room with no site, a failed
+    -- harness inspection with a photo, settings, and a recall 1.0 had no screen for.
+    insert into industrial_supply_locations (id, tenant_id, site_id, location_type, code, name) values
+      (${q(R_SIDE)}, ${q(T)}, ${q(SITE_MILL)}, 'CABINET', 'SIDE', 'Side cabinet');
+    insert into industrial_supply_transfers (id, tenant_id, transfer_number, source_location_id, destination_location_id, status, notes, created_by, created_at) values
+      (${q(TF_1)}, ${q(T)}, 'TRF-000003', ${q(R_MAIN)}, ${q(R_SIDE)}, 'COMPLETED', 'Stock the cabinet', ${q(U_ADMIN)}, '2025-05-05 14:00+00');
+    insert into industrial_supply_transactions (id, tenant_id, item_id, variant_id, transaction_type, quantity, previous_quantity, new_quantity, source_location_id,
+                                                destination_location_id, related_transfer_id, related_count_id, created_at) values
+      (${q(X_TOUT)}, ${q(T)}, ${q(IT_EAR)}, null, 'TRANSFER_OUT', -5, 110, 105, ${q(R_MAIN)}, ${q(R_SIDE)}, ${q(TF_1)}, null, '2025-05-05 14:00+00'),
+      (${q(X_TIN)}, ${q(T)}, ${q(IT_EAR)}, null, 'TRANSFER_IN', 5, 0, 5, ${q(R_MAIN)}, ${q(R_SIDE)}, ${q(TF_1)}, null, '2025-05-05 14:00:01+00'),
+      (${q(X_COUNT_ADJ)}, ${q(T)}, ${q(IT_EAR)}, null, 'ADJUST', 0, 105, 105, ${q(R_MAIN)}, null, null, ${q(CN_1)}, '2025-05-06 15:00+00');
+    update industrial_supply_transactions set recipient_printed_name = 'Pat L.', recipient_signature_data_url = 'data:image/png;base64,iVBORw0KGgo=', recipient_signed_at = '2025-05-02 14:00+00'
+      where id = ${q(X_ISSUE)};
+    insert into industrial_supply_purchase_orders (id, tenant_id, po_number, vendor_id, order_date, ship_to_location_id, subtotal, tax_amount, shipping_amount, total, status, created_at, updated_at) values
+      (${q(PO_1)}, ${q(T)}, 'PO-000004', ${q(V_ACME)}, '2025-04-20', ${q(R_MAIN)}, 125, 10, 5, 140, 'PARTIAL', '2025-04-20 14:00+00', '2025-05-01 14:00+00');
+    insert into industrial_supply_purchase_order_items (id, tenant_id, purchase_order_id, item_id, variant_id, quantity_ordered, quantity_received, unit_price, line_total) values
+      (${q(POL_1)}, ${q(T)}, ${q(PO_1)}, ${q(IT_GLOVES)}, ${q(VA_LARGE)}, 50, 40, 2.5, 125);
+    update industrial_supply_transactions set related_po_id = ${q(PO_1)} where id = ${q(X_RECEIVE)};
+    insert into industrial_supply_receipts (id, tenant_id, receipt_number, purchase_order_id, location_id, received_by, notes, created_at) values
+      (${q(RC_1)}, ${q(T)}, 'RCT-000002', ${q(PO_1)}, ${q(R_MAIN)}, ${q(U_ADMIN)}, 'Short 10', '2025-05-01 14:00:00.2+00');
+    insert into industrial_supply_counts (id, tenant_id, count_number, count_type, location_id, blind, status, created_by, submitted_by, submitted_at, created_at) values
+      (${q(CN_1)}, ${q(T)}, 'CNT-000007', 'CYCLE', ${q(R_MAIN)}, true, 'PENDING_APPROVAL', ${q(U_ADMIN)}, ${q(U_ADMIN)}, '2025-05-06 15:00+00', '2025-05-06 14:00+00');
+    insert into industrial_supply_count_items (id, tenant_id, count_id, item_id, variant_id, location_id, expected_quantity, actual_quantity, variance) values
+      (${q(CNL_1)}, ${q(T)}, ${q(CN_1)}, ${q(IT_GLOVES)}, ${q(VA_LARGE)}, ${q(R_MAIN)}, 38, 37, -1),
+      (${q(CNL_OTHER)}, ${q(T)}, ${q(CN_1)}, ${q(IT_EAR)}, null, ${q(R_SIDE)}, 5, 5, 0);
+    insert into industrial_supply_requests (id, tenant_id, request_number, personnel_id, department_id, location_id, reason, status, priority, source, requestor_type,
+                                            approved_by, approved_at, created_by, submitted_at, created_at, updated_at) values
+      (${q(RQ_1)}, ${q(T)}, 'SSR-2025-0001', ${q(P_PAT)}, ${q(DEPT_PACK)}, ${q(R_MAIN)}, 'Worn out', 'APPROVED', 'HIGH', 'ADMIN_CREATED', 'EMPLOYEE',
+       ${q(U_ADMIN)}, '2025-05-07 15:00+00', ${q(U_ADMIN)}, '2025-05-07 14:00+00', '2025-05-07 14:00+00', '2025-05-07 15:00+00');
+    insert into industrial_supply_requests (id, tenant_id, request_number, site_id, status, priority, source, requestor_type, contractor_name, contractor_company,
+                                            public_status_token_hash, fulfilled_at, created_at, updated_at) values
+      (${q(RQ_2)}, ${q(T)}, 'SSR-2025-0002', ${q(SITE_MILL)}, 'FULFILLED', 'URGENT', 'QR_CODE', 'CONTRACTOR', 'Lee Ray', 'Ray Electric',
+       ${q(crypto.createHash('sha256').update(`status-token-${RUN}`).digest('hex'))}, '2025-05-08 16:00+00', '2025-05-08 14:00+00', '2025-05-08 16:00+00');
+    insert into industrial_supply_request_items (id, tenant_id, request_id, item_id, variant_id, quantity_requested, quantity_approved, quantity_reserved, quantity_issued,
+                                                 status, custom_item, custom_item_name, created_at) values
+      (${q(RQL_1)}, ${q(T)}, ${q(RQ_1)}, ${q(IT_GLOVES)}, ${q(VA_LARGE)}, 3, 2, 2, 0, 'APPROVED', false, null, '2025-05-07 14:00+00'),
+      (${q(RQL_CUSTOM)}, ${q(T)}, ${q(RQ_1)}, null, null, 1, 0, 0, 0, 'PENDING', true, 'Rain suit', '2025-05-07 14:00:01+00'),
+      (${q(RQL_2)}, ${q(T)}, ${q(RQ_2)}, ${q(IT_EAR)}, null, 2, 2, 1, 2, 'FULFILLED', false, null, '2025-05-08 14:00+00');
+    insert into industrial_supply_request_events (id, tenant_id, request_id, event_type, previous_status, new_status, user_id, metadata_json, created_at) values
+      (${q(id())}, ${q(T)}, ${q(RQ_1)}, 'REQUEST_CREATED', null, 'SUBMITTED', ${q(U_ADMIN)}, '{}'::jsonb, '2025-05-07 14:00+00'),
+      (${q(id())}, ${q(T)}, ${q(RQ_1)}, 'REQUEST_APPROVED', 'SUBMITTED', 'APPROVED', ${q(U_ADMIN)}, ${json({ note: 'Two for now' })}, '2025-05-07 15:00+00');
+    insert into industrial_supply_kits (id, tenant_id, kit_number, name, kit_type, location_id, status) values
+      (${q(KT_1)}, ${q(T)}, 'KIT-000002', 'Dock first aid', 'FIRST_AID', ${q(R_MAIN)}, 'READY'),
+      (${q(KT_NOSITE)}, ${q(T)}, 'KIT-000003', 'Truck kit', 'FIRST_AID', ${q(R_NOSITE)}, 'READY');
+    insert into industrial_supply_kit_items (id, tenant_id, kit_id, item_id, expected_quantity) values (${q(id())}, ${q(T)}, ${q(KT_1)}, ${q(IT_EAR)}, 2);
+    insert into industrial_supply_inspections (id, tenant_id, serial_id, item_id, inspection_type, inspector_personnel_id, inspection_date, condition, result, photos_json) values
+      (${q(IN_1)}, ${q(T)}, ${q(U_H1)}, ${q(IT_HARNESS)}, 'PERIODIC', ${q(P_SAM)}, '2025-05-09', 'POOR', 'FAIL', ${json([{ dataUrl: 'data:image/png;base64,AAAA' }])});
+    insert into industrial_supply_settings (id, tenant_id, allow_negative_inventory, require_adjustment_approval, expiration_warning_days) values
+      (${q(id())}, ${q(T)}, true, true, '[90, 30]'::jsonb);
+    insert into industrial_supply_recall_events (id, tenant_id, title) values (${q(id())}, ${q(T)}, 'Glove recall');
+
     -- Training: an LMS course assigned twice (Pat finished and was graded; Sam hasn't started; Pat again through their
     -- login; someone with no 2.0 record), and training records: Pat's forklift card with a certificate (and an upload
     -- that belongs elsewhere in 1.0), Sam's found by employee number, one never completed and one deleted.
@@ -481,7 +554,7 @@ const cleanup = () => {
 
   try {
     asSuperuser(`begin; set local session_replication_role = replica;
-      ${['industrial_training_completions', 'industrial_training_assignment_assignees', 'industrial_training_assignments', 'industrial_training_sources', 'industrial_training_records', 'industrial_supply_transactions', 'industrial_supply_employee_assignments', 'industrial_supply_serials', 'industrial_supply_lots', 'industrial_supply_location_inventory', 'industrial_supply_item_variants', 'industrial_supply_items', 'industrial_supply_vendors', 'industrial_supply_locations', 'industrial_supply_categories', 'industrial_form_submissions', 'industrial_form_definitions', 'industrial_corrective_actions', 'forge_documents', 'industrial_osha_cases', 'industrial_incidents', 'industrial_personnel', 'industrial_positions', 'industrial_employment_types', 'industrial_departments', 'industrial_sites', 'membership_role_assignments', 'roles', 'user_tenant_memberships', 'authentication_identities', 'users', 'persons', 'tenant_settings']
+      ${['industrial_training_completions', 'industrial_training_assignment_assignees', 'industrial_training_assignments', 'industrial_training_sources', 'industrial_training_records', 'industrial_supply_recall_events', 'industrial_supply_settings', 'industrial_supply_inspections', 'industrial_supply_kit_items', 'industrial_supply_kits', 'industrial_supply_request_events', 'industrial_supply_request_items', 'industrial_supply_requests', 'industrial_supply_count_items', 'industrial_supply_counts', 'industrial_supply_receipts', 'industrial_supply_purchase_order_items', 'industrial_supply_purchase_orders', 'industrial_supply_transfers', 'industrial_supply_transactions', 'industrial_supply_employee_assignments', 'industrial_supply_serials', 'industrial_supply_lots', 'industrial_supply_location_inventory', 'industrial_supply_item_variants', 'industrial_supply_items', 'industrial_supply_vendors', 'industrial_supply_locations', 'industrial_supply_categories', 'industrial_form_submissions', 'industrial_form_definitions', 'industrial_corrective_actions', 'forge_documents', 'industrial_osha_cases', 'industrial_incidents', 'industrial_personnel', 'industrial_positions', 'industrial_employment_types', 'industrial_departments', 'industrial_sites', 'membership_role_assignments', 'roles', 'user_tenant_memberships', 'authentication_identities', 'users', 'persons', 'tenant_settings']
         .map(table => `delete from ${table} where tenant_id in (${q(T)}, ${q(OTHER_T)});`)
         .join('\n')}
       delete from tenants where id in (${q(T)}, ${q(OTHER_T)});
@@ -497,7 +570,9 @@ const cleanup = () => {
 // The run
 // ---------------------------------------------------------------------------
 
-const linkOf = (table, sourceId) => one(`select target_id from forge_legacy_links where organization_id = ${q(ORG)} and source_table = ${q(table)} and source_id = ${q(sourceId)}`)
+// One 1.0 row can be linked to more than one 2.0 record (an ISSUE transaction is a movement and an issue): name which.
+const linkOf = (table, sourceId, targetTable = null) =>
+  one(`select target_id from forge_legacy_links where organization_id = ${q(ORG)} and source_table = ${q(table)} and source_id = ${q(sourceId)}${targetTable ? ` and target_table = ${q(targetTable)}` : ''}`)
 
 const main = () => {
   if (URLS) assert.equal(source("select to_regclass('public.tenants') is not null"), 't', 'FORGE_1X_DATABASE_URL has no 1.0 tables')
@@ -728,13 +803,13 @@ const main = () => {
   assert.equal(linkOf('industrial_form_submissions', S_ORPHAN), '', 'no form to file it under')
   assert.equal(one(`select next_value from forge_form_submission_sequences where organization_id = ${q(ORG)} and submission_year = 2025`), '6')
 
-  // safety supplies: catalog, room, vendor, stock, lots, units, PPE and the history
-  assert.deepEqual(report.counts.supplies, { source: 21, copied: 0, toCopy: 20, skipped: 1 })
-  for (const expected of [/"Truck 9" has no site in 1\.0/, /maximum was below the minimum/, /tracked both lots and serial numbers/, /2 reserved in 1\.0 for open requests/, /Lot lot-a appears twice/, /1 reservation\(s\) left out/]) {
+  // safety supplies: catalog, rooms, vendor, stock, lots, units, PPE, the history and the work around it
+  assert.deepEqual(report.counts.supplies, { source: 36, copied: 0, toCopy: 34, skipped: 2 })
+  for (const expected of [/"Truck 9" has no site in 1\.0/, /maximum was below the minimum/, /tracked both lots and serial numbers/, /Lot lot-a appears twice/, /1 reservation entry in 1\.0's stock history/, /A line on count CNT-000007 is left out: it was counted in another supply room/, /kit KIT-000003 is in no supply room/, /1 photo\(s\) on this inspection/, /1 recall record\(s\) in 1\.0 aren't copied/]) {
     assert.ok(report.problems.some(item => expected.test(item.message)), `expected a supplies note matching ${expected}`)
   }
 
-  const supply = (table, sourceTable, sourceId, columns) => one(`select concat_ws('|', ${columns}) from ${table} where id = ${q(linkOf(sourceTable, sourceId))}`)
+  const supply = (table, sourceTable, sourceId, columns) => one(`select concat_ws('|', ${columns}) from ${table} where id = ${q(linkOf(sourceTable, sourceId, table))}`)
 
   assert.equal(
     supply('forge_supply_items', 'industrial_supply_items', IT_GLOVES, `item_number, unit_of_measure, min_quantity, max_quantity is null, standards, (select code from forge_supply_categories c where c.id = category_id), primary_supply_location_id = ${q(linkOf('industrial_supply_locations', R_MAIN))}`),
@@ -749,11 +824,11 @@ const main = () => {
   assert.equal(supply('forge_supply_vendors', 'industrial_supply_vendors', V_ACME, 'vendor_number, address_line1, address_line2, contact_name, status'), 'VEN-000001|1 Main St|Suite 4, Little Rock AR|Kim|active')
   assert.equal(
     one(`select concat_ws('|', on_hand, reserved, reorder_point, average_cost) from forge_supply_stock where item_id = ${q(linkOf('industrial_supply_items', IT_GLOVES))}`),
-    '38.0000|0.0000|10.0000|2.5000',
-    'stock as 1.0 holds it, nothing reserved'
+    '38.0000|2.0000|10.0000|2.5000',
+    "stock as 1.0 holds it, with the 2 held for Pat's open request"
   )
   assert.equal(supply('forge_supply_lots', 'industrial_supply_lots', LOT_A, 'lot_number, quantity, expires_on, status'), 'LOT-A|105.0000|2027-01-01|current', 'the repeated lot is added to the first')
-  assert.equal(linkOf('industrial_supply_lots', LOT_A2), linkOf('industrial_supply_lots', LOT_A))
+  assert.equal(linkOf('industrial_supply_lots', LOT_A2), linkOf('industrial_supply_lots', LOT_A, 'forge_supply_lots'))
   assert.equal(supply('forge_supply_serials', 'industrial_supply_serials', U_H1, 'asset_number, status, next_inspection_on'), 'FAS-000002|available|2026-03-01')
   assert.equal(supply('forge_supply_serials', 'industrial_supply_serials', U_H2, `status, condition, assigned_personnel_id = ${q(pat)}, location_id = ${q(mill)}`), 'assigned|fair|t|t', "with Pat, at Pat's site")
   assert.equal(supply('forge_supply_assignments', 'industrial_supply_employee_assignments', A_GLOVES, `status, replacement_due_on, location_id = ${q(mill)}, variant_id is not null`), 'assigned|2025-12-01|t|t')
@@ -762,9 +837,67 @@ const main = () => {
     supply('forge_supply_movements', 'industrial_supply_transactions', X_ISSUE, `kind, quantity, on_hand_before, on_hand_after, personnel_id = ${q(pat)}, department_id is not null, performed_by is not null, created_at = '2025-05-02 14:00+00'`),
     'issue|-2.0000|40.0000|38.0000|t|t|t|t'
   )
+  const issue = linkOf('industrial_supply_transactions', X_ISSUE, 'forge_supply_issues')
+
+  assert.equal(
+    supply('forge_supply_issues', 'industrial_supply_transactions', X_ISSUE, `issue_number ~ '^ISS-\\d{6}$', recipient_name, signature_data_url, signed_at = '2025-05-02 14:00+00', personnel_id = ${q(pat)}, issued_at = '2025-05-02 14:00+00'`),
+    't|Pat L.|data:image/png;base64,iVBORw0KGgo=|t|t|t',
+    'the signed issue, with its signature'
+  )
+  assert.equal(one(`select issue_id = ${q(issue)} from forge_supply_movements where id = ${q(linkOf('industrial_supply_transactions', X_ISSUE, 'forge_supply_movements'))}`), 't', 'its movement points at it')
+  const side = linkOf('industrial_supply_locations', R_SIDE)
+  const main = linkOf('industrial_supply_locations', R_MAIN)
+
+  assert.equal(supply('forge_supply_transfers', 'industrial_supply_transfers', TF_1, `transfer_number, from_supply_location_id = ${q(main)}, to_supply_location_id = ${q(side)}, note, transferred_by is not null`), 'TRF-000003|t|t|Stock the cabinet|t')
+  assert.equal(
+    one(`select string_agg(kind, ',' order by created_at) from forge_supply_movements where transfer_id = ${q(linkOf('industrial_supply_transfers', TF_1))}`),
+    'transfer_out,transfer_in',
+    'both sides of the transfer point at it'
+  )
+  const po = linkOf('industrial_supply_purchase_orders', PO_1)
+
+  assert.equal(supply('forge_supply_purchase_orders', 'industrial_supply_purchase_orders', PO_1, `po_number, status, total, supply_location_id = ${q(main)}, order_date`), 'PO-000004|partially_received|140.00|t|2025-04-20')
+  assert.equal(one(`select concat_ws('|', line_number, quantity_ordered, quantity_received, unit_cost, line_total) from forge_supply_purchase_order_lines where purchase_order_id = ${q(po)}`), '1|50.0000|40.0000|2.5000|125.00')
+  assert.equal(
+    supply('forge_supply_receipts', 'industrial_supply_receipts', RC_1, `receipt_number, purchase_order_id = ${q(po)}, received_on, note, (select concat_ws(':', quantity, unit_cost) from forge_supply_receipt_lines l where l.receipt_id = forge_supply_receipts.id)`),
+    'RCT-000002|t|2025-05-01|Short 10|40.0000:2.5000',
+    'the receipt takes its line from the RECEIVE written with it'
+  )
+  assert.equal(one(`select receipt_id = ${q(linkOf('industrial_supply_receipts', RC_1))} from forge_supply_movements where id = ${q(linkOf('industrial_supply_transactions', X_RECEIVE))}`), 't')
+  const count = linkOf('industrial_supply_counts', CN_1)
+
+  assert.equal(supply('forge_supply_counts', 'industrial_supply_counts', CN_1, `count_number, count_type, blind, status, supply_location_id = ${q(main)}, submitted_at is not null`), 'CNT-000007|cycle|t|submitted|t|t', 'waiting for approval in 1.0: submitted')
+  assert.equal(one(`select string_agg(concat_ws(':', line_number, expected, counted, variance, adjusted), ',') from forge_supply_count_lines where count_id = ${q(count)}`), '1:38.0000:37.0000:-1.0000:f', 'the line in the side cabinet is left out')
+  assert.equal(one(`select count_id = ${q(count)} from forge_supply_movements where id = ${q(linkOf('industrial_supply_transactions', X_COUNT_ADJ))}`), 't')
+  const request = linkOf('industrial_supply_requests', RQ_1)
+
+  assert.equal(
+    supply('forge_supply_requests', 'industrial_supply_requests', RQ_1, `request_number, source, requester_kind, requester_name, personnel_id = ${q(pat)}, priority, status, notes, approved_at is not null, approved_by is not null`),
+    'SSR-2025-0001|app|employee|Pat Lee|t|soon|approved|Reason: Worn out|t|t'
+  )
+  assert.equal(
+    one(`select string_agg(concat_ws(':', line_number, coalesce(custom_name, '-'), quantity_requested, quantity_approved, quantity_reserved, status), ',' order by line_number) from forge_supply_request_lines where request_id = ${q(request)}`),
+    '1:-:3.0000:2.0000:2.0000:approved,2:Rain suit:1.0000:0.0000:0.0000:pending'
+  )
+  assert.equal(one(`select string_agg(concat_ws(':', kind, coalesce(from_status, '-'), to_status, coalesce(message, '-')), ',' order by created_at) from forge_supply_request_events where request_id = ${q(request)}`), 'submitted:-:submitted:-,approved:submitted:approved:Two for now')
+  assert.equal(
+    supply('forge_supply_requests', 'industrial_supply_requests', RQ_2, `source, requester_kind, requester_name, requester_company, priority, status, closed_at is not null, supply_location_id = ${q(main)}, status_token_hash = ${q(crypto.createHash('sha256').update(`status-token-${RUN}`).digest('hex'))}, (select quantity_reserved from forge_supply_request_lines l where l.request_id = forge_supply_requests.id)`),
+    'qr|contractor|Lee Ray|Ray Electric|urgent|fulfilled|t|t|t|0.0000',
+    "a contractor's QR request, placed at its site's supply room; its status link still works; nothing held once fulfilled"
+  )
+  assert.equal(
+    supply('forge_supply_kits', 'industrial_supply_kits', KT_1, `kit_number, name, kit_type, status, (select concat_ws(':', expected_quantity, current_quantity) from forge_supply_kit_contents c where c.kit_id = forge_supply_kits.id)`),
+    'KIT-000002|Dock first aid|first_aid|ready|2.0000:2.0000'
+  )
+  assert.equal(linkOf('industrial_supply_kits', KT_NOSITE), '')
+  assert.equal(
+    supply('forge_supply_inspections', 'industrial_supply_inspections', IN_1, `inspection_type, inspected_on, result, condition, deficiencies, inspector_name, serial_id = ${q(linkOf('industrial_supply_serials', U_H1))}`),
+    'periodic|2025-05-09|fail|fair|Recorded as fail in 1.0.|Sam Ortiz|t'
+  )
+  assert.equal(one(`select concat_ws('|', allow_negative_stock, require_count_approval, expiry_warning_days) from forge_supply_settings where organization_id = ${q(ORG)}`), 't|t|90', '1.0 warned at 90 and 30 days; 2.0 warns at the first')
   assert.equal(supply('forge_supply_movements', 'industrial_supply_transactions', X_SCRAP, 'kind, reason, lot_id is not null'), 'adjust|Scrap in 1.0: wet|t')
   assert.equal(linkOf('industrial_supply_transactions', X_RESERVE), '', 'reservations are left out')
-  assert.equal(one(`select string_agg(kind || ':' || last_value, ',' order by kind) from forge_supply_counters where organization_id = ${q(ORG)} and kind in ('FAS', 'SSI', 'VEN')`), 'FAS:3,SSI:6,VEN:1', 'copied numbers are not handed out again')
+  assert.equal(one(`select string_agg(kind || ':' || last_value, ',' order by kind) from forge_supply_counters where organization_id = ${q(ORG)} and kind in ('CNT', 'FAS', 'ISS', 'KIT', 'PO', 'RCT', 'SSI', 'TRF', 'VEN')`), 'CNT:7,FAS:3,ISS:1,KIT:2,PO:4,RCT:2,SSI:6,TRF:3,VEN:1', 'copied numbers are not handed out again')
 
   // OSHA cases with no site or division: placed by their incident, the employee's record or name, or an establishment
   const placed = (caseId, columns) => one(`select concat_ws('|', ${columns}) from forge_osha_cases where id = ${q(linkOf('industrial_osha_cases', caseId))}`)
@@ -839,7 +972,7 @@ const main = () => {
   // apply again: nothing new
   const again = cli(['apply', '--operator', 'Test Operator'])
 
-  assert.match(again, /supplies\s+21\s+20\s+0\s+1/)
+  assert.match(again, /supplies\s+36\s+34\s+0\s+2/)
   assert.match(again, /training\s+9\s+7\s+0\s+3/)
   assert.match(again, /photos\s+5\s+3\s+0\s+2/)
   assert.match(again, /certificates\s+2\s+1\s+0\s+1/)
