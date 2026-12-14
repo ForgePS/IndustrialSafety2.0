@@ -820,3 +820,27 @@ test('a 1.0 Drug/Alcohol incident becomes Drug & Alcohol with its reasonable sus
   assert.equal(bare.value, null)
   assert.match(bare.problems[0], /no reasonable suspicion observation/)
 })
+
+test('disciplinary actions: types, categories, rescinds and write-ups', () => {
+  const row = { action_type: 'FINAL_WARNING', category: 'PPE', action_date: '2025-05-02', reason: ' No glasses ', status: 'ACTIVE', created_at: '2025-05-02T15:00:00Z', attachments: [{ documentId: 'AAAAAAAA-AAAA-4AAA-8AAA-AAAAAAAAAAAA', fileName: 'w.pdf' }, { documentId: 'nope' }] }
+  const mapped = map.mapDisciplinaryAction(row)
+
+  assert.equal(mapped.action.action_type, 'final_warning')
+  assert.equal(mapped.action.category, 'ppe')
+  assert.equal(mapped.action.reason, 'No glasses')
+  assert.equal(mapped.action.status, 'active')
+  assert.equal(mapped.action.rescinded_reason, null)
+  assert.deepEqual(mapped.notes, [])
+  assert.equal(map.mapDisciplinaryAction({ ...row, action_type: 'DEMOTION' }), null, 'a type 2.0 lacks is not copied')
+  assert.equal(map.mapDisciplinaryAction({ ...row, category: 'Odd' }).action.category, 'other')
+  assert.equal(map.mapDisciplinaryAction({ ...row, category: 'Odd' }).notes.length, 1)
+  assert.equal(map.mapDisciplinaryAction({ ...row, reason: '' }).action.reason, 'No reason was recorded in Forge 1.0.')
+
+  const rescinded = map.mapDisciplinaryAction({ ...row, status: 'RESCINDED', updated_at: '2025-05-03T10:00:00Z' }).action
+
+  assert.equal(rescinded.status, 'rescinded')
+  assert.equal(rescinded.rescinded_at, '2025-05-03T10:00:00.000Z', 'no rescinded date falls back to the last change')
+  assert.equal(rescinded.rescinded_reason, 'Rescinded in Forge 1.0 (no reason recorded).')
+  assert.deepEqual(map.disciplineAttachments(row), [{ documentId: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa', fileName: 'w.pdf', contentType: '' }])
+  assert.deepEqual(map.disciplineAttachments({ attachments: 'not json' }), [])
+})

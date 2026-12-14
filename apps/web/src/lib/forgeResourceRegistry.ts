@@ -30,6 +30,7 @@ export type ForgeResourceType =
   | 'warehouse_rack'
   | 'mfg_line'
   | 'supply_inspection'
+  | 'disciplinary_action'
 
 export type ForgeResourceScopeMode =
   | 'ORGANIZATION'
@@ -89,7 +90,8 @@ export const FORGE_RESOURCE_TYPES: ForgeResourceType[] = [
   'chemical',
   'warehouse_rack',
   'mfg_line',
-  'supply_inspection'
+  'supply_inspection',
+  'disciplinary_action'
 ]
 
 const RESOURCE_DESCRIPTORS: Record<ForgeResourceType, ForgeResourceDescriptor> = {
@@ -363,6 +365,18 @@ const RESOURCE_DESCRIPTORS: Record<ForgeResourceType, ForgeResourceDescriptor> =
     defaultManagePermission: 'supplies.inspect',
     scopeMode: 'LOCATION',
     statusColumn: 'result'
+  },
+
+  // Port slice 29: a disciplinary action keeps its signed write-ups as record evidence, scoped by the person's file.
+  disciplinary_action: {
+    resourceType: 'disciplinary_action',
+    table: 'forge_personnel_disciplinary_actions',
+    featureKey: 'personnel',
+    defaultViewPermission: 'personnel.discipline.view',
+    defaultManagePermission: 'personnel.discipline.manage',
+    scopeMode: 'CUSTOM',
+    statusColumn: 'status',
+    archivedColumn: 'archived_at'
   }
 }
 
@@ -475,7 +489,7 @@ return { locationId, divisionId }
 return { locationId, divisionId }
   }
 
-  if (resourceType === 'training_assignment') {
+  if (resourceType === 'training_assignment' || resourceType === 'disciplinary_action') {
     const personnelId = asNullableString(row.personnel_id)
 
     if (personnelId) {
@@ -654,6 +668,15 @@ return matchesDivisionScope(resource.divisionId, divisionIds) || authUserId === 
 
     
 return authUserId === userId
+  }
+
+  // A disciplinary action is seen by the person's location or division, never through "own" (not even on one's own file).
+  if (resource.resourceType === 'disciplinary_action') {
+    if (scope === 'organization') return true
+    if (scope !== 'location' && scope !== 'division') return false
+    const { locationIds, divisionIds } = await getTenantScopeAssignments({ organizationId, userId })
+
+    return scope === 'location' ? matchesLocationScope(resource.locationId, locationIds) : matchesDivisionScope(resource.divisionId, divisionIds)
   }
 
   if (resource.resourceType === 'training_assignment') {

@@ -67,6 +67,6 @@ From `apps/web`:
 
 ## Remaining
 
-- **Not ported from 1.0:** the discipline and sanitation sections (2.0 has no such modules yet), area grouping (2.0 has no areas), and observations in the employee score.
+- **Not ported from 1.0:** the sanitation section (2.0 has no such module yet; the discipline section came with slice 29), area grouping (2.0 has no areas), and observations in the employee score.
 - Scores are computed on each page load. For very large companies the page may need caching or a nightly summary.
 - The Excel export has no charts; the trends are tables.

@@ -1791,6 +1791,66 @@ export const mapSupplyAudit = (row: Row) => {
   }
 }
 
+// ---- Disciplinary actions (port slice 29) ---------------------------------------------------------------------------
+
+const DISCIPLINE_TYPES = ['coaching', 'verbal_warning', 'written_warning', 'final_warning', 'suspension', 'termination']
+const DISCIPLINE_CATEGORIES = ['safety', 'ppe', 'attendance', 'conduct', 'policy', 'other']
+
+/**
+ * A 1.0 disciplinary action as 2.0's (points and counts-until are set by 2.0 from the type and date, as 1.0 derived them).
+ * Returns null for an action type 2.0 doesn't have; an unknown category becomes "other" with a note.
+ */
+export const mapDisciplinaryAction = (row: Row) => {
+  const actionType = lowerKey(row.action_type)
+
+  if (!DISCIPLINE_TYPES.includes(actionType)) return null
+  const category = lowerKey(row.category) || 'safety'
+  const rescinded = text(row.status).toUpperCase() === 'RESCINDED'
+  const notes: string[] = []
+
+  if (!DISCIPLINE_CATEGORIES.includes(category)) notes.push(`Its 1.0 category "${text(row.category)}" isn't one 2.0 has; recorded as Other.`)
+
+  return {
+    action: {
+      action_type: actionType,
+      category: DISCIPLINE_CATEGORIES.includes(category) ? category : 'other',
+      action_date: dayOf(row.action_date) || dayOf(row.created_at),
+      reason: (text(row.reason) || 'No reason was recorded in Forge 1.0.').slice(0, 4000),
+      details: text(row.details).slice(0, 8000) || null,
+      issued_by_name: text(row.issued_by_name).slice(0, 200) || null,
+      status: rescinded ? 'rescinded' : 'active',
+      rescinded_at: rescinded ? isoOf(row.rescinded_at || row.updated_at || row.created_at) : null,
+      rescinded_reason: rescinded ? (text(row.rescinded_reason) || 'Rescinded in Forge 1.0 (no reason recorded).').slice(0, 4000) : null,
+      created_at: isoOf(row.created_at),
+      updated_at: isoOf(row.updated_at || row.created_at),
+      archived_at: isoOf(row.archived_at)
+    },
+    notes
+  }
+}
+
+/** The write-ups 1.0 attached to a disciplinary action (stored documents, by id). */
+export const disciplineAttachments = (row: Row) => {
+  let value: unknown = row.attachments
+
+  if (typeof value === 'string') {
+    try {
+      value = JSON.parse(value)
+    } catch {
+      value = null
+    }
+  }
+
+  if (!Array.isArray(value)) return []
+
+  return value.flatMap(entry => {
+    const item = record(entry)
+    const documentId = text(item?.documentId).toLowerCase()
+
+    return item && UUID_PATTERN.test(documentId) ? [{ documentId, fileName: text(item.fileName) || 'Attachment', contentType: text(item.contentType) }] : []
+  })
+}
+
 /** 1.0's supply settings as 2.0's; 1.0 warned at several days before expiry, 2.0 at one (the earliest). */
 export const mapSupplySettings = (row: Row) => {
   const days = (Array.isArray(row.expiration_warning_days) ? row.expiration_warning_days : []).map(Number).filter(day => Number.isInteger(day) && day >= 1 && day <= 365)

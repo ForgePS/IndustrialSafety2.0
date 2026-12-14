@@ -21,6 +21,7 @@ import PersonnelTrainingCard from '@/components/training/PersonnelTrainingCard'
 import PersonnelForkliftCard from '@/components/forklifts/PersonnelForkliftCard'
 import PersonnelCraneCard from '@/components/cranes/PersonnelCraneCard'
 import PersonnelSupplyCard from '@/components/supplies/PersonnelSupplyCard'
+import PersonnelDisciplineCard from '@/components/personnel/PersonnelDisciplineCard'
 import PersonnelFormsCard from '@/components/forms/PersonnelFormsCard'
 
 export const metadata: Metadata = { title: 'Personnel Profile' }
@@ -302,6 +303,8 @@ const PersonnelDetailPage = async ({ params }: { params: Promise<{ id: string }>
       ) : null}
 
       {canSeeTraining ? <PersonnelTrainingCard organizationId={organizationId} personnelId={record.id} canAttach={canAttachTraining} /> : null}
+
+      <PersonnelDisciplineCard organizationId={organizationId} userId={context.user.id} access={context.access} person={record} archived={Boolean(record.archived_at)} />
 
       {formsView ? (
         <PersonnelFormsCard organizationId={organizationId} userId={context.user.id} scope={formsView.scope ?? null} personnelId={record.id} />
