@@ -16,7 +16,7 @@ RUN apt-get update \
 
 # Amazon RDS's certificate authorities. With a root certificate present, libpq's sslmode=require also verifies the
 # server's certificate chain (verify-ca); set <prefix>_SSLMODE=verify-full to check the host name too.
-ADD https://truststore.pki.rds.amazonaws.com/global/global-bundle.pem /etc/ssl/certs/rds-global-bundle.pem
+ADD --chmod=644 https://truststore.pki.rds.amazonaws.com/global/global-bundle.pem /etc/ssl/certs/rds-global-bundle.pem
 ENV PGSSLROOTCERT=/etc/ssl/certs/rds-global-bundle.pem
 
 WORKDIR /app
