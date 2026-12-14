@@ -2,7 +2,7 @@
 
 Phase 4 of [CONSOLIDATION_1X_INTO_2X_PLAN.md](CONSOLIDATION_1X_INTO_2X_PLAN.md). One 1.0 company (tenant) is copied into one 2.0 company (organization), then switched to 2.0 one module at a time.
 
-Covered so far: **structure** (sites, divisions, departments, positions), **users**, **personnel**, **incidents** (with their files), **OSHA** (cases and Form 300A), **corrective actions** and **forms** (with their submissions, and the photos 1.0 kept inside both), **safety supplies**, **training** (courses, assignments, completions and certificates) and **scan** (QR codes, their scan log, equipment status changes made from a scan, and issue reports). Other modules come later.
+Covered so far: **structure** (sites, divisions, departments, positions), **users**, **personnel**, **incidents** (with their files), **OSHA** (cases and Form 300A), **corrective actions** and **forms** (with their submissions, and the photos 1.0 kept inside both), **safety supplies**, **training** (courses, assignments, completions and certificates), **equipment** (as 2.0 assets) and **scan** (QR codes, their scan log, equipment status changes made from a scan, and issue reports). Other modules come later.
 
 ## The tool
 
@@ -39,7 +39,7 @@ Output goes to `.legacy-migration/` (git-ignored), or `--out <dir>`, which may b
 5. **Apply.** Running it again later copies only what isn't copied yet, so it can be re-run after fixing 1.0 data or the mapping. The counts list files, photos and certificates on their own lines: files are switched with `incidents`, photos with `corrective_actions` and `forms`, certificates with `training`.
 6. **Spot-check in 2.0.** A few people, incidents, OSHA logs, corrective actions, form submissions, supply rooms and QR codes, side by side with 1.0. Fix anything a note asked you to review.
 7. **Verify.** It must pass before anything is switched.
-8. **Switch** each module (`structure`, `users`, `personnel`, `incidents`, `osha`, `corrective_actions`, `forms`, `supplies`, `training`, `scan`), after checking it with the company. Then point the company's users at 2.0 for that module. For `scan`, that means 1.0 sending its sticker links (`/scan/<token>`) to 2.0's `/v2/scan/<token>`: see [Scan](#what-happens-to-the-data).
+8. **Switch** each module (`structure`, `users`, `personnel`, `incidents`, `osha`, `corrective_actions`, `forms`, `supplies`, `training`, `equipment`, `scan`), after checking it with the company. Then point the company's users at 2.0 for that module. For `scan`, that means 1.0 sending its sticker links (`/scan/<token>`) to 2.0's `/v2/scan/<token>`: see [Scan](#what-happens-to-the-data).
 
 Between apply and switch, the company should stop entering data in 1.0 for those modules. If they don't, verify reports each record changed in 1.0 after it was copied. For most records it goes by 1.0's last-changed time. For users it compares their access and roles, and for Form 300A the details, because those can change without that time moving. **Records are copied once.** Bring the change across in 2.0 by hand, then run `verify --accept-changed yes`.
 
@@ -113,7 +113,8 @@ If PRM never used the form in 1.0, skip steps 2 to 5 and create it in 2.0 from [
   "defaultRole": "employee",
   "oshaUnplaced": { "pending": "skip", "recordable": "skip", "notRecordable": "skip" },
   "scanUnplaced": "wait",
-  "scanEmployeeReturnToService": false
+  "scanEmployeeReturnToService": false,
+  "equipmentTypes": { "Forklift": "forklift", "Pump": "equipment" }
 }
 ```
 
@@ -127,6 +128,7 @@ If PRM never used the form in 1.0, skip steps 2 to 5 and create it in 2.0 from [
 
   This is the company's decision. Inactive and lost QRs 2.0 has no place for are only noted, under `wait` and `leave`.
 - **scanEmployeeReturnToService** (optional, default `false`): 1.0 let anyone who entered a valid employee number return equipment to service. 2.0 makes that a setting on each QR, off by default. `true` keeps 1.0's behaviour on every copied QR that allows return to service. This is the company's decision too.
+- **equipmentTypes** (optional): each 1.0 equipment type, as written, to a 2.0 asset type: `equipment`, `forklift`, `crane`, `machine`, `tool`, `ppe`, `safety_device`, `facility_system`, `vehicle_equipment`, `technology` or `other`. A type not listed becomes `equipment`. The draft lists every type 1.0 has, with a type suggested from its name (forklift, crane, conveyor, extinguisher and so on); check them. A forklift, crane or machine is also enrolled in that 2.0 program (its inspections) from the asset, by hand, and gets a note saying so.
 - **roles**: 1.0 role codes to 2.0 tenant roles (`company-owner`, `company-administrator`, `location-administrator`, `supervisor`, `employee`, `read-only`). The draft guesses from the code's name; check it. Users without a mapped role get `defaultRole`.
 
 ## What happens to the data
@@ -217,6 +219,13 @@ Each placed case gets a note saying how. What's still unplaced follows the mappi
 - **People** are found by their copied personnel record, else their 1.0 login, else their employee number ("EMP-0042" is 42). Anything for someone with no 2.0 record isn't copied, with a note.
 - 1.0's quiz attempts, progress, acknowledgements, groups, materials and kiosk links aren't copied.
 
+**Equipment.** 1.0's equipment (`industrial_equipment`) becomes 2.0 assets. 1.0 kept a thin row and the rest in its payload, under the keys its Firebase import used; the copy reads both as 1.0's equipment screen does.
+- **Number:** 1.0's tag (equipment number or asset tag) is the asset number, unless 2.0 already uses it; then it gets 2.0's next `AST-` number, with the tag as its barcode and a note. Equipment with no tag gets the next number. 2.0's numbering carries on after copied `AST-000123`-style numbers.
+- **Fields:** name (1.0's `imported-…` placeholders give way to the payload's name), type (from `equipmentTypes`), manufacturer or make, model, serial number, condition (excellent, good, fair, poor or unserviceable; anything else is good, with a note), and the 1.0 notes as its description. Created and updated times are kept.
+- **Where:** its site's location (else a 2.0 location named as its payload's site), and the area at that location with its 1.0 area name, if 2.0 has one; otherwise the area name goes in the description. Its division is the one its payload names, else its department's. Equipment with neither gets a note. A location assignment is recorded, as when an asset is created in 2.0.
+- **Status:** active, out of service (also when a scan set 1.0's out-of-service flag; the reason goes in the description), maintenance and reserved carry over, with 1.0's synonyms (in repair, decommissioned and so on). Retired, inactive, sold or scrapped equipment is copied retired, on its last update. A status 2.0 doesn't have is active, with a note. Equipment deleted (archived) in 1.0 isn't copied.
+- **Not copied:** links to documents (1.0's documents aren't copied yet), counted in a note. LOTO procedures and sanitation records on equipment come with their own modules. A status change in 1.0 after the copy (from a scan, for example) is a change to the record, as for other modules.
+
 **Scan.** 1.0's QR codes (`qr_links`) become 2.0 QR codes that open the scan menu (port slice 10), with their scan log, the equipment status changes made from a scan, and issue reports. 1.0 printed its stickers as `<1.0 app>/scan/<token>`.
 - **Stickers keep working.** 1.0 kept only the sha256 of a sticker's token, and the copy keeps it on the QR (`legacy_token_hash`). 2.0's scan page takes a token that isn't one of 2.0's, finds the copied QR by that hash and opens it, and the in-app scanner reads 1.0 sticker links too. Two conditions: the QR is active in 2.0, and 1.0 sends `/scan/<token>` to 2.0's `/v2/scan/<token>` once scan is switched ([DEPLOY_2X_PRODUCTION_PLAN.md](DEPLOY_2X_PRODUCTION_PLAN.md), "Needed in 1.0"). Nothing is reprinted. The sealed copy of the token that 1.0 kept for reprinting isn't read.
 - **What a QR points at:**
@@ -224,7 +233,7 @@ Each placed case gets a note saying how. What's still unplaced follows the mappi
   - a form becomes the copied form;
   - equipment (`EQUIPMENT`, `MACHINE`, `TOOL`) becomes the copied asset, and a vehicle the copied fleet vehicle.
 
-  Equipment and vehicles aren't copied by this tool yet, so their QRs wait, and so does anything 2.0 has no QR code for (LOTO procedures, supply items, kits, units and rooms, training, the emergency text sign-up). An active one follows the mapping file's `scanUnplaced`: by default it blocks switching scan until it has a place or the company decides. Once equipment or vehicles are copied, `apply` again copies their QRs, scan log and status changes.
+  Equipment is copied first, in the same run. Vehicles aren't copied by this tool yet, so their QRs wait, and so do QRs on deleted equipment and anything 2.0 has no QR code for (LOTO procedures, supply items, kits, units and rooms, training, the emergency text sign-up). An active one follows the mapping file's `scanUnplaced`: by default it blocks switching scan until it has a place or the company decides. Once what it points at is copied, `apply` again copies the QR, its scan log and status changes.
 - **The QR:** 1.0's display code (`QR-A1B2C3`, printed on the sticker) is its QR number, unless 2.0 already uses it; then it gets 2.0's next number, with a note, and the sticker still scans. 2.0's numbering carries on after copied `QR-000123`-style numbers. Name, description, scan count and last scan are kept.
 - **Status:** active stays active. Inactive, lost, damaged and replaced become disabled, and archived stays archived. A QR deleted in 1.0 isn't copied.
 - **Access:** 1.0's public modes become "anyone can report an issue; employee number for the rest". Employee-number modes become "employee number or sign-in", and sign-in only stays sign-in only.
@@ -278,7 +287,7 @@ Each is one `aws ecs run-task` on the cluster `forge-<env>-ecs-platform`, launch
 
 **Database logins** (an administrator sets them up once; neither is a superuser):
 - `forge2_migrator`, created by the platform shim; ops sets its password and stores it in the secret. The copy writes 2.0 as this login, which owns every `forge2` object. It needs `TEMP` on the database (PUBLIC has it by default) for the copy's temporary table of users.
-- A 1.0 read-only login for the copy, e.g. `forge2_copy_reader`: `CONNECT`, `USAGE` on schema `public`, and `SELECT` on the tables the copy reads (`tenants`, `tenant_settings`, `users`, `persons`, `authentication_identities`, `user_tenant_memberships`, `membership_role_assignments`, `roles`, `forge_documents`, and the `industrial_*` tables of the copied modules, including `industrial_training_records`, `industrial_training_sources`, `industrial_training_assignments`, `industrial_training_assignment_assignees` and `industrial_training_completions`, and for scan `qr_links`, `qr_link_versions`, `industrial_qr_link_scan_events`, `industrial_qr_link_audit_events`, the four `industrial_scan_*` tables, `industrial_equipment`, `industrial_fleet_vehicles` and `industrial_loto_procedures`). No `BYPASSRLS`: 1.0 forces row level security on these tables, and the copy reads as the company it is copying.
+- A 1.0 read-only login for the copy, e.g. `forge2_copy_reader`: `CONNECT`, `USAGE` on schema `public`, and `SELECT` on the tables the copy reads (`tenants`, `tenant_settings`, `users`, `persons`, `authentication_identities`, `user_tenant_memberships`, `membership_role_assignments`, `roles`, `forge_documents`, and the `industrial_*` tables of the copied modules, including `industrial_training_records`, `industrial_training_sources`, `industrial_training_assignments`, `industrial_training_assignment_assignees` and `industrial_training_completions`, and for equipment `industrial_equipment` and `industrial_equipment_document_links` (counted), and for scan `qr_links`, `qr_link_versions`, `industrial_qr_link_scan_events`, `industrial_qr_link_audit_events`, the four `industrial_scan_*` tables, `industrial_fleet_vehicles` and `industrial_loto_procedures`). No `BYPASSRLS`: 1.0 forces row level security on these tables, and the copy reads as the company it is copying.
 
 **IAM** (the task role; the execution role only pulls the image and writes the log):
 - `secretsmanager:GetSecretValue` on the two secrets, and `kms:Decrypt` on their key through Secrets Manager (`kms:ViaService` = `secretsmanager.us-east-1.amazonaws.com`).
@@ -296,7 +305,7 @@ node --experimental-strip-types --test scripts/legacy-migration/forge1xMap.test.
 node --experimental-strip-types scripts/legacy-migration/legacy-migration-db.cjs
 ```
 
-The first builds an empty 1.0 database (`forge1x_source`) in the local Supabase container from all of 1.0's migrations (about a minute). The second tests the field mapping. The third seeds a 1.0 company with the awkward cases real data has (including unplaced OSHA drafts, training of both kinds, inline photos, and QR codes on a site, on equipment not copied yet and on a LOTO procedure; uploads go to a temporary folder), runs inventory → plan → apply → apply again → verify → switch against a throwaway 2.0 company, checks the results, and removes both companies. Against your own local copy of a 1.0 company, pass `--source-db forge1x_source` instead of setting `FORGE_1X_DATABASE_URL`.
+The first builds an empty 1.0 database (`forge1x_source`) in the local Supabase container from all of 1.0's migrations (about a minute). The second tests the field mapping. The third seeds a 1.0 company with the awkward cases real data has (including unplaced OSHA drafts, training of both kinds, inline photos, equipment imported from Firebase, and QR codes on a site, on deleted (then restored) equipment and on a LOTO procedure; uploads go to a temporary folder), runs inventory → plan → apply → apply again → verify → switch against a throwaway 2.0 company, checks the results, and removes both companies. Against your own local copy of a 1.0 company, pass `--source-db forge1x_source` instead of setting `FORGE_1X_DATABASE_URL`.
 
 On an Aurora-shaped database (plain Postgres 15 with pgvector, no Supabase), with 1.0 and 2.0 in one database as in production:
 

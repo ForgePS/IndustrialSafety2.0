@@ -9,9 +9,11 @@
  * number, too many days, and Form 300A details in both places 1.0 kept them. OSHA cases with no site or division are
  * placed by their incident, employee (record or name) or establishment, or by the mapping file's oshaUnplaced. Training
  * (LMS courses, assignments, graded completions, training records with certificates) and photos kept inside corrective
- * actions and form answers (data URLs, 1.0 storage keys, links) are copied too, and so is Scan: a location QR with its
- * scan log and issue report, an equipment QR that waits until its equipment is in 2.0, and a LOTO procedure's QR that
- * blocks switching scan until the mapping file's scanUnplaced says where it goes.
+ * actions and form answers (data URLs, 1.0 storage keys, links) are copied too, and so are Equipment (a forklift
+ * imported from Firebase, a tag 2.0 already uses, a status 2.0 doesn't have, retired and deleted equipment) and Scan: a
+ * location QR with its scan log and issue report, an equipment QR that waits until its (deleted, then restored)
+ * equipment is in 2.0, and a LOTO procedure's QR that blocks switching scan until the mapping file's scanUnplaced says
+ * where it goes.
  *
  * It then runs inventory, plan, apply, apply again (nothing new), verify, switch, a change in 1.0 that blocks the
  * switch, and a different 1.0 company refused for the same 2.0 company. A throwaway 2.0 company is used and removed.
@@ -157,6 +159,9 @@ const QR_LOTO = id()
 const QR_KIT = id()
 const QR_GONE = id()
 const EQ_PUMP = id()
+const EQ_LIFT = id()
+const EQ_PRESS = id()
+const EQ_OLD = id()
 const LP_PUMP = id()
 const EV_OPEN = id()
 const EV_IDENTIFY = id()
@@ -528,10 +533,18 @@ const seedSource = () => {
       (${q(D_CERT_WRONG)}, ${q(T)}, 'other.pdf', 'other.pdf', ${q(`tenants/${T}/incidents/x/other.pdf`)}, 'forge-docs-test', 'application/pdf', 2048, 'CLEAN', 'COMPLETE', '2025-03-04 16:00+00', ${q(U_ADMIN)}, 'INDUSTRIAL_INCIDENT');
 
     -- Scan: a location QR on employee numbers (its daily checklist and a JSA link don't carry over), the yard pump's
-    -- QR (the pump isn't copied yet: no equipment module), a LOTO procedure's QR (2.0 has no place for it), a
-    -- retired supply-kit QR and a deleted one. The Packing QR was scanned, an employee identified and Sam reported the
-    -- leak (CA_QR) from it; the pump was taken out of service from its QR.
-    insert into industrial_equipment (id, tenant_id, site_id, name, equipment_number) values (${q(EQ_PUMP)}, ${q(T)}, ${q(SITE_YARD)}, 'Pump 3', 'P-3');
+    -- QR (the pump was deleted in 1.0 after it was taken out of service: restored later), a LOTO procedure's QR (2.0
+    -- has no place for it), a retired supply-kit QR and a deleted one. The Packing QR was scanned, an employee
+    -- identified and Sam reported the leak (CA_QR) from it; the pump was taken out of service from its QR.
+    -- Equipment: a forklift imported from Firebase (placeholder name, payload stored as JSON text), a press whose tag
+    -- 2.0 already uses, with a status 2.0 doesn't have and only a department, and a retired compressor.
+    insert into industrial_equipment (id, tenant_id, site_id, department_id, name, equipment_number, equipment_type, status, source_payload, created_at, updated_at, archived_at) values
+      (${q(EQ_PUMP)}, ${q(T)}, ${q(SITE_YARD)}, null, 'Pump 3', 'P-3', null, 'ARCHIVED', ${json({ outOfService: true, outOfServiceReason: 'Leaking seal' })}, '2025-06-01 12:00+00', '2025-08-10 12:00+00', '2025-08-10 12:00+00'),
+      (${q(EQ_LIFT)}, ${q(T)}, ${q(SITE_YARD)}, null, 'imported-lift-7', null, null, 'OUT_OF_SERVICE',
+       to_jsonb(${q(JSON.stringify({ equipmentName: 'Forklift  7', assetTag: 'FL-7', category: 'Forklift', make: 'Toyota', model: '8FGU25', serialNumber: 'T123', areaName: 'dock', condition: 'Fair', divisionName: 'Shipping', notes: 'Propane', outOfServiceReason: 'Brake fault' }))}::text),
+       '2025-02-01 12:00+00', '2025-07-15 12:00+00', null),
+      (${q(EQ_PRESS)}, ${q(T)}, null, ${q(DEPT_PACK)}, 'Old press', 'AST-000001', 'Press', 'Spare', ${json({ locationDetail: 'Back wall' })}, '2025-03-01 12:00+00', '2025-03-01 12:00+00', null),
+      (${q(EQ_OLD)}, ${q(T)}, ${q(SITE_MILL)}, null, 'Old compressor', 'C-1', null, 'RETIRED', '{}'::jsonb, '2024-01-01 12:00+00', '2025-05-01 12:00+00', null);
     insert into industrial_loto_procedures (id, tenant_id, site_id, title) values (${q(LP_PUMP)}, ${q(T)}, ${q(SITE_YARD)}, 'Pump 3 lockout');
     insert into qr_links (id, tenant_id, site_id, label, status, token_hash, target_type, target_id, display_code, description, access_mode, action_config, created_by_user_id, last_scanned_at, scan_count, metadata, source_system, created_at, updated_at, archived_at) values
       (${q(QR_LOC)}, ${q(T)}, ${q(SITE_MILL)}, 'Packing  floor', 'ACTIVE', ${q(sha256(TOKEN_LOC))}, 'LOCATION', ${q(SITE_MILL)}, 'QR-00A1B2', 'By the north door', 'EMPLOYEE_NUMBER',
@@ -572,6 +585,10 @@ const seedTarget = () => {
     insert into public.locations (organization_id, name, code) values (${q(ORG)}, 'North Yard', null);
     -- A corrective action 2.0 already has, numbered without the sequence (as an older import might): copies skip it.
     insert into public.forge_corrective_actions (organization_id, action_number, title) values (${q(ORG)}, 'CA-000002', 'Already in 2.0');
+    -- An asset 2.0 already has, numbered like the press's 1.0 tag, and an area at North Yard.
+    insert into public.forge_assets (organization_id, asset_number, name) values (${q(ORG)}, 'AST-000001', 'Yard truck scale');
+    insert into public.forge_areas (organization_id, location_id, name)
+    select ${q(ORG)}, id, 'Dock' from public.locations where organization_id = ${q(ORG)} and name = 'North Yard';
     -- A QR code 2.0 already has, numbered like the pump's 1.0 sticker.
     insert into public.forge_qr_codes (organization_id, qr_number, name, target_type, target_id, default_action)
     select ${q(ORG)}, 'QR-000001', 'Yard gate', 'location', id, 'scan_menu' from public.locations where organization_id = ${q(ORG)} and name = 'North Yard';
@@ -647,10 +664,12 @@ const main = () => {
   assert.deepEqual(draft.roles, { tenant_admin: 'company-administrator' })
   assert.equal(draft.scanUnplaced, 'wait', 'active stickers with no place in 2.0 wait for a decision')
   assert.equal(draft.scanEmployeeReturnToService, false, "2.0's rule unless the company keeps 1.0's")
+  assert.deepEqual(draft.equipmentTypes, { Forklift: 'forklift', Press: 'machine' }, "1.0's equipment types, with a 2.0 type suggested for each")
   assert.match(cli(['inventory'], { fail: true }), /already exists/, "inventory won't overwrite a reviewed mapping")
 
-  // The reviewer puts Milling's log on the Main Mill site and keeps Shipping as a new location.
-  fs.writeFileSync(mapPath, JSON.stringify({ ...draft, oshaDivisions: { Milling: `site:${SITE_MILL}`, Shipping: 'new' } }, null, 2))
+  // The reviewer puts Milling's log on the Main Mill site and keeps Shipping as a new location. The press isn't a
+  // machine 2.0's Machines program inspects: plain equipment.
+  fs.writeFileSync(mapPath, JSON.stringify({ ...draft, oshaDivisions: { Milling: `site:${SITE_MILL}`, Shipping: 'new' }, equipmentTypes: { ...draft.equipmentTypes, Press: 'equipment' } }, null, 2))
 
   // A mapping with a mistake is refused before anything is read into SQL.
   const badPath = path.join(OUT, 'bad-map.json')
@@ -660,6 +679,8 @@ const main = () => {
 
   assert.match(bad, /"Shipping" has OSHA cases or a Form 300A but no location/)
   assert.match(bad, /maps to "boss", which isn't a 2\.0 role/)
+  fs.writeFileSync(badPath, JSON.stringify({ ...draft, oshaDivisions: { Milling: 'new', Shipping: 'new' }, equipmentTypes: { Press: 'presses' } }))
+  assert.match(cli(['plan', '--map', badPath], { fail: true }), /equipmentTypes: "Press" maps to "presses"/)
 
   // plan writes nothing
   const before = one(`select count(*) from forge_personnel where organization_id = ${q(ORG)}`)
@@ -1021,6 +1042,37 @@ const main = () => {
   )
   for (const expected of [/Assignment of "Lockout 2025" not copied: the person has no 2\.0 record/, /"Ladders" not copied: it has no completion date/, /Certificate "other\.pdf" .* isn't a training record upload in 1\.0/]) assert.match(notes, expected)
 
+  // equipment: 2.0 assets with 1.0's tag as their number where 2.0 doesn't use it yet. The pump was deleted in 1.0.
+  assert.deepEqual(report.counts.equipment, { source: 4, copied: 0, toCopy: 3, skipped: 1 })
+  const shippingDivision = one(`select id from divisions where organization_id = ${q(ORG)} and name = 'Shipping'`)
+  const dock = one(`select id from forge_areas where organization_id = ${q(ORG)} and name = 'Dock'`)
+  const lift = linkOf('industrial_equipment', EQ_LIFT)
+
+  assert.equal(
+    one(`select concat_ws('|', asset_number, asset_type, name, status, condition, manufacturer, model, serial_number, location_id = ${q(northYard)}, area_id = ${q(dock)}, division_id = ${q(shippingDivision)}, replace(description, chr(10), ' / '), created_at at time zone 'UTC') from forge_assets where id = ${q(lift)}`),
+    'FL-7|forklift|Forklift 7|out_of_service|fair|Toyota|8FGU25|T123|t|t|t|Propane / Out of service in 1.0: Brake fault|2025-02-01 12:00:00',
+    "Firebase's fields, its type from the mapping file, and its area matched by name at its location"
+  )
+  assert.equal(one(`select concat_ws('|', assignment_type, location_id = ${q(northYard)}) from forge_asset_assignments where asset_id = ${q(lift)}`), 'location|t')
+  assert.equal(one(`select message from forge_asset_activity where asset_id = ${q(lift)}`), 'Copied from Forge 1.0.')
+  assert.equal(
+    one(`select concat_ws('|', asset_number, asset_type, status, barcode, coalesce(location_id::text, 'none'), division_id = ${q(milling)}, description) from forge_assets where id = ${q(linkOf('industrial_equipment', EQ_PRESS))}`),
+    'AST-000002|equipment|active|AST-000001|none|t|Where: Back wall',
+    "2.0's AST-000001 is taken: the next number, with the tag kept as its barcode; its division is its department's"
+  )
+  assert.equal(one(`select concat_ws('|', asset_number, status, retired_at at time zone 'UTC', retirement_reason) from forge_assets where id = ${q(linkOf('industrial_equipment', EQ_OLD))}`), 'C-1|retired|2025-05-01 12:00:00|Retired in Forge 1.0 (status RETIRED).')
+  assert.equal(linkOf('industrial_equipment', EQ_PUMP), '')
+  assert.equal(one(`select next_value from forge_asset_sequences where organization_id = ${q(ORG)}`), '3', "2.0's numbering carries on after AST-000002")
+  for (const expected of [
+    /"Pump 3" not copied: it was deleted \(archived\) in 1\.0/,
+    /"Forklift 7": copied as a forklift\. Add it to 2\.0's Forklifts program/,
+    /"Old press": Its 1\.0 status "Spare" isn't one of 2\.0's; copied as active/,
+    /"Old press": no site in 1\.0; it has no location in 2\.0/,
+    /"Old press": 2\.0 already has asset number AST-000001; this one is AST-000002, with AST-000001 as its barcode/
+  ]) {
+    assert.match(notes, expected)
+  }
+
   // scan: the Packing QR with its scan log and Sam's issue report. The pump's QR waits for its equipment, the LOTO
   // procedure's for a decision; the retired kit QR and the deleted one are noted.
   assert.deepEqual(report.counts.scan, { source: 12, copied: 0, toCopy: 5, skipped: 7 }, '5 QRs, 5 scans, 1 status change, 1 issue')
@@ -1061,7 +1113,7 @@ const main = () => {
   for (const qr of [QR_PUMP, QR_LOTO, QR_KIT, QR_GONE]) assert.equal(linkOf('qr_links', qr), '')
   assert.deepEqual(report.problems.filter(item => item.needs_decision && item.module === 'scan').map(item => item.source_id).sort(), [QR_PUMP, QR_LOTO].sort(), 'active stickers 2.0 has no place for')
   for (const expected of [
-    /QR "Pump 3" not copied: its equipment record isn't copied to 2\.0 yet\. Its sticker still scans in 1\.0/,
+    /QR "Pump 3" not copied: its equipment record was deleted \(archived\) in 1\.0\. Its sticker still scans in 1\.0/,
     /QR "Pump 3 lockout" not copied: 2\.0 opens a LOTO procedure from its equipment's QR code/,
     /QR "Dock kit" not copied: 2\.0's supply QR codes are request stations/,
     /QR "Old sticker" not copied: it was deleted/,
@@ -1077,18 +1129,18 @@ const main = () => {
   }
   assert.match(plan, new RegExp(`NEEDS A DECISION before switching scan: 2 active 1\\.0 QR code\\(s\\)[^]*qr_links ${QR_PUMP}`))
 
-  // Equipment isn't copied by this tool yet. Once it is (here, as if it had been), the next apply copies the pump's
-  // QR, its scan and the status change made from it.
-  const pump = id()
-  const [applyRun] = rows(`select id from forge_legacy_migration_runs where organization_id = ${q(ORG)} and mode = 'apply' and status = 'succeeded' order by started_at limit 1`)
+  // The pump is restored in 1.0 (as 1.0's restore-archived-equipment script does). The next apply copies it, and then
+  // its QR, its scan and the status change made from it.
+  source(`update industrial_equipment set archived_at = null, status = 'OUT_OF_SERVICE', updated_at = now() where id = ${q(EQ_PUMP)}`)
 
-  target(`insert into forge_assets (id, organization_id, asset_number, name, location_id) values (${q(pump)}, ${q(ORG)}, 'P-3', 'Pump 3', ${q(northYard)});
-    insert into forge_legacy_links (organization_id, source_tenant_id, source_table, source_id, target_table, target_id, run_id) values (${q(ORG)}, ${q(T)}, 'industrial_equipment', ${q(EQ_PUMP)}, 'forge_assets', ${q(pump)}, ${q(applyRun)});`)
-
-  // apply again: nothing new
+  // apply again: only what's new
   const again = cli(['apply', '--operator', 'Test Operator'])
 
+  assert.match(again, /equipment\s+4\s+3\s+1\s+0/, 'the restored pump')
   assert.match(again, /scan\s+12\s+5\s+3\s+4/, "the pump's QR, its scan and its status change")
+  const pump = linkOf('industrial_equipment', EQ_PUMP)
+
+  assert.equal(one(`select concat_ws('|', asset_number, status, location_id = ${q(northYard)}, description) from forge_assets where id = ${q(pump)}`), 'P-3|out_of_service|t|Out of service in 1.0: Leaking seal')
   const pumpQr = linkOf('qr_links', QR_PUMP)
 
   assert.equal(one(`select concat_ws('|', qr_number, target_type, target_id = ${q(pump)}, access_mode, legacy_token_hash = ${q(sha256(TOKEN_PUMP))}) from forge_qr_codes where id = ${q(pumpQr)}`), 'QR-000002|asset|t|public_report|t', 'QR-000001 is taken in 2.0')

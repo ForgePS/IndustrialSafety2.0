@@ -568,3 +568,68 @@ test('scan: the mapping file settings', () => {
     'scanEmployeeReturnToService: must be true or false.'
   ])
 })
+
+test('equipment: a 1.0 equipment row as 1.0 shows it', () => {
+  const typed = map.readEquipment({ name: 'Pump 3', equipment_number: 'P-3', equipment_type: 'Pump', source_payload: { manufacturer: 'Goulds', serialNumber: 'SN1', areaName: 'Boiler room', notes: 'Seal replaced 2024' } })
+
+  assert.equal(typed.name, 'Pump 3')
+  assert.equal(typed.tag, 'P-3')
+  assert.equal(typed.type, 'Pump')
+  assert.equal(typed.manufacturer, 'Goulds')
+  assert.equal(typed.model, null)
+  assert.equal(typed.serialNumber, 'SN1')
+  assert.equal(typed.area, 'Boiler room')
+  assert.equal(typed.notes, 'Seal replaced 2024')
+
+  // Imported from Firebase: a placeholder name, the rest in a payload stored as JSON text, a number for a tag.
+  const imported = map.readEquipment({ name: 'imported-abc', equipment_number: null, equipment_type: null, source_payload: JSON.stringify({ equipmentName: 'Bagger  2', assetTag: 1042, category: 'Packing', make: 'Premier', locationDetail: 'Line 2' }) })
+
+  assert.equal(imported.name, 'Bagger 2', "the payload's name replaces 1.0's placeholder")
+  assert.equal(imported.tag, '1042')
+  assert.equal(imported.type, 'Packing')
+  assert.equal(imported.manufacturer, 'Premier')
+  assert.equal(imported.area, 'Line 2')
+})
+
+test('equipment: status, condition, type and number', () => {
+  assert.equal(map.equipmentStatus({ status: 'ARCHIVED', archived_at: null }), null, 'deleted in 1.0')
+  assert.equal(map.equipmentStatus({ status: 'ACTIVE', archived_at: '2025-01-01' }), null)
+  assert.deepEqual(map.equipmentStatus({ status: 'ACTIVE', source_payload: {} }), { status: 'active', note: null })
+  assert.deepEqual(map.equipmentStatus({ status: 'Out of Service' }), { status: 'out_of_service', note: null })
+  assert.deepEqual(map.equipmentStatus({ status: 'ACTIVE', source_payload: { outOfService: true } }), { status: 'out_of_service', note: null }, "a scan's flag wins")
+  assert.deepEqual(map.equipmentStatus({ status: 'under-repair' }), { status: 'maintenance', note: null })
+  assert.deepEqual(map.equipmentStatus({ status: 'DECOMMISSIONED' }), { status: 'retired', note: null })
+  assert.deepEqual(map.equipmentStatus({ status: 'Spare' }), { status: 'active', note: 'Its 1.0 status "Spare" isn\'t one of 2.0\'s; copied as active.' })
+
+  assert.deepEqual(map.equipmentCondition(''), { condition: 'good', note: null })
+  assert.deepEqual(map.equipmentCondition('Needs repair'), { condition: 'poor', note: null })
+  assert.deepEqual(map.equipmentCondition('broken'), { condition: 'unserviceable', note: null })
+  assert.equal(map.equipmentCondition('Meh').condition, 'good')
+
+  assert.equal(map.suggestAssetType('Forklift'), 'forklift')
+  assert.equal(map.suggestAssetType('Overhead Crane'), 'crane')
+  assert.equal(map.suggestAssetType('Conveyor'), 'machine')
+  assert.equal(map.suggestAssetType('Fire Extinguisher'), 'safety_device')
+  assert.equal(map.suggestAssetType('Air Compressor'), 'facility_system')
+  assert.equal(map.suggestAssetType('Pump'), 'equipment')
+  assert.equal(map.suggestAssetType(''), 'equipment')
+
+  assert.equal(map.assetTypeFor({ forklift: 'forklift' }, 'FORKLIFT'), 'forklift', 'matched by name, any case')
+  assert.equal(map.assetTypeFor({ Pump: 'not-a-type' }, 'Pump'), 'equipment')
+  assert.equal(map.assetTypeFor(undefined, 'Pump'), 'equipment')
+
+  assert.equal(map.assetNumberOf(' P-3 '), 'P-3')
+  assert.equal(map.assetNumberOf(''), null)
+  assert.equal(map.assetNumberOf('x'.repeat(41)), null, 'too long to be a tag')
+})
+
+test('equipment: the mapping file setting', () => {
+  const base = { sourceTenantId: 't', organizationId: 'o', sites: {}, oshaDivisions: {}, roles: {}, defaultRole: 'employee' }
+  const known = { locationIds: [], siteIds: [], divisions: [], roleCodes: [] }
+
+  assert.deepEqual(map.checkMapping({ ...base, equipmentTypes: { Forklift: 'forklift', Pump: 'equipment' } }, known), [])
+  assert.deepEqual(map.checkMapping({ ...base, equipmentTypes: { Pump: 'pumps' } }, known), [
+    'equipmentTypes: "Pump" maps to "pumps", which isn\'t one of equipment, forklift, crane, machine, tool, ppe, safety_device, facility_system, vehicle_equipment, technology, other.'
+  ])
+  assert.deepEqual(map.checkMapping({ ...base, equipmentTypes: ['forklift'] }, known), ['equipmentTypes: must be an object such as { "Forklift": "forklift" }.'])
+})
