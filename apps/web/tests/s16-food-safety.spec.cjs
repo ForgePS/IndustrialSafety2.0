@@ -174,6 +174,29 @@ test('admin writes a plan, submits it and cannot approve their own submission', 
   fixture.lotId = lot.id
 })
 
+// The overview's "Record a reading" shortcut is offered only when Monitoring will show the record form.
+test('the record shortcut appears only when there is a control to record against', async ({ page }) => {
+  const shortcut = page.locator('a[href="/food-safety/monitoring#record"]')
+
+  await login(page, 'user@forge2.local')
+  await open(page, '/food-safety')
+  await shortcut.click()
+  await expect(form(page, 'reading')).toBeVisible()
+
+  // Northstar has no approved plan with an active control, so its admin is not offered the shortcut.
+  const plans = await rest(
+    `/rest/v1/forge_food_plans?organization_id=eq.${OTHER_ORG}&status=eq.approved&select=id,forge_food_controls!inner(id)&forge_food_controls.active=eq.true`
+  )
+  expect(plans).toHaveLength(0)
+  await page.context().clearCookies()
+  await login(page, 'northstar.admin@forge2.local')
+  await open(page, '/food-safety')
+  await expect(page.locator('[data-food-kpis]')).toBeVisible()
+  await expect(shortcut).toHaveCount(0)
+  await open(page, '/food-safety/monitoring')
+  await expect(form(page, 'reading')).toHaveCount(0)
+})
+
 test('employee records a failed CCP check: deviation opened, lot held, CAPA opened', async ({ page }) => {
   await login(page, 'user@forge2.local')
   await open(page, '/food-safety/monitoring')
