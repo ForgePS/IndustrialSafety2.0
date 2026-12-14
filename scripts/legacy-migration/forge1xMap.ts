@@ -842,6 +842,11 @@ export type MappingFile = {
   scanUnplaced?: string
   /** 1.0 let any employee who entered their number return equipment to service. 2.0 makes that a QR setting, off by default. */
   scanEmployeeReturnToService?: boolean
+  /**
+   * 1.0 equipment type (free text, as written) → 2.0 asset type (ASSET_TYPES). A type not listed becomes "equipment".
+   * The draft suggests one from the name; the company reviews it.
+   */
+  equipmentTypes?: Record<string, string>
 }
 
 export const SCAN_UNPLACED_CHOICES = ['wait', 'leave', 'location'] as const
@@ -907,6 +912,14 @@ export const checkMapping = (mapping: MappingFile, known: { locationIds: string[
 
   if (mapping.scanEmployeeReturnToService !== undefined && typeof mapping.scanEmployeeReturnToService !== 'boolean') {
     problems.push('scanEmployeeReturnToService: must be true or false.')
+  }
+
+  const types = mapping.equipmentTypes
+
+  if (types !== undefined && types !== null && !record(types)) problems.push('equipmentTypes: must be an object such as { "Forklift": "forklift" }.')
+
+  for (const [name, type] of Object.entries(record(types) || {})) {
+    if (!(ASSET_TYPES as readonly string[]).includes(text(type))) problems.push(`equipmentTypes: "${name}" maps to "${text(type)}", which isn't one of ${ASSET_TYPES.join(', ')}.`)
   }
 
   return problems
@@ -2048,4 +2061,146 @@ export const mapScanIssue = (row: Row) => {
     reporterPersonnelId: text(payload.reporterPersonnelId || row.assigned_personnel_id) || null,
     created_at: isoOf(row.created_at)
   }
+}
+
+// ---------------------------------------------------------------------------
+// Equipment (1.0's industrial_equipment → 2.0 assets)
+// ---------------------------------------------------------------------------
+
+// Read as 1.0's equipment screen reads them (industrial-domain.service.ts mapEquipmentItem): a thin row, with the rest
+// in source_payload, under the Firebase assetRecords keys that scripts/seed-equipment-from-source.mjs normalized.
+
+/** 2.0's asset types (lookup assets.type). Forklifts, cranes and machines also have their own program in 2.0. */
+export const ASSET_TYPES = ['equipment', 'forklift', 'crane', 'machine', 'tool', 'ppe', 'safety_device', 'facility_system', 'vehicle_equipment', 'technology', 'other'] as const
+
+/** The 2.0 program an asset of this type is enrolled in separately, by its screen name. */
+export const ASSET_PROGRAMS: Record<string, string> = { forklift: 'Forklifts', crane: 'Cranes', machine: 'Machines' }
+
+/** First non-empty value among `keys`, numbers included (Firebase kept some tags as numbers). */
+const firstValue = (source: Row, keys: readonly string[]) => {
+  for (const key of keys) {
+    const value = text(typeof source[key] === 'number' || typeof source[key] === 'string' ? source[key] : '')
+
+    if (value) return value
+  }
+
+  return ''
+}
+
+/** 1.0's placeholder names for equipment imported without one. */
+const placeholderName = (value: unknown) => !text(value) || /^imported-/i.test(text(value))
+
+/** A 1.0 equipment row as 1.0's screen shows it. */
+export const readEquipment = (row: Row) => {
+  const payload = unwrapPayload(row.source_payload)
+
+  return {
+    payload,
+    name: cleanName(placeholderName(row.name) ? firstValue(payload, ['equipmentName', 'name', 'title', 'label', 'displayName']) || row.name : row.name),
+    tag: firstValue(row, ['equipment_number']) || firstValue(payload, ['assetTag', 'equipmentNumber', 'equipment_number']),
+    type: cleanName(firstValue(row, ['equipment_type']) || firstValue(payload, ['equipmentType', 'category', 'type', 'equipment_type'])),
+    manufacturer: firstValue(payload, ['manufacturer', 'make']) || null,
+    model: firstValue(payload, ['model']) || null,
+    serialNumber: firstValue(payload, ['serialNumber', 'serial_number', 'serial']) || null,
+    area: firstValue(payload, ['areaName', 'locationDetail', 'location_detail']),
+    siteName: firstValue(payload, ['siteName', 'locationName', 'site', 'location']),
+    divisionName: firstValue(payload, ['divisionName', 'division']),
+    notes: firstValue(payload, ['notes', 'description']),
+    condition: firstValue(payload, ['condition']),
+    outOfService: payload.outOfService === true || payload.out_of_service === true,
+    outOfServiceReason: firstValue(payload, ['outOfServiceReason', 'out_of_service_reason']) || null
+  }
+}
+
+const EQUIPMENT_STATUS: Record<string, string> = {
+  ACTIVE: 'active',
+  IN_SERVICE: 'active',
+  AVAILABLE: 'active',
+  OPERATIONAL: 'active',
+  OK: 'active',
+  OUT_OF_SERVICE: 'out_of_service',
+  OOS: 'out_of_service',
+  DOWN: 'out_of_service',
+  TAGGED_OUT: 'out_of_service',
+  LOCKED_OUT: 'out_of_service',
+  MAINTENANCE: 'maintenance',
+  IN_MAINTENANCE: 'maintenance',
+  UNDER_MAINTENANCE: 'maintenance',
+  REPAIR: 'maintenance',
+  IN_REPAIR: 'maintenance',
+  UNDER_REPAIR: 'maintenance',
+  RESERVED: 'reserved',
+  RETIRED: 'retired',
+  DECOMMISSIONED: 'retired',
+  DISPOSED: 'retired',
+  SCRAPPED: 'retired',
+  SOLD: 'retired',
+  INACTIVE: 'retired'
+}
+
+/**
+ * 2.0's status for 1.0 equipment, or null when it was deleted (archived: 1.0 shows it nowhere). Out of service from a
+ * scan (1.0 kept the flag in the payload too) wins over the column.
+ */
+export const equipmentStatus = (row: Row): { status: string; note: string | null } | null => {
+  const raw = text(row.status).toUpperCase().replace(/[\s-]+/g, '_')
+
+  if (row.archived_at || raw === 'ARCHIVED' || raw === 'DELETED') return null
+  if (readEquipment(row).outOfService) return { status: 'out_of_service', note: null }
+  if (!raw) return { status: 'active', note: null }
+  if (EQUIPMENT_STATUS[raw]) return { status: EQUIPMENT_STATUS[raw], note: null }
+
+  return { status: 'active', note: `Its 1.0 status "${text(row.status)}" isn't one of 2.0's; copied as active.` }
+}
+
+const CONDITIONS: Array<[RegExp, string]> = [
+  [/^(excellent|new|like new)$/i, 'excellent'],
+  [/^(good|ok|okay|serviceable)$/i, 'good'],
+  [/^(fair|worn|average)$/i, 'fair'],
+  [/^(poor|needs? repair|damaged)$/i, 'poor'],
+  [/^(unserviceable|broken|unusable|out of service|failed)$/i, 'unserviceable']
+]
+
+/** 2.0's condition for 1.0's (free text in the payload): good when there's none or 2.0 has no match. */
+export const equipmentCondition = (raw: unknown): { condition: string; note: string | null } => {
+  const value = cleanName(raw)
+
+  if (!value) return { condition: 'good', note: null }
+  const found = CONDITIONS.find(([pattern]) => pattern.test(value))
+
+  return found ? { condition: found[1], note: null } : { condition: 'good', note: `Its 1.0 condition "${value}" isn't one of 2.0's; copied as good.` }
+}
+
+const TYPE_HINTS: Array<[RegExp, string]> = [
+  [/fork ?lift|lift truck|reach truck|order picker|pallet (jack|truck)|telehandler/i, 'forklift'],
+  [/crane|hoist/i, 'crane'],
+  [/\b(ppe|harness|lanyard|respirator|scba|gloves?|helmet|hard hat)\b/i, 'ppe'],
+  [/extinguisher|eye ?wash|safety shower|aed|defibrillator|gas (monitor|detector)|smoke detector|fire alarm|first aid/i, 'safety_device'],
+  [/hvac|boiler|compressor|generator|sprinkler|chiller|air handler/i, 'facility_system'],
+  [/computer|laptop|tablet|phone|printer|radio|camera|scanner/i, 'technology'],
+  [/\b(tool|drill|saw|grinder|wrench|torch|welder)s?\b/i, 'tool'],
+  [/machine|conveyor|press|lathe|mixer|packer|bagger|auger|elevator|dryer|mill|sewer|sealer/i, 'machine'],
+  [/trailer|vehicle|truck|cart|atv|utv/i, 'vehicle_equipment']
+]
+
+/** A draft 2.0 type for a 1.0 equipment type (free text), for the mapping file the company reviews. */
+export const suggestAssetType = (raw: unknown) => {
+  const value = cleanName(raw)
+
+  return TYPE_HINTS.find(([pattern]) => pattern.test(value))?.[1] || 'equipment'
+}
+
+/** The 2.0 type the mapping file gives a 1.0 type (matched by name, any case); equipment when it gives none. */
+export const assetTypeFor = (types: Record<string, string> | undefined, raw: unknown) => {
+  const key = nameKey(raw)
+  const found = key ? Object.entries(types || {}).find(([name]) => nameKey(name) === key)?.[1] : null
+
+  return found && (ASSET_TYPES as readonly string[]).includes(found) ? found : 'equipment'
+}
+
+/** An asset tag 2.0 can keep as the asset number: printable, at most 40 characters. */
+export const assetNumberOf = (tag: unknown) => {
+  const value = text(tag).replace(/\s+/g, ' ')
+
+  return value && value.length <= 40 && !/[\u0000-\u001f]/.test(value) ? value : null
 }

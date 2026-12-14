@@ -17,7 +17,7 @@
  *   --out <dir>         Where reports, SQL and the draft mapping go. Default: .legacy-migration/ (git-ignored)
  *                       Both may be s3://bucket/prefix/ locations (an ECS task's own disk doesn't outlive it).
  *   --operator <name>   Who is running it, recorded on each run (apply, verify, switch).
- *   --module <name>     For switch: structure, users, personnel, incidents, osha, corrective_actions, forms, supplies, training or scan.
+ *   --module <name>     For switch: structure, users, personnel, incidents, osha, corrective_actions, forms, supplies, training, equipment or scan.
  *   --accept-changed yes  For verify: accept records changed in 1.0 since they were copied (after bringing the changes across).
  *   --source-db <name>  Local only: the 1.0 database inside the local Supabase container (e.g. forge1x_source).
  *   --evidence-store <location>  Where apply uploads photos 1.0 kept inside records (FORGE_2X_EVIDENCE_STORE; on Aurora
@@ -46,7 +46,7 @@ const map = require('./forge1xMap.ts')
 const formRules = require('../../apps/web/src/lib/forgeFormImportRules.ts')
 const formSchema = require('../../apps/web/src/lib/forgeFormRules.ts')
 
-const MODULES = ['structure', 'users', 'personnel', 'incidents', 'osha', 'corrective_actions', 'forms', 'supplies', 'training', 'scan']
+const MODULES = ['structure', 'users', 'personnel', 'incidents', 'osha', 'corrective_actions', 'forms', 'supplies', 'training', 'equipment', 'scan']
 
 /**
  * Counted apart in reports. Files belong to the incidents module when it's switched, photos (kept inside 1.0's
@@ -206,6 +206,8 @@ const loadSource = (db, tenantId) => {
     ...training,
     // Safety Supplies (port slice 28d), when this 1.0 has the module.
     ...loadSupplySource(db, t),
+    // Equipment, when this 1.0 has it.
+    ...loadEquipmentSource(db, t),
     // Scan: QR links, their scan log and audit events, and where what they point at is.
     ...loadScanSource(db, t),
     users: db.rows(`
@@ -313,6 +315,21 @@ const loadSupplySource = (db, t) => {
 }
 
 /**
+ * Equipment, when this 1.0 has it: 1.0's equipment records (industrial_equipment). Its links to documents are counted:
+ * 1.0's documents aren't copied yet.
+ */
+const EQUIPMENT_SOURCE = { equipment: 'industrial_equipment' }
+
+const loadEquipmentSource = (db, t) => {
+  const present = new Set(db.rows("select t from unnest(array['industrial_equipment', 'industrial_equipment_document_links']) t where to_regclass('public.' || t) is not null").map(row => row.t))
+
+  return {
+    equipment: present.has('industrial_equipment') ? db.rows(`select to_jsonb(x) as row from industrial_equipment x where tenant_id = ${t} order by created_at, id`).map(item => item.row) : [],
+    equipmentDocumentLinks: present.has('industrial_equipment_document_links') ? Number(db.rows(`select count(*)::int as n from industrial_equipment_document_links where tenant_id = ${t} and archived_at is null`)[0].n) : 0
+  }
+}
+
+/**
  * Scan, when this 1.0 has it: the QR links (1.0's QR codes, qr_links), their scan log and audit events. The tables in
  * SCAN_COUNTED are reported, not copied: the Firebase import's QR versions and older scan tables, which nothing in 1.0 read.
  */
@@ -417,6 +434,10 @@ const loadTarget = (db, organizationId) => {
         ` union all select 'TRF:' || transfer_number from forge_supply_transfers where organization_id = ${o}`
     ).map(row => row.key),
     courses: db.rows(`select id, title, course_code from forge_training_courses where organization_id = ${o}`),
+    // Equipment: asset numbers 2.0 uses, its next AST- number, and its areas (by location, for 1.0's area names).
+    assetNumbers: db.rows(`select asset_number from forge_assets where organization_id = ${o}`).map(row => row.asset_number),
+    assetSequence: Number(db.rows(`select next_value from forge_asset_sequences where organization_id = ${o}`)[0]?.next_value || 1),
+    areas: db.rows(`select id, location_id, name from forge_areas where organization_id = ${o} and archived_at is null`),
     // Scan: QR numbers 2.0 uses, the QR codes copied before (for their scan log and issues), and where copied assets are.
     qrNumbers: db.rows(`select qr_number from forge_qr_codes where organization_id = ${o}`).map(row => row.qr_number),
     qrSequence: Number(db.rows(`select next_value from forge_qr_sequences where organization_id = ${o}`)[0]?.next_value || 1),
@@ -484,7 +505,10 @@ const draftMapping = (source, target) => {
     // copied) or "location" (a scan-menu QR code on their site's location). Decide per company.
     scanUnplaced: 'wait',
     // true lets employees who enter their number return equipment to service, as 1.0 did. 2.0's default is false.
-    scanEmployeeReturnToService: false
+    scanEmployeeReturnToService: false,
+    // 1.0 equipment type (as written) → 2.0 asset type (forge1xMap ASSET_TYPES). Suggested from the name; a type not
+    // listed becomes "equipment". Forklifts, cranes and machines are also enrolled in their 2.0 program, by hand.
+    equipmentTypes: Object.fromEntries(map.distinctNames(source.equipment.map(row => map.readEquipment(row).type)).sort().map(name => [name, map.suggestAssetType(name)]))
   }
 }
 
@@ -2932,13 +2956,145 @@ const buildPlan = ({ source, target, mapping, runId, operator, today }) => {
     }
   }
 
+  // ---- equipment: 1.0's equipment records become 2.0 assets ----------------------------------------------------------
+  // Before scan: a QR on equipment copied here finds its asset in the same run. 1.0 only created and deleted (archived)
+  // equipment; a scan could take it out of service and back (scan copies those changes into the asset's history).
+  const assetLocation = new Map(target.assetLocations.map(row => [row.id, row.location_id]))
+  const usedAssetNumbers = new Set(target.assetNumbers.map(number => number.toUpperCase()))
+  const areaAt = new Map(target.areas.map(row => [`${row.location_id}|${map.nameKey(row.name)}`, row.id]))
+  let assetNext = target.assetSequence
+  let assetsAdded = 0
+  const nextAssetNumber = () => {
+    let number = null
+
+    do number = `AST-${String(assetNext++).padStart(6, '0')}`
+    while (usedAssetNumbers.has(number))
+    usedAssetNumbers.add(number)
+
+    return number
+  }
+
+  for (const row of source.equipment) {
+    counts.equipment.source += 1
+    const done = existing('industrial_equipment', row.id, 'forge_assets')
+
+    if (done) {
+      counts.equipment.copied += 1
+      continue
+    }
+
+    const fields = map.readEquipment(row)
+    const label = fields.name || fields.tag || 'Equipment'
+    const state = map.equipmentStatus(row)
+
+    if (!state) {
+      problem('equipment', 'industrial_equipment', row.id, `"${label}" not copied: it was deleted (archived) in 1.0.`)
+      counts.equipment.skipped += 1
+      continue
+    }
+
+    const note = message => problem('equipment', 'industrial_equipment', row.id, `"${label}": ${message}`)
+
+    if (state.note) note(state.note)
+    const condition = map.equipmentCondition(fields.condition)
+
+    if (condition.note) note(condition.note)
+
+    // Where: its site's location, else a 2.0 location named as its payload's site. Then an area there by name.
+    const locationId = siteLocation.get(map.text(row.site_id)) || (fields.siteName ? locationIds.get(map.nameKey(fields.siteName)) : null) || null
+
+    if (!locationId) note(map.text(row.site_id) ? `its 1.0 site (${row.site_id}) isn't in 1.0 any more; it has no location in 2.0.` : 'no site in 1.0; it has no location in 2.0.')
+    const areaId = locationId && fields.area ? areaAt.get(`${locationId}|${map.nameKey(fields.area)}`) || null : null
+    // Its division: the one its payload names, else its department's.
+    const divisionId = fields.divisionName ? divisionOf(fields.divisionName) : (row.department_id && departmentDivision.get(row.department_id)) || null
+
+    if (fields.divisionName && !divisionId) note(`its 1.0 division "${map.cleanName(fields.divisionName)}" isn't a 2.0 division; it has none in 2.0.`)
+
+    const type = map.assetTypeFor(mapping.equipmentTypes, fields.type)
+
+    if (map.ASSET_PROGRAMS[type]) note(`copied as a ${type}. Add it to 2.0's ${map.ASSET_PROGRAMS[type]} program from there to inspect it.`)
+
+    // 1.0's tag is the asset number, unless 2.0 already uses it (then the tag is kept as its barcode).
+    const tag = map.assetNumberOf(fields.tag)
+    let number = tag
+    let barcode = null
+
+    if (!tag || usedAssetNumbers.has(tag.toUpperCase())) {
+      number = nextAssetNumber()
+      if (tag) {
+        barcode = tag
+        note(`2.0 already has asset number ${tag}; this one is ${number}, with ${tag} as its barcode.`)
+      } else if (map.text(fields.tag)) note(`its 1.0 tag isn't usable as an asset number; this one is ${number}.`)
+    } else usedAssetNumbers.add(tag.toUpperCase())
+
+    const description = [fields.notes, fields.area && !areaId ? `Where: ${fields.area}` : '', state.status === 'out_of_service' && fields.outOfServiceReason ? `Out of service in 1.0: ${fields.outOfServiceReason}` : '']
+      .filter(Boolean)
+      .join('\n')
+    const retired = state.status === 'retired'
+    const id = crypto.randomUUID()
+
+    sql.push(
+      insert('public.forge_assets', {
+        id,
+        organization_id: org,
+        asset_number: number,
+        asset_type: type,
+        name: fields.name || number,
+        description: description || null,
+        status: state.status,
+        condition: condition.condition,
+        criticality: 'standard',
+        manufacturer: fields.manufacturer,
+        model: fields.model,
+        serial_number: fields.serialNumber,
+        barcode,
+        location_id: locationId,
+        division_id: divisionId,
+        area_id: areaId,
+        retired_at: retired ? row.updated_at : null,
+        retirement_reason: retired ? `Retired in Forge 1.0 (status ${map.text(row.status)}).` : null,
+        created_at: row.created_at,
+        updated_at: row.updated_at
+      })
+    )
+    if (locationId || divisionId) {
+      sql.push(
+        insert('public.forge_asset_assignments', {
+          organization_id: org,
+          asset_id: id,
+          location_id: locationId,
+          division_id: divisionId,
+          assignment_type: locationId ? 'location' : 'division',
+          assigned_at: row.created_at,
+          notes: 'Copied from Forge 1.0.'
+        })
+      )
+    }
+    sql.push(insert('public.forge_asset_activity', { organization_id: org, asset_id: id, activity_type: 'created', message: 'Copied from Forge 1.0.', metadata: { forge_1x_id: String(row.id) }, created_at: row.created_at }))
+    assetLocation.set(id, locationId)
+    link('industrial_equipment', row, 'forge_assets', id)
+    counts.equipment.toCopy += 1
+    assetsAdded += 1
+  }
+
+  if (source.equipmentDocumentLinks) {
+    problem('equipment', 'industrial_equipment_document_links', null, `${source.equipmentDocumentLinks} document link(s) on 1.0 equipment aren't copied: 1.0's documents aren't copied yet. Each copied asset keeps its whole 1.0 record.`)
+  }
+
+  // Asset numbers copied from 1.0 (AST-000123) mustn't be handed out again by 2.0.
+  if (assetsAdded) {
+    sql.push(
+      `insert into public.forge_asset_sequences (organization_id, next_value) select ${lit(org)}, coalesce(max((substring(asset_number from '^AST-(\\d{1,9})$'))::integer), 0) + 1 from public.forge_assets where organization_id = ${lit(org)}` +
+        ' on conflict (organization_id) do update set next_value = greatest(public.forge_asset_sequences.next_value, excluded.next_value);'
+    )
+  }
+
   // ---- scan: QR codes, their scan log, equipment status changes and issue reports --------------------------------
   // A 1.0 sticker keeps working in 2.0: the copy keeps the hash of its token (legacy_token_hash), and 2.0's scan page
   // sends a 1.0 token to the copied QR (forgeScanContext findQrTokenForLegacyToken).
   const scanUnplaced = mapping.scanUnplaced || 'wait'
   const qrIds = new Map(target.links.filter(row => row.source_table === 'qr_links' && row.target_table === 'forge_qr_codes').map(row => [row.source_id, row.target_id]))
   const qrTargets = new Map(target.qrCodes.map(row => [row.id, { type: row.target_type, id: row.target_id }]))
-  const assetLocation = new Map(target.assetLocations.map(row => [row.id, row.location_id]))
   const usedQrNumbers = new Set(target.qrNumbers.map(number => number.toUpperCase()))
   const qrSites = new Map()
   let qrNext = target.qrSequence
@@ -3301,12 +3457,13 @@ const TARGET_TABLES = {
   forge_training_assignments: 'public.forge_training_assignments',
   forge_training_completions: 'public.forge_training_completions',
   forge_training_completion_files: 'public.forge_training_completion_files',
+  forge_assets: 'public.forge_assets',
   forge_qr_codes: 'public.forge_qr_codes',
   forge_asset_status_history: 'public.forge_asset_status_history',
   forge_qr_issue_reports: 'public.forge_qr_issue_reports'
 }
 
-const MODULE_OF = { industrial_sites: 'structure', industrial_departments: 'structure', industrial_positions: 'structure', users: 'users', industrial_personnel: 'personnel', industrial_incidents: 'incidents', industrial_osha_cases: 'osha', osha_form300a: 'osha', forge_documents: 'files', industrial_corrective_actions: 'corrective_actions', industrial_form_definitions: 'forms', industrial_form_submissions: 'forms', inline_photos: 'photos', training_course_name: 'training', ...Object.fromEntries(Object.values(SUPPLY_SOURCE).map(table => [table, 'supplies'])), ...Object.fromEntries(Object.values(TRAINING_SOURCE).map(table => [table, 'training'])), ...Object.fromEntries(Object.values(SCAN_SOURCE).map(table => [table, 'scan'])), qr_issue_reports: 'scan' }
+const MODULE_OF = { industrial_sites: 'structure', industrial_departments: 'structure', industrial_positions: 'structure', users: 'users', industrial_personnel: 'personnel', industrial_incidents: 'incidents', industrial_osha_cases: 'osha', osha_form300a: 'osha', forge_documents: 'files', industrial_corrective_actions: 'corrective_actions', industrial_form_definitions: 'forms', industrial_form_submissions: 'forms', inline_photos: 'photos', training_course_name: 'training', ...Object.fromEntries(Object.values(SUPPLY_SOURCE).map(table => [table, 'supplies'])), ...Object.fromEntries(Object.values(TRAINING_SOURCE).map(table => [table, 'training'])), ...Object.fromEntries(Object.values(SCAN_SOURCE).map(table => [table, 'scan'])), qr_issue_reports: 'scan', industrial_equipment: 'equipment', industrial_equipment_document_links: 'equipment' }
 
 /**
  * Things only the company can decide, which block switching a module until they're decided (problems marked
@@ -3359,7 +3516,7 @@ const verify = async ({ source, targetDb, organizationId, plan, acceptChanged, e
 
   const current = new Map()
 
-  for (const [table, rows] of [['industrial_sites', source.sites], ['industrial_departments', source.departments], ['industrial_positions', source.positions], ['industrial_personnel', source.personnel], ['industrial_incidents', source.incidents], ['industrial_osha_cases', source.oshaCases], ['users', source.users], ['forge_documents', source.documents], ['industrial_corrective_actions', source.correctiveActions], ['industrial_form_definitions', source.formDefinitions], ['industrial_form_submissions', source.formSubmissions], ...Object.entries(SUPPLY_SOURCE).map(([key, table]) => [table, source[key]]), ...Object.entries(TRAINING_SOURCE).map(([key, table]) => [table, source[key]]), ...Object.entries(SCAN_SOURCE).map(([key, table]) => [table, source[key]])]) {
+  for (const [table, rows] of [['industrial_sites', source.sites], ['industrial_departments', source.departments], ['industrial_positions', source.positions], ['industrial_personnel', source.personnel], ['industrial_incidents', source.incidents], ['industrial_osha_cases', source.oshaCases], ['users', source.users], ['forge_documents', source.documents], ['industrial_corrective_actions', source.correctiveActions], ['industrial_form_definitions', source.formDefinitions], ['industrial_form_submissions', source.formSubmissions], ...Object.entries(SUPPLY_SOURCE).map(([key, table]) => [table, source[key]]), ...Object.entries(TRAINING_SOURCE).map(([key, table]) => [table, source[key]]), ...Object.entries(EQUIPMENT_SOURCE).map(([key, table]) => [table, source[key]]), ...Object.entries(SCAN_SOURCE).map(([key, table]) => [table, source[key]])]) {
     for (const row of rows) current.set(`${table}|${row.id}`, row.updated_at)
   }
 
@@ -3474,7 +3631,7 @@ const main = async () => {
     await files.write(mapPath, JSON.stringify(draft, null, 2) + '\n', 'application/json')
     console.log(`1.0 company: ${source.tenant.display_name} (${source.tenant.id})`)
     console.log(`2.0 company: ${target.organization.name} (${target.organization.id})`)
-    console.log(`sites ${source.sites.length}, departments ${source.departments.length}, positions ${source.positions.length}, people ${source.personnel.length}, users ${source.users.length}, incidents ${source.incidents.length}, OSHA cases ${source.oshaCases.length}, corrective actions ${source.correctiveActions.length}, forms ${source.formDefinitions.length}, form submissions ${source.formSubmissions.length}, supply items ${source.supplyItems.length}, supply transactions ${source.supplyTransactions.length}, training records ${source.trainingRecords.length}, training courses ${source.trainingCourses.length}, training assignments ${source.trainingAssignees.length}, training completions ${source.trainingCompletions.length}, QR codes ${source.scanQrs.length}, scan log ${source.scanEvents.length}`)
+    console.log(`sites ${source.sites.length}, departments ${source.departments.length}, positions ${source.positions.length}, people ${source.personnel.length}, users ${source.users.length}, incidents ${source.incidents.length}, OSHA cases ${source.oshaCases.length}, corrective actions ${source.correctiveActions.length}, forms ${source.formDefinitions.length}, form submissions ${source.formSubmissions.length}, supply items ${source.supplyItems.length}, supply transactions ${source.supplyTransactions.length}, training records ${source.trainingRecords.length}, training courses ${source.trainingCourses.length}, training assignments ${source.trainingAssignees.length}, training completions ${source.trainingCompletions.length}, equipment ${source.equipment.length}, QR codes ${source.scanQrs.length}, scan log ${source.scanEvents.length}`)
     console.log(`Draft mapping written to ${mapPath}. Review the sites, OSHA divisions and roles before running plan.`)
 
     return
