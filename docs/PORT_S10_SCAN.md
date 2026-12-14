@@ -156,6 +156,7 @@ The in-app camera scanner uses the browser's built-in QR detector, with no new l
   - `apps/web/src/components/qr/`: `QrScanSettingsFields.tsx`, `AssetScanPanels.tsx`.
   - `apps/web/src/lib/forgeQr.ts`, `forgeQrDestination.ts`.
 - **Sticker route:** `apps/web/src/app/q/[token]/route.ts` sends scan-menu, location and form QRs to `/scan/<token>`.
+- **1.0 stickers:** a QR copied from 1.0 keeps the sha256 of its 1.0 token (`legacy_token_hash`, migration `20261222100000_legacy_scan_migration.sql`). `/scan/<1.0 token>` opens the copied QR (`findQrTokenForLegacyToken`), and the scanner reads 1.0 sticker links. See [DATA_MIGRATION_1X.md](DATA_MIGRATION_1X.md), "Scan".
 - **Corrective Actions:** `forgeCapaCreate.ts`, `forgeInspectionCapa.ts` and `forgeCapaWorkflowSync.ts` accept a null actor, so a CAPA can be created by an employee or anonymous reporter.
 
 ## Tests

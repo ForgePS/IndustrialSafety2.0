@@ -834,7 +834,17 @@ export type MappingFile = {
    * with a note) or where to put them: a 2.0 location id, "site:<1.0 site id>" or a 1.0 site id.
    */
   oshaUnplaced?: Partial<Record<'pending' | 'recordable' | 'notRecordable', string>>
+  /**
+   * Active 1.0 QR codes 2.0 has no place for yet (their equipment or vehicle isn't copied, or 2.0 has no QR code for
+   * what they point at): "wait" (the default: not copied, and scan can't be switched), "leave" (not copied; their
+   * stickers stop working at the switch) or "location" (copied as a scan-menu QR code on their site's location).
+   */
+  scanUnplaced?: string
+  /** 1.0 let any employee who entered their number return equipment to service. 2.0 makes that a QR setting, off by default. */
+  scanEmployeeReturnToService?: boolean
 }
+
+export const SCAN_UNPLACED_CHOICES = ['wait', 'leave', 'location'] as const
 
 export const OSHA_UNPLACED_GROUPS = ['pending', 'recordable', 'notRecordable'] as const
 
@@ -889,6 +899,14 @@ export const checkMapping = (mapping: MappingFile, known: { locationIds: string[
     else if (value !== 'skip' && !locations.has(value) && !known.siteIds.includes(value.replace(/^site:/, ''))) {
       problems.push(`oshaUnplaced: "${group}" is "${value}", which is neither "skip", a location of this 2.0 company nor a site of this 1.0 company.`)
     }
+  }
+
+  if (mapping.scanUnplaced !== undefined && !(SCAN_UNPLACED_CHOICES as readonly string[]).includes(mapping.scanUnplaced)) {
+    problems.push(`scanUnplaced: "${mapping.scanUnplaced}" isn't one of ${SCAN_UNPLACED_CHOICES.join(', ')}.`)
+  }
+
+  if (mapping.scanEmployeeReturnToService !== undefined && typeof mapping.scanEmployeeReturnToService !== 'boolean') {
+    problems.push('scanEmployeeReturnToService: must be true or false.')
   }
 
   return problems
@@ -1802,5 +1820,232 @@ export const mapTrainingCompletion = (row: Row) => {
     approval_status: 'approved',
     approved_at: completedAt,
     created_at: isoOf(row.created_at || row.completed_at)
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Scan (1.0's QR links: qr_links, their scan log and audit events)
+// ---------------------------------------------------------------------------
+//
+// Read as 1.0's scan page reads them: legacy/forge-platform/apps/platform-api/src/modules/industrial/
+// industrial-public-qr.service.ts (targets, access), qr-action-config.ts (the action menu) and qr-token.ts (statuses,
+// access modes). 2.0's side is port slice 10 (apps/web/src/lib/forgeScanRules.ts).
+
+/** Where a 1.0 QR's target goes in 2.0: the 1.0 table it names, the 2.0 table it was copied to, and the 2.0 target type. */
+export type ScanPlacement = { type: 'location' | 'asset' | 'vehicle' | 'form'; sourceTable: string; targetTable: string; waitsFor: string | null }
+
+const SCAN_PLACEMENTS: Record<string, ScanPlacement> = {
+  LOCATION: { type: 'location', sourceTable: 'industrial_sites', targetTable: 'locations', waitsFor: null },
+  SITE: { type: 'location', sourceTable: 'industrial_sites', targetTable: 'locations', waitsFor: null },
+  EQUIPMENT: { type: 'asset', sourceTable: 'industrial_equipment', targetTable: 'forge_assets', waitsFor: 'equipment' },
+  MACHINE: { type: 'asset', sourceTable: 'industrial_equipment', targetTable: 'forge_assets', waitsFor: 'equipment' },
+  TOOL: { type: 'asset', sourceTable: 'industrial_equipment', targetTable: 'forge_assets', waitsFor: 'equipment' },
+  VEHICLE: { type: 'vehicle', sourceTable: 'industrial_fleet_vehicles', targetTable: 'forge_fleet_vehicles', waitsFor: 'fleet vehicles' },
+  FORM: { type: 'form', sourceTable: 'industrial_form_definitions', targetTable: 'forge_form_templates', waitsFor: 'forms' },
+  FORM_DEFINITION: { type: 'form', sourceTable: 'industrial_form_definitions', targetTable: 'forge_form_templates', waitsFor: 'forms' }
+}
+
+/** Why 2.0 has no place for a QR pointing at this (1.0 target types with no 2.0 QR target). */
+const SCAN_NO_PLACE: Record<string, string> = {
+  LOTO_PROCEDURE: "2.0 opens a LOTO procedure from its equipment's QR code, and 1.0's LOTO procedures aren't copied yet",
+  SUPPLY_ITEM: "2.0's supply QR codes are request stations, not items, kits, units or rooms",
+  SAFETY_SUPPLY: "2.0's supply QR codes are request stations, not items, kits, units or rooms",
+  SUPPLY_KIT: "2.0's supply QR codes are request stations, not items, kits, units or rooms",
+  SUPPLY_SERIAL: "2.0's supply QR codes are request stations, not items, kits, units or rooms",
+  SUPPLY_LOCATION: "2.0's supply QR codes are request stations, not items, kits, units or rooms",
+  TRAINING: '2.0 has no QR code for a training assignment',
+  EMERGENCY_SMS_SIGNUP: '2.0 has no QR code for the emergency text sign-up'
+}
+
+export const scanTargetKey = (value: unknown) => text(value).toUpperCase().replace(/[\s-]+/g, '_')
+
+/** The 2.0 placement of a 1.0 QR target type, or why there is none. */
+export const scanPlacement = (targetType: unknown, targetId: unknown): { placement: ScanPlacement } | { reason: string } => {
+  const key = scanTargetKey(targetType)
+
+  if (!key || !text(targetId)) return { reason: 'it points at nothing in 1.0' }
+  if (SCAN_PLACEMENTS[key]) return { placement: SCAN_PLACEMENTS[key] }
+
+  return { reason: SCAN_NO_PLACE[key] || `2.0 has no QR code for a ${key.toLowerCase().replace(/_/g, ' ')}` }
+}
+
+/** 1.0 access mode → 2.0's. 1.0's public modes let anyone report an issue; signing in with an employee number becomes 2.0's employee_number. */
+export const scanAccessMode = (raw: unknown) => {
+  const mode = scanTargetKey(raw)
+
+  if (['PUBLIC_ACTION', 'PUBLIC_LIMITED', 'PUBLIC_READ', 'PUBLIC_FORM_ONLY'].includes(mode)) return 'public_report'
+  if (mode === 'EMPLOYEE_NUMBER' || mode === 'AUTHENTICATED_RECORD') return 'employee_number'
+
+  return 'signed_in'
+}
+
+/**
+ * 2.0 status of a 1.0 QR, or null for one deleted (archived) in 1.0. Lost, damaged and replaced stickers no longer
+ * scan in 1.0, so they're disabled.
+ */
+export const scanStatus = (row: Row) => {
+  if (row.archived_at) return null
+  const status = scanTargetKey(row.status)
+
+  if (status === 'ARCHIVED') return 'archived'
+
+  return ['', 'ACTIVE'].includes(status) ? 'active' : 'disabled'
+}
+
+/** Whether a 1.0 QR can be scanned today (active, with a token, so a sticker may be out there). */
+export const isLiveScanQr = (row: Row) => scanStatus(row) === 'active' && Boolean(text(row.token_hash))
+
+const SCAN_FLAG_ALIASES: Record<string, string[]> = {
+  reportIssue: ['reportIssue', 'report_issue', 'allowIssueReporting'],
+  history: ['equipmentHistory', 'equipment_history', 'allowHistoryAccess'],
+  markOutOfService: ['markOutOfService', 'mark_out_of_service'],
+  returnToService: ['returnToService', 'return_to_service'],
+  lotoView: ['viewLoto', 'view_loto', 'loto', 'allowLoto']
+}
+
+const SCAN_LINKED_IDS: Array<[string[], string]> = [
+  [['lotoProcedureId', 'loto_procedure_id', 'lotoId'], 'a LOTO procedure'],
+  [['jsaId', 'jsa_id'], 'a JSA'],
+  [['documentId', 'document_id'], 'a document'],
+  [['trainingAssignmentId', 'training_assignment_id', 'requiredTrainingId'], 'a training assignment'],
+  [['chemicalSafetyId', 'chemical_safety_id', 'sdsId'], 'a safety data sheet']
+]
+
+/**
+ * A 1.0 action_config as 2.0's (forgeScanRules QrActionConfig). In 1.0 a switch that isn't set is on, as in 2.0.
+ * 1.0's inspection checklists and the records a QR linked to aren't copied, so those come back as notes.
+ */
+export const mapScanConfig = (raw: unknown, options: { employeeReturnToService?: boolean } = {}) => {
+  const config = record(raw) || {}
+  const flag = (aliases: string[]) => {
+    for (const alias of aliases) {
+      const value = asBool(config[alias])
+
+      if (value !== null) return value
+    }
+
+    return true
+  }
+  const notes: string[] = []
+  const templates = record(config.inspectionTemplates) || record(config.inspection_templates) || record(config.templates) || {}
+  const checklists = ['DAILY', 'WEEKLY', 'MONTHLY'].filter(freq => text(templates[freq] ?? templates[freq.toLowerCase()]) && flag([`${freq.toLowerCase()}Inspection`, `${freq.toLowerCase()}_inspection`]))
+
+  if (checklists.length) notes.push(`Its ${checklists.map(freq => freq.toLowerCase()).join(', ')} inspection checklist${checklists.length > 1 ? 's' : ''} in 1.0 ${checklists.length > 1 ? "aren't" : "isn't"} copied (1.0's inspection templates aren't): choose a 2.0 checklist on the QR code.`)
+
+  for (const [aliases, what] of SCAN_LINKED_IDS) {
+    if (aliases.some(alias => text(config[alias]))) notes.push(`It linked to ${what} in 1.0, which 2.0's scan menu doesn't carry.`)
+  }
+
+  const returnToService = flag(SCAN_FLAG_ALIASES.returnToService)
+
+  return {
+    config: {
+      reportIssue: flag(SCAN_FLAG_ALIASES.reportIssue),
+      inspectionTemplates: {},
+      markOutOfService: flag(SCAN_FLAG_ALIASES.markOutOfService),
+      returnToService,
+      employeeReturnToService: Boolean(options.employeeReturnToService) && returnToService,
+      // 1.0 took equipment out of service on any failed item.
+      outOfServiceOnFailedInspection: true,
+      history: flag(SCAN_FLAG_ALIASES.history),
+      lotoView: flag(SCAN_FLAG_ALIASES.lotoView),
+      formTemplateIds: []
+    },
+    notes
+  }
+}
+
+/** The QR number: 1.0's display code (printed on the sticker) when it can be one, else null for 2.0 to number it. */
+export const scanQrNumber = (displayCode: unknown) => {
+  const code = text(displayCode)
+
+  return /^[A-Za-z0-9][A-Za-z0-9_.-]{0,39}$/.test(code) ? code.toUpperCase() : null
+}
+
+/** What a 1.0 QR's settings are: compared by verify (a scan in 1.0 moves the QR's updated_at, a settings change is what matters). */
+export const scanQrSettings = (row: Row) =>
+  JSON.stringify([text(row.label), text(row.description), text(row.status), text(row.access_mode), record(row.action_config) || {}, text(row.target_type), text(row.target_id), text(row.token_hash), text(row.display_code), Boolean(row.archived_at)])
+
+const SCAN_ACTIONS: Record<string, string> = {
+  CONTEXT: 'open',
+  SCAN: 'open',
+  OPEN: 'open',
+  IDENTIFY: 'identify',
+  REPORT_ISSUE: 'report_issue',
+  OUT_OF_SERVICE: 'out_of_service',
+  RETURN_TO_SERVICE: 'return_to_service',
+  HISTORY: 'history',
+  VIEW_LOTO: 'view_loto',
+  INSPECTION_START: 'inspection_start',
+  INSPECTION_STARTED: 'inspection_start',
+  INSPECTION_COMPLETE: 'inspection_complete',
+  INSPECTION_COMPLETED: 'inspection_complete',
+  TRAINING_OPENED: 'open_record',
+  SMS_SIGNUP: 'sms_signup'
+}
+
+/** A 1.0 scan event (industrial_qr_link_scan_events) as a 2.0 scan-log entry. */
+export const mapScanEvent = (row: Row) => {
+  const action = scanTargetKey(row.action)
+  const result = scanTargetKey(row.result)
+  const status = Number(row.response_status) || 0
+  const metadata = record(row.metadata) || {}
+
+  return {
+    action: SCAN_ACTIONS[action] || (action ? action.toLowerCase().slice(0, 64) : 'open'),
+    result: ['DENIED', 'FORBIDDEN', 'UNAUTHORIZED', 'BLOCKED'].includes(result)
+      ? 'denied'
+      : ['FAILED', 'FAILURE', 'ERROR', 'NOT_FOUND', 'INVALID'].includes(result) || (!result && status >= 400)
+        ? 'failed'
+        : 'ok',
+    correctiveActionId: text(metadata.correctiveActionId) || null,
+    metadata: { ...metadata, forge_1x_id: String(row.id), forge_1x_action: text(row.action) || null, ...(row.anonymous ? { anonymous: true } : {}) },
+    scanned_at: isoOf(row.scanned_at || row.created_at)
+  }
+}
+
+/** A 1.0 QR audit event that changed equipment status, as a 2.0 asset status change; null for any other event. */
+export const scanStatusChange = (row: Row) => {
+  const type = scanTargetKey(row.event_type)
+  const details = record(row.details) || {}
+
+  if (type !== 'ASSET_MARKED_OUT_OF_SERVICE' && type !== 'ASSET_RETURNED_TO_SERVICE') return null
+  const out = type === 'ASSET_MARKED_OUT_OF_SERVICE'
+
+  return {
+    from_status: out ? 'active' : 'out_of_service',
+    to_status: out ? 'out_of_service' : 'active',
+    reason: out ? text(details.reason).slice(0, 1000) || null : null,
+    notes: text(details.notes).slice(0, 2000) || null,
+    source: scanTargetKey(details.source) === 'QR_ISSUE' ? 'qr_issue' : 'qr_scan',
+    personnelId: text(details.personnelId) || null,
+    actor_name: text(details.personnelName) || null,
+    changed_at: isoOf(row.event_at || row.created_at)
+  }
+}
+
+/** Whether a 1.0 corrective action is a QR issue report (createQrIssueCorrectiveAction). */
+export const isScanIssue = (row: Row) => scanTargetKey(row.parent_entity_type) === 'QR_ISSUE' || scanTargetKey(unwrapPayload(row.source_payload).source) === 'QR_ISSUE'
+
+/** The QR a 1.0 issue report came from. */
+export const scanIssueQrId = (row: Row) => text(unwrapPayload(row.source_payload).qrLinkId) || (scanTargetKey(row.parent_entity_type) === 'QR_ISSUE' ? text(row.parent_entity_id) : '') || null
+
+/** A 1.0 QR issue report (kept as a corrective action) as a 2.0 scan issue report. */
+export const mapScanIssue = (row: Row) => {
+  const payload = unwrapPayload(row.source_payload)
+  const priority = text(row.priority).toLowerCase()
+  const title = cleanName(row.title).slice(0, 200) || 'Issue reported from a QR scan'
+  const reporter = text(payload.reporterName)
+
+  return {
+    title,
+    description: (text(row.description) || text(row.finding) || title).slice(0, 5000),
+    priority: ['low', 'medium', 'high', 'critical'].includes(priority) ? priority : 'medium',
+    category: text(payload.category) || null,
+    immediate_hazard: asBool(payload.immediateHazard) === true,
+    anonymous: asBool(payload.anonymous) === true || !text(payload.reporterPersonnelId || row.assigned_personnel_id),
+    reporter_name: reporter && !['Anonymous scanner', 'QR reporter'].includes(reporter) ? reporter : null,
+    reporterPersonnelId: text(payload.reporterPersonnelId || row.assigned_personnel_id) || null,
+    created_at: isoOf(row.created_at)
   }
 }

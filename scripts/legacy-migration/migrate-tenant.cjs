@@ -17,7 +17,7 @@
  *   --out <dir>         Where reports, SQL and the draft mapping go. Default: .legacy-migration/ (git-ignored)
  *                       Both may be s3://bucket/prefix/ locations (an ECS task's own disk doesn't outlive it).
  *   --operator <name>   Who is running it, recorded on each run (apply, verify, switch).
- *   --module <name>     For switch: structure, users, personnel, incidents, osha, corrective_actions, forms, supplies or training.
+ *   --module <name>     For switch: structure, users, personnel, incidents, osha, corrective_actions, forms, supplies, training or scan.
  *   --accept-changed yes  For verify: accept records changed in 1.0 since they were copied (after bringing the changes across).
  *   --source-db <name>  Local only: the 1.0 database inside the local Supabase container (e.g. forge1x_source).
  *   --evidence-store <location>  Where apply uploads photos 1.0 kept inside records (FORGE_2X_EVIDENCE_STORE; on Aurora
@@ -46,7 +46,7 @@ const map = require('./forge1xMap.ts')
 const formRules = require('../../apps/web/src/lib/forgeFormImportRules.ts')
 const formSchema = require('../../apps/web/src/lib/forgeFormRules.ts')
 
-const MODULES = ['structure', 'users', 'personnel', 'incidents', 'osha', 'corrective_actions', 'forms', 'supplies', 'training']
+const MODULES = ['structure', 'users', 'personnel', 'incidents', 'osha', 'corrective_actions', 'forms', 'supplies', 'training', 'scan']
 
 /**
  * Counted apart in reports. Files belong to the incidents module when it's switched, photos (kept inside 1.0's
@@ -206,6 +206,8 @@ const loadSource = (db, tenantId) => {
     ...training,
     // Safety Supplies (port slice 28d), when this 1.0 has the module.
     ...loadSupplySource(db, t),
+    // Scan: QR links, their scan log and audit events, and where what they point at is.
+    ...loadScanSource(db, t),
     users: db.rows(`
       select u.id, u.primary_email::text as email, coalesce(nullif(p.display_name, ''), u.username, u.primary_email::text) as name,
              u.status as user_status, m.status as membership_status, m.updated_at, ai.provider_subject as subject,
@@ -310,6 +312,61 @@ const loadSupplySource = (db, t) => {
   return rows
 }
 
+/**
+ * Scan, when this 1.0 has it: the QR links (1.0's QR codes, qr_links), their scan log and audit events. The tables in
+ * SCAN_COUNTED are reported, not copied: the Firebase import's QR versions and older scan tables, which nothing in 1.0 read.
+ */
+const SCAN_SOURCE = {
+  scanQrs: 'qr_links',
+  scanEvents: 'industrial_qr_link_scan_events',
+  scanAudit: 'industrial_qr_link_audit_events'
+}
+
+const SCAN_COUNTED = {
+  qr_link_versions: 'QR version record(s) from the Firebase import',
+  industrial_scan_qr_codes: 'QR code(s) in the Firebase import\'s older scan tables',
+  industrial_scan_assignments: 'scan assignment(s) from the Firebase import',
+  industrial_scan_check_schedules: 'scan check schedule(s) from the Firebase import',
+  industrial_scan_audit_logs: 'scan audit entries from the Firebase import'
+}
+
+/** 1.0 tables a QR can point at that no module copies yet: read for where they are (site) and whether they still exist. */
+const SCAN_TARGET_SOURCES = ['industrial_equipment', 'industrial_fleet_vehicles', 'industrial_loto_procedures']
+
+/** The 1.0 table a QR points at, when it's one of SCAN_TARGET_SOURCES. */
+const scanTargetTable = qr => {
+  const found = map.scanPlacement(qr.target_type, qr.target_id)
+  const table = 'placement' in found ? found.placement.sourceTable : map.scanTargetKey(qr.target_type) === 'LOTO_PROCEDURE' ? 'industrial_loto_procedures' : null
+
+  return SCAN_TARGET_SOURCES.includes(table) && UUID.test(map.text(qr.target_id)) ? table : null
+}
+
+const loadScanSource = (db, t) => {
+  const tables = [...Object.values(SCAN_SOURCE), ...Object.keys(SCAN_COUNTED), ...SCAN_TARGET_SOURCES]
+  const present = new Set(db.rows(`select t from unnest(array[${tables.map(lit).join(', ')}]) t where to_regclass('public.' || t) is not null`).map(row => row.t))
+  // The sealed copy of a QR's token (metadata.portalTokenSealed, which 1.0 opens again to reprint) isn't read: 2.0 finds
+  // a 1.0 sticker by the token's hash.
+  const rows = Object.fromEntries(
+    Object.entries(SCAN_SOURCE).map(([key, table]) => [
+      key,
+      present.has(table) ? db.rows(`select to_jsonb(x) #- '{metadata,portalTokenSealed}' as row from ${table} x where tenant_id = ${t} order by created_at, id`).map(item => item.row) : []
+    ])
+  )
+
+  rows.scanCounted = Object.fromEntries(Object.keys(SCAN_COUNTED).map(table => [table, present.has(table) ? Number(db.rows(`select count(*)::int as n from ${table} where tenant_id = ${t}`)[0].n) : 0]))
+  rows.scanTargets = new Map()
+
+  for (const table of SCAN_TARGET_SOURCES.filter(name => present.has(name))) {
+    const ids = [...new Set(rows.scanQrs.filter(qr => scanTargetTable(qr) === table).map(qr => String(qr.target_id)))]
+
+    for (const row of inBatches(ids, batch => db.rows(`select id, to_jsonb(x)->>'site_id' as site_id, archived_at from ${table} x where tenant_id = ${t} and id in (${batch.map(lit).join(', ')})`))) {
+      rows.scanTargets.set(`${table}|${row.id}`, row)
+    }
+  }
+
+  return rows
+}
+
 // ---------------------------------------------------------------------------
 // Reading 2.0
 // ---------------------------------------------------------------------------
@@ -360,6 +417,11 @@ const loadTarget = (db, organizationId) => {
         ` union all select 'TRF:' || transfer_number from forge_supply_transfers where organization_id = ${o}`
     ).map(row => row.key),
     courses: db.rows(`select id, title, course_code from forge_training_courses where organization_id = ${o}`),
+    // Scan: QR numbers 2.0 uses, the QR codes copied before (for their scan log and issues), and where copied assets are.
+    qrNumbers: db.rows(`select qr_number from forge_qr_codes where organization_id = ${o}`).map(row => row.qr_number),
+    qrSequence: Number(db.rows(`select next_value from forge_qr_sequences where organization_id = ${o}`)[0]?.next_value || 1),
+    qrCodes: db.rows(`select id, target_type, target_id from forge_qr_codes where organization_id = ${o} and id in (select target_id from forge_legacy_links where organization_id = ${o} and target_table = 'forge_qr_codes')`),
+    assetLocations: db.rows(`select id, location_id from forge_assets where organization_id = ${o} and id in (select target_id from forge_legacy_links where organization_id = ${o} and target_table = 'forge_assets')`),
     trainingAssignmentKeys: db.rows(`select course_id, personnel_id, assigned_at from forge_training_assignments where organization_id = ${o}`).map(row => `${row.course_id}|${row.personnel_id}|${Date.parse(row.assigned_at)}`),
     // Where incidents copied before landed, for OSHA cases placed by their incident.
     incidentLocations: db.rows(`select i.id, i.location_id from forge_incidents i where i.organization_id = ${o} and i.id in (select target_id from forge_legacy_links where organization_id = ${o} and target_table = 'forge_incidents')`),
@@ -417,7 +479,12 @@ const draftMapping = (source, target) => {
     defaultRole: 'employee',
     // OSHA cases nothing in 1.0 places (no division, site, incident, employee or establishment): "skip" leaves them
     // out with a note; a 2.0 location id or "site:<1.0 site id>" puts them there. Decide per company.
-    oshaUnplaced: { pending: 'skip', recordable: 'skip', notRecordable: 'skip' }
+    oshaUnplaced: { pending: 'skip', recordable: 'skip', notRecordable: 'skip' },
+    // Active 1.0 QR codes 2.0 has no place for yet: "wait" (not copied, and scan can't be switched), "leave" (not
+    // copied) or "location" (a scan-menu QR code on their site's location). Decide per company.
+    scanUnplaced: 'wait',
+    // true lets employees who enter their number return equipment to service, as 1.0 did. 2.0's default is false.
+    scanEmployeeReturnToService: false
   }
 }
 
@@ -439,9 +506,12 @@ const buildPlan = ({ source, target, mapping, runId, operator, today }) => {
   const problem = (module, sourceTable, sourceId, message, extra = {}) => problems.push({ module, source_table: sourceTable, source_id: sourceId, message, ...extra })
   const existing = (sourceTable, sourceId, targetTable) => linked.get(`${sourceTable}|${sourceId}|${targetTable}`) || null
 
-  /** Records a 1.0 row as copied to `targetId` (an id, or SQL that yields one). */
-  const link = (sourceTable, row, targetTable, targetId) => {
-    newLinks.push({ source_table: sourceTable, source_id: String(row.id), target_table: targetTable, target_id: targetId, source_updated_at: row.updated_at || null, snapshot: row })
+  /**
+   * Records a 1.0 row as copied to `targetId` (an id, or SQL that yields one). `untimed`: verify doesn't go by the row's
+   * updated_at, which 1.0 moves for things that aren't a change to the record (a scan moves its QR's).
+   */
+  const link = (sourceTable, row, targetTable, targetId, { untimed = false } = {}) => {
+    newLinks.push({ source_table: sourceTable, source_id: String(row.id), target_table: targetTable, target_id: targetId, source_updated_at: untimed ? null : row.updated_at || null, snapshot: row })
     if (typeof targetId === 'string') linked.set(`${sourceTable}|${row.id}|${targetTable}`, targetId)
   }
 
@@ -2862,6 +2932,305 @@ const buildPlan = ({ source, target, mapping, runId, operator, today }) => {
     }
   }
 
+  // ---- scan: QR codes, their scan log, equipment status changes and issue reports --------------------------------
+  // A 1.0 sticker keeps working in 2.0: the copy keeps the hash of its token (legacy_token_hash), and 2.0's scan page
+  // sends a 1.0 token to the copied QR (forgeScanContext findQrTokenForLegacyToken).
+  const scanUnplaced = mapping.scanUnplaced || 'wait'
+  const qrIds = new Map(target.links.filter(row => row.source_table === 'qr_links' && row.target_table === 'forge_qr_codes').map(row => [row.source_id, row.target_id]))
+  const qrTargets = new Map(target.qrCodes.map(row => [row.id, { type: row.target_type, id: row.target_id }]))
+  const assetLocation = new Map(target.assetLocations.map(row => [row.id, row.location_id]))
+  const usedQrNumbers = new Set(target.qrNumbers.map(number => number.toUpperCase()))
+  const qrSites = new Map()
+  let qrNext = target.qrSequence
+  const nextQrNumber = () => {
+    let number = null
+
+    do number = `QR-${String(qrNext++).padStart(6, '0')}`
+    while (usedQrNumbers.has(number))
+    usedQrNumbers.add(number)
+
+    return number
+  }
+
+  /** Where a QR's issues are filed: its location, its asset's location, else its 1.0 site's location. */
+  const qrLocation = qrId => {
+    const place = qrTargets.get(qrId)
+
+    if (place?.type === 'location') return place.id
+    if (place?.type === 'asset' && assetLocation.get(place.id)) return assetLocation.get(place.id)
+
+    return siteLocation.get(qrSites.get(qrId)) || null
+  }
+
+  for (const row of source.scanQrs) {
+    counts.scan.source += 1
+    const done = existing('qr_links', row.id, 'forge_qr_codes')
+
+    if (done) {
+      qrIds.set(String(row.id), done)
+      qrSites.set(done, map.text(row.site_id))
+      counts.scan.copied += 1
+      continue
+    }
+
+    const status = map.scanStatus(row)
+    const label = map.cleanName(row.label) || map.text(row.display_code) || 'QR code'
+
+    if (!status) {
+      problem('scan', 'qr_links', row.id, `QR "${label}" not copied: it was deleted (archived) in 1.0.`)
+      counts.scan.skipped += 1
+      continue
+    }
+
+    // What it points at, in 2.0: the copy of its 1.0 target, else why there's none.
+    const found = map.scanPlacement(row.target_type, row.target_id)
+    const targetRow = source.scanTargets.get(`${scanTargetTable(row)}|${row.target_id}`)
+    let place = null
+    let why = null
+
+    if ('placement' in found) {
+      const { placement } = found
+      const targetId = String(row.target_id)
+      const copied = placement.type === 'location' ? siteLocation.get(targetId) : existing(placement.sourceTable, targetId, placement.targetTable)
+
+      if (copied) place = { type: placement.type, id: copied }
+      else if (placement.type === 'location') why = `its site (${targetId}) isn't in 1.0 any more`
+      else if (placement.type === 'form') why = source.formDefinitions.some(form => String(form.id) === targetId) ? "its form wasn't copied (see the forms notes)" : `its form (${targetId}) isn't in 1.0 any more`
+      else if (!targetRow) why = `what it points at (${placement.sourceTable} ${targetId}) isn't in 1.0 any more`
+      else if (targetRow.archived_at) why = `its ${placement.waitsFor} record was deleted (archived) in 1.0`
+      else why = `its ${placement.waitsFor} record isn't copied to 2.0 yet`
+    } else why = found.reason
+
+    const siteId = map.text(row.site_id) || map.text(targetRow?.site_id)
+
+    if (!place && scanUnplaced === 'location' && siteLocation.get(siteId)) {
+      place = { type: 'location', id: siteLocation.get(siteId) }
+      problem('scan', 'qr_links', row.id, `QR "${label}" is copied as a scan menu on its site's location (scanUnplaced "location"): ${why}.`)
+    }
+
+    if (!place) {
+      if (map.isLiveScanQr(row) && scanUnplaced !== 'leave') {
+        problem('scan', 'qr_links', row.id, `QR "${label}" not copied: ${why}. Its sticker still scans in 1.0. Copy what it points at first, or set scanUnplaced in the mapping file ("leave" or "location").`, { needs_decision: true })
+      } else problem('scan', 'qr_links', row.id, `QR "${label}" not copied: ${why}.`)
+      counts.scan.skipped += 1
+      continue
+    }
+
+    const { config, notes } = map.mapScanConfig(row.action_config, { employeeReturnToService: mapping.scanEmployeeReturnToService === true })
+
+    for (const note of notes) problem('scan', 'qr_links', row.id, `QR "${label}": ${note}`)
+    const code = map.scanQrNumber(row.display_code)
+    let number = code
+
+    if (!code || usedQrNumbers.has(code)) {
+      number = nextQrNumber()
+      if (code) problem('scan', 'qr_links', row.id, `2.0 already has QR code ${code}; this one is ${number}. Its sticker still scans, but shows the old number.`)
+    } else usedQrNumbers.add(code)
+
+    const tokenHash = map.text(row.token_hash).toLowerCase()
+    const id = crypto.randomUUID()
+
+    sql.push(
+      insert('public.forge_qr_codes', {
+        id,
+        organization_id: org,
+        qr_number: number,
+        name: label.slice(0, 200),
+        description: map.text(row.description) || null,
+        status,
+        target_type: place.type,
+        target_id: place.id,
+        default_action: 'scan_menu',
+        access_mode: map.scanAccessMode(row.access_mode),
+        action_config: config,
+        scan_count: Math.max(0, Number(row.scan_count) || 0),
+        last_scanned_at: row.last_scanned_at || null,
+        legacy_token_hash: /^[0-9a-f]{64}$/.test(tokenHash) ? tokenHash : null,
+        created_by: row.created_by_user_id && userTarget.get(row.created_by_user_id) ? raw(userTarget.get(row.created_by_user_id)) : null,
+        archived_at: status === 'archived' ? row.updated_at || row.created_at : null,
+        created_at: row.created_at,
+        updated_at: row.updated_at || row.created_at
+      })
+    )
+    qrIds.set(String(row.id), id)
+    qrTargets.set(id, place)
+    qrSites.set(id, siteId)
+    link('qr_links', row, 'forge_qr_codes', id, { untimed: true })
+    counts.scan.toCopy += 1
+  }
+
+  // The scan log. 2.0's entries have no uuid, so each copy carries its 1.0 id (metadata.forge_1x_id), which the link names.
+  const issueOutOfService = new Map()
+  const newScans = new Map()
+  let scansLeft = 0
+
+  for (const row of source.scanEvents) {
+    const event = map.mapScanEvent(row)
+
+    if (event.action === 'report_issue' && event.correctiveActionId) issueOutOfService.set(event.correctiveActionId, map.asBool(map.record(row.metadata)?.markOutOfService) === true)
+    counts.scan.source += 1
+    if (existing('industrial_qr_link_scan_events', row.id, 'forge_qr_scans')) {
+      counts.scan.copied += 1
+      continue
+    }
+
+    const qr = qrIds.get(String(row.qr_link_id))
+
+    if (!qr) {
+      scansLeft += 1
+      counts.scan.skipped += 1
+      continue
+    }
+
+    const capa = event.correctiveActionId ? capaIds.get(event.correctiveActionId) || null : null
+
+    sql.push(
+      insert('public.forge_qr_scans', {
+        organization_id: org,
+        qr_code_id: qr,
+        auth_user_id: row.user_id && userTarget.get(row.user_id) ? raw(userTarget.get(row.user_id)) : null,
+        destination_path: null,
+        action: event.action,
+        result: event.result,
+        personnel_id: row.personnel_id ? personnelIds.get(row.personnel_id) || null : null,
+        record_type: capa ? 'corrective_action' : null,
+        record_id: capa,
+        metadata: event.metadata,
+        scanned_at: event.scanned_at
+      })
+    )
+    link('industrial_qr_link_scan_events', row, 'forge_qr_scans', String(row.id))
+    if (!newScans.has(qr) || Date.parse(event.scanned_at) > Date.parse(newScans.get(qr))) newScans.set(qr, event.scanned_at)
+    counts.scan.toCopy += 1
+  }
+
+  if (scansLeft) problem('scan', 'industrial_qr_link_scan_events', null, `${scansLeft} scan log entr${scansLeft === 1 ? 'y' : 'ies'} of QR codes that weren't copied ${scansLeft === 1 ? "isn't" : "aren't"} copied.`)
+
+  // A QR copied by an earlier run whose 1.0 sticker was scanned since: its counters catch up with 1.0's.
+  const qrsBefore = new Set(target.qrCodes.map(row => row.id))
+
+  for (const row of source.scanQrs) {
+    const qr = qrIds.get(String(row.id))
+
+    if (!qr || !newScans.has(qr) || !qrsBefore.has(qr)) continue
+    sql.push(
+      `update public.forge_qr_codes set scan_count = greatest(scan_count, ${Math.max(0, Number(row.scan_count) || 0)}), last_scanned_at = greatest(last_scanned_at, ${lit(row.last_scanned_at || newScans.get(qr))}::timestamptz) where id = ${lit(qr)};`
+    )
+  }
+
+  // Equipment taken out of service or returned from a scan: 1.0 kept these only in the QR's audit log. The rest of
+  // that log (created, token issued, settings changed…) stays in 1.0.
+  const otherAudit = new Map()
+  let changesLeft = 0
+
+  for (const row of source.scanAudit) {
+    const change = map.scanStatusChange(row)
+
+    if (!change) {
+      const type = map.text(row.event_type).toLowerCase().replace(/_/g, ' ') || 'other'
+
+      otherAudit.set(type, (otherAudit.get(type) || 0) + 1)
+      continue
+    }
+
+    counts.scan.source += 1
+    if (existing('industrial_qr_link_audit_events', row.id, 'forge_asset_status_history')) {
+      counts.scan.copied += 1
+      continue
+    }
+
+    const qr = qrIds.get(String(row.qr_link_id))
+    const place = qr ? qrTargets.get(qr) : null
+
+    if (place?.type !== 'asset') {
+      changesLeft += 1
+      counts.scan.skipped += 1
+      continue
+    }
+
+    const id = crypto.randomUUID()
+    const { personnelId, ...fields } = change
+
+    sql.push(insert('public.forge_asset_status_history', { id, organization_id: org, asset_id: place.id, ...fields, qr_code_id: qr, actor_personnel_id: personnelId ? personnelIds.get(personnelId) || null : null }))
+    link('industrial_qr_link_audit_events', row, 'forge_asset_status_history', id)
+    counts.scan.toCopy += 1
+  }
+
+  if (changesLeft) problem('scan', 'industrial_qr_link_audit_events', null, `${changesLeft} equipment status change(s) made from a scan in 1.0 ${changesLeft === 1 ? "isn't" : "aren't"} copied: the equipment's QR code isn't copied, or points elsewhere in 2.0.`)
+  if (otherAudit.size) {
+    problem('scan', 'industrial_qr_link_audit_events', null, `1.0's QR audit log stays in 1.0 (${[...otherAudit].sort(([a], [b]) => a.localeCompare(b)).map(([type, n]) => `${n} ${type}`).join(', ')}); each copied QR keeps its whole 1.0 record.`)
+  }
+
+  for (const [table, what] of Object.entries(SCAN_COUNTED)) {
+    if (source.scanCounted[table]) problem('scan', table, null, `${source.scanCounted[table]} ${what} in 1.0 aren't copied: nothing in 1.0 used them.`)
+  }
+
+  // Issues reported from a scan: 1.0 kept each as a corrective action (copied above); 2.0 also lists it under its QR,
+  // with the photos the copy put in 2.0's storage.
+  let issuesLeft = 0
+
+  for (const row of source.correctiveActions) {
+    if (!map.isScanIssue(row)) continue
+    counts.scan.source += 1
+    if (existing('qr_issue_reports', row.id, 'forge_qr_issue_reports')) {
+      counts.scan.copied += 1
+      continue
+    }
+
+    const capa = capaIds.get(row.id)
+    const qrSource = map.scanIssueQrId(row)
+    const qr = qrSource ? qrIds.get(qrSource) : null
+
+    if (!capa || !qr) {
+      issuesLeft += 1
+      counts.scan.skipped += 1
+      continue
+    }
+
+    const issue = map.mapScanIssue(row)
+    const place = qrTargets.get(qr)
+    const id = crypto.randomUUID()
+    const outOfService = issueOutOfService.has(String(row.id)) ? issueOutOfService.get(String(row.id)) : issue.immediate_hazard && !issue.anonymous && place.type === 'asset'
+
+    sql.push(
+      insert('public.forge_qr_issue_reports', {
+        id,
+        organization_id: org,
+        qr_code_id: qr,
+        target_type: place.type,
+        target_id: place.id,
+        asset_id: place.type === 'asset' ? place.id : null,
+        location_id: qrLocation(qr),
+        title: issue.title,
+        description: issue.description,
+        priority: issue.priority,
+        category: issue.category,
+        immediate_hazard: issue.immediate_hazard,
+        marked_out_of_service: outOfService,
+        anonymous: issue.anonymous,
+        reporter_name: issue.reporter_name,
+        reporter_personnel_id: issue.reporterPersonnelId ? personnelIds.get(issue.reporterPersonnelId) || null : null,
+        photos: raw(
+          `coalesce((select jsonb_agg(jsonb_build_object('path', e.storage_path, 'name', e.file_name, 'type', e.content_type, 'size', e.size_bytes) order by e.uploaded_at, e.id) from public.forge_record_evidence e where e.resource_type = 'corrective_action' and e.resource_id = ${lit(capa)} and e.storage_bucket = 'forge-evidence' and e.description = 'Photo from Forge 1.0'), '[]'::jsonb)`
+        ),
+        corrective_action_id: capa,
+        created_at: issue.created_at
+      })
+    )
+    link('qr_issue_reports', row, 'forge_qr_issue_reports', id, { untimed: true })
+    counts.scan.toCopy += 1
+  }
+
+  if (issuesLeft) problem('scan', 'qr_issue_reports', null, `${issuesLeft} issue report(s) from a scan ${issuesLeft === 1 ? "isn't" : "aren't"} listed under a QR code in 2.0: its QR code or corrective action isn't copied.`)
+
+  // QR numbers copied from 1.0 (QR-000123) mustn't be handed out again by 2.0.
+  if (qrIds.size > target.qrCodes.length) {
+    sql.push(
+      `insert into public.forge_qr_sequences (organization_id, next_value) select ${lit(org)}, coalesce(max((substring(qr_number from '^QR-(\\d{1,9})$'))::integer), 0) + 1 from public.forge_qr_codes where organization_id = ${lit(org)}` +
+        ' on conflict (organization_id) do update set next_value = greatest(public.forge_qr_sequences.next_value, excluded.next_value);'
+    )
+  }
+
   // ---- links, then the run's result -----------------------------------------------------------------------------
   for (const row of newLinks) {
     sql.push(
@@ -2931,10 +3300,32 @@ const TARGET_TABLES = {
   forge_training_courses: 'public.forge_training_courses',
   forge_training_assignments: 'public.forge_training_assignments',
   forge_training_completions: 'public.forge_training_completions',
-  forge_training_completion_files: 'public.forge_training_completion_files'
+  forge_training_completion_files: 'public.forge_training_completion_files',
+  forge_qr_codes: 'public.forge_qr_codes',
+  forge_asset_status_history: 'public.forge_asset_status_history',
+  forge_qr_issue_reports: 'public.forge_qr_issue_reports'
 }
 
-const MODULE_OF = { industrial_sites: 'structure', industrial_departments: 'structure', industrial_positions: 'structure', users: 'users', industrial_personnel: 'personnel', industrial_incidents: 'incidents', industrial_osha_cases: 'osha', osha_form300a: 'osha', forge_documents: 'files', industrial_corrective_actions: 'corrective_actions', industrial_form_definitions: 'forms', industrial_form_submissions: 'forms', inline_photos: 'photos', training_course_name: 'training', ...Object.fromEntries(Object.values(SUPPLY_SOURCE).map(table => [table, 'supplies'])), ...Object.fromEntries(Object.values(TRAINING_SOURCE).map(table => [table, 'training'])) }
+const MODULE_OF = { industrial_sites: 'structure', industrial_departments: 'structure', industrial_positions: 'structure', users: 'users', industrial_personnel: 'personnel', industrial_incidents: 'incidents', industrial_osha_cases: 'osha', osha_form300a: 'osha', forge_documents: 'files', industrial_corrective_actions: 'corrective_actions', industrial_form_definitions: 'forms', industrial_form_submissions: 'forms', inline_photos: 'photos', training_course_name: 'training', ...Object.fromEntries(Object.values(SUPPLY_SOURCE).map(table => [table, 'supplies'])), ...Object.fromEntries(Object.values(TRAINING_SOURCE).map(table => [table, 'training'])), ...Object.fromEntries(Object.values(SCAN_SOURCE).map(table => [table, 'scan'])), qr_issue_reports: 'scan' }
+
+/**
+ * Things only the company can decide, which block switching a module until they're decided (problems marked
+ * needs_decision): recordable OSHA cases with no location, and active 1.0 QR codes 2.0 has no place for yet.
+ */
+const DECISIONS = {
+  osha: n => `${n} recordable OSHA case(s) have no 2.0 location (set oshaUnplaced.recordable in the mapping file)`,
+  scan: n => `${n} active 1.0 QR code(s) have no place in 2.0 yet (copy what they point at first, or set scanUnplaced in the mapping file)`
+}
+
+const printDecisions = (problems, prefix) => {
+  for (const module of Object.keys(DECISIONS)) {
+    const open = problems.filter(item => item.needs_decision && item.module === module)
+
+    if (!open.length) continue
+    console.log(`NEEDS A DECISION before switching ${module}: ${DECISIONS[module](open.length)}${prefix === 'plan' ? ':' : `. ${module} can't be switched until then.`}`)
+    if (prefix === 'plan') for (const item of open.slice(0, 50)) console.log(`- ${item.source_table} ${item.source_id}`)
+  }
+}
 
 const verify = async ({ source, targetDb, organizationId, plan, acceptChanged, evidenceStore }) => {
   const failures = []
@@ -2949,6 +3340,13 @@ const verify = async ({ source, targetDb, organizationId, plan, acceptChanged, e
     for (const row of missing) failures.push({ module: table === 'forge_training_completion_files' ? 'certificates' : MODULE_OF[row.source_table], message: `${row.source_table} ${row.source_id} was copied, but its 2.0 record is gone.` })
   }
 
+  // 2.0's scan log has no uuid: a copied entry is found by the 1.0 id it carries.
+  const missingScans = targetDb.rows(
+    `select l.source_table, l.source_id from forge_legacy_links l where l.organization_id = ${o} and l.target_table = 'forge_qr_scans' and not exists (select 1 from forge_qr_scans t where t.organization_id = l.organization_id and t.metadata->>'forge_1x_id' = l.source_id)`
+  )
+
+  for (const row of missingScans) failures.push({ module: 'scan', message: `${row.source_table} ${row.source_id} was copied, but its 2.0 scan log entry is gone.` })
+
   // Photos apply uploaded: each must be in 2.0's storage (1.0's own files are where 1.0 keeps them).
   const uploaded = targetDb.rows(`select l.source_id, e.storage_path from forge_legacy_links l join forge_record_evidence e on e.id = l.target_id where l.organization_id = ${o} and l.source_table = 'inline_photos' and e.storage_bucket = 'forge-evidence'`)
 
@@ -2961,7 +3359,7 @@ const verify = async ({ source, targetDb, organizationId, plan, acceptChanged, e
 
   const current = new Map()
 
-  for (const [table, rows] of [['industrial_sites', source.sites], ['industrial_departments', source.departments], ['industrial_positions', source.positions], ['industrial_personnel', source.personnel], ['industrial_incidents', source.incidents], ['industrial_osha_cases', source.oshaCases], ['users', source.users], ['forge_documents', source.documents], ['industrial_corrective_actions', source.correctiveActions], ['industrial_form_definitions', source.formDefinitions], ['industrial_form_submissions', source.formSubmissions], ...Object.entries(SUPPLY_SOURCE).map(([key, table]) => [table, source[key]]), ...Object.entries(TRAINING_SOURCE).map(([key, table]) => [table, source[key]])]) {
+  for (const [table, rows] of [['industrial_sites', source.sites], ['industrial_departments', source.departments], ['industrial_positions', source.positions], ['industrial_personnel', source.personnel], ['industrial_incidents', source.incidents], ['industrial_osha_cases', source.oshaCases], ['users', source.users], ['forge_documents', source.documents], ['industrial_corrective_actions', source.correctiveActions], ['industrial_form_definitions', source.formDefinitions], ['industrial_form_submissions', source.formSubmissions], ...Object.entries(SUPPLY_SOURCE).map(([key, table]) => [table, source[key]]), ...Object.entries(TRAINING_SOURCE).map(([key, table]) => [table, source[key]]), ...Object.entries(SCAN_SOURCE).map(([key, table]) => [table, source[key]])]) {
     for (const row of rows) current.set(`${table}|${row.id}`, row.updated_at)
   }
 
@@ -2983,13 +3381,19 @@ const verify = async ({ source, targetDb, organizationId, plan, acceptChanged, e
   // details kept in a setting or a site's payload. For those, compare what was copied with 1.0 as it is now.
   const userAccess = user => JSON.stringify([map.text(user.membership_status).toUpperCase(), map.text(user.user_status).toUpperCase(), [...(user.roles || [])].sort()])
   const users = new Map(source.users.map(user => [String(user.id), user]))
-  const snapshots = targetDb.rows(`select source_table, source_id, snapshot from forge_legacy_links where organization_id = ${o} and source_table in ('users', 'osha_form300a')`)
+  const snapshots = targetDb.rows(`select source_table, source_id, snapshot from forge_legacy_links where organization_id = ${o} and source_table in ('users', 'osha_form300a', 'qr_links')`)
+  // Each scan in 1.0 moves its QR's updated_at: a QR has changed when its settings have.
+  const qrs = new Map(source.scanQrs.map(row => [String(row.id), row]))
 
   for (const row of snapshots) {
     if (row.source_table === 'users') {
       const now = users.get(row.source_id)
 
       if (now && userAccess(now) !== userAccess(row.snapshot)) changed(row)
+    } else if (row.source_table === 'qr_links') {
+      const now = qrs.get(row.source_id)
+
+      if (now && map.scanQrSettings(now) !== map.scanQrSettings(row.snapshot)) changed(row)
     } else {
       const now = plan.form300A.get(row.source_id)
 
@@ -3042,10 +3446,12 @@ const main = async () => {
     const [run] = targetDb.rows(`select id, mode, status from forge_legacy_migration_runs where organization_id = ${lit(organizationId)} order by started_at desc limit 1`)
 
     if (!run || run.mode !== 'verify' || run.status !== 'succeeded') throw new Error('The latest run must be a successful verify. Run verify first.')
-    if (options.module === 'osha') {
-      const [open] = targetDb.rows(`select count(*)::int as n from forge_legacy_migration_runs r, jsonb_array_elements(r.problems) p where r.id = ${lit(run.id)} and (p->>'needs_decision')::boolean`)
+    if (DECISIONS[options.module]) {
+      const [open] = targetDb.rows(
+        `select count(*)::int as n from forge_legacy_migration_runs r, jsonb_array_elements(r.problems) p where r.id = ${lit(run.id)} and (p->>'needs_decision')::boolean and p->>'module' = ${lit(options.module)}`
+      )
 
-      if (Number(open.n) > 0) throw new Error(`osha can't be switched: ${open.n} recordable OSHA case(s) have no 2.0 location. Set oshaUnplaced.recordable in the mapping file, apply, and verify again.`)
+      if (Number(open.n) > 0) throw new Error(`${options.module} can't be switched: ${DECISIONS[options.module](open.n)}. Then apply, and verify again.`)
     }
     targetDb.run(
       insert('public.forge_legacy_module_cutover', { organization_id: organizationId, module: options.module, source_tenant_id: tenantId, verified_run_id: run.id, switched_by: operator }, ' on conflict (organization_id, module) do update set verified_run_id = excluded.verified_run_id, switched_by = excluded.switched_by, switched_at = now()')
@@ -3068,7 +3474,7 @@ const main = async () => {
     await files.write(mapPath, JSON.stringify(draft, null, 2) + '\n', 'application/json')
     console.log(`1.0 company: ${source.tenant.display_name} (${source.tenant.id})`)
     console.log(`2.0 company: ${target.organization.name} (${target.organization.id})`)
-    console.log(`sites ${source.sites.length}, departments ${source.departments.length}, positions ${source.positions.length}, people ${source.personnel.length}, users ${source.users.length}, incidents ${source.incidents.length}, OSHA cases ${source.oshaCases.length}, corrective actions ${source.correctiveActions.length}, forms ${source.formDefinitions.length}, form submissions ${source.formSubmissions.length}, supply items ${source.supplyItems.length}, supply transactions ${source.supplyTransactions.length}, training records ${source.trainingRecords.length}, training courses ${source.trainingCourses.length}, training assignments ${source.trainingAssignees.length}, training completions ${source.trainingCompletions.length}`)
+    console.log(`sites ${source.sites.length}, departments ${source.departments.length}, positions ${source.positions.length}, people ${source.personnel.length}, users ${source.users.length}, incidents ${source.incidents.length}, OSHA cases ${source.oshaCases.length}, corrective actions ${source.correctiveActions.length}, forms ${source.formDefinitions.length}, form submissions ${source.formSubmissions.length}, supply items ${source.supplyItems.length}, supply transactions ${source.supplyTransactions.length}, training records ${source.trainingRecords.length}, training courses ${source.trainingCourses.length}, training assignments ${source.trainingAssignees.length}, training completions ${source.trainingCompletions.length}, QR codes ${source.scanQrs.length}, scan log ${source.scanEvents.length}`)
     console.log(`Draft mapping written to ${mapPath}. Review the sites, OSHA divisions and roles before running plan.`)
 
     return
@@ -3098,12 +3504,7 @@ const main = async () => {
   if (command === 'plan' || command === 'apply') await files.write(`${base}.sql`, plan.sql, 'application/sql')
   printCounts(plan.counts)
   console.log(`${plan.problems.length} note(s); report: ${base}.json`)
-  const decisions = plan.problems.filter(item => item.needs_decision)
-
-  if (decisions.length) {
-    console.log(`NEEDS A DECISION before switching osha: ${decisions.length} recordable OSHA case(s) have no 2.0 location (set oshaUnplaced.recordable in the mapping file):`)
-    for (const item of decisions.slice(0, 50)) console.log(`- ${item.source_table} ${item.source_id}`)
-  }
+  printDecisions(plan.problems, 'plan')
 
   if (command === 'plan') {
     console.log(`Nothing written. The SQL apply would run: ${base}.sql`)
@@ -3160,9 +3561,7 @@ const main = async () => {
     process.exitCode = 1
   } else console.log(`Verified: everything is copied and unchanged. Run ${runId}. Modules can now be switched.`)
 
-  const openDecisions = plan.problems.filter(item => item.needs_decision)
-
-  if (openDecisions.length) console.log(`NEEDS A DECISION before switching osha: ${openDecisions.length} recordable OSHA case(s) have no 2.0 location (oshaUnplaced.recordable). osha can't be switched until then.`)
+  printDecisions(plan.problems, 'verify')
 }
 
 if (require.main === module) {

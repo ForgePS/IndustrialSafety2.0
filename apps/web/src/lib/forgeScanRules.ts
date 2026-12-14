@@ -601,8 +601,17 @@ export const scanPath = (token: string) => `/scan/${token}`
 export const QR_TOKEN_PATTERN = /^[a-f0-9]{48}$/i
 
 /**
+ * A 1.0 sticker's token (base64url, case-sensitive; 1.0's qr-token.ts accepts 16 to 256 characters). A QR copied
+ * from 1.0 keeps its sha256 (forge_qr_codes.legacy_token_hash), so the scan page can send a 1.0 sticker to it.
+ */
+const LEGACY_QR_TOKEN_PATTERN = /^[A-Za-z0-9_-]{16,256}$/
+
+export const isLegacyQrToken = (token: string) => !QR_TOKEN_PATTERN.test(token || '') && LEGACY_QR_TOKEN_PATTERN.test(token || '')
+
+/**
  * Pulls a QR token out of whatever a camera or a person typed: a full /q/<token> or /scan/<token> URL,
- * a path, or the bare 48-character token. Returns null when nothing usable is found.
+ * a path, or the bare 48-character token. A 1.0 sticker's /scan/<1.0 token> URL gives its token as printed.
+ * Returns null when nothing usable is found.
  */
 export const extractTokenFromQrText = (text: string): string | null => {
   const value = (text || '').trim()
@@ -612,7 +621,11 @@ export const extractTokenFromQrText = (text: string): string | null => {
 
   const match = value.match(/\/(?:q|scan)\/([a-f0-9]{48})(?=$|[/?#])/i)
 
-  return match ? match[1].toLowerCase() : null
+  if (match) return match[1].toLowerCase()
+
+  const legacy = value.match(/\/scan\/([A-Za-z0-9_-]{16,256})(?=$|[?#])/)
+
+  return legacy && isLegacyQrToken(legacy[1]) ? legacy[1] : null
 }
 
 /** The inspection name for a scan-started inspection, as in 1.0 ("Forklift 7 — Daily inspection"). */

@@ -6,7 +6,8 @@ import ScanPageShell from '@/components/scan/ScanPageShell'
 import AreaBriefing from '@/components/waypoint/AreaBriefing'
 import { loadArea, loadAreaBriefing } from '@/lib/forgeWaypoint'
 import { optionalUserId } from '@/lib/platform/identity'
-import { allowsEmployeeIdentification, scanMenuForViewer } from '@/lib/forgeScanRules'
+import { findQrTokenForLegacyToken } from '@/lib/forgeScanContext'
+import { allowsEmployeeIdentification, scanMenuForViewer, scanPath } from '@/lib/forgeScanRules'
 
 import { SCAN_NEXT_PATHS, loadScanMenuContext } from './menuContext'
 
@@ -23,7 +24,12 @@ const ScanMenuPage = async ({ params, searchParams }: { params: Promise<{ token:
   const [{ token }, { next }] = await Promise.all([params, searchParams])
   const context = await loadScanMenuContext(token)
 
-  if (!context) redirect('/q/unavailable')
+  if (!context) {
+    // A sticker printed by 1.0 carries 1.0's token: open the QR copied from it.
+    const copied = await findQrTokenForLegacyToken(token)
+
+    redirect(copied ? scanPath(copied) : '/q/unavailable')
+  }
 
   const { qr, target, viewer, actions } = context
   const anonymous = viewer.kind === 'anonymous'
