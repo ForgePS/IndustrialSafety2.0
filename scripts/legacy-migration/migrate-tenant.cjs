@@ -174,10 +174,16 @@ const loadSource = (db, tenantId) => {
   const correctiveActions = db.rows(`select * from industrial_corrective_actions where tenant_id = ${t} order by created_at, id`)
   const formSubmissions = db.rows(`select * from industrial_form_submissions where tenant_id = ${t} order by created_at, id`)
   const training = loadTrainingSource(db, t)
+  // Safety Supplies (port slice 28d), when this 1.0 has the module.
+  const supplies = loadSupplySource(db, t)
 
   // Stored files records point at: incident attachments, training certificates, and photos kept as a document or a
-  // storage key inside corrective actions and form answers (looked up for their size and state).
-  const photos = [...correctiveActions.flatMap(row => map.capaPhotoLists(map.unwrapPayload(row.source_payload)).flatMap(list => list.values)), ...formSubmissions.flatMap(photoCandidates)].map(map.readInlinePhoto)
+  // storage key inside corrective actions, form answers and supply inspections (looked up for their size and state).
+  const photos = [
+    ...correctiveActions.flatMap(row => map.capaPhotoLists(map.unwrapPayload(row.source_payload)).flatMap(list => list.values)),
+    ...formSubmissions.flatMap(photoCandidates),
+    ...supplies.supplyInspections.flatMap(map.supplyInspectionPhotos)
+  ].map(map.readInlinePhoto)
   const documentIds = [
     ...new Set([
       ...incidents.flatMap(row => map.incidentFiles(row).files.map(file => file.documentId)),
@@ -207,8 +213,7 @@ const loadSource = (db, tenantId) => {
     formDefinitions: db.rows(`select * from industrial_form_definitions where tenant_id = ${t} order by created_at, id`),
     formSubmissions,
     ...training,
-    // Safety Supplies (port slice 28d), when this 1.0 has the module.
-    ...loadSupplySource(db, t),
+    ...supplies,
     // Equipment, when this 1.0 has it.
     ...loadEquipmentSource(db, t),
     // Scan: QR links, their scan log and audit events, and where what they point at is.
@@ -290,6 +295,7 @@ const SUPPLY_SOURCE = {
   supplyKits: 'industrial_supply_kits',
   supplyKitLines: 'industrial_supply_kit_items',
   supplyInspections: 'industrial_supply_inspections',
+  supplyAuditLog: 'industrial_supply_audit_log',
   // 1.0 has these tables but nothing in it fills them: any rows found are reported, not copied.
   supplyRecalls: 'industrial_supply_recall_events',
   supplyPurchaseRequests: 'industrial_supply_purchase_requests',
@@ -3011,7 +3017,13 @@ const buildPlan = ({ source, target, mapping, runId, operator, today }) => {
   // Inspections of serialized units.
   for (const row of source.supplyInspections) {
     supplyCount('source')
-    if (supplyDone('industrial_supply_inspections', row, 'forge_supply_inspections')) {
+    const inspected = supplyDone('industrial_supply_inspections', row, 'forge_supply_inspections')
+    // 1.0 kept an inspection's photos on it; 2.0 keeps them as evidence on the inspection (a photo added later is copied too).
+    const inspectionPhotos = inspectionId =>
+      copyPhotos({ module: 'supplies', resourceType: 'supply_inspection', resourceId: inspectionId, sourceTable: 'industrial_supply_inspections', row, values: map.supplyInspectionPhotos(row), label: 'Inspection photo from Forge 1.0' })
+
+    if (inspected) {
+      inspectionPhotos(inspected)
       supplyCount('copied')
       continue
     }
@@ -3025,9 +3037,7 @@ const buildPlan = ({ source, target, mapping, runId, operator, today }) => {
       continue
     }
 
-    const { photos, ...inspection } = map.mapSupplyInspection(row)
-
-    if (photos) problem('supplies', 'industrial_supply_inspections', row.id, `${photos} photo(s) on this inspection in 1.0 aren't copied; they stay in 1.0.`)
+    const inspection = map.mapSupplyInspection(row)
     const id = crypto.randomUUID()
 
     sql.push(
@@ -3044,8 +3054,49 @@ const buildPlan = ({ source, target, mapping, runId, operator, today }) => {
       })
     )
     link('industrial_supply_inspections', row, 'forge_supply_inspections', id)
+    inspectionPhotos(id)
     supplyCount('toCopy')
   }
+
+  // 1.0's supply audit log, as activity on the copied record it was about (an inspection's on its unit).
+  const inspectionUnit = new Map(source.supplyInspections.map(row => [row.id, row.serial_id]))
+  const auditTarget = {
+    item: id => itemIds.get(id),
+    location: id => roomIds.get(id),
+    category: id => categoryRef.get(id),
+    vendor: id => vendorIds.get(id),
+    purchase_order: id => poIds.get(id),
+    count: id => countIds.get(id),
+    assignment: id => existing('industrial_supply_employee_assignments', id, 'forge_supply_assignments'),
+    serial: id => unitIds.get(inspectionUnit.get(id)) || unitIds.get(id)
+  }
+  const auditLeft = { other: 0, missing: 0 }
+
+  for (const row of source.supplyAuditLog) {
+    supplyCount('source')
+    if (supplyDone('industrial_supply_audit_log', row, 'forge_supply_activity')) {
+      supplyCount('copied')
+      continue
+    }
+
+    const kind = map.supplyAuditSubject(row)
+    const subject = kind === 'settings' ? null : kind && row.resource_id ? auditTarget[kind](row.resource_id) || null : null
+
+    if (!kind || (kind !== 'settings' && !subject)) {
+      auditLeft[kind ? 'missing' : 'other'] += 1
+      supplyCount('skipped')
+      continue
+    }
+
+    const id = crypto.randomUUID()
+
+    sql.push(insert('public.forge_supply_activity', { id, organization_id: org, subject_kind: kind, subject_id: subject, ...map.mapSupplyAudit(row), actor_user_id: userRef(row.actor_user_id) }))
+    link('industrial_supply_audit_log', row, 'forge_supply_activity', id)
+    supplyCount('toCopy')
+  }
+
+  if (auditLeft.other) problem('supplies', 'industrial_supply_audit_log', null, `${auditLeft.other} audit entr${auditLeft.other === 1 ? 'y' : 'ies'} about requests or transfers aren't copied: 2.0 keeps a request's history as its events (copied with it), and a transfer is its own record.`)
+  if (auditLeft.missing) problem('supplies', 'industrial_supply_audit_log', null, `${auditLeft.missing} audit entr${auditLeft.missing === 1 ? 'y' : 'ies'} about records that weren't copied aren't copied either.`)
 
   // Nothing in 1.0 wrote these; a company that has rows in them put them there some other way.
   for (const [key, label] of [
@@ -3633,6 +3684,7 @@ const TARGET_TABLES = {
   forge_supply_requests: 'public.forge_supply_requests',
   forge_supply_kits: 'public.forge_supply_kits',
   forge_supply_inspections: 'public.forge_supply_inspections',
+  forge_supply_activity: 'public.forge_supply_activity',
   forge_training_courses: 'public.forge_training_courses',
   'forge_training_courses.merged': 'public.forge_training_courses',
   forge_training_assignments: 'public.forge_training_assignments',

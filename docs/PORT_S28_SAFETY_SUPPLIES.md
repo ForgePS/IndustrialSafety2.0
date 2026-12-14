@@ -344,3 +344,21 @@ Run from `apps/web`:
   - A person's page shows PPE they hold and their issue.
   - Settings: a longer PPE warning, and the monthly department report becomes a scheduled saved report; the card then warns.
   - Reporting lists the eight supply reports, and on-hand stock and PPE assigned show the item.
+
+## Part 28f: inspection photos and 1.0's supply audit log
+
+### What changed
+
+- **Inspections have photos.** 1.0 kept photos on a unit inspection. In 2.0 an inspection's page has an Evidence panel (record evidence, as on CAPAs and incidents). People who may inspect the unit can add photos there.
+- **The 1.0 copy brings both:** an inspection's photos become evidence on the copied inspection, and 1.0's supply audit log becomes 2.0 supply activity on the record it was about. Nothing about supplies is left only in 1.0. `docs/DATA_MIGRATION_1X.md` has the details.
+
+### Files
+
+- **Record type:** `supply_inspection` in `src/lib/forgeResourceRegistry.ts` (Safety Supplies, `supplies.view` to see, `supplies.inspect` to add, scoped by the inspection's location).
+- **Page:** `src/app/(back)/supplies/inspections/[id]/page.tsx`.
+- **1.0 copy:** `scripts/legacy-migration/forge1xMap.ts` (`supplyInspectionPhotos`, `supplyAuditSubject`, `mapSupplyAudit`) and `migrate-tenant.cjs`.
+
+### Tests
+
+- **Browser:** from `apps/web`, `SMOKE_BASE_URL=http://localhost:3000 npx playwright test tests/port-s28f-inspection-photos.spec.cjs --reporter=line --workers=1` uploads a photo to a failed inspection and checks it is kept on it.
+- **1.0 copy:** `node --experimental-strip-types scripts/legacy-migration/legacy-migration-db.cjs` (from the repository root). The seeded inspection has a photo, which is uploaded and recorded on the copied inspection. Five audit entries are seeded: three are copied (an item added, an inspection on its unit, a settings change with its values) and two are noted (a request, and a room that isn't copied).

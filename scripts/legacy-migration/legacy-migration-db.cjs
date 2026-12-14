@@ -530,7 +530,15 @@ const seedSource = () => {
       (${q(KT_NOSITE)}, ${q(T)}, 'KIT-000003', 'Truck kit', 'FIRST_AID', ${q(R_NOSITE)}, 'READY');
     insert into industrial_supply_kit_items (id, tenant_id, kit_id, item_id, expected_quantity) values (${q(id())}, ${q(T)}, ${q(KT_1)}, ${q(IT_EAR)}, 2);
     insert into industrial_supply_inspections (id, tenant_id, serial_id, item_id, inspection_type, inspector_personnel_id, inspection_date, condition, result, photos_json) values
-      (${q(IN_1)}, ${q(T)}, ${q(U_H1)}, ${q(IT_HARNESS)}, 'PERIODIC', ${q(P_SAM)}, '2025-05-09', 'POOR', 'FAIL', ${json([{ dataUrl: 'data:image/png;base64,AAAA' }])});
+      (${q(IN_1)}, ${q(T)}, ${q(U_H1)}, ${q(IT_HARNESS)}, 'PERIODIC', ${q(P_SAM)}, '2025-05-09', 'POOR', 'FAIL', ${json([{ fileName: 'strap.png', dataUrl: PNG_URL }])});
+    -- 1.0's supply audit log: the gloves added, the harness inspected, settings changed (copied); a request created and
+    -- the room with no site changed (2.0 keeps request history as events; that room isn't copied).
+    insert into industrial_supply_audit_log (id, tenant_id, actor_user_id, action, resource_type, resource_id, previous_value, new_value, reason, created_at) values
+      (${q(id())}, ${q(T)}, ${q(U_ADMIN)}, 'CREATE', 'supply_item', ${q(IT_GLOVES)}, null, ${json({ name: 'Cut gloves' })}, null, '2025-01-01 12:00+00'),
+      (${q(id())}, ${q(T)}, ${q(U_ADMIN)}, 'INSPECT', 'supply_inspection', ${q(IN_1)}, null, ${json({ result: 'FAIL' })}, 'Frayed strap', '2025-05-09 12:00+00'),
+      (${q(id())}, ${q(T)}, null, 'UPDATE', 'supply_settings', null, ${json({ allowNegativeInventory: false })}, ${json({ allowNegativeInventory: true })}, null, '2025-01-02 12:00+00'),
+      (${q(id())}, ${q(T)}, ${q(U_ADMIN)}, 'CREATE', 'supply_request', ${q(RQ_1)}, null, null, null, '2025-05-07 14:00+00'),
+      (${q(id())}, ${q(T)}, ${q(U_ADMIN)}, 'UPDATE', 'supply_location', ${q(R_NOSITE)}, null, null, null, '2025-01-03 12:00+00');
     insert into industrial_supply_settings (id, tenant_id, allow_negative_inventory, require_adjustment_approval, expiration_warning_days) values
       (${q(id())}, ${q(T)}, true, true, '[90, 30]'::jsonb);
     insert into industrial_supply_recall_events (id, tenant_id, title) values (${q(id())}, ${q(T)}, 'Glove recall');
@@ -663,7 +671,7 @@ const cleanup = () => {
 
   try {
     asSuperuser(`begin; set local session_replication_role = replica;
-      ${['industrial_qr_link_audit_events', 'industrial_qr_link_scan_events', 'qr_link_versions', 'qr_links', 'industrial_scan_qr_codes', 'industrial_loto_procedures', 'industrial_equipment', 'industrial_training_completions', 'industrial_training_assignment_assignees', 'industrial_training_assignments', 'industrial_training_sources', 'industrial_training_records', 'industrial_supply_recall_events', 'industrial_supply_settings', 'industrial_supply_inspections', 'industrial_supply_kit_items', 'industrial_supply_kits', 'industrial_supply_request_events', 'industrial_supply_request_items', 'industrial_supply_requests', 'industrial_supply_count_items', 'industrial_supply_counts', 'industrial_supply_receipts', 'industrial_supply_purchase_order_items', 'industrial_supply_purchase_orders', 'industrial_supply_transfers', 'industrial_supply_transactions', 'industrial_supply_employee_assignments', 'industrial_supply_serials', 'industrial_supply_lots', 'industrial_supply_location_inventory', 'industrial_supply_item_variants', 'industrial_supply_items', 'industrial_supply_vendors', 'industrial_supply_locations', 'industrial_supply_categories', 'industrial_form_submissions', 'industrial_form_definitions', 'industrial_corrective_actions', 'forge_documents', 'industrial_osha_cases', 'industrial_incidents', 'industrial_personnel', 'industrial_positions', 'industrial_employment_types', 'industrial_departments', 'industrial_sites', 'membership_role_assignments', 'roles', 'user_tenant_memberships', 'authentication_identities', 'users', 'persons', 'tenant_settings']
+      ${['industrial_qr_link_audit_events', 'industrial_qr_link_scan_events', 'qr_link_versions', 'qr_links', 'industrial_scan_qr_codes', 'industrial_loto_procedures', 'industrial_equipment', 'industrial_training_completions', 'industrial_training_assignment_assignees', 'industrial_training_assignments', 'industrial_training_sources', 'industrial_training_records', 'industrial_supply_audit_log', 'industrial_supply_recall_events', 'industrial_supply_settings', 'industrial_supply_inspections', 'industrial_supply_kit_items', 'industrial_supply_kits', 'industrial_supply_request_events', 'industrial_supply_request_items', 'industrial_supply_requests', 'industrial_supply_count_items', 'industrial_supply_counts', 'industrial_supply_receipts', 'industrial_supply_purchase_order_items', 'industrial_supply_purchase_orders', 'industrial_supply_transfers', 'industrial_supply_transactions', 'industrial_supply_employee_assignments', 'industrial_supply_serials', 'industrial_supply_lots', 'industrial_supply_location_inventory', 'industrial_supply_item_variants', 'industrial_supply_items', 'industrial_supply_vendors', 'industrial_supply_locations', 'industrial_supply_categories', 'industrial_form_submissions', 'industrial_form_definitions', 'industrial_corrective_actions', 'forge_documents', 'industrial_osha_cases', 'industrial_incidents', 'industrial_personnel', 'industrial_positions', 'industrial_employment_types', 'industrial_departments', 'industrial_sites', 'membership_role_assignments', 'roles', 'user_tenant_memberships', 'authentication_identities', 'users', 'persons', 'tenant_settings']
         .map(table => `delete from ${table} where tenant_id in (${q(T)}, ${q(OTHER_T)});`)
         .join('\n')}
       delete from tenants where id in (${q(T)}, ${q(OTHER_T)});
@@ -936,8 +944,8 @@ const main = () => {
   assert.equal(one(`select next_value from forge_form_submission_sequences where organization_id = ${q(ORG)} and submission_year = 2025`), '6')
 
   // safety supplies: catalog, rooms, vendor, stock, lots, units, PPE, the history and the work around it
-  assert.deepEqual(report.counts.supplies, { source: 36, copied: 0, toCopy: 34, skipped: 2 })
-  for (const expected of [/"Truck 9" has no site in 1\.0/, /maximum was below the minimum/, /tracked both lots and serial numbers/, /Lot lot-a appears twice/, /1 reservation entry in 1\.0's stock history/, /A line on count CNT-000007 is left out: it was counted in another supply room/, /kit KIT-000003 is in no supply room/, /1 photo\(s\) on this inspection/, /1 recall record\(s\) in 1\.0 aren't copied/]) {
+  assert.deepEqual(report.counts.supplies, { source: 41, copied: 0, toCopy: 37, skipped: 4 })
+  for (const expected of [/"Truck 9" has no site in 1\.0/, /maximum was below the minimum/, /tracked both lots and serial numbers/, /Lot lot-a appears twice/, /1 reservation entry in 1\.0's stock history/, /A line on count CNT-000007 is left out: it was counted in another supply room/, /kit KIT-000003 is in no supply room/, /1 audit entry about requests or transfers aren't copied/, /1 audit entry about records that weren't copied/, /1 recall record\(s\) in 1\.0 aren't copied/]) {
     assert.ok(report.problems.some(item => expected.test(item.message)), `expected a supplies note matching ${expected}`)
   }
 
@@ -1026,6 +1034,16 @@ const main = () => {
     supply('forge_supply_inspections', 'industrial_supply_inspections', IN_1, `inspection_type, inspected_on, result, condition, deficiencies, inspector_name, serial_id = ${q(linkOf('industrial_supply_serials', U_H1))}`),
     'periodic|2025-05-09|fail|fair|Recorded as fail in 1.0.|Sam Ortiz|t'
   )
+  const strap = one(`select concat_ws('|', file_name, storage_bucket, content_type, description, source_system, storage_path) from forge_record_evidence where resource_type = 'supply_inspection' and resource_id = ${q(linkOf('industrial_supply_inspections', IN_1))}`)
+
+  assert.match(strap, new RegExp(`^strap\\.png\\|forge-evidence\\|image/png\\|Inspection photo from Forge 1\\.0\\|forge_1x\\|${ORG}/supply_inspection/legacy-1x/${IN_1}/[0-9a-f]{40}\\.png$`), "the inspection's photo is evidence on it")
+  const activity = (kind, subject) =>
+    one(`select string_agg(concat_ws('|', action, message, actor_user_id is not null, metadata->>'source_system', created_at), ',' order by created_at) from forge_supply_activity where organization_id = ${q(ORG)} and subject_kind = ${q(kind)} and subject_id is not distinct from ${subject ? q(subject) : 'null'} and metadata->>'source_system' = 'forge_1x'`)
+
+  assert.equal(activity('item', linkOf('industrial_supply_items', IT_GLOVES)), 'created|Added in Forge 1.0|t|forge_1x|2025-01-01 12:00:00+00')
+  assert.equal(activity('serial', linkOf('industrial_supply_serials', U_H1)), 'inspected|Inspected in Forge 1.0: Frayed strap|t|forge_1x|2025-05-09 12:00:00+00', "an inspection's entry is on its unit")
+  assert.equal(activity('settings', null), 'updated|Changed in Forge 1.0|f|forge_1x|2025-01-02 12:00:00+00')
+  assert.equal(one(`select metadata->'new'->>'allowNegativeInventory' from forge_supply_activity where organization_id = ${q(ORG)} and subject_kind = 'settings' and metadata->>'source_system' = 'forge_1x'`), 'true', 'the values 1.0 recorded are kept')
   assert.equal(one(`select concat_ws('|', allow_negative_stock, require_count_approval, expiry_warning_days) from forge_supply_settings where organization_id = ${q(ORG)}`), 't|t|90', '1.0 warned at 90 and 30 days; 2.0 warns at the first')
   assert.equal(supply('forge_supply_movements', 'industrial_supply_transactions', X_SCRAP, 'kind, reason, lot_id is not null'), 'adjust|Scrap in 1.0: wet|t')
   assert.equal(linkOf('industrial_supply_transactions', X_RESERVE), '', 'reservations are left out')
@@ -1047,7 +1065,7 @@ const main = () => {
   assert.match(plan, new RegExp(`NEEDS A DECISION before switching osha: 1 recordable OSHA case\\(s\\)[^]*industrial_osha_cases ${C_UNPLACED_RECORDABLE}`))
 
   // inline photos: stored as evidence on the CAPA and the submission; uploaded ones are in 2.0's storage
-  assert.deepEqual(report.counts.photos, { source: 6, copied: 0, toCopy: 4, skipped: 2 }, 'the close-out repeat of a photo counts once')
+  assert.deepEqual(report.counts.photos, { source: 7, copied: 0, toCopy: 5, skipped: 2 }, 'the close-out repeat of a photo counts once')
   const inspectionCapa = linkOf('industrial_corrective_actions', CA_INSPECTION)
   const photoRows = rows(`select concat_ws('|', file_name, storage_bucket, content_type, size_bytes, evidence_type, description, uploaded_by is null, source_system, storage_path) from forge_record_evidence where resource_type = 'corrective_action' and resource_id = ${q(inspectionCapa)} order by file_name`)
 
@@ -1236,10 +1254,10 @@ const main = () => {
   )
   assert.equal(one(`select next_value from forge_qr_sequences where organization_id = ${q(ORG)}`), '3', "2.0's numbering carries on after QR-000002")
 
-  assert.match(again, /supplies\s+36\s+34\s+0\s+2/)
+  assert.match(again, /supplies\s+41\s+37\s+0\s+4/)
   assert.match(again, /training\s+15\s+11\s+0\s+6/, 'the merged course is not copied again')
   assert.match(again, /training_people\s+1\s+1\s+0\s+0/, 'the person added for training records is not added twice')
-  assert.match(again, /photos\s+6\s+4\s+0\s+2/)
+  assert.match(again, /photos\s+7\s+5\s+0\s+2/)
   assert.match(again, /certificates\s+3\s+2\s+0\s+1/)
   assert.equal(one(`select jsonb_array_length(answers->'photos') from forge_form_submissions where id = ${q(linkOf('industrial_form_submissions', S_SIGN))}`), '1', 'the photo answer is not added twice')
 
