@@ -269,21 +269,45 @@ const SUPPLY_SOURCE = {
   supplyLots: 'industrial_supply_lots',
   supplyUnits: 'industrial_supply_serials',
   supplyAssignments: 'industrial_supply_employee_assignments',
-  supplyTransactions: 'industrial_supply_transactions'
+  supplyTransactions: 'industrial_supply_transactions',
+  supplyTransfers: 'industrial_supply_transfers',
+  supplySettings: 'industrial_supply_settings',
+  supplyRequests: 'industrial_supply_requests',
+  supplyRequestLines: 'industrial_supply_request_items',
+  supplyRequestEvents: 'industrial_supply_request_events',
+  supplyPurchaseOrders: 'industrial_supply_purchase_orders',
+  supplyPurchaseOrderLines: 'industrial_supply_purchase_order_items',
+  supplyReceipts: 'industrial_supply_receipts',
+  supplyCounts: 'industrial_supply_counts',
+  supplyCountLines: 'industrial_supply_count_items',
+  supplyKits: 'industrial_supply_kits',
+  supplyKitLines: 'industrial_supply_kit_items',
+  supplyInspections: 'industrial_supply_inspections',
+  // 1.0 has these tables but nothing in it fills them: any rows found are reported, not copied.
+  supplyRecalls: 'industrial_supply_recall_events',
+  supplyPurchaseRequests: 'industrial_supply_purchase_requests',
+  supplyVendorItems: 'industrial_supply_vendor_items',
+  supplyReorderRules: 'industrial_supply_reorder_rules'
 }
 
 const loadSupplySource = (db, t) => {
-  const [present] = db.rows(`select to_regclass('public.industrial_supply_items') is not null as ok`)
+  const tables = Object.values(SUPPLY_SOURCE)
+  const present = new Set(db.rows(`select t from unnest(array[${tables.map(lit).join(', ')}]) t where to_regclass('public.' || t) is not null`).map(row => row.t))
 
-  // The signatures on 1.0 transactions are images; 2.0 keeps signatures on issues, which aren't copied, so leave them.
+  // The signatures on 1.0 transactions are images: read apart (they go on the 2.0 issue), not into every copy of the row.
   const columns = table => (table === 'industrial_supply_transactions' ? 'to_jsonb(x) - \'recipient_signature_data_url\' as row' : 'to_jsonb(x) as row')
-
-  return Object.fromEntries(
-    Object.entries(SUPPLY_SOURCE).map(([key, table]) => [
-      key,
-      present?.ok ? db.rows(`select ${columns(table)} from ${table} x where tenant_id = ${t} order by created_at, id`).map(item => item.row) : []
-    ])
+  const rows = Object.fromEntries(
+    Object.entries(SUPPLY_SOURCE).map(([key, table]) => [key, present.has(table) ? db.rows(`select ${columns(table)} from ${table} x where tenant_id = ${t} order by created_at, id`).map(item => item.row) : []])
   )
+  const [signed] = db.rows(
+    "select count(*) > 0 as ok from information_schema.columns where table_schema = 'public' and table_name = 'industrial_supply_transactions' and column_name = 'recipient_signature_data_url'"
+  )
+
+  rows.supplySignatures = new Map(
+    signed?.ok ? db.rows(`select id, recipient_signature_data_url as url from industrial_supply_transactions where tenant_id = ${t} and recipient_signature_data_url is not null`).map(row => [row.id, row.url]) : []
+  )
+
+  return rows
 }
 
 // ---------------------------------------------------------------------------
@@ -325,6 +349,16 @@ const loadTarget = (db, organizationId) => {
     supplyVendors: db.rows(`select id, vendor_number, name from forge_supply_vendors where organization_id = ${o}`),
     supplyUnits: db.rows(`select asset_number from forge_supply_serials where organization_id = ${o}`).map(row => row.asset_number),
     supplyStock: db.rows(`select item_id, variant_id, supply_location_id from forge_supply_stock where organization_id = ${o}`),
+    supplySettings: db.rows(`select organization_id from forge_supply_settings where organization_id = ${o}`).length > 0,
+    // Document numbers 2.0 already holds, so a copied 1.0 number that matches one gets a suffix instead.
+    supplyNumbers: db.rows(
+      `select 'SSR:' || request_number as key from forge_supply_requests where organization_id = ${o}` +
+        ` union all select 'PO:' || po_number from forge_supply_purchase_orders where organization_id = ${o}` +
+        ` union all select 'RCT:' || receipt_number from forge_supply_receipts where organization_id = ${o}` +
+        ` union all select 'CNT:' || count_number from forge_supply_counts where organization_id = ${o}` +
+        ` union all select 'KIT:' || kit_number from forge_supply_kits where organization_id = ${o}` +
+        ` union all select 'TRF:' || transfer_number from forge_supply_transfers where organization_id = ${o}`
+    ).map(row => row.key),
     courses: db.rows(`select id, title, course_code from forge_training_courses where organization_id = ${o}`),
     trainingAssignmentKeys: db.rows(`select course_id, personnel_id, assigned_at from forge_training_assignments where organization_id = ${o}`).map(row => `${row.course_id}|${row.personnel_id}|${Date.parse(row.assigned_at)}`),
     // Where incidents copied before landed, for OSHA cases placed by their incident.
@@ -1758,7 +1792,8 @@ const buildPlan = ({ source, target, mapping, runId, operator, today }) => {
   // ---- safety supplies: catalog, supply rooms, vendors, stock, lots, units, PPE assignments, then the history -------
   // Copied as 1.0 holds them now: what is on each shelf (with its levels and cost), the lots and units in it and who
   // holds PPE, then every stock transaction as 2.0's movement history (reports and usage go back as far as 1.0 does).
-  // Open requests, purchase orders, counts, kits and recalls are not copied: finish them in 1.0 first (see the guide).
+  // Then the work around it, open or closed: requests, purchase orders and receipts, counts, kits, inspections, transfers
+  // and signed issues, so nothing has to be finished in 1.0 first.
   if (source.supplyItems.length || source.supplyRooms.length) {
     sql.push(`select set_config('forge.supply_workflow', 'on', true);`)
     sql.push(`select public.forge_supply_ensure_categories(${lit(org)});`)
@@ -1983,6 +2018,8 @@ const buildPlan = ({ source, target, mapping, runId, operator, today }) => {
 
   // Stock lines 2.0 already kept on its own: their 1.0 lots are left out too, or the lots wouldn't add up to the stock.
   const keptLines = new Set()
+  // What 1.0 held for open requests, per copied stock line (checked against the copied requests below).
+  const stockReserved = new Map()
 
   for (const row of source.supplyStock) {
     supplyCount('source')
@@ -2007,7 +2044,7 @@ const buildPlan = ({ source, target, mapping, runId, operator, today }) => {
       continue
     }
 
-    if (Number(row.quantity_reserved) > 0) problem('supplies', 'industrial_supply_location_inventory', row.id, `${Number(row.quantity_reserved)} reserved in 1.0 for open requests; 2.0 starts with nothing reserved.`)
+    if (Number(row.quantity_reserved) > 0) stockReserved.set(key, Number(row.quantity_reserved))
     heldLines.add(key)
     const id = crypto.randomUUID()
     const level = value => (value === null || value === undefined || value === '' || Number(value) < 0 ? null : Number(value))
@@ -2164,6 +2201,588 @@ const buildPlan = ({ source, target, mapping, runId, operator, today }) => {
     supplyCount('toCopy')
   }
 
+  // ---- the work around the stock: settings, transfers, issues, purchasing, counts, requests, kits, inspections -----
+  // Copied whether open or closed, so nothing has to be finished in 1.0 first. These come before the history: a
+  // movement can't be changed once written, and it points at its issue, transfer, receipt or count.
+  const userRef = id => (id && userTarget.get(id) ? raw(userTarget.get(id)) : null)
+  const personName = new Map(source.personnel.map(row => [row.id, map.cleanName(row.display_name || [row.first_name, row.last_name].filter(Boolean).join(' '))]))
+  const sourceItemName = new Map(source.supplyItems.map(row => [row.id, map.cleanName(row.name)]))
+  const groupBy = (rows, key) => rows.reduce((groups, row) => groups.set(row[key], [...(groups.get(row[key]) || []), row]), new Map())
+  const sourceRoomAtSite = new Map()
+
+  for (const row of source.supplyRooms) if (row.site_id && roomIds.has(row.id) && map.isSupplyActive(row) && !sourceRoomAtSite.has(row.site_id)) sourceRoomAtSite.set(row.site_id, row.id)
+
+  /** The 1.0 supply room to place a record in: its own, else the first copied room at its site. */
+  const placeIn = (roomId, siteId) => (roomId && roomIds.has(roomId) ? roomId : siteId ? sourceRoomAtSite.get(siteId) || null : null)
+  const takenNumbers = new Set(target.supplyNumbers.map(map.nameKey))
+
+  /** 1.0's number, unless 2.0 already holds it (then it gets a suffix, as items and units do). */
+  const supplyNumber = (kind, number, row, table) => {
+    const was = map.text(number)
+    let value = was
+
+    if (!value || takenNumbers.has(map.nameKey(`${kind}:${value}`))) {
+      value = `${was || kind}-1X-${String(row.id).slice(0, 6)}`
+      if (was) problem('supplies', table, row.id, `2.0 already has ${was}; this one is ${value}.`)
+    }
+
+    takenNumbers.add(map.nameKey(`${kind}:${value}`))
+
+    return value
+  }
+
+  for (const row of source.supplySettings.slice(0, 1)) {
+    supplyCount('source')
+    if (supplyDone('industrial_supply_settings', row, 'forge_supply_settings')) {
+      supplyCount('copied')
+      continue
+    }
+
+    if (target.supplySettings) {
+      problem('supplies', 'industrial_supply_settings', row.id, '2.0 already has its own safety supplies settings; those are kept.')
+      supplyCount('skipped')
+      continue
+    }
+
+    const settings = map.mapSupplySettings(row)
+
+    sql.push(insert('public.forge_supply_settings', { organization_id: org, ...settings }, ' on conflict (organization_id) do nothing'))
+    link('industrial_supply_settings', row, 'forge_supply_settings', org)
+    supplyCount('toCopy')
+  }
+
+  const transferIds = new Map()
+
+  for (const row of source.supplyTransfers) {
+    supplyCount('source')
+    const done = supplyDone('industrial_supply_transfers', row, 'forge_supply_transfers')
+
+    if (done) {
+      transferIds.set(row.id, done)
+      supplyCount('copied')
+      continue
+    }
+
+    const from = roomIds.get(row.source_location_id)
+    const to = roomIds.get(row.destination_location_id)
+
+    if (!from || !to || from === to) {
+      problem('supplies', 'industrial_supply_transfers', row.id, `Not copied: transfer ${map.text(row.transfer_number)} is between supply rooms that weren't both copied.`)
+      supplyCount('skipped')
+      continue
+    }
+
+    const id = crypto.randomUUID()
+
+    sql.push(
+      insert('public.forge_supply_transfers', {
+        id,
+        organization_id: org,
+        transfer_number: supplyNumber('TRF', row.transfer_number, row, 'industrial_supply_transfers'),
+        from_supply_location_id: from,
+        to_supply_location_id: to,
+        note: map.text(row.notes) || null,
+        transferred_by: userRef(row.created_by),
+        transferred_at: row.created_at
+      })
+    )
+    transferIds.set(row.id, id)
+    link('industrial_supply_transfers', row, 'forge_supply_transfers', id)
+    supplyCount('toCopy')
+  }
+
+  // Issues: 1.0 kept each one as an ISSUE (or PPE_ISSUE) transaction with the recipient's name and signature on it.
+  const issueIds = new Map()
+
+  for (const row of source.supplyTransactions) {
+    if (!['ISSUE', 'PPE_ISSUE'].includes(map.text(row.transaction_type).toUpperCase())) continue
+    supplyCount('source')
+    const done = supplyDone('industrial_supply_transactions', row, 'forge_supply_issues')
+
+    if (done) {
+      issueIds.set(row.id, done)
+      supplyCount('copied')
+      continue
+    }
+
+    const roomSource = map.supplyMovementRoom(row)
+    const room = roomSource ? roomIds.get(roomSource) : null
+
+    if (!room || !itemIds.get(row.item_id) || (row.variant_id && !variantIds.get(row.variant_id))) {
+      supplyCount('skipped')
+      continue
+    }
+
+    const signature = source.supplySignatures.get(row.id) || null
+    const keptSignature = signature && /^data:image\//.test(signature) && signature.length <= 200000 ? signature : null
+
+    if (signature && !keptSignature) problem('supplies', 'industrial_supply_transactions', row.id, "The recipient's signature isn't an image 2.0 keeps (or is over 200 KB); the issue is copied without it.")
+    const id = crypto.randomUUID()
+
+    sql.push(
+      insert('public.forge_supply_issues', {
+        id,
+        organization_id: org,
+        issue_number: raw(`public.forge_supply_next_number(${lit(org)}, 'ISS')`),
+        supply_location_id: room,
+        location_id: roomLocation.get(roomSource),
+        personnel_id: row.personnel_id ? personnelIds.get(row.personnel_id) || null : null,
+        department_id: row.department_id ? sourceDepartment.get(row.department_id) || null : null,
+        recipient_name: (map.cleanName(row.recipient_printed_name) || personName.get(row.personnel_id) || 'Recipient not recorded in 1.0').slice(0, 200),
+        signature_data_url: keptSignature,
+        signed_at: keptSignature ? row.recipient_signed_at || row.created_at : null,
+        note: map.text(row.reason).slice(0, 1000) || null,
+        issued_by: userRef(row.performed_by),
+        issued_at: row.created_at
+      })
+    )
+    issueIds.set(row.id, id)
+    link('industrial_supply_transactions', row, 'forge_supply_issues', id)
+    supplyCount('toCopy')
+  }
+
+  // Purchase orders with their lines, then receipts. 1.0 kept no lines on a receipt: its line is the RECEIVE
+  // transaction written with it (same order, same room, within a minute).
+  const poIds = new Map()
+  const poRoom = new Map()
+  const poLineIds = new Map()
+  const poLinesBy = groupBy(source.supplyPurchaseOrderLines, 'purchase_order_id')
+
+  for (const row of source.supplyPurchaseOrders) {
+    supplyCount('source')
+    const done = supplyDone('industrial_supply_purchase_orders', row, 'forge_supply_purchase_orders')
+
+    if (done) {
+      poIds.set(row.id, done)
+      for (const line of poLinesBy.get(row.id) || []) {
+        const lineId = supplyDone('industrial_supply_purchase_order_items', line, 'forge_supply_purchase_order_lines')
+
+        if (lineId) poLineIds.set(`${row.id}|${line.item_id}|${line.variant_id || ''}`, lineId)
+      }
+      supplyCount('copied')
+      continue
+    }
+
+    const vendor = vendorIds.get(row.vendor_id)
+    const roomSource = placeIn(row.ship_to_location_id, row.site_id)
+
+    if (!vendor || !roomSource) {
+      problem('supplies', 'industrial_supply_purchase_orders', row.id, `Not copied: purchase order ${map.text(row.po_number)} has no ${!vendor ? 'vendor' : 'supply room'} that was copied.`)
+      supplyCount('skipped')
+      continue
+    }
+
+    const id = crypto.randomUUID()
+    const order = map.mapSupplyPurchaseOrder(row)
+
+    sql.push(
+      insert('public.forge_supply_purchase_orders', {
+        id,
+        organization_id: org,
+        ...order,
+        po_number: supplyNumber('PO', order.po_number, row, 'industrial_supply_purchase_orders'),
+        vendor_id: vendor,
+        supply_location_id: roomIds.get(roomSource),
+        location_id: roomLocation.get(roomSource),
+        created_by: userRef(row.requested_by),
+        approved_by: order.approved_at ? userRef(row.approved_by) : null
+      })
+    )
+    poIds.set(row.id, id)
+    poRoom.set(row.id, roomSource)
+    link('industrial_supply_purchase_orders', row, 'forge_supply_purchase_orders', id)
+    supplyCount('toCopy')
+
+    let lineNumber = 0
+
+    for (const line of poLinesBy.get(row.id) || []) {
+      const amounts = map.mapSupplyPurchaseOrderLine(line)
+      const item = itemIds.get(line.item_id) || null
+      const variant = item && line.variant_id ? variantIds.get(line.variant_id) || null : null
+
+      if (!amounts) {
+        problem('supplies', 'industrial_supply_purchase_order_items', line.id, `A line on ${order.po_number} ordered nothing; left out.`)
+        continue
+      }
+
+      const lineId = crypto.randomUUID()
+
+      lineNumber += 1
+      sql.push(
+        insert('public.forge_supply_purchase_order_lines', {
+          id: lineId,
+          organization_id: org,
+          purchase_order_id: id,
+          line_number: lineNumber,
+          item_id: item,
+          variant_id: variant,
+          description: item ? null : sourceItemName.get(line.item_id) || 'Item from 1.0',
+          ...amounts
+        })
+      )
+      poLineIds.set(`${row.id}|${line.item_id}|${line.variant_id || ''}`, lineId)
+      link('industrial_supply_purchase_order_items', line, 'forge_supply_purchase_order_lines', lineId)
+    }
+  }
+
+  const receiptOf = new Map()
+  const received = source.supplyTransactions.filter(row => map.text(row.transaction_type).toUpperCase() === 'RECEIVE' && row.related_po_id)
+  const matched = new Set()
+
+  for (const row of source.supplyReceipts) {
+    supplyCount('source')
+    if (supplyDone('industrial_supply_receipts', row, 'forge_supply_receipts')) {
+      supplyCount('copied')
+      continue
+    }
+
+    const po = poIds.get(row.purchase_order_id)
+    const roomSource = placeIn(row.location_id, null) || poRoom.get(row.purchase_order_id)
+
+    if (!po || !roomSource) {
+      problem('supplies', 'industrial_supply_receipts', row.id, `Not copied: receipt ${map.text(row.receipt_number)} is for a purchase order that wasn't copied.`)
+      supplyCount('skipped')
+      continue
+    }
+
+    const at = Date.parse(row.created_at)
+    const transaction = received
+      .filter(tx => tx.related_po_id === row.purchase_order_id && !matched.has(tx.id) && (!row.location_id || tx.destination_location_id === row.location_id) && Math.abs(Date.parse(tx.created_at) - at) <= 60000)
+      .sort((a, b) => Math.abs(Date.parse(a.created_at) - at) - Math.abs(Date.parse(b.created_at) - at))[0]
+    const id = crypto.randomUUID()
+
+    sql.push(
+      insert('public.forge_supply_receipts', {
+        id,
+        organization_id: org,
+        receipt_number: supplyNumber('RCT', row.receipt_number, row, 'industrial_supply_receipts'),
+        purchase_order_id: po,
+        supply_location_id: roomIds.get(roomSource),
+        location_id: roomLocation.get(roomSource),
+        received_on: map.localDate(row.created_at, timeZone),
+        note: [map.text(row.notes), map.text(row.source) && `Source in 1.0: ${map.text(row.source)}`].filter(Boolean).join('\n') || null,
+        received_by: userRef(row.received_by),
+        created_at: row.created_at
+      })
+    )
+    link('industrial_supply_receipts', row, 'forge_supply_receipts', id)
+    supplyCount('toCopy')
+
+    const lineId = transaction ? poLineIds.get(`${row.purchase_order_id}|${transaction.item_id}|${transaction.variant_id || ''}`) : null
+
+    if (!lineId || !(Math.abs(Number(transaction.quantity)) > 0)) {
+      problem('supplies', 'industrial_supply_receipts', row.id, `Receipt ${map.text(row.receipt_number)} is copied without its line: 1.0 recorded no stock received with it that matches a line of the order.`)
+      continue
+    }
+
+    matched.add(transaction.id)
+    sql.push(
+      insert('public.forge_supply_receipt_lines', {
+        id: crypto.randomUUID(),
+        organization_id: org,
+        receipt_id: id,
+        purchase_order_line_id: lineId,
+        item_id: itemIds.get(transaction.item_id) || null,
+        variant_id: transaction.variant_id ? variantIds.get(transaction.variant_id) || null : null,
+        quantity: Math.abs(Number(transaction.quantity)),
+        unit_cost: transaction.unit_cost === null || transaction.unit_cost === undefined ? null : Number(transaction.unit_cost),
+        lot_id: transaction.lot_id ? lotIds.get(transaction.lot_id) || null : null,
+        created_at: row.created_at
+      })
+    )
+    receiptOf.set(transaction.id, id)
+  }
+
+  // Inventory counts, each in one supply room (1.0's lines name theirs; a line in another room is left out).
+  const countIds = new Map()
+  const countLinesBy = groupBy(source.supplyCountLines, 'count_id')
+
+  for (const row of source.supplyCounts) {
+    supplyCount('source')
+    const done = supplyDone('industrial_supply_counts', row, 'forge_supply_counts')
+
+    if (done) {
+      countIds.set(row.id, done)
+      supplyCount('copied')
+      continue
+    }
+
+    const lines = countLinesBy.get(row.id) || []
+    const roomSource = placeIn(row.location_id || lines.find(line => roomIds.has(line.location_id))?.location_id, null)
+
+    if (!roomSource) {
+      problem('supplies', 'industrial_supply_counts', row.id, `Not copied: count ${map.text(row.count_number)} has no supply room that was copied.`)
+      supplyCount('skipped')
+      continue
+    }
+
+    const id = crypto.randomUUID()
+    const count = map.mapSupplyCount(row)
+
+    sql.push(
+      insert('public.forge_supply_counts', {
+        id,
+        organization_id: org,
+        ...count,
+        count_number: supplyNumber('CNT', count.count_number, row, 'industrial_supply_counts'),
+        supply_location_id: roomIds.get(roomSource),
+        location_id: roomLocation.get(roomSource),
+        category_id: row.category_id ? categoryRef.get(row.category_id) || null : null,
+        started_by: userRef(row.created_by),
+        submitted_by: count.submitted_at ? userRef(row.submitted_by) : null,
+        approved_by: count.completed_at ? userRef(row.approved_by) : null
+      })
+    )
+    countIds.set(row.id, id)
+    link('industrial_supply_counts', row, 'forge_supply_counts', id)
+    supplyCount('toCopy')
+
+    const seen = new Set()
+    let lineNumber = 0
+
+    for (const line of lines) {
+      const item = itemIds.get(line.item_id)
+      const variant = line.variant_id ? variantIds.get(line.variant_id) : null
+      const key = `${item}|${variant || ''}`
+
+      if (!item || (line.variant_id && !variant) || (line.location_id && line.location_id !== roomSource) || seen.has(key)) {
+        problem('supplies', 'industrial_supply_count_items', line.id, `A line on count ${count.count_number} is left out: ${!item || (line.variant_id && !variant) ? "its item wasn't copied" : seen.has(key) ? 'the item is counted twice' : 'it was counted in another supply room'}.`)
+        continue
+      }
+
+      seen.add(key)
+      lineNumber += 1
+      const expected = Number(line.expected_quantity) || 0
+      const counted = line.actual_quantity === null || line.actual_quantity === undefined || Number(line.actual_quantity) < 0 ? null : Number(line.actual_quantity)
+
+      sql.push(
+        insert('public.forge_supply_count_lines', {
+          id: crypto.randomUUID(),
+          organization_id: org,
+          count_id: id,
+          line_number: lineNumber,
+          item_id: item,
+          variant_id: variant,
+          expected,
+          counted,
+          note: map.text(line.notes) || null,
+          counted_at: counted === null ? null : line.updated_at || line.created_at,
+          adjusted: count.status === 'completed' && counted !== null && counted !== expected
+        })
+      )
+    }
+  }
+
+  // Requests, open or closed, with their lines and history. What 1.0 held for an open request is held in 2.0 too.
+  const requestLinesBy = groupBy(source.supplyRequestLines, 'request_id')
+  const requestEventsBy = groupBy(source.supplyRequestEvents, 'request_id')
+  const reservedBy = new Map()
+
+  for (const row of source.supplyRequests) {
+    supplyCount('source')
+    if (supplyDone('industrial_supply_requests', row, 'forge_supply_requests')) {
+      supplyCount('copied')
+      continue
+    }
+
+    const lines = requestLinesBy.get(row.id) || []
+    const itemRoom = lines.map(line => source.supplyItems.find(item => item.id === line.item_id)?.primary_location_id).find(room => roomIds.has(room))
+    const roomSource = placeIn(row.location_id, row.site_id) || itemRoom || null
+
+    if (!roomSource) {
+      problem('supplies', 'industrial_supply_requests', row.id, `Not copied: request ${map.text(row.request_number)} has no supply room that was copied.`)
+      supplyCount('skipped')
+      continue
+    }
+
+    const request = map.mapSupplyRequest(row)
+    const personnelId = row.personnel_id ? personnelIds.get(row.personnel_id) || null : null
+    let kind = request.requester_kind
+
+    if (kind === 'employee' && !personnelId) {
+      problem('supplies', 'industrial_supply_requests', row.id, `The employee on request ${request.request_number} wasn't copied; it is kept under their name as a visitor's request.`)
+      kind = 'visitor'
+    }
+
+    const id = crypto.randomUUID()
+    const room = roomIds.get(roomSource)
+
+    sql.push(
+      insert('public.forge_supply_requests', {
+        id,
+        organization_id: org,
+        ...request,
+        request_number: supplyNumber('SSR', request.request_number, row, 'industrial_supply_requests'),
+        requester_kind: kind,
+        supply_location_id: room,
+        location_id: roomLocation.get(roomSource),
+        personnel_id: personnelId,
+        department_id: row.department_id ? sourceDepartment.get(row.department_id) || null : null,
+        requester_name: (map.cleanName(row.contractor_name) || personName.get(row.personnel_id) || 'Requester in 1.0').slice(0, 200),
+        assigned_user_id: userRef(row.assigned_user_id),
+        requested_by: userRef(row.created_by),
+        approved_by: request.approved_at ? userRef(row.approved_by) : null
+      })
+    )
+    link('industrial_supply_requests', row, 'forge_supply_requests', id)
+    supplyCount('toCopy')
+
+    let lineNumber = 0
+
+    for (const line of lines) {
+      const amounts = map.mapSupplyRequestLine(line, request.status)
+
+      if (!amounts) {
+        problem('supplies', 'industrial_supply_request_items', line.id, `A line on request ${request.request_number} asked for nothing; left out.`)
+        continue
+      }
+
+      const item = line.item_id ? itemIds.get(line.item_id) || null : null
+      const variant = item && line.variant_id ? variantIds.get(line.variant_id) || null : null
+      const key = `${item}|${variant || ''}|${room}`
+
+      if (amounts.quantity_reserved > 0) {
+        if (item && heldLines.has(key)) reservedBy.set(key, (reservedBy.get(key) || 0) + amounts.quantity_reserved)
+        else {
+          problem('supplies', 'industrial_supply_request_items', line.id, `${amounts.quantity_reserved} held for request ${request.request_number} in 1.0 isn't held in 2.0: there is no stock of it in that supply room.`)
+          amounts.quantity_reserved = 0
+        }
+      }
+
+      lineNumber += 1
+      sql.push(
+        insert('public.forge_supply_request_lines', {
+          id: crypto.randomUUID(),
+          organization_id: org,
+          request_id: id,
+          line_number: lineNumber,
+          item_id: item,
+          variant_id: variant,
+          custom_name: item ? null : (map.cleanName(line.custom_item_name) || sourceItemName.get(line.item_id) || 'Item from 1.0').slice(0, 300),
+          ...amounts
+        })
+      )
+    }
+
+    for (const event of requestEventsBy.get(row.id) || []) {
+      sql.push(
+        insert('public.forge_supply_request_events', {
+          id: crypto.randomUUID(),
+          organization_id: org,
+          request_id: id,
+          ...map.mapSupplyRequestEvent(event),
+          actor_user_id: userRef(event.user_id),
+          actor_personnel_id: event.personnel_id ? personnelIds.get(event.personnel_id) || null : null
+        })
+      )
+    }
+  }
+
+  for (const [key, quantity] of reservedBy) {
+    const [item, variant, room] = key.split('|')
+
+    sql.push(
+      `update public.forge_supply_stock set reserved = reserved + ${lit(quantity)} where organization_id = ${lit(org)} and item_id = ${lit(item)} and variant_id is not distinct from ${lit(variant || null)} and supply_location_id = ${lit(room)};`
+    )
+  }
+
+  for (const [key, reserved] of stockReserved) {
+    if (reserved !== (reservedBy.get(key) || 0)) problem('supplies', 'industrial_supply_location_inventory', null, `1.0 held ${reserved} of one item for open requests, but its copied requests hold ${reservedBy.get(key) || 0}; 2.0 holds what the requests do.`)
+  }
+
+  // Kits and what should be in them.
+  const kitLinesBy = groupBy(source.supplyKitLines, 'kit_id')
+
+  for (const row of source.supplyKits) {
+    supplyCount('source')
+    if (supplyDone('industrial_supply_kits', row, 'forge_supply_kits')) {
+      supplyCount('copied')
+      continue
+    }
+
+    const roomSource = placeIn(row.location_id, null)
+
+    if (!roomSource) {
+      problem('supplies', 'industrial_supply_kits', row.id, `Not copied: kit ${map.text(row.kit_number)} is in no supply room that was copied.`)
+      supplyCount('skipped')
+      continue
+    }
+
+    const id = crypto.randomUUID()
+    const kit = map.mapSupplyKit(row)
+
+    sql.push(insert('public.forge_supply_kits', { id, organization_id: org, ...kit, kit_number: supplyNumber('KIT', kit.kit_number, row, 'industrial_supply_kits'), supply_location_id: roomIds.get(roomSource), location_id: roomLocation.get(roomSource) }))
+    link('industrial_supply_kits', row, 'forge_supply_kits', id)
+    supplyCount('toCopy')
+
+    const seen = new Set()
+
+    for (const line of kitLinesBy.get(row.id) || []) {
+      const item = itemIds.get(line.item_id)
+      const variant = line.variant_id ? variantIds.get(line.variant_id) : null
+      const expected = Number(line.expected_quantity)
+
+      if (!item || (line.variant_id && !variant) || !(expected > 0) || seen.has(`${item}|${variant || ''}`)) {
+        problem('supplies', 'industrial_supply_kit_items', line.id, `A line on kit ${kit.kit_number} is left out: ${!item || (line.variant_id && !variant) ? "its item wasn't copied" : !(expected > 0) ? 'it expects nothing' : 'the item is listed twice'}.`)
+        continue
+      }
+
+      seen.add(`${item}|${variant || ''}`)
+      sql.push(
+        insert('public.forge_supply_kit_contents', { id: crypto.randomUUID(), organization_id: org, kit_id: id, item_id: item, variant_id: variant, expected_quantity: expected, current_quantity: kit.status === 'ready' ? expected : 0 })
+      )
+    }
+  }
+
+  // Inspections of serialized units.
+  for (const row of source.supplyInspections) {
+    supplyCount('source')
+    if (supplyDone('industrial_supply_inspections', row, 'forge_supply_inspections')) {
+      supplyCount('copied')
+      continue
+    }
+
+    const serial = unitIds.get(row.serial_id)
+    const item = itemIds.get(row.item_id)
+
+    if (!serial || !item) {
+      problem('supplies', 'industrial_supply_inspections', row.id, `Not copied: the inspected ${!serial ? 'unit' : 'item'} wasn't copied.`)
+      supplyCount('skipped')
+      continue
+    }
+
+    const { photos, ...inspection } = map.mapSupplyInspection(row)
+
+    if (photos) problem('supplies', 'industrial_supply_inspections', row.id, `${photos} photo(s) on this inspection in 1.0 aren't copied; they stay in 1.0.`)
+    const id = crypto.randomUUID()
+
+    sql.push(
+      insert('public.forge_supply_inspections', {
+        id,
+        organization_id: org,
+        serial_id: serial,
+        item_id: item,
+        location_id: unitLocation.get(row.serial_id) || null,
+        ...inspection,
+        inspector_user_id: userRef(row.inspector_user_id),
+        inspector_personnel_id: row.inspector_personnel_id ? personnelIds.get(row.inspector_personnel_id) || null : null,
+        inspector_name: personName.get(row.inspector_personnel_id) || null
+      })
+    )
+    link('industrial_supply_inspections', row, 'forge_supply_inspections', id)
+    supplyCount('toCopy')
+  }
+
+  // Nothing in 1.0 wrote these; a company that has rows in them put them there some other way.
+  for (const [key, label] of [
+    ['supplyRecalls', 'recall'],
+    ['supplyPurchaseRequests', 'purchase request'],
+    ['supplyVendorItems', 'vendor price'],
+    ['supplyReorderRules', 'reorder rule']
+  ]) {
+    if (source[key].length) problem('supplies', SUPPLY_SOURCE[key], null, `${source[key].length} ${label} record(s) in 1.0 aren't copied: 1.0 had no screen that made them. Add them in 2.0 if they're still needed.`)
+  }
+
   // The history: one movement per 1.0 transaction, at its original time, with the stock before and after it.
   let reservations = 0
 
@@ -2213,6 +2832,10 @@ const buildPlan = ({ source, target, mapping, runId, operator, today }) => {
         unit_cost: row.unit_cost === null || row.unit_cost === undefined ? null : Number(row.unit_cost),
         reason: movement.reason ? movement.reason.slice(0, 1000) : null,
         performed_by: row.performed_by && userTarget.get(row.performed_by) ? raw(userTarget.get(row.performed_by)) : null,
+        issue_id: issueIds.get(row.id) || null,
+        transfer_id: row.related_transfer_id ? transferIds.get(row.related_transfer_id) || null : null,
+        receipt_id: receiptOf.get(row.id) || null,
+        count_id: row.related_count_id ? countIds.get(row.related_count_id) || null : null,
         created_at: row.created_at
       })
     )
@@ -2220,11 +2843,18 @@ const buildPlan = ({ source, target, mapping, runId, operator, today }) => {
     supplyCount('toCopy')
   }
 
-  if (reservations) problem('supplies', 'industrial_supply_transactions', null, `${reservations} reservation(s) left out: 2.0 reserves stock on open requests, which are not copied.`)
+  // 2.0 holds stock on the request lines themselves (copied above), so 1.0's reservation entries aren't history there.
+  if (reservations) problem('supplies', 'industrial_supply_transactions', null, `${reservations} reservation entr${reservations === 1 ? 'y' : 'ies'} in 1.0's stock history aren't copied as movements; what they held is held on the copied requests.`)
 
-  // Numbers copied from 1.0 (SSI-, FAS-, VEN-) mustn't be handed out again by 2.0.
+  // Numbers copied from 1.0 (SSI-, FAS-, VEN-, PO-, RCT-, CNT-, KIT-, TRF-) mustn't be handed out again by 2.0.
   if (counts.supplies.toCopy) {
-    for (const [kind, table, column] of [['SSI', 'forge_supply_items', 'item_number'], ['FAS', 'forge_supply_serials', 'asset_number'], ['VEN', 'forge_supply_vendors', 'vendor_number']]) {
+    for (const [kind, table, column] of [['SSI', 'forge_supply_items', 'item_number'], ['FAS', 'forge_supply_serials', 'asset_number'], ['VEN', 'forge_supply_vendors', 'vendor_number'],
+      ['PO', 'forge_supply_purchase_orders', 'po_number'],
+      ['RCT', 'forge_supply_receipts', 'receipt_number'],
+      ['CNT', 'forge_supply_counts', 'count_number'],
+      ['KIT', 'forge_supply_kits', 'kit_number'],
+      ['TRF', 'forge_supply_transfers', 'transfer_number']
+    ]) {
       sql.push(
         `insert into public.forge_supply_counters (organization_id, kind, last_value) select ${lit(org)}, ${lit(kind)}, coalesce(max((substring(${column} from '^${kind}-(\\d{1,9})$'))::integer), 0) from public.${table} where organization_id = ${lit(org)}` +
           ' on conflict (organization_id, kind) do update set last_value = greatest(public.forge_supply_counters.last_value, excluded.last_value);'
@@ -2289,6 +2919,15 @@ const TARGET_TABLES = {
   forge_supply_serials: 'public.forge_supply_serials',
   forge_supply_assignments: 'public.forge_supply_assignments',
   forge_supply_movements: 'public.forge_supply_movements',
+  forge_supply_transfers: 'public.forge_supply_transfers',
+  forge_supply_issues: 'public.forge_supply_issues',
+  forge_supply_purchase_orders: 'public.forge_supply_purchase_orders',
+  forge_supply_purchase_order_lines: 'public.forge_supply_purchase_order_lines',
+  forge_supply_receipts: 'public.forge_supply_receipts',
+  forge_supply_counts: 'public.forge_supply_counts',
+  forge_supply_requests: 'public.forge_supply_requests',
+  forge_supply_kits: 'public.forge_supply_kits',
+  forge_supply_inspections: 'public.forge_supply_inspections',
   forge_training_courses: 'public.forge_training_courses',
   forge_training_assignments: 'public.forge_training_assignments',
   forge_training_completions: 'public.forge_training_completions',

@@ -321,3 +321,26 @@ Run from `apps/web`:
   - Removing imported items and reversing imported stock.
   - The reminder log, and the cutover module.
 - **1.0 copy:** `node --experimental-strip-types scripts/legacy-migration/legacy-migration-db.cjs` (from the repository root) copies a seeded 1.0 company's supplies and checks the counts, notes, values and a second run.
+
+## Part 28e: the rest of 1.0's supply data, and a browser check of 28d
+
+### What changed
+
+- **Nothing has to be finished in 1.0 before the copy.** 28d copied the catalog, rooms, stock, lots, units, PPE and the stock history. The copy now also brings 1.0's requests (with their lines, history and what they hold), purchase orders with their lines and receipts, counts, kits, unit inspections, transfers, signed issues and the settings, open or closed. `docs/DATA_MIGRATION_1X.md` says how each is mapped.
+- **Signed issues are 2.0 issue records.** Each 1.0 issue keeps the recipient's printed name and signature, gets an `ISS-` number, and its movement points at it, as 2.0's own issues do.
+- **What open requests hold stays held.** The request line keeps its reserved amount and the stock's reserved goes up to match, so available stock is the same in 2.0 as in 1.0.
+- **Movements point at what caused them:** an issue, a transfer, a receipt or a count.
+- Recalls, purchase requests, vendor prices and reorder rules aren't copied: 1.0 had tables for them but nothing that filled them. Any rows found are reported.
+
+### Files
+
+- **1.0 copy:** `scripts/legacy-migration/forge1xMap.ts` (mappers for requests, lines, events, purchase orders, counts, kits, inspections and settings) and `migrate-tenant.cjs` (the `supplies` module reads 13 more 1.0 tables and the issue signatures).
+- **Browser check:** `apps/web/tests/port-s28d-supply-reports.spec.cjs`.
+
+### Tests
+
+- **1.0 copy:** `node --experimental-strip-types scripts/legacy-migration/legacy-migration-db.cjs` (from the repository root). The seeded company adds a second room and a transfer into it, a signed issue, a purchase order part received with its receipt, a count waiting for approval, an approved request holding stock (with a custom line), a contractor's fulfilled QR request, kits (one in a room that isn't copied), a failed inspection with a photo, settings and a recall. It checks each record, the links from movements, what stock is held, the notes, the numbering and a second run.
+- **Browser (28d):** from `apps/web`, `SMOKE_BASE_URL=http://localhost:3000 npx playwright test tests/port-s28d-supply-reports.spec.cjs --reporter=line --workers=1`. It covers three things:
+  - A person's page shows PPE they hold and their issue.
+  - Settings: a longer PPE warning, and the monthly department report becomes a scheduled saved report; the card then warns.
+  - Reporting lists the eight supply reports, and on-hand stock and PPE assigned show the item.
