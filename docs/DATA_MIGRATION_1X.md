@@ -2,7 +2,7 @@
 
 Phase 4 of [CONSOLIDATION_1X_INTO_2X_PLAN.md](CONSOLIDATION_1X_INTO_2X_PLAN.md). One 1.0 company (tenant) is copied into one 2.0 company (organization), then switched to 2.0 one module at a time.
 
-Covered so far: **structure** (sites, divisions, departments, positions), **users**, **personnel**, **incidents** (with their files), **OSHA** (cases and Form 300A), **corrective actions** and **forms** (with their submissions, and the photos 1.0 kept inside both), **safety supplies** and **training** (courses, assignments, completions and certificates). Other modules come later.
+Covered so far: **structure** (sites, divisions, departments, positions), **users**, **personnel**, **incidents** (with their files), **OSHA** (cases and Form 300A), **corrective actions** and **forms** (with their submissions, and the photos 1.0 kept inside both), **safety supplies**, **training** (courses, assignments, completions and certificates) and **scan** (QR codes, their scan log, equipment status changes made from a scan, and issue reports). Other modules come later.
 
 ## The tool
 
@@ -37,9 +37,9 @@ Output goes to `.legacy-migration/` (git-ignored), or `--out <dir>`, which may b
 3. **Review the mapping file** (below). Every OSHA division needs a location; `plan` refuses a file with a mistake in it and lists each one.
 4. **Plan.** Read the counts and the notes in the report. Notes say what was changed or left out and why (for example "No severity in 1.0; set to Minor. Review it.").
 5. **Apply.** Running it again later copies only what isn't copied yet, so it can be re-run after fixing 1.0 data or the mapping. The counts list files, photos and certificates on their own lines: files are switched with `incidents`, photos with `corrective_actions` and `forms`, certificates with `training`.
-6. **Spot-check in 2.0.** A few people, incidents, OSHA logs, corrective actions, form submissions and supply rooms, side by side with 1.0. Fix anything a note asked you to review.
+6. **Spot-check in 2.0.** A few people, incidents, OSHA logs, corrective actions, form submissions, supply rooms and QR codes, side by side with 1.0. Fix anything a note asked you to review.
 7. **Verify.** It must pass before anything is switched.
-8. **Switch** each module (`structure`, `users`, `personnel`, `incidents`, `osha`, `corrective_actions`, `forms`, `supplies`, `training`), after checking it with the company. Then point the company's users at 2.0 for that module.
+8. **Switch** each module (`structure`, `users`, `personnel`, `incidents`, `osha`, `corrective_actions`, `forms`, `supplies`, `training`, `scan`), after checking it with the company. Then point the company's users at 2.0 for that module. For `scan`, that means 1.0 sending its sticker links (`/scan/<token>`) to 2.0's `/v2/scan/<token>`: see [Scan](#what-happens-to-the-data).
 
 Between apply and switch, the company should stop entering data in 1.0 for those modules. If they don't, verify reports each record changed in 1.0 after it was copied. For most records it goes by 1.0's last-changed time. For users it compares their access and roles, and for Form 300A the details, because those can change without that time moving. **Records are copied once.** Bring the change across in 2.0 by hand, then run `verify --accept-changed yes`.
 
@@ -111,13 +111,22 @@ If PRM never used the form in 1.0, skip steps 2 to 5 and create it in 2.0 from [
   "oshaDivisions": { "Milling": "site:<1.0 site id>", "Shipping": "new", "Office": "<2.0 location id>" },
   "roles": { "tenant_admin": "company-administrator", "worker": "employee" },
   "defaultRole": "employee",
-  "oshaUnplaced": { "pending": "skip", "recordable": "skip", "notRecordable": "skip" }
+  "oshaUnplaced": { "pending": "skip", "recordable": "skip", "notRecordable": "skip" },
+  "scanUnplaced": "wait",
+  "scanEmployeeReturnToService": false
 }
 ```
 
 - **sites**: an existing 2.0 location, or `null` to create a location from the site. The draft matches by site key against location code, then by name. When it can't match, it creates a new location.
 - **oshaDivisions**: 1.0 keeps an OSHA 300 log (and a 300A) per *division*; 2.0 keeps them per *location*. Each division maps to a 2.0 location id, `site:<1.0 site id>` (the location that site becomes), or `new` (a location named after the division). The draft picks a location or site with the same name, otherwise `new`. A case with no division goes on its site's location; one with neither is placed as described under [OSHA cases](#what-happens-to-the-data).
 - **oshaUnplaced** (optional): where OSHA cases go that nothing in 1.0 places, by recordability (`pending`, `recordable`, `notRecordable`): `skip` (the default), a 2.0 location id, or `site:<1.0 site id>`. The draft sets all three to `skip`. Choosing a location is the company's decision: those cases join that location's OSHA 300 log. A skipped pending (undecided) draft is left out by design: its incident is still copied, and the OSHA decision can be made from it in 2.0. A skipped **recordable** case is never dropped quietly: plan and verify print it under *NEEDS A DECISION*, and `switch --module osha` is refused until `oshaUnplaced.recordable` names a location and `apply` and `verify` have run again. After changing the setting, `apply` again copies just those cases.
+- **scanUnplaced** (optional, default `wait`): what happens to an active 1.0 QR code (one with a sticker that still scans) that 2.0 has no place for yet. That's a QR on equipment or a vehicle, until those are copied, or on something 2.0 has no QR code for, such as a LOTO procedure or a supply kit. The choices:
+  - `wait`: not copied. Plan and verify print it under *NEEDS A DECISION*, and `switch --module scan` is refused. Copying what it points at first, then `apply` again, copies it.
+  - `leave`: not copied, with a note. Its sticker stops working when scan is switched.
+  - `location`: copied as a scan-menu QR on the location of its site (the QR's, or its target's), with a note. Its sticker then opens that location's menu: report an issue and history, but not the equipment's own actions.
+
+  This is the company's decision. Inactive and lost QRs 2.0 has no place for are only noted, under `wait` and `leave`.
+- **scanEmployeeReturnToService** (optional, default `false`): 1.0 let anyone who entered a valid employee number return equipment to service. 2.0 makes that a setting on each QR, off by default. `true` keeps 1.0's behaviour on every copied QR that allows return to service. This is the company's decision too.
 - **roles**: 1.0 role codes to 2.0 tenant roles (`company-owner`, `company-administrator`, `location-administrator`, `supervisor`, `employee`, `read-only`). The draft guesses from the code's name; check it. Users without a mapped role get `defaultRole`.
 
 ## What happens to the data
@@ -208,6 +217,28 @@ Each placed case gets a note saying how. What's still unplaced follows the mappi
 - **People** are found by their copied personnel record, else their 1.0 login, else their employee number ("EMP-0042" is 42). Anything for someone with no 2.0 record isn't copied, with a note.
 - 1.0's quiz attempts, progress, acknowledgements, groups, materials and kiosk links aren't copied.
 
+**Scan.** 1.0's QR codes (`qr_links`) become 2.0 QR codes that open the scan menu (port slice 10), with their scan log, the equipment status changes made from a scan, and issue reports. 1.0 printed its stickers as `<1.0 app>/scan/<token>`.
+- **Stickers keep working.** 1.0 kept only the sha256 of a sticker's token, and the copy keeps it on the QR (`legacy_token_hash`). 2.0's scan page takes a token that isn't one of 2.0's, finds the copied QR by that hash and opens it, and the in-app scanner reads 1.0 sticker links too. Two conditions: the QR is active in 2.0, and 1.0 sends `/scan/<token>` to 2.0's `/v2/scan/<token>` once scan is switched ([DEPLOY_2X_PRODUCTION_PLAN.md](DEPLOY_2X_PRODUCTION_PLAN.md), "Needed in 1.0"). Nothing is reprinted. The sealed copy of the token that 1.0 kept for reprinting isn't read.
+- **What a QR points at:**
+  - a site becomes its location;
+  - a form becomes the copied form;
+  - equipment (`EQUIPMENT`, `MACHINE`, `TOOL`) becomes the copied asset, and a vehicle the copied fleet vehicle.
+
+  Equipment and vehicles aren't copied by this tool yet, so their QRs wait, and so does anything 2.0 has no QR code for (LOTO procedures, supply items, kits, units and rooms, training, the emergency text sign-up). An active one follows the mapping file's `scanUnplaced`: by default it blocks switching scan until it has a place or the company decides. Once equipment or vehicles are copied, `apply` again copies their QRs, scan log and status changes.
+- **The QR:** 1.0's display code (`QR-A1B2C3`, printed on the sticker) is its QR number, unless 2.0 already uses it; then it gets 2.0's next number, with a note, and the sticker still scans. 2.0's numbering carries on after copied `QR-000123`-style numbers. Name, description, scan count and last scan are kept.
+- **Status:** active stays active. Inactive, lost, damaged and replaced become disabled, and archived stays archived. A QR deleted in 1.0 isn't copied.
+- **Access:** 1.0's public modes become "anyone can report an issue; employee number for the rest". Employee-number modes become "employee number or sign-in", and sign-in only stays sign-in only.
+- **Actions:** report issue, out of service, return to service, history and LOTO keep 1.0's switches (unset is on in both). A failed inspection item takes equipment out of service, as it did in 1.0. Return to service by an employee follows `scanEmployeeReturnToService`. 1.0's inspection checklists aren't copied (1.0's inspection templates aren't), so a QR with one gets a note to choose a 2.0 checklist. So does a QR that linked to a LOTO procedure, JSA, document, training assignment or safety data sheet, which 2.0's menu doesn't carry.
+- **Scan log:** each 1.0 scan event becomes a 2.0 scan-log entry with its time, action (the menu opening is 2.0's "scanned"), result, person and login. An issue report's entry links to its corrective action. 2.0's log entries have no uuid, so each carries its 1.0 id (`metadata.forge_1x_id`), which the link and verify go by. Scans of QRs that weren't copied aren't, with one note. A sticker scanned in 1.0 after the copy isn't a change to the QR: verify asks for the new scan to be copied, and `apply` copies it and catches the QR's counters up. A change to a QR's settings in 1.0 is a change, as for other records.
+- **Equipment status changes:** 1.0 kept "taken out of service" and "returned to service" from a scan only in its QR audit log. Each becomes a row in the asset's status history (from, to, reason, notes, who, when, from a scan or an issue report), once the equipment's QR is copied. The rest of that audit log (created, token issued, settings changed and so on) stays in 1.0, with one note. Each copied QR keeps its whole 1.0 record.
+- **Issue reports:** 1.0 kept each as a corrective action, which `corrective_actions` copies. The scan copy also lists it under its QR in 2.0's scan issues, with:
+  - title, description, priority, category and "immediate hazard";
+  - whether it took the equipment out of service (from 1.0's scan log);
+  - the reporter, and the corrective action.
+
+  Its photos are the ones the corrective action's copy uploaded to `forge-evidence` (see [Photos](#photos-kept-inside-records)), which verify checks are in storage. Photos the CAPA copy couldn't bring across aren't on the report either.
+- **Not copied:** inspections started from a scan (1.0's inspections aren't copied yet), 1.0's QR versions and its older scan tables from the Firebase import (`industrial_scan_*`), which nothing in 1.0 read. Any rows are counted in a note.
+
 **Not copied yet:** the other modules, and their files (inspection photos, discipline documents, messaging attachments). Every copied 1.0 row is kept whole in `forge_legacy_links.snapshot`, so nothing 2.0 has no field for is lost. That table, the runs and the cutover records are readable only by the server.
 
 ## Running it on Aurora
@@ -247,7 +278,7 @@ Each is one `aws ecs run-task` on the cluster `forge-<env>-ecs-platform`, launch
 
 **Database logins** (an administrator sets them up once; neither is a superuser):
 - `forge2_migrator`, created by the platform shim; ops sets its password and stores it in the secret. The copy writes 2.0 as this login, which owns every `forge2` object. It needs `TEMP` on the database (PUBLIC has it by default) for the copy's temporary table of users.
-- A 1.0 read-only login for the copy, e.g. `forge2_copy_reader`: `CONNECT`, `USAGE` on schema `public`, and `SELECT` on the tables the copy reads (`tenants`, `tenant_settings`, `users`, `persons`, `authentication_identities`, `user_tenant_memberships`, `membership_role_assignments`, `roles`, `forge_documents`, and the `industrial_*` tables of the copied modules, including `industrial_training_records`, `industrial_training_sources`, `industrial_training_assignments`, `industrial_training_assignment_assignees` and `industrial_training_completions`). No `BYPASSRLS`: 1.0 forces row level security on these tables, and the copy reads as the company it is copying.
+- A 1.0 read-only login for the copy, e.g. `forge2_copy_reader`: `CONNECT`, `USAGE` on schema `public`, and `SELECT` on the tables the copy reads (`tenants`, `tenant_settings`, `users`, `persons`, `authentication_identities`, `user_tenant_memberships`, `membership_role_assignments`, `roles`, `forge_documents`, and the `industrial_*` tables of the copied modules, including `industrial_training_records`, `industrial_training_sources`, `industrial_training_assignments`, `industrial_training_assignment_assignees` and `industrial_training_completions`, and for scan `qr_links`, `qr_link_versions`, `industrial_qr_link_scan_events`, `industrial_qr_link_audit_events`, the four `industrial_scan_*` tables, `industrial_equipment`, `industrial_fleet_vehicles` and `industrial_loto_procedures`). No `BYPASSRLS`: 1.0 forces row level security on these tables, and the copy reads as the company it is copying.
 
 **IAM** (the task role; the execution role only pulls the image and writes the log):
 - `secretsmanager:GetSecretValue` on the two secrets, and `kms:Decrypt` on their key through Secrets Manager (`kms:ViaService` = `secretsmanager.us-east-1.amazonaws.com`).
@@ -265,7 +296,7 @@ node --experimental-strip-types --test scripts/legacy-migration/forge1xMap.test.
 node --experimental-strip-types scripts/legacy-migration/legacy-migration-db.cjs
 ```
 
-The first builds an empty 1.0 database (`forge1x_source`) in the local Supabase container from all of 1.0's migrations (about a minute). The second tests the field mapping. The third seeds a 1.0 company with the awkward cases real data has (including unplaced OSHA drafts, training of both kinds and inline photos; uploads go to a temporary folder), runs inventory → plan → apply → apply again → verify → switch against a throwaway 2.0 company, checks the results, and removes both companies. Against your own local copy of a 1.0 company, pass `--source-db forge1x_source` instead of setting `FORGE_1X_DATABASE_URL`.
+The first builds an empty 1.0 database (`forge1x_source`) in the local Supabase container from all of 1.0's migrations (about a minute). The second tests the field mapping. The third seeds a 1.0 company with the awkward cases real data has (including unplaced OSHA drafts, training of both kinds, inline photos, and QR codes on a site, on equipment not copied yet and on a LOTO procedure; uploads go to a temporary folder), runs inventory → plan → apply → apply again → verify → switch against a throwaway 2.0 company, checks the results, and removes both companies. Against your own local copy of a 1.0 company, pass `--source-db forge1x_source` instead of setting `FORGE_1X_DATABASE_URL`.
 
 On an Aurora-shaped database (plain Postgres 15 with pgvector, no Supabase), with 1.0 and 2.0 in one database as in production:
 

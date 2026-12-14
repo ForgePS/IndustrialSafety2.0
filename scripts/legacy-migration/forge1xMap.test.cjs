@@ -440,3 +440,131 @@ test('training LMS: courses, assignments and graded completions', () => {
   assert.equal(map.trainingResult('Incomplete'), 'incomplete')
   assert.equal(map.trainingResult(''), 'completed')
 })
+
+test('scan: where a 1.0 QR goes in 2.0, its status and access', () => {
+  const id = '11111111-1111-4111-8111-111111111111'
+
+  assert.equal(map.scanPlacement('LOCATION', id).placement.type, 'location')
+  assert.deepEqual(map.scanPlacement('machine', id).placement, { type: 'asset', sourceTable: 'industrial_equipment', targetTable: 'forge_assets', waitsFor: 'equipment' })
+  assert.equal(map.scanPlacement('VEHICLE', id).placement.targetTable, 'forge_fleet_vehicles')
+  assert.match(map.scanPlacement('LOTO_PROCEDURE', id).reason, /LOTO procedure from its equipment's QR code/)
+  assert.match(map.scanPlacement('SUPPLY_KIT', id).reason, /request stations/)
+  assert.match(map.scanPlacement('EMERGENCY_SMS_SIGNUP', id).reason, /emergency text sign-up/)
+  assert.match(map.scanPlacement('WIDGET', id).reason, /no QR code for a widget/)
+  assert.match(map.scanPlacement('EQUIPMENT', '').reason, /points at nothing/)
+
+  assert.equal(map.scanAccessMode('PUBLIC_ACTION'), 'public_report', '1.0 let anyone report an issue on public QRs')
+  assert.equal(map.scanAccessMode('public-limited'), 'public_report')
+  assert.equal(map.scanAccessMode('EMPLOYEE_NUMBER'), 'employee_number')
+  assert.equal(map.scanAccessMode('AUTHENTICATED_RECORD'), 'employee_number')
+  assert.equal(map.scanAccessMode('AUTHENTICATED_ONLY'), 'signed_in')
+  assert.equal(map.scanAccessMode(null), 'signed_in', "1.0's default")
+
+  assert.equal(map.scanStatus({ status: 'ACTIVE' }), 'active')
+  assert.equal(map.scanStatus({ status: 'LOST' }), 'disabled')
+  assert.equal(map.scanStatus({ status: 'REPLACED' }), 'disabled')
+  assert.equal(map.scanStatus({ status: 'ARCHIVED' }), 'archived')
+  assert.equal(map.scanStatus({ status: 'ACTIVE', archived_at: '2025-01-01' }), null, 'deleted in 1.0')
+  assert.equal(map.isLiveScanQr({ status: 'ACTIVE', token_hash: 'ab' }), true)
+  assert.equal(map.isLiveScanQr({ status: 'ACTIVE', token_hash: null }), false, 'never issued a token: no sticker')
+  assert.equal(map.isLiveScanQr({ status: 'INACTIVE', token_hash: 'ab' }), false)
+
+  assert.equal(map.scanQrNumber('qr-a1b2c3'), 'QR-A1B2C3', 'the code printed on the sticker')
+  assert.equal(map.scanQrNumber(''), null)
+  assert.equal(map.scanQrNumber('has spaces'), null)
+})
+
+test("scan: a 1.0 QR's action menu as 2.0's", () => {
+  const plain = map.mapScanConfig({})
+
+  assert.deepEqual(plain.config, {
+    reportIssue: true,
+    inspectionTemplates: {},
+    markOutOfService: true,
+    returnToService: true,
+    employeeReturnToService: false,
+    outOfServiceOnFailedInspection: true,
+    history: true,
+    lotoView: true,
+    formTemplateIds: []
+  }, 'a switch 1.0 left unset is on, as in 2.0')
+  assert.deepEqual(plain.notes, [])
+
+  const set = map.mapScanConfig({ report_issue: 'false', allowHistoryAccess: false, viewLoto: 0, returnToService: true, dailyInspection: true, weeklyInspection: false, inspectionTemplates: { DAILY: 't-1', weekly: 't-2' }, jsaId: 'j-1' }, { employeeReturnToService: true })
+
+  assert.equal(set.config.reportIssue, false)
+  assert.equal(set.config.history, false)
+  assert.equal(set.config.lotoView, false)
+  assert.equal(set.config.employeeReturnToService, true, 'the mapping file kept 1.0 behaviour')
+  assert.deepEqual(set.config.inspectionTemplates, {}, "1.0's checklists aren't copied")
+  assert.deepEqual(set.notes, [
+    "Its daily inspection checklist in 1.0 isn't copied (1.0's inspection templates aren't): choose a 2.0 checklist on the QR code.",
+    "It linked to a JSA in 1.0, which 2.0's scan menu doesn't carry."
+  ], 'the weekly checklist was turned off, so no note')
+  assert.equal(map.mapScanConfig({ returnToService: false }, { employeeReturnToService: true }).config.employeeReturnToService, false, 'no return to service at all')
+  assert.equal(map.scanQrSettings({ label: 'A', scan_count: 1, updated_at: 'x' }), map.scanQrSettings({ label: 'A', scan_count: 9, updated_at: 'y' }), 'a scan is not a change')
+  assert.notEqual(map.scanQrSettings({ label: 'A' }), map.scanQrSettings({ label: 'B' }))
+})
+
+test('scan: the scan log, equipment status changes and issue reports', () => {
+  const event = map.mapScanEvent({ id: 'e1', action: 'REPORT_ISSUE', result: 'OK', anonymous: true, metadata: { correctiveActionId: 'ca-1', markOutOfService: false }, scanned_at: '2025-08-03T12:00:00Z' })
+
+  assert.equal(event.action, 'report_issue')
+  assert.equal(event.result, 'ok')
+  assert.equal(event.correctiveActionId, 'ca-1')
+  assert.deepEqual(event.metadata, { correctiveActionId: 'ca-1', markOutOfService: false, forge_1x_id: 'e1', forge_1x_action: 'REPORT_ISSUE', anonymous: true })
+  assert.equal(event.scanned_at, '2025-08-03T12:00:00.000Z')
+  assert.equal(map.mapScanEvent({ id: 'e2', action: 'CONTEXT' }).action, 'open', "the scan menu opening is 2.0's scan")
+  assert.equal(map.mapScanEvent({ id: 'e3', action: null, response_status: 404 }).result, 'failed', 'Firebase-era entries have no action')
+  assert.equal(map.mapScanEvent({ id: 'e4', action: 'SMS_SIGNUP', result: 'DENIED' }).result, 'denied')
+  assert.equal(map.mapScanEvent({ id: 'e5', action: 'SOMETHING_NEW' }).action, 'something_new')
+
+  assert.deepEqual(map.scanStatusChange({ event_type: 'ASSET_MARKED_OUT_OF_SERVICE', event_at: '2025-08-03T12:00:00Z', details: { reason: 'Leak', personnelId: 'p1', personnelName: 'Sam Ortiz', source: 'QR_ISSUE' } }), {
+    from_status: 'active',
+    to_status: 'out_of_service',
+    reason: 'Leak',
+    notes: null,
+    source: 'qr_issue',
+    personnelId: 'p1',
+    actor_name: 'Sam Ortiz',
+    changed_at: '2025-08-03T12:00:00.000Z'
+  })
+  assert.equal(map.scanStatusChange({ event_type: 'ASSET_RETURNED_TO_SERVICE', details: { notes: 'Fixed' }, event_at: '2025-08-04T12:00:00Z' }).to_status, 'active')
+  assert.equal(map.scanStatusChange({ event_type: 'TOKEN_ISSUED' }), null)
+
+  const issue = { id: 'ca-1', parent_entity_type: 'QR_ISSUE', parent_entity_id: 'qr-1', title: 'Leak at pump 3', description: 'Oil on the floor', priority: 'HIGH', assigned_personnel_id: 'p1', source_payload: JSON.stringify({ source: 'QR_ISSUE', qrLinkId: 'qr-1', category: 'Leak', immediateHazard: true, reporterName: 'Sam Ortiz', reporterPersonnelId: 'p1' }), created_at: '2025-08-03T12:00:00Z' }
+
+  assert.equal(map.isScanIssue(issue), true)
+  assert.equal(map.isScanIssue({ parent_entity_type: 'INSPECTION' }), false)
+  assert.equal(map.scanIssueQrId(issue), 'qr-1')
+  assert.equal(map.scanIssueQrId({ parent_entity_type: 'QR_ISSUE', parent_entity_id: 'qr-2', source_payload: {} }), 'qr-2')
+  assert.deepEqual(map.mapScanIssue(issue), {
+    title: 'Leak at pump 3',
+    description: 'Oil on the floor',
+    priority: 'high',
+    category: 'Leak',
+    immediate_hazard: true,
+    anonymous: false,
+    reporter_name: 'Sam Ortiz',
+    reporterPersonnelId: 'p1',
+    created_at: '2025-08-03T12:00:00.000Z'
+  })
+  const anonymous = map.mapScanIssue({ title: '', priority: 'P1', source_payload: { anonymous: true, reporterName: 'Anonymous scanner' } })
+
+  assert.equal(anonymous.anonymous, true)
+  assert.equal(anonymous.reporter_name, null, "1.0's placeholder name isn't a name")
+  assert.equal(anonymous.priority, 'medium')
+  assert.equal(anonymous.description, 'Issue reported from a QR scan', 'the title stands in for a missing description')
+})
+
+test('scan: the mapping file settings', () => {
+  const base = { sourceTenantId: 't', organizationId: 'o', sites: {}, oshaDivisions: {}, roles: {}, defaultRole: 'employee' }
+  const known = { locationIds: [], siteIds: [], divisions: [], roleCodes: [] }
+
+  assert.deepEqual(map.checkMapping(base, known), [], 'both are optional')
+  assert.deepEqual(map.checkMapping({ ...base, scanUnplaced: 'location', scanEmployeeReturnToService: true }, known), [])
+  assert.deepEqual(map.checkMapping({ ...base, scanUnplaced: 'skip', scanEmployeeReturnToService: 'yes' }, known), [
+    'scanUnplaced: "skip" isn\'t one of wait, leave, location.',
+    'scanEmployeeReturnToService: must be true or false.'
+  ])
+})

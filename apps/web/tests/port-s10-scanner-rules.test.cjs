@@ -233,3 +233,17 @@ test('extractTokenFromQrText', () => {
   assert.equal(rules.extractTokenFromQrText(null), null)
   assert.equal(rules.scanPath(token), `/scan/${token}`)
 })
+
+test('1.0 sticker tokens: kept as printed, so the scan page can find the QR copied from them', () => {
+  // 1.0's generatePublicToken: 24 random bytes as base64url.
+  const legacy = 'Ab3_x-9QzLm2Pq7Rs1Tu4Vw6Xy8Za0Bc'
+
+  assert.equal(rules.isLegacyQrToken(legacy), true)
+  assert.equal(rules.isLegacyQrToken('a1'.repeat(24)), false, "2.0's own token")
+  assert.equal(rules.isLegacyQrToken('short'), false)
+  assert.equal(rules.isLegacyQrToken('has space in it 123'), false)
+  assert.equal(rules.extractTokenFromQrText(`https://producersrice.forgeindustrialsafety.com/scan/${legacy}`), legacy, 'case kept')
+  assert.equal(rules.extractTokenFromQrText(`https://producersrice.forgeindustrialsafety.com/scan/${legacy}?src=sticker`), legacy)
+  assert.equal(rules.extractTokenFromQrText(`https://producersrice.forgeindustrialsafety.com/q/${legacy}`), null, '1.0 printed /scan/ only')
+  assert.equal(rules.extractTokenFromQrText(legacy), null, 'a bare word is too ambiguous to be a 1.0 token')
+})

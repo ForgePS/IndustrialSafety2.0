@@ -146,14 +146,16 @@ New workflow `deploy-2x.yml`, using GitHub OIDC to a deploy role scoped to the V
    - training — done: LMS courses, assignments and graded completions, and training records with their completion dates, scores, certificate numbers, expiry and certificate files, as a `training` module the copy can verify and switch. The copy's 1.0 read-only login needs `SELECT` on the five `industrial_training_*` tables it reads. Not copied: course content (sections, quizzes, materials), quiz attempts, progress, groups and kiosk links; rebuild PRM's course content in 2.0 before assigning those courses again;
    - re-run the PRM trial (plan → apply → verify on the local copy) with these, and review the new training and photo notes;
    - add PRM's MVR consent policy text;
-   - the remaining modules, Scan next.
+   - Scan — done: QR codes, their scan log, equipment status changes made from a scan and issue reports, as a `scan` module the copy can verify and switch. 1.0 stickers keep working through the hash of their token. Migration `20261222100000_legacy_scan_migration.sql` adds that hash to `forge_qr_codes`. The copy's read-only login needs `SELECT` on the scan tables listed in DATA_MIGRATION_1X.md. Two company decisions are in the mapping file: `scanUnplaced` and `scanEmployeeReturnToService`. QRs on equipment and vehicles wait until those modules are copied;
+   - the remaining modules next. Equipment comes first: most of PRM's QR codes are likely on equipment, and scan can't be switched while active ones wait.
 
 ## Needed in 1.0
 
 - **Sign-in must honour `next`,** so `/v2` links survive the login redirect.
 - **Token revocation:** signing out of 1.0 must end the 2.0 session too.
+- **Sticker links, once a company's scan is switched:** 1.0 printed QR stickers as `<1.0 app>/scan/<token>`. Those requests must go to `/v2/scan/<token>` (a redirect in the industrial web app or at the load balancer, for that company's host). 2.0 finds the copied QR by the token's hash (DATA_MIGRATION_1X.md, "Scan").
 
-Both are small changes to platform-api and the industrial web app. They ship through 1.0's existing production scripts.
+All three are small changes to platform-api and the industrial web app. They ship through 1.0's existing production scripts.
 
 ## Rollout
 

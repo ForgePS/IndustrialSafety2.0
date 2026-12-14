@@ -7,7 +7,7 @@ import { getEffectiveTenantAccess } from '@/lib/forgeEffectiveAccess'
 import { vehicleDisplayName } from '@/lib/forgeFleetRules'
 import { optionalUserId } from '@/lib/platform/identity'
 import type { QrActionConfig, ScanAccessMode, ScanEventAction, ScanTargetType, ScanViewer } from '@/lib/forgeScanRules'
-import { QR_TOKEN_PATTERN, allowsEmployeeIdentification, parseQrActionConfig, parseScanAccessMode, personnelDisplayName } from '@/lib/forgeScanRules'
+import { QR_TOKEN_PATTERN, allowsEmployeeIdentification, isLegacyQrToken, parseQrActionConfig, parseScanAccessMode, personnelDisplayName } from '@/lib/forgeScanRules'
 
 /**
  * Port slice 10: server side of the public scan page (/scan/<token>). Server only.
@@ -107,6 +107,24 @@ export const scanMenuTargetInput = (target: ScanTarget) => ({
   mfgStatus: target.type === 'mfg_line' ? target.status : null,
   supplyStationStatus: target.type === 'supply_station' ? target.status : null
 })
+
+/**
+ * The token of the active QR copied from the 1.0 QR whose sticker carries `token`, or null. 1.0 kept only the sha256
+ * of its tokens, and the copy keeps that hash (scripts/legacy-migration/migrate-tenant.cjs).
+ */
+export const findQrTokenForLegacyToken = async (token: string): Promise<string | null> => {
+  if (!isLegacyQrToken(token)) return null
+
+  const { data } = await db()
+    .from('forge_qr_codes')
+    .select('token')
+    .eq('legacy_token_hash', createHash('sha256').update(token).digest('hex'))
+    .eq('status', 'active')
+    .is('archived_at', null)
+    .maybeSingle()
+
+  return data?.token || null
+}
 
 /** The active, unexpired QR for a token, or null. */
 export const loadScanQr = async (token: string): Promise<ScanQr | null> => {
