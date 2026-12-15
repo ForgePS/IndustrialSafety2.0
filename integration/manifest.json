@@ -3707,6 +3707,38 @@
       "sensitive": true
     },
     {
+      "key": "personnel.discipline.manage",
+      "feature": "personnel",
+      "group": "Personnel",
+      "action": "discipline_manage",
+      "scopes": [
+        "own",
+        "assigned",
+        "location",
+        "division",
+        "organization"
+      ],
+      "defaultScope": "organization",
+      "tenantAssignable": true,
+      "sensitive": true
+    },
+    {
+      "key": "personnel.discipline.view",
+      "feature": "personnel",
+      "group": "Personnel",
+      "action": "discipline_view",
+      "scopes": [
+        "own",
+        "assigned",
+        "location",
+        "division",
+        "organization"
+      ],
+      "defaultScope": "organization",
+      "tenantAssignable": true,
+      "sensitive": true
+    },
+    {
       "key": "personnel.edit",
       "feature": "personnel",
       "group": "Personnel",
@@ -6124,6 +6156,7 @@
       "/imports/upload",
       "/incidents",
       "/incidents/[id]",
+      "/incidents/[id]/medical-refusal/print",
       "/incidents/[id]/rca/print",
       "/incidents/create",
       "/inspections",
