@@ -13,6 +13,8 @@ import IncidentEquipment from '../IncidentEquipment'
 import IncidentCrossModuleActions from '../IncidentCrossModuleActions'
 import IncidentOshaPanel from '../IncidentOshaPanel'
 import IncidentRcaSection from '../IncidentRcaSection'
+import MedicalRefusalDetails from '../MedicalRefusalDetails'
+import { medicalRefusalHasContent, parseMedicalRefusal } from '@/lib/forgeMedicalRefusalRules'
 import type { IncidentFormValues } from '../actions'
 import { oshaRecordWithinScope } from '@/lib/forgeOsha'
 import { OSHA_RECORDABILITY_LABELS } from '@/lib/forgeOshaRules'
@@ -274,6 +276,9 @@ const IncidentDetailPage = async ({ params }: { params: Promise<{ id: string }> 
     ? new Date(incident.occurred_at).toISOString().slice(0, 16)
     : ''
 
+  const parsedRefusal = parseMedicalRefusal(incident.medical_refusal)
+  const medicalRefusal = medicalRefusalHasContent(parsedRefusal) ? parsedRefusal : null
+
   const values: IncidentFormValues = {
     incident_type: incident.incident_type,
     occurred_at: localDateTime,
@@ -303,6 +308,14 @@ const IncidentDetailPage = async ({ params }: { params: Promise<{ id: string }> 
           <p className='text-textSecondary mt-2'>{incident.summary}</p>
         </div>
         <div className='flex flex-wrap items-center gap-2'>
+          {medicalRefusal ? (
+            <Link
+              className='text-primary text-sm font-semibold hover:underline'
+              href={`/incidents/${incident.id}/medical-refusal/print`}
+            >
+              Print refusal acknowledgment
+            </Link>
+          ) : null}
           <IncidentCrossModuleActions
             incidentId={incident.id}
             canCreateRisk={canCreateRisk}
@@ -352,6 +365,7 @@ const IncidentDetailPage = async ({ params }: { params: Promise<{ id: string }> 
           form={form}
           incidentId={incident.id}
           initialValues={values}
+          initialMedicalRefusal={medicalRefusal}
           locations={(locations || []).map((item: any) => ({
             id: item.id,
             label: item.code ? item.name + ' (' + item.code + ')' : item.name
@@ -385,6 +399,8 @@ const IncidentDetailPage = async ({ params }: { params: Promise<{ id: string }> 
           </CardContent>
         </Card>
       )}
+
+      {medicalRefusal && !canEdit ? <MedicalRefusalDetails incidentId={incident.id} refusal={medicalRefusal} /> : null}
 
       {wcCases ? (
         <Card data-testid='incident-wc-panel'>

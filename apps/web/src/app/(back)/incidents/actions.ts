@@ -4,6 +4,7 @@ import { revalidatePath } from 'next/cache'
 import { createServiceRoleClient } from '@repo/supabase/server'
 import { getEffectiveForm } from '@/lib/forgeForms'
 import { incidentWithinScope } from '@/lib/forgeIncidents'
+import { medicalRefusalForSave } from '@/lib/forgeMedicalRefusalRules'
 import { createRecordLink } from '@/lib/forgeRecordLinks'
 import { createRisk } from '@/lib/forgeRiskRegister'
 import { personnelRecordWithinScope } from '@/lib/forgeScope'
@@ -191,7 +192,7 @@ const writeAudit = async ({
   })
 }
 
-export const createIncident = async (values: IncidentFormValues) => {
+export const createIncident = async (values: IncidentFormValues, medicalRefusal?: unknown) => {
   const context = await requireTenantPermission('incidents.create')
   const organizationId = context.activeOrganization.id
   const validation = await validateConfiguredForm({ organizationId, values })
@@ -199,6 +200,9 @@ export const createIncident = async (values: IncidentFormValues) => {
   if ('error' in validation) return validation
 
   const payload = buildPayload(values)
+  const refusal = medicalRefusalForSave(payload.incident_type, medicalRefusal)
+
+  if (!refusal.ok) return { error: refusal.error }
 
   if (!payload.occurred_at || !payload.summary) {
     return { error: 'Date & Time and Summary are required.' }
@@ -258,6 +262,7 @@ export const createIncident = async (values: IncidentFormValues) => {
       incident_number: incidentNumber,
       status: 'draft',
       ...payload,
+      medical_refusal: refusal.value,
       occurred_at: occurredAt.toISOString(),
       reported_by_user_id: context.user.id,
       created_by: context.user.id,
@@ -302,10 +307,12 @@ export const createIncident = async (values: IncidentFormValues) => {
 
 export const updateIncident = async ({
   incidentId,
-  values
+  values,
+  medicalRefusal
 }: {
   incidentId: string
   values: IncidentFormValues
+  medicalRefusal?: unknown
 }) => {
   const context = await requireTenantPermission('incidents.edit')
   const organizationId = context.activeOrganization.id
@@ -338,6 +345,10 @@ export const updateIncident = async ({
   const payload = buildPayload(values)
   if (!payload.occurred_at || !payload.summary) return { error: 'Date & Time and Summary are required.' }
 
+  const refusal = medicalRefusalForSave(payload.incident_type, medicalRefusal)
+
+  if (!refusal.ok) return { error: refusal.error }
+
   const occurredAt = new Date(payload.occurred_at)
   if (Number.isNaN(occurredAt.getTime())) return { error: 'Incident Date & Time is invalid.' }
 
@@ -369,6 +380,7 @@ export const updateIncident = async ({
     .from('forge_incidents')
     .update({
       ...payload,
+      medical_refusal: refusal.value,
       occurred_at: occurredAt.toISOString(),
       updated_by: context.user.id,
       updated_at: new Date().toISOString()

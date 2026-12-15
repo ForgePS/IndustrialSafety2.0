@@ -12,6 +12,13 @@ import { Textarea } from '@repo/ui/components/ui/textarea'
 import { toast } from '@repo/ui/utils/toast'
 import { createIncident, updateIncident } from './actions'
 import type { IncidentFormValues } from './actions'
+import MedicalRefusalSection from './MedicalRefusalSection'
+import {
+  MEDICAL_REFUSAL_INCIDENT_TYPE,
+  emptyMedicalRefusal,
+  medicalRefusalValidationMessage
+} from '@/lib/forgeMedicalRefusalRules'
+import type { MedicalRefusal } from '@/lib/forgeMedicalRefusalRules'
 
 type Field = {
   id: string
@@ -53,6 +60,7 @@ const widthClass: Record<string, string> = {
 const IncidentRecordForm = ({
   form,
   initialValues = {},
+  initialMedicalRefusal = null,
   incidentId,
   locations,
   divisions,
@@ -60,6 +68,7 @@ const IncidentRecordForm = ({
 }: {
   form: FormDefinition
   initialValues?: IncidentFormValues
+  initialMedicalRefusal?: MedicalRefusal | null
   incidentId?: string
   locations: ResourceOption[]
   divisions: ResourceOption[]
@@ -78,6 +87,9 @@ const IncidentRecordForm = ({
 
     return next
   })
+
+  const [medicalRefusal, setMedicalRefusal] = useState<MedicalRefusal>(() => initialMedicalRefusal ?? emptyMedicalRefusal())
+  const isMedicalRefusal = values.incident_type === MEDICAL_REFUSAL_INCIDENT_TYPE
 
   const sections = useMemo(() => {
     const map = new Map<string, { label: string; fields: Field[] }>()
@@ -180,10 +192,22 @@ const IncidentRecordForm = ({
   }
 
   const save = () => {
+    if (isMedicalRefusal) {
+      const refusalError = medicalRefusalValidationMessage(medicalRefusal)
+
+      if (refusalError) {
+        toast('error', refusalError)
+
+        return
+      }
+    }
+
+    const refusal = isMedicalRefusal ? medicalRefusal : null
+
     startTransition(async () => {
       const result = incidentId
-        ? await updateIncident({ incidentId, values })
-        : await createIncident(values)
+        ? await updateIncident({ incidentId, values, medicalRefusal: refusal })
+        : await createIncident(values, refusal)
 
       if ('error' in result) {
         toast('error', result.error || 'Unable to save incident.')
@@ -222,6 +246,10 @@ const IncidentRecordForm = ({
           </CardContent>
         </Card>
       ))}
+
+      {isMedicalRefusal ? (
+        <MedicalRefusalSection value={medicalRefusal} onChange={setMedicalRefusal} disabled={pending} />
+      ) : null}
 
       <div className='flex flex-wrap gap-3'>
         <Button onClick={save} disabled={pending}>{pending ? 'Saving...' : form.submitLabel}</Button>
