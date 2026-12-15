@@ -31,7 +31,7 @@ const LotoSettingsPage = async () => {
         <h1 className='text-textPrimary mt-1 text-3xl font-bold'>Lockout / Tagout</h1>
       </div>
 
-      <LotoTabs active='settings' showSettings />
+      <LotoTabs active='settings' showSettings showAcknowledgments={context.access.effective.some(item => item.permissionKey === 'forms.view' && item.allowed)} />
 
       <Card>
         <CardHeader>

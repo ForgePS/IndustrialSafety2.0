@@ -1,10 +1,21 @@
 import Link from 'next/link'
 
-/** Section links shared by the LOTO procedure list, lockouts and settings pages. */
-const LotoTabs = ({ active, showSettings }: { active: 'procedures' | 'lockouts' | 'settings'; showSettings: boolean }) => {
+/** Section links shared by the LOTO procedure list, lockouts, acknowledgments and settings pages. */
+const LotoTabs = ({
+  active,
+  showSettings,
+  showAcknowledgments
+}: {
+  active: 'procedures' | 'lockouts' | 'acknowledgments' | 'settings'
+  showSettings: boolean
+
+  /** The policy acknowledgment report reads form submissions, so it needs forms.view. */
+  showAcknowledgments: boolean
+}) => {
   const tabs = [
     { key: 'procedures', label: 'Procedures', href: '/loto' },
     { key: 'lockouts', label: 'Lockouts', href: '/loto/lockouts' },
+    ...(showAcknowledgments ? [{ key: 'acknowledgments', label: 'Policy Acknowledgments', href: '/loto/acknowledgments' }] : []),
     ...(showSettings ? [{ key: 'settings', label: 'Settings', href: '/loto/settings' }] : [])
   ]
 

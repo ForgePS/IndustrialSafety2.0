@@ -31,6 +31,7 @@ const LockoutsPage = async ({ searchParams }: { searchParams: Promise<Record<str
   ])
 
   const canSettings = context.access.effective.some(item => item.permissionKey === 'loto.settings' && item.allowed)
+  const canAcknowledgments = context.access.effective.some(item => item.permissionKey === 'forms.view' && item.allowed)
 
   return (
     <div className='flex flex-col gap-6'>
@@ -40,7 +41,7 @@ const LockoutsPage = async ({ searchParams }: { searchParams: Promise<Record<str
         <p className='text-textSecondary mt-2'>Equipment that is locked out right now, and every lockout that has closed.</p>
       </div>
 
-      <LotoTabs active='lockouts' showSettings={canSettings} />
+      <LotoTabs active='lockouts' showSettings={canSettings} showAcknowledgments={canAcknowledgments} />
 
       <div className='flex gap-2'>
         <Link href={'/loto/lockouts' + lockoutSearchQuery('open', search)} className={'rounded-full border px-3 py-1 text-sm ' + (view === 'open' ? 'border-primary text-primary' : '')}>Open</Link>
