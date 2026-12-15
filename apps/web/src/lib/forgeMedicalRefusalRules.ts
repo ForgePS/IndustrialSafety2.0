@@ -135,9 +135,10 @@ export const emptyMedicalRefusal = (): MedicalRefusal => ({
 const asText = (value: unknown) => (typeof value === 'string' ? value : '')
 const asBool = (value: unknown) => value === true || String(value ?? '').toLowerCase() === 'true'
 
+/** A drawn signature: 2.0's pad saves PNG; 1.0's pad saved JPEG, which refusals copied from 1.0 keep. */
 export const isMedicalRefusalSignature = (value: unknown): value is string =>
   typeof value === 'string' &&
-  /^data:image\/png;base64,[A-Za-z0-9+/=]+$/.test(value) &&
+  /^data:image\/(?:png|jpeg);base64,[A-Za-z0-9+/=]+$/.test(value) &&
   value.length > 200 &&
   value.length <= MAX_SIGNATURE_LENGTH
 
