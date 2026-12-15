@@ -7,6 +7,7 @@
 !scripts/portability/sql.cjs
 !scripts/legacy-migration/migrate-tenant.cjs
 !scripts/legacy-migration/forge1xMap.ts
+!scripts/legacy-migration/evidence-store.cjs
 !scripts/aurora/connection.cjs
 !scripts/aurora/files.cjs
 !scripts/aurora/migrate-aurora.cjs
