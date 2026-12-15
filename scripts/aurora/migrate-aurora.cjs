@@ -48,13 +48,21 @@ const parseArgs = argv => {
 // runs without the wrapping transaction and its ledger row is written right after it.
 const NO_TRANSACTION = /\b(create|drop)\s+index\s+concurrently\b|\breindex\b[^;]*\bconcurrently\b|^\s*vacuum\b|\balter\s+system\b|\bcreate\s+database\b/im
 
+const checksumOf = sql => crypto.createHash('sha256').update(sql).digest('hex')
+
+/** Whether a ledger checksum is this migration's, with either line ending. */
+const sameChecksum = (migration, checksum) => checksum === migration.checksum || checksum === migration.crlfChecksum
+
 /** Every migration, translated for Aurora, in version order. */
 const loadMigrations = dir => {
   const files = fs.readdirSync(dir).filter(file => /^\d{14}_.+\.sql$/.test(file)).sort()
 
   return files.map(file => {
     const [, version, name] = /^(\d{14})_(.+)\.sql$/.exec(file)
-    const translated = translateMigration(fs.readFileSync(path.join(dir, file), 'utf8'))
+    // A Windows checkout (Git's core.autocrlf) has CRLF line endings. Checksums are taken over LF text, so an image
+    // built on any machine records the same ones.
+    const source = fs.readFileSync(path.join(dir, file), 'utf8').replace(/\r\n/g, '\n')
+    const translated = translateMigration(source)
 
     return {
       file,
@@ -62,8 +70,11 @@ const loadMigrations = dir => {
       name,
       sql: translated.sql,
       dropped: translated.dropped.length,
-      // Same checksum as the rehearsal: sha256 of the translated SQL.
-      checksum: crypto.createHash('sha256').update(translated.sql).digest('hex'),
+      // sha256 of the translated SQL.
+      checksum: checksumOf(translated.sql),
+      // What an image built from a CRLF checkout recorded before line endings were normalized. A ledger row with this
+      // checksum is the same migration, not a changed one.
+      crlfChecksum: checksumOf(translateMigration(source.replace(/\n/g, '\r\n')).sql),
       transaction: !NO_TRANSACTION.test(codeOnly(translated.sql))
     }
   })
@@ -164,7 +175,7 @@ const main = async () => {
   const applied = new Map(rows(connection, 'select version, checksum from forge2.schema_migrations order by version').map(([version, checksum]) => [version, checksum]))
   const known = new Set(migrations.map(migration => migration.version))
   const pending = migrations.filter(migration => !applied.has(migration.version))
-  const changed = migrations.filter(migration => applied.has(migration.version) && applied.get(migration.version) !== migration.checksum)
+  const changed = migrations.filter(migration => applied.has(migration.version) && !sameChecksum(migration, applied.get(migration.version)))
   const unknown = [...applied.keys()].filter(version => !known.has(version))
   const latest = [...applied.keys()].sort().pop()
 
@@ -218,4 +229,4 @@ if (require.main === module) {
   })
 }
 
-module.exports = { loadMigrations, buildScript, checkShim, NO_TRANSACTION }
+module.exports = { loadMigrations, sameChecksum, buildScript, checkShim, NO_TRANSACTION }
