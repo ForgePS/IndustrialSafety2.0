@@ -10,8 +10,8 @@ import { selectAllPages, selectInChunks } from '@/lib/forgeInChunks'
 import { runFleetImport } from '@/lib/forgeFleetImport'
 import { mapCsvHeaders, mapCsvRow, VEHICLE_FIELD_BY_KEY } from '@/lib/forgeFleetImportRules'
 import { companyWideGrant } from '@/lib/forgeImportAccess'
-import type { DuplicateMode, ImportType, MappedImportRow } from '@/lib/forgeImportRules'
-import { changedSince, containerUnit, DOCK_IMPORT_KEYS, DOCK_UPDATE_KEYS, importMatchKeys, IMPORT_TARGET_TABLE, ppeKeys, RACK_IMPORT_KEYS, RACK_UPDATE_KEYS, SUPPLY_ITEM_SAVE_KEYS, SUPPLY_ITEM_UPDATE_KEYS, supplyTracking, updatePatch, warehouseRecordProblems } from '@/lib/forgeImportRules'
+import type { DuplicateMode, ImportType, MappedImportRow, ValueMaps, ValueMatchField } from '@/lib/forgeImportRules'
+import { changedSince, containerUnit, DOCK_IMPORT_KEYS, DOCK_UPDATE_KEYS, fieldsFor, importMatchKeys, IMPORT_TARGET_TABLE, personNameKeys, ppeKeys, rowValueKey, valueMatchFor, RACK_IMPORT_KEYS, RACK_UPDATE_KEYS, SUPPLY_ITEM_SAVE_KEYS, SUPPLY_ITEM_UPDATE_KEYS, supplyTracking, updatePatch, warehouseRecordProblems } from '@/lib/forgeImportRules'
 import { personnelWriteErrorMessage, validatePersonnelStructure } from '@/lib/forgePersonnelStructure'
 import { companyTimeZone as supplyTimeZone, supplyRpc } from '@/lib/forgeSupplyAccess'
 import { friendly as supplyFriendly, todayIn as supplyTodayIn } from '@/lib/forgeSupplyRules'
@@ -38,7 +38,7 @@ import { loadDock, loadRack, warehouseRpc } from '@/lib/forgeWarehouseAccess'
 
 const db = () => createServiceRoleClient() as any
 
-export type ImportOptions = { duplicate_mode: DuplicateMode; default_location_id?: string | null; approve_records?: boolean }
+export type ImportOptions = { duplicate_mode: DuplicateMode; default_location_id?: string | null; approve_records?: boolean; value_maps?: ValueMaps }
 
 export type AdapterContext = {
   organizationId: string
@@ -145,13 +145,35 @@ const findLocation = (locations: Place[], text: unknown) => {
   return locations.find(row => row.is_active && row.code && norm(row.code) === token) || locations.find(row => row.is_active && norm(row.name) === token) || null
 }
 
-/** Resolve the row's location (or the default location) into mapped.location_id. */
+/**
+ * A value matched by hand on the import page (options.value_maps): 'unset' when nothing was chosen for it, null for
+ * "leave it blank", 'gone' when the chosen record is no longer active (a problem on the row), else the record.
+ */
+const chosenRecord = <T extends { id: string; is_active: boolean }>(ctx: AdapterContext, field: ValueMatchField, row: PreparedRow, records: T[], label: string): T | null | 'unset' | 'gone' => {
+  const chosen = valueMatchFor(ctx.options.value_maps, field, rowValueKey(field, row.mapped))
+
+  if (chosen === undefined) return 'unset'
+  if (chosen === null) return null
+  const record = records.find(item => item.id === chosen && item.is_active)
+
+  if (record) return record
+  row.problems.push(`The ${label} chosen for "${row.mapped[field]}" is no longer active. Match it again.`)
+
+  return 'gone'
+}
+
+/** Resolve the row's location (a hand match, else by code or name; or the default location) into mapped.location_id. */
 const resolveLocation = (ctx: AdapterContext, locations: Place[], row: PreparedRow, { required = false, useDefault = true } = {}) => {
-  if (present(row.mapped.location)) {
+  // Matched to "leave it blank": as if the cell were empty (so the default location applies).
+  const chosen = present(row.mapped.location) ? chosenRecord(ctx, 'location', row, locations, 'location') : null
+
+  if (chosen === 'gone') return
+  if (chosen && chosen !== 'unset') row.mapped.location_id = chosen.id
+  else if (chosen === 'unset') {
     const found = findLocation(locations, row.mapped.location)
 
     if (found) row.mapped.location_id = found.id
-    else row.problems.push(`Location "${row.mapped.location}" wasn't found.`)
+    else row.problems.push(`Location "${row.mapped.location}" wasn't found. Match it under "Match the values".`)
   } else if (useDefault && ctx.options.default_location_id && locations.some(row_ => row_.id === ctx.options.default_location_id)) {
     row.mapped.location_id = ctx.options.default_location_id
   } else if (required) row.problems.push('Give the location.')
@@ -567,6 +589,48 @@ const loadPeople = (ctx: AdapterContext) =>
 
 const personName = (person: Pick<Person, 'first_name' | 'last_name'>) => `${person.first_name} ${person.last_name}`.trim()
 
+/** Everyone indexed by email, employee number and name ("first last", and first word of the first name + last). */
+const peopleIndex = (people: Person[]) => {
+  const byKey = new Map<string, Person[]>()
+
+  const add = (key: string, person: Person) => {
+    if (!key) return
+    const list = byKey.get(key) ?? []
+
+    if (!list.includes(person)) list.push(person)
+    byKey.set(key, list)
+  }
+
+  for (const person of people) {
+    if (person.email) add('email:' + norm(person.email), person)
+    if (person.employee_number) add('emp:' + norm(person.employee_number), person)
+    const first = norm(person.first_name).replace(/\./g, '')
+    const last = norm(person.last_name).replace(/\./g, '')
+
+    if (first && last) {
+      add(`name:${first} ${last}`, person)
+      add(`name:${first.split(' ')[0]} ${last}`, person)
+    }
+  }
+
+  return byKey
+}
+
+/** A supervisor by email, employee number or name ("Last, First M" or "First Last"); only an unambiguous match counts. */
+const findSupervisor = (index: Map<string, Person[]>, text: unknown): { person?: Person; warning?: string } => {
+  const value = String(text ?? '').trim()
+  const keys = value.includes('@') ? ['email:' + norm(value)] : ['emp:' + norm(value), ...personNameKeys(value).map(key => 'name:' + key)]
+
+  for (const key of keys) {
+    const hits = index.get(key) ?? []
+
+    if (hits.length === 1) return { person: hits[0] }
+    if (hits.length > 1) return { warning: `More than one person matches supervisor "${value}"; the supervisor is left blank.` }
+  }
+
+  return { warning: `Supervisor "${value}" isn't in Personnel yet, so the supervisor is left blank. Once everyone is in, run the file again with "Update it" to fill it in.` }
+}
+
 const PERSONNEL_COLUMNS = ['first_name', 'last_name', 'employee_number', 'email', 'phone', 'job_title', 'employment_status', 'employment_type', 'hire_date', 'location_id', 'department_id', 'position_id', 'supervisor_personnel_id', 'supervisor_user_id']
 
 const personnelValues = (mapped: Record<string, any>) => Object.fromEntries(PERSONNEL_COLUMNS.map(key => [key, present(mapped[key]) ? mapped[key] : undefined]))
@@ -604,27 +668,41 @@ const personnelAdapter: Adapter = {
     )
 
     const byEmail = new Map(people.filter(person => person.email).map(person => [norm(person.email), person]))
+    const byPerson = peopleIndex(people)
 
     return rows.map(source => {
       const row: PreparedRow = { ...source, mapped: { ...source.mapped }, problems: [...source.problems], warnings: [...source.warnings], existing: null }
 
       resolveLocation(ctx, locations, row)
 
-      if (present(row.mapped.department)) {
+      const department = present(row.mapped.department) ? chosenRecord(ctx, 'department', row, departments, 'department') : null
+
+      if (department && department !== 'unset' && department !== 'gone') row.mapped.department_id = department.id
+      else if (department === 'unset') {
         const found = findDepartment(departments, row.mapped.department, row.mapped.location_id)
 
         if (found.department) row.mapped.department_id = found.department.id
-        else row.problems.push(found.problem as string)
+        else row.problems.push(`${found.problem as string} Match it under "Match the values".`)
       }
 
-      if (present(row.mapped.position)) {
+      const position = present(row.mapped.position) ? chosenRecord(ctx, 'position', row, positions, 'position') : null
+
+      if (position && position !== 'unset' && position !== 'gone') row.mapped.position_id = position.id
+      else if (position === 'unset') {
         const found = findPosition(positions, row.mapped.position, row.mapped.department_id)
 
         if (found.position) row.mapped.position_id = found.position.id
-        else row.problems.push(found.problem as string)
+        else row.problems.push(`${found.problem as string} Match it under "Match the values".`)
       }
 
-      if (present(row.mapped.supervisor_email)) {
+      if (present(row.mapped.supervisor)) {
+        const found = findSupervisor(byPerson, row.mapped.supervisor)
+
+        if (found.person) {
+          row.mapped.supervisor_personnel_id = found.person.id
+          if (found.person.auth_user_id) row.mapped.supervisor_user_id = found.person.auth_user_id
+        } else row.warnings.push(found.warning as string)
+      } else if (present(row.mapped.supervisor_email)) {
         const supervisor = byEmail.get(norm(row.mapped.supervisor_email))
 
         if (supervisor) {
@@ -782,10 +860,13 @@ const trainingAdapter: Adapter = {
     })
 
     const ids = [...new Set(prepared.map(row => row.mapped.personnel_id).filter(Boolean) as string[])]
+
+
     // Each slice is read page by page: 150 people can have well over 1,000 completions between them.
     const { data: completions } = await selectInChunks<{ id: string; personnel_id: string; course_id: string; completed_at: string }>(ids, chunk =>
       db().from('forge_training_completions').select('id, personnel_id, course_id, completed_at').eq('organization_id', ctx.organizationId).in('personnel_id', chunk).is('archived_at', null).order('id')
     )
+
     const existing = completions || []
 
     const index = matchIndex(
@@ -1883,6 +1964,124 @@ const supplyStockAdapter: Adapter = {
 
     return { reversed: true, note: null }
   }
+}
+
+// ---------------------------------------------------------------------------
+// Value matching survey (slice 23f)
+// ---------------------------------------------------------------------------
+
+export type ValueChoice = { id: string; label: string; group: string }
+
+export type ValueSurveyItem = {
+  key: string
+
+  /** The value as the file spells it, and the values it is read with (location, division). */
+  value: string
+  context: string[]
+  rows: number
+
+  /** What the user chose: a record id, '' for "leave it blank", or undefined when nothing was. */
+  chosen?: string
+
+  /** The group of choices to offer first (the row's location, for a department). */
+  near: string | null
+}
+
+export type ValueSurvey = { field: ValueMatchField; label: string; items: ValueSurveyItem[]; choices: ValueChoice[] }[]
+
+const MAX_SURVEY_ITEMS = 300
+
+/**
+ * The location, department and position values of a file that don't match a record on their own (or that were
+ * matched by hand), with how many rows carry each and the records they can be matched to. Departments and
+ * positions are personnel only; every type with a Location column gets locations.
+ */
+export const surveyImportValues = async (ctx: AdapterContext, type: ImportType, rows: MappedImportRow[]): Promise<ValueSurvey> => {
+  if (type === 'vehicles') return []
+  const fieldKeys = new Set(fieldsFor(type).map(field => field.key))
+  const mappedFields = new Set(rows.flatMap(row => Object.keys(row.mapped)))
+  const wantLocation = fieldKeys.has('location') && mappedFields.has('location')
+  const wantDepartment = type === 'personnel' && mappedFields.has('department')
+  const wantPosition = type === 'personnel' && mappedFields.has('position')
+
+  if (!wantLocation && !wantDepartment && !wantPosition) return []
+
+  const [locations, departments, positions] = await Promise.all([loadLocations(ctx), wantDepartment || wantPosition ? loadDepartments(ctx) : [], wantPosition ? loadPositions(ctx) : []])
+  const locationName = new Map(locations.map(item => [item.id, item.name]))
+  const departmentName = new Map(departments.map(item => [item.id, item.name]))
+  const maps = ctx.options.value_maps
+  const found: Record<ValueMatchField, Map<string, ValueSurveyItem>> = { location: new Map(), department: new Map(), position: new Map() }
+
+  const note = (field: ValueMatchField, key: string, value: unknown, context: unknown[], near: string | null) => {
+    const item = found[field].get(key)
+
+    if (item) item.rows += 1
+    else {
+      const chosen = maps?.[field]?.[key]
+
+      found[field].set(key, { key, value: String(value).trim(), context: context.map(part => String(part ?? '').trim()).filter(Boolean), rows: 1, ...(chosen !== undefined ? { chosen } : {}), near })
+    }
+  }
+
+  for (const row of rows) {
+    const mapped = row.mapped
+    let locationId: string | null = null
+
+    if (present(mapped.location)) {
+      const key = rowValueKey('location', mapped) as string
+      const chosen = valueMatchFor(maps, 'location', key)
+      const auto = findLocation(locations, mapped.location)
+
+      locationId = chosen === undefined ? (auto?.id ?? null) : chosen
+      if (wantLocation && (chosen !== undefined || !auto)) note('location', key, mapped.location, [], null)
+    } else if (ctx.options.default_location_id) locationId = ctx.options.default_location_id
+
+    let departmentId: string | null = null
+
+    if (wantDepartment && present(mapped.department)) {
+      const key = rowValueKey('department', mapped) as string
+      const chosen = valueMatchFor(maps, 'department', key)
+      const auto = chosen === undefined ? findDepartment(departments, mapped.department, locationId).department : undefined
+
+      departmentId = chosen === undefined ? (auto?.id ?? null) : chosen
+      if (chosen !== undefined || !auto) note('department', key, mapped.department, [mapped.location, mapped.division], locationId ? (locationName.get(locationId) ?? null) : null)
+    }
+
+    if (wantPosition && present(mapped.position)) {
+      const key = rowValueKey('position', mapped) as string
+      const chosen = valueMatchFor(maps, 'position', key)
+      const auto = chosen === undefined ? findPosition(positions, mapped.position, departmentId).position : undefined
+
+      if (chosen !== undefined || !auto) note('position', key, mapped.position, [mapped.location, mapped.division, mapped.department], departmentId ? (departmentName.get(departmentId) ?? null) : null)
+    }
+  }
+
+  const sorted = (field: ValueMatchField) => [...found[field].values()].sort((a, b) => b.rows - a.rows || a.value.localeCompare(b.value)).slice(0, MAX_SURVEY_ITEMS)
+  const survey: ValueSurvey = []
+
+  if (found.location.size) {
+    survey.push({ field: 'location', label: 'Locations', items: sorted('location'), choices: locations.filter(item => item.is_active).map(item => ({ id: item.id, label: item.code ? `${item.name} (${item.code})` : item.name, group: 'Locations' })) })
+  }
+
+  if (found.department.size) {
+    survey.push({
+      field: 'department',
+      label: 'Departments',
+      items: sorted('department'),
+      choices: departments.filter(item => item.is_active).map(item => ({ id: item.id, label: item.name, group: item.location_id ? (locationName.get(item.location_id) ?? 'Other location') : 'Company-wide' }))
+    })
+  }
+
+  if (found.position.size) {
+    survey.push({
+      field: 'position',
+      label: 'Positions',
+      items: sorted('position'),
+      choices: positions.filter(item => item.is_active).map(item => ({ id: item.id, label: item.name, group: item.department_id ? (departmentName.get(item.department_id) ?? 'Other department') : 'Any department' }))
+    })
+  }
+
+  return survey
 }
 
 export const IMPORT_ADAPTERS: Record<ImportType, Adapter> = {

@@ -8,6 +8,7 @@ import { Card, CardContent, CardHeader, CardTitle } from '@repo/ui/components/ui
 import { formatWhen, ImportStatusBadge, ImportTabs, RowStatusBadge } from '@/components/imports/ImportBits'
 import { ImportApproval, ImportBackgroundToggle, ImportRetryButton, ImportRollback, ImportRunButton, ImportScanReview, ImportStartInBackground, ImportTakeOver } from '@/components/imports/ImportJobControls'
 import ImportMappingForm from '@/components/imports/ImportMappingForm'
+import type { ImportOptions } from '@/lib/forgeImportAdapters'
 import { vehicleColumns } from '@/lib/forgeImportAdapters'
 import { importRights, runnableTypes, runProblem } from '@/lib/forgeImportAccess'
 import {
@@ -25,7 +26,7 @@ import {
 } from '@/lib/forgeImportRules'
 import {
   activeLocations,
-  importFileSample,
+  importFilePreview,
   loadImportJob,
   loadImportJournal,
   loadImportProfile,
@@ -85,7 +86,6 @@ const ImportJobPage = async ({ params, searchParams }: { params: Promise<{ id: s
     loadImportProfile(organizationId, job.profile_id)
   ])
 
-  const sample = passed && ['uploaded', 'validated', 'awaiting_approval'].includes(job.status) ? await importFileSample(job) : {}
   const names = await userNames([job.created_by, job.approved_by, job.rollback_requested_by, job.scan_override_by, job.run_by, ...journal.map(entry => entry.actor_user_id)])
 
   const runIssue = runProblem(rights, type, job.options?.duplicate_mode)
@@ -93,6 +93,12 @@ const ImportJobPage = async ({ params, searchParams }: { params: Promise<{ id: s
   const userId = context.user.id
   const initialMapping = Object.keys(job.mapping || {}).length ? job.mapping : mapImportHeaders(type, job.headers, (profile?.mapping as Record<string, string | null>) || {}).mapping
   const initialOptions = { ...(profile?.options || {}), ...(checked ? job.options : {}) }
+
+  // The first value of each column, and (slice 23f) the location, department and position values that need matching.
+  const { sample, survey } =
+    passed && ['uploaded', 'validated', 'awaiting_approval'].includes(job.status)
+      ? await importFilePreview({ organizationId, userId, access: context.access }, job, initialMapping, { duplicate_mode: 'skip', ...(initialOptions as object) } as ImportOptions)
+      : { sample: {}, survey: [] }
 
   const shown = rows.filter(row => {
     if (filter === 'all') return true
@@ -210,6 +216,7 @@ const ImportJobPage = async ({ params, searchParams }: { params: Promise<{ id: s
               editable={canRun && ['uploaded', 'validated', 'awaiting_approval'].includes(job.status)}
               canApproveTraining={rights.approveTraining}
               checked={checked}
+              survey={survey}
             />
           </CardContent>
         </Card>

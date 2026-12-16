@@ -5,7 +5,7 @@ import { revalidatePath } from 'next/cache'
 import { writeForgeAudit } from '@/lib/forgeAudit'
 import { importSession, runProblem } from '@/lib/forgeImportAccess'
 import type { ImportType } from '@/lib/forgeImportRules'
-import { fieldsFor, importSettingsProblems, IMPORT_TYPES } from '@/lib/forgeImportRules'
+import { cleanValueMaps, fieldsFor, importSettingsProblems, IMPORT_TYPES } from '@/lib/forgeImportRules'
 import {
   activeLocations,
   archiveImportProfile,
@@ -105,7 +105,10 @@ export const saveImportMapping = async (type: string, name: string, mapping: Rec
     type: type as ImportType,
     name: label,
     mapping: clean,
-    options: { duplicate_mode: options?.duplicate_mode === 'update' ? 'update' : 'skip' }
+    options: {
+      duplicate_mode: options?.duplicate_mode === 'update' ? 'update' : 'skip',
+      ...(type !== 'vehicles' && Object.keys(cleanValueMaps(options?.value_maps)).length ? { value_maps: cleanValueMaps(options?.value_maps) } : {})
+    }
   })
 
   if (saved.error) return { error: saved.error }

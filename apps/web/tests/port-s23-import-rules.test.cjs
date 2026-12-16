@@ -174,3 +174,60 @@ test('every import type names its table and the permissions the app checks', () 
   assert.equal(rules.IMPORT_TYPE_PERMISSION.vehicles, 'fleet.create')
   assert.equal(rules.IMPORT_UPDATE_PERMISSION.personnel, 'personnel.edit')
 })
+
+// Slice 23f: value matching and HR export columns.
+
+test('an HR export maps Email 1, Title/Position, Division and Supervisor (a name, not an email)', () => {
+  const headers = ['EMPLOYEE            NUMBER', 'FIRST               NAME', 'LAST                NAME', 'EMAIL 1', 'TITLE/POSITION', 'LOCATION', 'DIVISION', 'DEPARTMENT', 'SUPERVISOR']
+  const { mapping } = rules.mapImportHeaders('personnel', headers)
+
+  assert.equal(mapping['EMAIL 1'], 'email')
+  assert.equal(mapping['TITLE/POSITION'], 'job_title')
+  assert.equal(mapping.DIVISION, 'division')
+  assert.equal(mapping.SUPERVISOR, 'supervisor')
+
+  const row = rules.mapImportRow('personnel', headers, ['    1002', 'Ann', 'Lee', '', '', 'STUTTGART', 'PARBOIL', 'MILL', 'SMITH,JOHN A'], mapping, 2)
+
+  assert.deepEqual(row.problems, [], 'a supervisor name is not an email problem')
+  assert.equal(row.mapped.supervisor, 'SMITH,JOHN A')
+  assert.equal(row.mapped.employee_number, '1002')
+  assert.ok(rules.mappingProblems('personnel', { A: 'first_name', B: 'last_name', C: 'supervisor', D: 'supervisor_email' }).includes('Map Supervisor or Supervisor email, not both.'))
+})
+
+test('value keys read a department with its location and division', () => {
+  const parboil = { location: 'STUTTGART', division: 'PARBOIL', department: 'MILL' }
+  const white = { location: 'Stuttgart ', division: 'WHITE RICE MILL', department: 'mill' }
+
+  assert.equal(rules.rowValueKey('location', parboil), 'stuttgart')
+  assert.equal(rules.rowValueKey('location', white), 'stuttgart', 'case and spaces do not matter')
+  assert.equal(rules.rowValueKey('department', parboil), 'stuttgart|parboil|mill')
+  assert.notEqual(rules.rowValueKey('department', parboil), rules.rowValueKey('department', white))
+  assert.equal(rules.rowValueKey('department', { location: 'X' }), null, 'no department, no key')
+  assert.equal(rules.rowValueKey('department', { department: 'A|B' }), '||a b', 'a | in a value cannot fake another key')
+})
+
+test('value maps keep known fields, record ids and blanks only', () => {
+  const id = '71b85ecf-f7aa-4bc3-a9a7-7f8ba416a00d'
+  const maps = rules.cleanValueMaps({ location: { stuttgart: id, dixie: '', bad: 'not-an-id', num: 5 }, department: [], vehicles: { a: id } })
+
+  assert.deepEqual(maps, { location: { stuttgart: id, dixie: '' } })
+  assert.deepEqual(rules.cleanValueMaps(null), {})
+  assert.equal(rules.valueMatchFor(maps, 'location', 'stuttgart'), id)
+  assert.equal(rules.valueMatchFor(maps, 'location', 'dixie'), null, 'blank means leave it blank')
+  assert.equal(rules.valueMatchFor(maps, 'location', 'wynne'), undefined, 'not chosen')
+  assert.equal(rules.valueMatchFor(maps, 'location', 'constructor'), undefined, 'not an inherited key')
+  assert.equal(rules.valueMatchFor(maps, 'location', null), undefined)
+})
+
+test('person name keys read "Last, First M" and "First Last"', () => {
+  assert.deepEqual(rules.personNameKeys('SMITH,JOHN A'), ['john smith', 'john a smith'])
+  assert.deepEqual(rules.personNameKeys('Smith, John A.'), ['john smith', 'john a smith'])
+  assert.deepEqual(rules.personNameKeys('John Smith'), ['john smith', 'john smith'])
+  assert.deepEqual(rules.personNameKeys('Smith'), [])
+  assert.deepEqual(rules.personNameKeys(''), [])
+})
+
+test('repeated headings are numbered, not refused', () => {
+  assert.deepEqual(rules.uniqueHeaders(['Name', 'Contact', 'contact', 'Contact', '', '']), ['Name', 'Contact', 'contact (2)', 'Contact (3)', '', ''])
+  assert.deepEqual(rules.uniqueHeaders(['A', 'A (2)', 'A']), ['A', 'A (2)', 'A (3)'])
+})

@@ -39,12 +39,32 @@ jobs:
       # on 1.0's Aurora: migrate-aurora (run twice, dry run, a failing migration) and the copy on the aurora layout.
       - name: migrate-aurora and the 1.0 copy on an Aurora-shaped database
         run: |
+          set -e
+          docker rm -f forge2-aurora-tools 2>/dev/null || true
+
+          # Docker Hub can throttle anonymous pulls. Retry the registry fetch rather than failing the whole database validation.
+          for attempt in 1 2 3 4 5; do
+            if docker pull pgvector/pgvector:pg15; then
+              break
+            fi
+            if [ "$attempt" -eq 5 ]; then
+              echo "Unable to pull pgvector/pgvector:pg15 after 5 attempts"
+              exit 1
+            fi
+            delay=$((attempt * 10))
+            echo "Docker pull failed (attempt $attempt/5); retrying in ${delay}s..."
+            sleep "$delay"
+          done
+
           docker run -d --name forge2-aurora-tools -e POSTGRES_PASSWORD=postgres pgvector/pgvector:pg15
           # TCP only answers once the image's first-start initialisation has finished.
           for i in $(seq 1 60); do
-            docker exec forge2-aurora-tools pg_isready -h 127.0.0.1 -U postgres && break
+            if docker exec forge2-aurora-tools pg_isready -h 127.0.0.1 -U postgres; then
+              break
+            fi
             sleep 1
           done
+          docker exec forge2-aurora-tools pg_isready -h 127.0.0.1 -U postgres
           node --experimental-strip-types scripts/aurora/aurora-tools-db.cjs
 
   web:
