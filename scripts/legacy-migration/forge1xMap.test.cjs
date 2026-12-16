@@ -116,6 +116,65 @@ test('an incident from a spreadsheet import, with no severity', () => {
   assert.deepEqual(bare.problems.map(problem => problem.split(';')[0]), ['No date it happened', 'No incident type in 1.0', 'No severity in 1.0'])
 })
 
+test('a 1.0 medical refusal arrives as a 2.0 medical refusal, with its acknowledgment', () => {
+  const signature = `data:image/png;base64,${'A'.repeat(300)}`
+  const acknowledgment = {
+    confirmations: { voluntary: true, askedQuestions: 'true', understandsRisks: true, documentsDecision: true, mayRequestLater: true, doesNotWaiveRights: true, retired: true },
+    servicesOffered: ['clinic', 'ems', 'clinic', 'helicopter'],
+    servicesOther: '  ',
+    employeeDecision: 'decline-all',
+    employeeDecisionOther: '',
+    employeeStatementAck: true,
+    employeeSignature: signature,
+    employeeSignedAt: '2025-06-03T09:30',
+    witnessName: ' Sam Ortiz ',
+    witnessTitle: 'Supervisor',
+    witnessSignature: signature,
+    witnessSignedAt: '2025-06-03T09:35',
+    additionalComments: 'Will see own doctor. ',
+    patientStatement: 'not in 1.0'
+  }
+  const row = { id: 'i3', created_at: '2025-06-03T15:00:00Z', source_payload: { category: 'medical-refusals', severity: 'low', dateOccurred: '2025-06-03T09:00', personAffected: 'Pat Lee', medicalRefusalAcknowledgment: acknowledgment } }
+  const mapped = map.mapIncident(row, { timeZone: 'America/Chicago', locationId: null, divisionId: null, personnelId: null })
+
+  assert.equal(mapped.incident.incident_type, 'medical_refusal')
+  assert.deepEqual(mapped.incident.medical_refusal, {
+    confirmations: { voluntary: true, askedQuestions: true, understandsRisks: true, documentsDecision: true, mayRequestLater: true, doesNotWaiveRights: true },
+    servicesOffered: ['clinic', 'ems'],
+    servicesOther: '',
+    employeeDecision: 'decline-all',
+    employeeDecisionOther: '',
+    patientStatement: '',
+    employeeStatementAck: true,
+    employeeSignature: signature,
+    employeeSignedAt: '2025-06-03T09:30',
+    witnessName: 'Sam Ortiz',
+    witnessTitle: 'Supervisor',
+    witnessSignature: signature,
+    witnessSignedAt: '2025-06-03T09:35',
+    additionalComments: 'Will see own doctor.'
+  })
+  assert.deepEqual(mapped.problems, [])
+
+  // Kept as JSON text: read the same.
+  assert.deepEqual(map.medicalRefusal(JSON.stringify(acknowledgment)), mapped.incident.medical_refusal)
+
+  // Nothing filled in: null, as 2.0 stores an empty acknowledgment.
+  for (const empty of [undefined, null, '', [], {}, { confirmations: { voluntary: false }, servicesOffered: ['helicopter'], employeeDecision: 'maybe', employeeSignature: '  ', patientStatement: 'x' }]) {
+    assert.equal(map.medicalRefusal(empty), null, JSON.stringify(empty))
+  }
+
+  const unsigned = map.mapIncident({ ...row, source_payload: { category: 'medical-refusals', severity: 'low' } }, { timeZone: 'America/Chicago', locationId: null, divisionId: null, personnelId: null })
+
+  assert.equal(unsigned.incident.incident_type, 'medical_refusal')
+  assert.equal(unsigned.incident.medical_refusal, null)
+
+  // Another type never carries one, even if 1.0's payload kept it.
+  const injury = map.mapIncident({ ...row, source_payload: { ...row.source_payload, category: 'injuries' } }, { timeZone: 'America/Chicago', locationId: null, divisionId: null, personnelId: null })
+
+  assert.equal(injury.incident.medical_refusal, null)
+})
+
 test('OSHA recordability, outcome, type and case number', () => {
   assert.equal(map.recordability({ privacyCase: 'true', recordability: 'NOT_RECORDABLE' }), 'PRIVACY_CASE')
   assert.equal(map.recordability({ recordability: 'not recordable' }), 'NOT_RECORDABLE')

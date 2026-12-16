@@ -6,7 +6,7 @@
  * field names and US dates with a zone, an archived incident and case, an employee number that clashes, a supervisor
  * known only by name, a user who never signed in and one whose access was suspended, OSHA cases kept by division
  * (one division mapped to a site, one to a new location), a recordable case missing its outcome, a duplicate case
- * number, too many days, and Form 300A details in both places 1.0 kept them. OSHA cases with no site or division are
+ * number, too many days, a medical refusal with its signed acknowledgment, and Form 300A details in both places 1.0 kept them. OSHA cases with no site or division are
  * placed by their incident, employee (record or name) or establishment, or by the mapping file's oshaUnplaced. Training
  * (LMS courses, assignments, graded completions, training records with certificates) and photos kept inside corrective
  * actions and form answers (data URLs, 1.0 storage keys, links) are copied too, and so are Equipment (a forklift
@@ -63,6 +63,7 @@ const I_APP = id()
 const I_IMPORT = id()
 const I_ARCHIVED = id()
 const I_NODATE = id()
+const I_REFUSAL = id()
 const C_DAYS = id()
 const C_PRIVACY = id()
 const C_DUPLICATE = id()
@@ -239,6 +240,23 @@ const cli = (args, { fail = false, env = {} } = {}) => {
 }
 
 const q = value => (value === null ? 'null' : `'${String(value).replace(/'/g, "''")}'`)
+// 1.0's Medical Evaluation / Treatment Refusal Acknowledgment, signed by the employee and a witness.
+const SIGNATURE = `data:image/png;base64,${'iVBORw0KGgo'.repeat(30)}`
+const REFUSAL = {
+  confirmations: { voluntary: true, askedQuestions: true, understandsRisks: true, documentsDecision: true, mayRequestLater: true, doesNotWaiveRights: true },
+  servicesOffered: ['clinic', 'ambulance'],
+  servicesOther: '',
+  employeeDecision: 'decline-ambulance',
+  employeeDecisionOther: '',
+  employeeStatementAck: true,
+  employeeSignature: SIGNATURE,
+  employeeSignedAt: '2024-06-03T09:30',
+  witnessName: 'Sam Ortiz',
+  witnessTitle: 'Supervisor',
+  witnessSignature: SIGNATURE,
+  witnessSignedAt: '2024-06-03T09:35',
+  additionalComments: 'Driving to own doctor.'
+}
 const json = value => `${q(typeof value === 'string' ? value : JSON.stringify(value))}::jsonb`
 
 // ---------------------------------------------------------------------------
@@ -314,7 +332,8 @@ const seedSource = () => {
        '2025-07-21 22:00+00', '2025-08-01 15:00+00', null),
       (${q(I_IMPORT)}, ${q(T)}, null, null, 'ACTIVE', ${q(importPayload)}::jsonb, '2025-07-22 10:00+00', '2025-07-22 10:00+00', null),
       (${q(I_ARCHIVED)}, ${q(T)}, null, 'Entered twice', 'ACTIVE', '{}'::jsonb, '2025-08-01 10:00+00', '2025-08-01 10:00+00', now()),
-      (${q(I_NODATE)}, ${q(T)}, ${q(SITE_YARD)}, 'Spill near dock', 'ACTIVE', ${json({ category: 'environmental' })}, '2025-09-05 14:00+00', '2025-09-05 14:00+00', null);
+      (${q(I_NODATE)}, ${q(T)}, ${q(SITE_YARD)}, 'Spill near dock', 'ACTIVE', ${json({ category: 'environmental' })}, '2025-09-05 14:00+00', '2025-09-05 14:00+00', null),
+      (${q(I_REFUSAL)}, ${q(T)}, ${q(SITE_MILL)}, 'Declined clinic visit', 'ACTIVE', ${json({ category: 'medical-refusals', severity: 'low', status: 'closed', dateOccurred: '2024-06-03T09:00', personAffected: 'Pat Lee', medicalRefusalAcknowledgment: REFUSAL })}, '2024-06-03 15:00+00', '2024-06-03 15:00+00', null);
 
     insert into industrial_osha_cases (id, tenant_id, site_id, title, status, record_date, personnel_id, source_payload, created_at, updated_at, archived_at) values
       (${q(C_DAYS)}, ${q(T)}, ${q(SITE_MILL)}, 'Pat Lee', 'OPEN', '2025-07-21', ${q(P_PAT)},
@@ -766,6 +785,16 @@ const main = () => {
   assert.equal(one(`select next_value from forge_incident_sequences where organization_id = ${q(ORG)} and incident_year = 2025`), '4', 'new 2025 incidents continue after the copied ones')
   assert.equal(one(`select count(*) from forge_domain_event_outbox where organization_id = ${q(ORG)} and resource_type = 'incident'`), '0', 'old incidents raise no "submitted" events')
 
+  // A 1.0 medical refusal is a 2.0 medical refusal, its acknowledgment (answers and signatures) on the incident
+  const refusal = linkOf('industrial_incidents', I_REFUSAL)
+
+  assert.equal(
+    one(`select concat_ws('|', incident_number, incident_type, severity, status) from forge_incidents where id = ${q(refusal)}`),
+    'INC-2024-000001|medical_refusal|minor|closed'
+  )
+  assert.deepEqual(JSON.parse(one(`select medical_refusal::text from forge_incidents where id = ${q(refusal)}`)), { ...REFUSAL, patientStatement: '' }, '1.0 had no patient statement')
+  assert.equal(one(`select count(*) from forge_incidents where organization_id = ${q(ORG)} and medical_refusal is not null`), '1', 'only the refusal carries one')
+
   // incident files: recorded as evidence on the incident, where 1.0 stored them
   assert.deepEqual(
     rows(`select concat_ws('|', file_name, storage_bucket, storage_path, content_type, size_bytes, evidence_type, coalesce((uploaded_by = ${q(dana)})::text, 'none'), uploaded_at at time zone 'UTC') from forge_record_evidence where resource_type = 'incident' and resource_id = ${q(app)} order by file_name`),
@@ -823,7 +852,7 @@ const main = () => {
   }
 
   assert.deepEqual(report.counts.users, { source: 3, copied: 0, toCopy: 1, skipped: 2 })
-  assert.deepEqual(report.counts.incidents, { source: 3, copied: 0, toCopy: 3, skipped: 1 })
+  assert.deepEqual(report.counts.incidents, { source: 4, copied: 0, toCopy: 4, skipped: 1 })
   assert.deepEqual(report.counts.files, { source: 5, copied: 0, toCopy: 2, skipped: 3 })
   assert.deepEqual(report.counts.corrective_actions, { source: 4, copied: 0, toCopy: 4, skipped: 1 })
 
@@ -1157,13 +1186,13 @@ const main = () => {
   assert.match(again, /certificates\s+2\s+1\s+0\s+1/)
   assert.equal(one(`select jsonb_array_length(answers->'photos') from forge_form_submissions where id = ${q(linkOf('industrial_form_submissions', S_SIGN))}`), '1', 'the photo answer is not added twice')
 
-  assert.match(again, /incidents\s+3\s+3\s+0\s+1/)
+  assert.match(again, /incidents\s+4\s+4\s+0\s+1/)
   assert.match(again, /files\s+5\s+2\s+0\s+3/)
   assert.match(again, /corrective_actions\s+4\s+4\s+0\s+1/)
   assert.equal(one(`select count(*) from forge_corrective_actions where organization_id = ${q(ORG)}`), '5')
   assert.match(again, /forms\s+8\s+8\s+0\s+2/)
   assert.equal(one(`select count(*) from forge_form_submissions where organization_id = ${q(ORG)}`), '6')
-  assert.equal(one(`select count(*) from forge_incidents where organization_id = ${q(ORG)}`), '3')
+  assert.equal(one(`select count(*) from forge_incidents where organization_id = ${q(ORG)}`), '4')
   assert.equal(one(`select count(*) from forge_personnel where organization_id = ${q(ORG)}`), '4')
 
   // A module can't be switched before verify.

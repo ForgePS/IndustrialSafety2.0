@@ -377,7 +377,7 @@ const INCIDENT_TYPES: Record<string, string> = {
   vehicle: 'vehicle',
   environmental: 'environmental',
   security: 'security',
-  'medical-refusals': 'other',
+  'medical-refusals': 'medical_refusal',
   'drug-alcohol': 'other'
 }
 
@@ -439,6 +439,50 @@ export const splitWitnesses = (value: unknown) =>
     .split(/\s*(?:[,;\n]|\band\b|&)\s*/i)
     .map(cleanName)
     .filter(name => name && !/^(none|n\/a|na|no witnesses?)$/i.test(name))
+
+// 1.0's Medical Evaluation / Treatment Refusal Acknowledgment, read as 2.0's parseMedicalRefusal reads it
+// (apps/web/src/lib/forgeMedicalRefusalRules.ts). The ids are the same in both.
+const REFUSAL_CONFIRMATIONS = ['voluntary', 'askedQuestions', 'understandsRisks', 'documentsDecision', 'mayRequestLater', 'doesNotWaiveRights']
+const REFUSAL_SERVICES = ['first-aid', 'on-site', 'clinic', 'ems', 'ambulance', 'emergency-department', 'other']
+const REFUSAL_DECISIONS = ['decline-all', 'accepted-first-aid', 'decline-ambulance', 'other']
+
+/**
+ * forge_incidents.medical_refusal from 1.0's payload.medicalRefusalAcknowledgment, or null when it says nothing. 1.0 had
+ * no patient statement (new in 2.0): it is left empty.
+ */
+export const medicalRefusal = (raw: unknown) => {
+  // Read like the incident's own payload, in case it was kept as JSON text.
+  const row = unwrapPayload(raw)
+  const str = (value: unknown) => (typeof value === 'string' ? value : '')
+  const bool = (value: unknown) => value === true || String(value ?? '').toLowerCase() === 'true'
+  const given = record(row.confirmations) || {}
+  const confirmations = Object.fromEntries(REFUSAL_CONFIRMATIONS.map(id => [id, bool(given[id])]))
+  const servicesOffered = [...new Set((Array.isArray(row.servicesOffered) ? row.servicesOffered : []).map(id => str(id).trim()))].filter(id => REFUSAL_SERVICES.includes(id))
+  const decision = str(row.employeeDecision).trim()
+
+  const value = {
+    confirmations,
+    servicesOffered,
+    servicesOther: str(row.servicesOther).trim(),
+    employeeDecision: REFUSAL_DECISIONS.includes(decision) ? decision : '',
+    employeeDecisionOther: str(row.employeeDecisionOther).trim(),
+    patientStatement: '',
+    employeeStatementAck: bool(row.employeeStatementAck),
+    employeeSignature: str(row.employeeSignature),
+    employeeSignedAt: str(row.employeeSignedAt).trim(),
+    witnessName: str(row.witnessName).trim(),
+    witnessTitle: str(row.witnessTitle).trim(),
+    witnessSignature: str(row.witnessSignature),
+    witnessSignedAt: str(row.witnessSignedAt).trim(),
+    additionalComments: str(row.additionalComments).trim()
+  }
+
+  const hasContent =
+    Object.values(confirmations).some(Boolean) ||
+    Object.entries(value).some(([key, field]) => key !== 'confirmations' && (Array.isArray(field) ? field.length > 0 : typeof field === 'string' ? field.trim() !== '' : field === true))
+
+  return hasContent ? value : null
+}
 
 export type IncidentPerson = { role: 'injured' | 'involved' | 'witness' | 'reporter'; personnelId: string | null; notes: string | null }
 
@@ -508,7 +552,9 @@ export const mapIncident = (row: Row, context: IncidentContext) => {
       submitted_at: reportedAt,
       approved_at: status === 'approved' || status === 'closed' ? updatedAt : null,
       closed_at: status === 'closed' ? updatedAt : null,
-      created_at: new Date(String(row.created_at)).toISOString()
+      created_at: new Date(String(row.created_at)).toISOString(),
+      // 2.0 keeps the acknowledgment only on a medical refusal, as 1.0 did.
+      medical_refusal: type === 'medical_refusal' ? medicalRefusal(incident.payload.medicalRefusalAcknowledgment) : null
     },
     people,
     occurredYear: Number((occurredAt as string).slice(0, 4)),
