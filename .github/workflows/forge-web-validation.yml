@@ -33,6 +33,8 @@ jobs:
     timeout-minutes: 25
     steps:
       - uses: actions/checkout@v7
+      # Docker Hub refuses anonymous pulls from shared runners; see the action.
+      - uses: ./.github/actions/docker-hub-mirror
       - uses: supabase/setup-cli@v2
         with:
           version: 3.5.0
