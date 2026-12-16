@@ -7,7 +7,9 @@ import { Button } from '@repo/ui/components/ui/button'
 import { toast } from '@repo/ui/utils/toast'
 
 import { saveImportMapping, validateImport } from '@/app/(back)/imports/actions'
-import type { ImportField, ImportType } from '@/lib/forgeImportRules'
+import ImportValueMatching from '@/components/imports/ImportValueMatching'
+import type { ValueSurvey } from '@/lib/forgeImportAdapters'
+import type { ImportField, ImportType, ValueMaps } from '@/lib/forgeImportRules'
 import { DEFAULT_LOCATION_TYPES, mappingProblems } from '@/lib/forgeImportRules'
 
 const field = 'bg-background w-full rounded-md border px-3 py-2 text-sm'
@@ -19,29 +21,33 @@ type Props = {
   sample: Record<string, string>
   fields: ImportField[]
   initialMapping: Record<string, string | null>
-  initialOptions: { duplicate_mode?: string; default_location_id?: string | null; approve_records?: boolean }
+  initialOptions: { duplicate_mode?: string; default_location_id?: string | null; approve_records?: boolean; value_maps?: ValueMaps }
   locations: { id: string; name: string }[]
   vehicleColumns: { header: string; label: string | null }[] | null
   editable: boolean
   canApproveTraining: boolean
   checked: boolean
+
+  /** Slice 23f: values that need matching by hand. */
+  survey?: ValueSurvey
 }
 
 /**
  * Port slice 23: map the file's columns to the import's fields (required fields flagged), choose how duplicates are
  * handled and any defaults, then check the file. The mapping can be saved for the next file of the same layout.
  */
-const ImportMappingForm = ({ jobId, type, headers, sample, fields, initialMapping, initialOptions, locations, vehicleColumns, editable, canApproveTraining, checked }: Props) => {
+const ImportMappingForm = ({ jobId, type, headers, sample, fields, initialMapping, initialOptions, locations, vehicleColumns, editable, canApproveTraining, checked, survey = [] }: Props) => {
   const router = useRouter()
   const [pending, startTransition] = useTransition()
   const [mapping, setMapping] = useState<Record<string, string | null>>(initialMapping)
   const [mode, setMode] = useState(initialOptions.duplicate_mode === 'update' ? 'update' : 'skip')
   const [location, setLocation] = useState(initialOptions.default_location_id || '')
   const [approve, setApprove] = useState(Boolean(initialOptions.approve_records))
+  const [valueMaps, setValueMaps] = useState<ValueMaps>(initialOptions.value_maps || {})
   const [profileName, setProfileName] = useState('')
   const used = new Set(Object.values(mapping).filter(Boolean) as string[])
   const problems = type === 'vehicles' ? [] : mappingProblems(type, mapping)
-  const options = { duplicate_mode: mode, default_location_id: location || null, approve_records: approve }
+  const options = { duplicate_mode: mode, default_location_id: location || null, approve_records: approve, value_maps: valueMaps }
 
   return (
     <div className='flex flex-col gap-4' data-import-mapping>
@@ -122,6 +128,24 @@ const ImportMappingForm = ({ jobId, type, headers, sample, fields, initialMappin
             <li key={problem}>{problem}</li>
           ))}
         </ul>
+      ) : null}
+
+      {!vehicleColumns ? (
+        <ImportValueMatching
+          survey={survey}
+          valueMaps={valueMaps}
+          disabled={!editable || pending}
+          onChange={(fieldKey, key, value) =>
+            setValueMaps(current => {
+              const entries = { ...(current[fieldKey] || {}) }
+
+              if (value === undefined) delete entries[key]
+              else entries[key] = value
+
+              return { ...current, [fieldKey]: entries }
+            })
+          }
+        />
       ) : null}
 
       <fieldset disabled={!editable || pending} className='grid gap-4 md:grid-cols-2'>

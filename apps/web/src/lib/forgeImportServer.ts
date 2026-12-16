@@ -6,11 +6,11 @@ import { writeForgeAudit } from '@/lib/forgeAudit'
 import type { EffectivePermission } from '@/lib/forgeEffectiveAccess'
 import { getEffectiveTenantAccess } from '@/lib/forgeEffectiveAccess'
 import { fetchAllRows, inChunks } from '@/lib/forgeFetchAll'
-import type { AdapterContext, ImportOptions, StagedRow } from '@/lib/forgeImportAdapters'
-import { IMPORT_ADAPTERS, targetTable } from '@/lib/forgeImportAdapters'
+import type { AdapterContext, ImportOptions, StagedRow, ValueSurvey } from '@/lib/forgeImportAdapters'
+import { IMPORT_ADAPTERS, surveyImportValues, targetTable } from '@/lib/forgeImportAdapters'
 import { importRights, runProblem } from '@/lib/forgeImportAccess'
 import type { DuplicateMode, ImportSettings, ImportStatus, ImportType } from '@/lib/forgeImportRules'
-import { DEFAULT_IMPORT_SETTINGS, DEFAULT_LOCATION_TYPES, IMPORT_TYPE_PERMISSION, IMPORT_TYPES, inFileDuplicates, mapImportRow, mappingProblems, parseCsv, plannedOperation } from '@/lib/forgeImportRules'
+import { cleanValueMaps, DEFAULT_IMPORT_SETTINGS, DEFAULT_LOCATION_TYPES, IMPORT_TYPE_PERMISSION, IMPORT_TYPES, inFileDuplicates, mapImportRow, mappingProblems, parseCsv, plannedOperation, uniqueHeaders } from '@/lib/forgeImportRules'
 import type { ImportFileFormat, ScanResult } from '@/lib/forgeImportScan'
 import { detectImportFormat, scanImportFile } from '@/lib/forgeImportScan'
 import { readXlsx, XlsxError } from '@/lib/forgeXlsx'
@@ -257,14 +257,14 @@ export const readImportTable = (bytes: Uint8Array, format: ImportFileFormat, { s
   if (format === 'csv') {
     const table = parseCsv(decodeCsv(bytes))
 
-    return { headers: (table[0] || []).map(cleanHeader), rows: table.slice(1), sheetName: null as string | null, sheets: [] as string[] }
+    return { headers: uniqueHeaders((table[0] || []).map(cleanHeader)), rows: table.slice(1), sheetName: null as string | null, sheets: [] as string[] }
   }
 
   const workbook = readXlsx(bytes, { sheet: sheet || null, maxRows })
   const table = workbook.rows.filter(row => row.some(cell => cell.trim() !== ''))
 
   return {
-    headers: (table[0] || []).map(cleanHeader),
+    headers: uniqueHeaders((table[0] || []).map(cleanHeader)),
     rows: table.slice(1),
     sheetName: workbook.sheetName as string | null,
     sheets: workbook.sheets.filter(item => !item.hidden).map(item => item.name)
@@ -407,9 +407,11 @@ const contextFor = (who: Who, job: ImportJob, headers: string[], options: Import
 export const cleanOptions = (type: ImportType, input: Record<string, unknown> | null | undefined, locationIds: string[]): ImportOptions => {
   const mode: DuplicateMode = input?.duplicate_mode === 'update' ? 'update' : 'skip'
   const location = typeof input?.default_location_id === 'string' && locationIds.includes(input.default_location_id) ? input.default_location_id : null
+  const valueMaps = type === 'vehicles' ? {} : cleanValueMaps(input?.value_maps)
 
   return {
     duplicate_mode: mode,
+    ...(Object.keys(valueMaps).length ? { value_maps: valueMaps } : {}),
     ...(location && DEFAULT_LOCATION_TYPES.includes(type) ? { default_location_id: location } : {}),
     ...(type === 'training_completions' && input?.approve_records === true ? { approve_records: true } : {})
   }
@@ -622,13 +624,37 @@ export const rollbackImportBatch = async (who: Who, job: ImportJob) => {
 }
 
 /** The file's first data row, by header, to show beside the mapping. Empty when the file can't be read. */
-export const importFileSample = async (job: ImportJob): Promise<Record<string, string>> => {
-  try {
-    const { headers, rows } = await readTable(job)
+export const importFileSample = async (job: ImportJob): Promise<Record<string, string>> => (await importFilePreview(null, job, {}, null)).sample
 
-    return Object.fromEntries(headers.map((header, index) => [header, (rows[0]?.[index] ?? '').trim().slice(0, 80)]))
+/**
+ * The first value of each column and, given who is looking, the mapping and options, the values that need matching
+ * by hand (slice 23f), from one read of the file.
+ */
+export const importFilePreview = async (
+  who: Who | null,
+  job: ImportJob,
+  mapping: Record<string, string | null>,
+  options: ImportOptions | null
+): Promise<{ sample: Record<string, string>; survey: ValueSurvey }> => {
+  let table: { headers: string[]; rows: string[][] }
+
+  try {
+    table = await readTable(job)
   } catch {
-    return {}
+    return { sample: {}, survey: [] }
+  }
+
+  const { headers, rows } = table
+  const sample = Object.fromEntries(headers.map((header, index) => [header, (rows[0]?.[index] ?? '').trim().slice(0, 80)]))
+
+  if (!who || !options || job.import_type === 'vehicles') return { sample, survey: [] }
+  const cleanMapping = Object.fromEntries(headers.map(header => [header, mapping[header] ?? null]))
+  const mapped = rows.map((cells, index) => mapImportRow(job.import_type, headers, cells, cleanMapping, index + 2))
+
+  try {
+    return { sample, survey: await surveyImportValues(contextFor(who, job, headers, options), job.import_type, mapped) }
+  } catch {
+    return { sample, survey: [] }
   }
 }
 

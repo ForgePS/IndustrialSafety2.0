@@ -103,16 +103,18 @@ export const IMPORT_FIELDS: Record<Exclude<ImportType, 'vehicles'>, ImportField[
     f('first_name', 'First name', 'text', { required: true, max: 100, aliases: ['first', 'firstname', 'givenname', 'fname'] }),
     f('last_name', 'Last name', 'text', { required: true, max: 100, aliases: ['last', 'lastname', 'surname', 'familyname', 'lname'] }),
     f('employee_number', 'Employee number', 'text', { max: 64, aliases: ['employeeid', 'employeeno', 'empno', 'empid', 'badge', 'badgenumber', 'employeenumber', 'payrollid'] }),
-    f('email', 'Email', 'email', { max: 254, aliases: ['emailaddress', 'workemail', 'mail'] }),
+    f('email', 'Email', 'email', { max: 254, aliases: ['emailaddress', 'workemail', 'mail', 'email1', 'primaryemail'] }),
     f('phone', 'Phone', 'text', { max: 40, aliases: ['phonenumber', 'mobile', 'cell', 'telephone'] }),
-    f('job_title', 'Job title', 'text', { max: 150, aliases: ['title', 'jobtitle', 'role'] }),
+    f('job_title', 'Job title', 'text', { max: 150, aliases: ['title', 'jobtitle', 'role', 'titleposition', 'jobposition'] }),
     f('employment_status', 'Employment status', 'enum', { options: ['active', 'inactive', 'leave', 'terminated'], aliases: ['status', 'employmentstatus'] }),
     f('employment_type', 'Employment type', 'text', { max: 64, aliases: ['employmenttype', 'type', 'worktype'], hint: 'For example full-time, part-time or seasonal.' }),
     f('hire_date', 'Hire date', 'date', { aliases: ['hired', 'hiredate', 'startdate', 'datehired'] }),
     f('location', 'Location', 'text', { aliases: ['site', 'sitename', 'sitecode', 'location', 'locationcode', 'facility', 'plant'], hint: 'Location name or code.' }),
+    f('division', 'Division', 'text', { aliases: ['division', 'divisionname'], hint: 'Only used to match departments (MILL in PARBOIL vs MILL in WHITE RICE MILL); not saved.' }),
     f('department', 'Department', 'text', { aliases: ['department', 'dept', 'departmentname'] }),
     f('position', 'Position', 'text', { aliases: ['position', 'positionname'] }),
-    f('supervisor_email', 'Supervisor email', 'email', { aliases: ['supervisor', 'supervisoremail', 'manageremail', 'manager'] })
+    f('supervisor', 'Supervisor', 'text', { aliases: ['supervisor', 'supervisorname', 'manager', 'managername', 'reportsto'], hint: 'Email, employee number or name (Last, First or First Last).' }),
+    f('supervisor_email', 'Supervisor email', 'email', { aliases: ['supervisoremail', 'manageremail'] })
   ],
   locations: [
     f('name', 'Name', 'text', { required: true, max: 150, aliases: ['sitename', 'locationname', 'site', 'facility'] }),
@@ -303,6 +305,23 @@ export const headerToken = (header: string) =>
     .replace(/[\s_\-./()#]+/g, '')
 
 /**
+ * Headings made unique (slice 23f): HR exports repeat a heading (two "Emergency contact name" columns); the second
+ * becomes "Emergency contact name (2)". Each heading keys its column's values, so two can't share one.
+ */
+export const uniqueHeaders = (headers: string[]) => {
+  const taken = new Set<string>()
+
+  return headers.map(header => {
+    let name = header
+
+    for (let copy = 2; name && taken.has(name.toLowerCase()); copy += 1) name = `${header} (${copy})`
+    if (name) taken.add(name.toLowerCase())
+
+    return name
+  })
+}
+
+/**
  * Map headers to field keys. A saved mapping (profile) wins, then an exact key or label, then an alias. A field is
  * mapped from one column only; later duplicates are left unmapped.
  */
@@ -355,7 +374,105 @@ export const mappingProblems = (type: ImportType, mapping: Record<string, string
     problems.push('Map a column to Employee number or Email so each record finds its person.')
   }
 
+  if (type === 'personnel' && keys.includes('supervisor') && keys.includes('supervisor_email')) {
+    problems.push('Map Supervisor or Supervisor email, not both.')
+  }
+
   return problems
+}
+
+// ---------------------------------------------------------------------------
+// Value matching (slice 23f): what the file's location, department and position values stand for, when they aren't
+// spelled like the records already set up (an HR export's "STUTTGART" for "Stuttgart AR", "MILL" in division
+// "PARBOIL" for "Parboil Mill - Stuttgart"). Kept in the job's options (and a saved mapping's) as value_maps.
+// ---------------------------------------------------------------------------
+
+export const VALUE_MATCH_FIELDS = ['location', 'department', 'position'] as const
+export type ValueMatchField = (typeof VALUE_MATCH_FIELDS)[number]
+
+/** Field → the file value's key (valueMatchKey) → the chosen record's id, or '' for "leave it blank". */
+export type ValueMaps = Partial<Record<ValueMatchField, Record<string, string>>>
+
+export const VALUE_MAP_LIMIT = 2000
+
+const valueToken = (value: unknown) =>
+  String(value ?? '')
+    .trim()
+    .toLowerCase()
+    .replace(/\|/g, ' ')
+    .replace(/\s+/g, ' ')
+
+/**
+ * The key of a file value in its context: a location by its own text; a department by location, division and
+ * department (MILL means a different department in each division); a position by those and its own text.
+ */
+export const valueMatchKey = (...parts: unknown[]) => parts.map(valueToken).join('|')
+
+export const VALUE_MATCH_PARTS: Record<ValueMatchField, readonly string[]> = {
+  location: ['location'],
+  department: ['location', 'division', 'department'],
+  position: ['location', 'division', 'department', 'position']
+}
+
+/** The key of a mapped row's value for a field (or null when the row has none). */
+export const rowValueKey = (field: ValueMatchField, mapped: Record<string, unknown>) =>
+  valueToken(mapped[field]) ? valueMatchKey(...VALUE_MATCH_PARTS[field].map(part => mapped[part])) : null
+
+const ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
+
+/** Only known fields, string keys and record ids (or '' for blank), at most VALUE_MAP_LIMIT per field. */
+export const cleanValueMaps = (input: unknown): ValueMaps => {
+  const out: ValueMaps = {}
+
+  if (!input || typeof input !== 'object' || Array.isArray(input)) return out
+
+  for (const field of VALUE_MATCH_FIELDS) {
+    const entries = (input as Record<string, unknown>)[field]
+
+    if (!entries || typeof entries !== 'object' || Array.isArray(entries)) continue
+    const clean: Record<string, string> = {}
+
+    for (const [key, value] of Object.entries(entries as Record<string, unknown>).slice(0, VALUE_MAP_LIMIT)) {
+      if (!key || key.length > 600 || typeof value !== 'string' || (value !== '' && !ID.test(value))) continue
+      clean[key] = value
+    }
+
+    if (Object.keys(clean).length) out[field] = clean
+  }
+
+  return out
+}
+
+/** The chosen match for a key: undefined when none was chosen, null for "leave it blank", else the record id. */
+export const valueMatchFor = (maps: ValueMaps | null | undefined, field: ValueMatchField, key: string | null) => {
+  if (key === null) return undefined
+  const entries = maps?.[field]
+
+  if (!entries || !Object.prototype.hasOwnProperty.call(entries, key)) return undefined
+
+  return entries[key] || null
+}
+
+/** "Last, First M", "Last,First" or "First Last" → the spellings a person's name can be compared on. */
+export const personNameKeys = (text: unknown): string[] => {
+  const value = valueToken(text).replace(/\./g, '')
+
+  if (!value) return []
+
+  if (value.includes(',')) {
+    const [last, rest] = value.split(',', 2).map(part => part.trim())
+    const first = (rest || '').split(' ').filter(Boolean)
+
+    if (!last || !first.length) return []
+
+    return [`${first[0]} ${last}`, `${first.join(' ')} ${last}`]
+  }
+
+  const words = value.split(' ').filter(Boolean)
+
+  if (words.length < 2) return []
+
+  return [`${words[0]} ${words[words.length - 1]}`, words.join(' ')]
 }
 
 const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/
