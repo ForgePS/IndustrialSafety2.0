@@ -97,6 +97,10 @@ node apps/web/tests/forms-person-assignment-db.cjs
 pnpm exec playwright test apps/web/tests/forms-person-assignment.spec.cjs --reporter=line --workers=1
 ```
 
+- CI runs the DB checks and the browser spec on Supabase, and the browser spec again on the Aurora-shaped stack (`off-supabase` job).
+- To run the DB checks on that stack (`node scripts/portability/aurora-stack.cjs up`), use its env plus `MEMBER_JWT_SECRET=<FORGE2_JWT_SECRET> MEMBER_JWT_ROLE=forge2_authenticated`, since it has no `/auth/v1` sign-in.
+- Before this PR, all three suites passed locally on both an isolated Supabase stack and the Aurora-shaped stack.
+
 - **Unit (12):**
   - parsing pasted numbers;
   - key matching identical to `employeeNumberKey`;

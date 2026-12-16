@@ -373,6 +373,7 @@ jobs:
           apps/web/tests/forge-ai-pipeline.spec.cjs
           apps/web/tests/forge-ai-security.spec.cjs
           apps/web/tests/port-s9-form-signing.spec.cjs
+          apps/web/tests/forms-person-assignment.spec.cjs
           apps/web/tests/port-s12-library.spec.cjs
           apps/web/tests/port-s23c-imports.spec.cjs
           apps/web/tests/port-s26-messaging.spec.cjs
