@@ -4,6 +4,8 @@ import type { Metadata } from 'next'
 import { createServiceRoleClient } from '@repo/supabase/server'
 
 import FormPrintSheet from '@/components/forms/FormPrintSheet'
+import { loadCompanyLogo } from '@/lib/forgeCompanyLogo'
+import { companyLogoDataUrl } from '@/lib/forgeCompanyLogoRules'
 import { loadLatestTemplateVersion } from '@/lib/forgeFormAccess'
 import { normalizeFormSchema } from '@/lib/forgeFormRules'
 import { getEffectiveTenantAccess } from '@/lib/forgeEffectiveAccess'
@@ -45,7 +47,7 @@ const BlankFormPrintPage = async ({ params }: { params: Promise<{ id: string }> 
 
   if (!template) notFound()
 
-  const latest = await loadLatestTemplateVersion({ organizationId, templateId: id })
+  const [latest, logo] = await Promise.all([loadLatestTemplateVersion({ organizationId, templateId: id }), loadCompanyLogo(organizationId)])
 
   if (!latest && !canManage) notFound()
 
@@ -56,6 +58,7 @@ const BlankFormPrintPage = async ({ params }: { params: Promise<{ id: string }> 
     <FormPrintSheet
       mode='blank'
       companyName={context.activeOrganization.name}
+      logo={logo ? companyLogoDataUrl(logo) : null}
       title={title}
       subtitle={latest ? `Version ${latest.version}` : 'Draft (not published)'}
       fields={fields}

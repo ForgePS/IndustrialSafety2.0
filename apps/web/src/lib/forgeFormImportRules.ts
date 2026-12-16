@@ -208,6 +208,63 @@ const collectFieldArrays = (root: unknown): unknown[] => {
   return out
 }
 
+const CONTENT_TEXT_KEYS = ['content', 'body', 'html', 'placeholder', 'text'] as const
+
+const fieldKey = (rec: Rec) => firstText(200, rec.id, rec.key, rec.name, rec.fieldId)
+
+/**
+ * 1.0's schema_json kept a text block's label but not its wording; the wording (1.0 form builder's
+ * `placeholder`) stayed on the same field in source_payload.fields. A schema text block with no wording takes
+ * it from the payload field with the same id.
+ */
+const withPayloadContentText = (fields: unknown[], payloadFields: unknown[]): unknown[] => {
+  const byKey = new Map<string, Rec>()
+
+  for (const raw of payloadFields) {
+    const rec = unwrapJsonRecord(raw)
+    const key = fieldKey(rec)
+
+    if (key && !byKey.has(key)) byKey.set(key, rec)
+  }
+
+  if (!byKey.size) return fields
+
+  return fields.map(raw => {
+    const rec = unwrapJsonRecord(raw)
+
+    if (normalizeFieldType(rec.type ?? rec.inputType ?? rec.fieldType) !== 'content') return raw
+    if (CONTENT_TEXT_KEYS.some(key => firstText(1, rec[key]))) return raw
+
+    const source = byKey.get(fieldKey(rec))
+
+    if (!source) return raw
+
+    const text = Object.fromEntries(CONTENT_TEXT_KEYS.filter(key => firstText(1, source[key])).map(key => [key, source[key]]))
+
+    return Object.keys(text).length ? { ...rec, ...text } : raw
+  })
+}
+
+/**
+ * For forms copied before the wording above came across: each text block in `fields` (a 2.0 schema) that has no
+ * wording takes it from the block with the same id in `source` (the same form parsed from 1.0 now). Nothing else
+ * changes, so a block someone filled in 2.0 is kept.
+ */
+export const restoreMissingContentText = (fields: FormField[], source: FormField[]): { fields: FormField[]; restored: number } => {
+  const wording = new Map(source.filter(field => field.type === 'content' && field.content).map(field => [field.id, field.content as string]))
+  let restored = 0
+
+  const next = fields.map(field => {
+    if (field.type !== 'content' || (field.content && field.content.trim()) || !wording.has(field.id)) return field
+
+    restored += 1
+
+    return { ...field, content: wording.get(field.id) }
+  })
+
+  return { fields: restored ? next : fields, restored }
+}
+
 /**
  * 1.0 fields → raw 2.0 fields with unique slug ids (so normalizeFormSchema keeps them unchanged), and the
  * 1.0 id → 2.0 id map for answers. 1.0 rules kept: an explicit date type wins, a plain text field labelled
@@ -303,6 +360,7 @@ const parseTemplate = (raw: unknown, index: number): ParsedImportTemplate | null
   let rawFields = collectFieldArrays(schemaRoot)
 
   if (!rawFields.length) rawFields = collectFieldArrays(data)
+  else rawFields = withPayloadContentText(rawFields, collectFieldArrays(data))
 
   const { schema, idMap, errors } = legacyFieldsToSchema(rawFields)
   const status = mapTemplateStatus(data.status ?? rec.status, data.archivedAt ?? data.archived_at)

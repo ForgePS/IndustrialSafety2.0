@@ -316,3 +316,60 @@ test('mapLegacyAnswers reads the employee number from an employeeNumber field or
   assert.equal(rules.mapLegacyAnswers([], {}, { employee_number: '42' }, null).employeeNumber, '42')
   assert.equal(rules.mapLegacyAnswers([], {}, {}, null).employeeNumber, null)
 })
+
+test("a text block's wording left out of 1.0's schema_json comes from the same field in source_payload", () => {
+  const wording = 'I consent to provide urine, breath, blood, saliva, or other approved specimens.'
+  const definition = {
+    id: 'de87a443-da39-818a-c5c2-580856027e7b',
+    title: 'Consent for Drug and/or Alcohol Testing',
+    status: 'active',
+    // industrial_form_definitions.schema_json: the text block has its label only.
+    schema_json: {
+      fields: [
+        { id: 'consent-text', type: 'content', label: 'Consent for Drug and/or Alcohol Testing' },
+        { id: 'notes', type: 'content', label: 'Notes', placeholder: 'Kept as written.' },
+        { id: 'employee-signature', type: 'signature', label: 'Employee Signature', required: true }
+      ]
+    },
+    // source_payload.fields (spread in by the migration): the 1.0 builder kept the wording in placeholder.
+    fields: [
+      { id: 'consent-text', type: 'content', label: 'Consent for Drug and/or Alcohol Testing', placeholder: wording },
+      { id: 'notes', type: 'content', label: 'Notes', placeholder: 'Payload text that must not win.' },
+      { id: 'employee-signature', type: 'signature', label: 'Employee Signature', placeholder: 'Sign here' }
+    ]
+  }
+
+  const [template] = rules.parseFormCatalog({ formTemplates: [definition] }).templates
+  const byId = Object.fromEntries(template.schema.fields.map(field => [field.id, field]))
+
+  assert.equal(byId['consent-text'].content, wording)
+  assert.equal(byId.notes.content, 'Kept as written.')
+  assert.equal(byId['employee-signature'].type, 'signature')
+  assert.equal(byId['employee-signature'].content, undefined)
+})
+
+test('restoreMissingContentText fills only text blocks that are still empty', () => {
+  const copied = [
+    { id: 'consent-text', type: 'content', label: 'Consent' },
+    { id: 'intro', type: 'content', label: 'Intro', content: 'Edited in 2.0.' },
+    { id: 'name', type: 'text', label: 'Name' }
+  ]
+  const source = [
+    { id: 'consent-text', type: 'content', label: 'Consent', content: 'The 1.0 wording.' },
+    { id: 'intro', type: 'content', label: 'Intro', content: '1.0 intro.' },
+    { id: 'name', type: 'text', label: 'Name' }
+  ]
+
+  const result = rules.restoreMissingContentText(copied, source)
+
+  assert.equal(result.restored, 1)
+  assert.equal(result.fields[0].content, 'The 1.0 wording.')
+  assert.equal(result.fields[1].content, 'Edited in 2.0.')
+  assert.equal(result.fields[2], copied[2])
+  assert.equal(copied[0].content, undefined, 'the input is not changed')
+
+  const again = rules.restoreMissingContentText(result.fields, source)
+
+  assert.equal(again.restored, 0)
+  assert.equal(again.fields, result.fields)
+})

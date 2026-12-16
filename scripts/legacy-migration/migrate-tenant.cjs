@@ -412,6 +412,10 @@ const loadTarget = (db, organizationId) => {
     // Forms already brought in, by this tool or by 2.0's own import (Forms → Import from 1.0): both mark them forge_1x.
     importedForms: db.rows(`select id, source_id from forge_form_templates where organization_id = ${o} and source_system = 'forge_1x' and source_id is not null`),
     importedFormVersions: db.rows(`select distinct on (v.template_id) v.template_id, v.id, v.schema from forge_form_template_versions v join forge_form_templates t on t.id = v.template_id where t.organization_id = ${o} and t.source_system = 'forge_1x' order by v.template_id, v.version desc`),
+    // Each of those forms' working copy and published versions, and the copied submissions on them, to restore
+    // text-block wording older copies left out.
+    importedFormDrafts: db.rows(`select id, current_version, schema from forge_form_templates where organization_id = ${o} and source_system = 'forge_1x'`),
+    importedFormAllVersions: db.rows(`select v.id, v.template_id, v.version, v.title, v.schema from forge_form_template_versions v join forge_form_templates t on t.id = v.template_id where t.organization_id = ${o} and t.source_system = 'forge_1x' order by v.version`),
     importedSubmissions: db.rows(`select id, source_id from forge_form_submissions where organization_id = ${o} and source_system = 'forge_1x' and source_id is not null`),
     formNumbers: db.rows(`select submission_number from forge_form_submissions where organization_id = ${o}`).map(row => row.submission_number),
     formSequences: Object.fromEntries(db.rows(`select submission_year, next_value from forge_form_submission_sequences where organization_id = ${o}`).map(row => [row.submission_year, row.next_value])),
@@ -1196,12 +1200,59 @@ const buildPlan = ({ source, target, mapping, runId, operator, today }) => {
   const formTemplateIds = new Map(target.links.filter(row => row.source_table === 'industrial_form_definitions').map(row => [row.source_id, row.target_id]))
   const importedForm = new Map(target.importedForms.map(row => [row.source_id, row.id]))
   const importedVersion = new Map(target.importedFormVersions.map(row => [row.template_id, row]))
+  const importedDraft = new Map(target.importedFormDrafts.map(row => [row.id, row]))
+  const importedVersions = new Map()
+
+  for (const row of target.importedFormAllVersions) importedVersions.set(row.template_id, [...(importedVersions.get(row.template_id) || []), row])
   // Firebase-imported submissions name their form by its Firestore id, which 1.0 keeps as the form's source_document_id.
   const definitionByAnyId = new Map()
 
   for (const row of source.formDefinitions) {
     definitionByAnyId.set(String(row.id), row)
     if (row.source_document_id) definitionByAnyId.set(String(row.source_document_id), row)
+  }
+
+  const restoreFormWording = (row, templateId, parsed) => {
+    const fieldsOf = schema => (schema && Array.isArray(schema.fields) ? schema.fields : [])
+    const restore = schema => formRules.restoreMissingContentText(fieldsOf(schema), parsed.schema.fields)
+    const draft = importedDraft.get(templateId)
+    const versions = importedVersions.get(templateId) || []
+    const latest = versions[versions.length - 1]
+    let restored = 0
+    let published = 0
+
+    if (latest && Number(draft?.current_version) === Number(latest.version)) {
+      const fixed = restore(latest.schema)
+
+      if (fixed.restored) {
+        const versionId = crypto.randomUUID()
+        const next = Number(latest.version) + 1
+        const schema = { ...latest.schema, fields: fixed.fields }
+        const same = JSON.stringify(fixed.fields)
+        const repin = versions.filter(version => JSON.stringify(restore(version.schema).fields) === same).map(version => lit(version.id))
+
+        restored = fixed.restored
+        published = next
+        sql.push(
+          `insert into public.forge_form_template_versions (id, organization_id, template_id, version, title, schema) select ${lit(versionId)}, ${lit(org)}, ${lit(templateId)}, ${next}, ${lit(latest.title)}, ${lit(schema)} where exists (select 1 from public.forge_form_templates where id = ${lit(templateId)} and current_version = ${Number(latest.version)});`,
+          `update public.forge_form_templates set current_version = ${next}, updated_at = now() where id = ${lit(templateId)} and current_version = ${Number(latest.version)} and exists (select 1 from public.forge_form_template_versions where id = ${lit(versionId)});`,
+          `update public.forge_form_submissions set template_version_id = ${lit(versionId)} where template_id = ${lit(templateId)} and source_system = 'forge_1x' and template_version_id in (${repin.join(', ')}) and exists (select 1 from public.forge_form_template_versions where id = ${lit(versionId)});`
+        )
+      }
+    }
+
+    if (draft) {
+      const fixed = restore(draft.schema)
+
+      if (fixed.restored) {
+        restored = Math.max(restored, fixed.restored)
+        sql.push(`update public.forge_form_templates set schema = ${lit({ ...draft.schema, fields: fixed.fields })} where id = ${lit(templateId)} and schema = ${lit(draft.schema)};`)
+      }
+    }
+
+    if (restored) {
+      problem('forms', 'industrial_form_definitions', row.id, `Form "${parsed.title}": ${restored} text block${restored === 1 ? '' : 's'} copied without wording; the 1.0 wording is put back${published ? ` (published as version ${published})` : ''}.`)
+    }
   }
 
   /** What a submission needs from its 2.0 form: the form, the version to pin, and the fields to key answers to. */
@@ -1226,6 +1277,13 @@ const buildPlan = ({ source, target, mapping, runId, operator, today }) => {
         title: parsed ? parsed.title : 'Form'
       })
       if (!formTemplateIds.has(row.id)) link('industrial_form_definitions', row, 'forge_form_templates', done)
+
+      // Copied before 1.0's text-block wording came across (it sat in source_payload, not schema_json). Published
+      // versions never change, so the latest version with its wording put back is published as the next version, the
+      // working copy gets it too, and submissions copied from 1.0 onto a version that differs only by that wording
+      // move to the new one (1.0 showed them the wording). Each statement only applies while what it read is unchanged.
+      if (parsed) restoreFormWording(row, done, parsed)
+
       counts.forms.source += 1
       counts.forms.copied += 1
       continue

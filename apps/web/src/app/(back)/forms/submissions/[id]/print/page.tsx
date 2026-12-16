@@ -4,6 +4,8 @@ import type { Metadata } from 'next'
 import { createServiceRoleClient } from '@repo/supabase/server'
 
 import FormPrintSheet from '@/components/forms/FormPrintSheet'
+import { loadCompanyLogo } from '@/lib/forgeCompanyLogo'
+import { companyLogoDataUrl } from '@/lib/forgeCompanyLogoRules'
 import { getEffectiveTenantAccess } from '@/lib/forgeEffectiveAccess'
 import { formSubmissionWithinScope, loadFormSubmission } from '@/lib/forgeFormAccess'
 import type { FormSubmissionStatus } from '@/lib/forgeFormRules'
@@ -49,7 +51,7 @@ const FormSubmissionPrintPage = async ({ params }: { params: Promise<{ id: strin
 
   const supabase = createServiceRoleClient() as any
 
-  const [{ data: subject }, { data: location }, { data: division }, names] = await Promise.all([
+  const [{ data: subject }, { data: location }, { data: division }, names, logo] = await Promise.all([
     submission.subject_personnel_id
       ? supabase
           .from('forge_personnel')
@@ -64,7 +66,8 @@ const FormSubmissionPrintPage = async ({ params }: { params: Promise<{ id: strin
     submission.division_id
       ? supabase.from('divisions').select('name').eq('organization_id', organizationId).eq('id', submission.division_id).maybeSingle()
       : Promise.resolve({ data: null }),
-    getUserNames({ organizationId, userIds: [submission.submitted_by] })
+    getUserNames({ organizationId, userIds: [submission.submitted_by] }),
+    loadCompanyLogo(organizationId)
   ])
 
   const status = (submission.status as FormSubmissionStatus) || 'draft'
@@ -79,6 +82,7 @@ const FormSubmissionPrintPage = async ({ params }: { params: Promise<{ id: strin
       mode='filled'
       answers={submission.answers && typeof submission.answers === 'object' ? submission.answers : {}}
       companyName={context.activeOrganization.name}
+      logo={logo ? companyLogoDataUrl(logo) : null}
       title={version.title || template.title}
       subtitle={version.id ? `Version ${version.version}` : 'Draft form (not published)'}
       fields={version.schema.fields}
