@@ -22,6 +22,7 @@ const PAGES = [
   '/risk-register/matrices',
   '/jsas',
   '/loto',
+  '/loto/acknowledgments',
   '/assets',
   '/personnel',
   '/training',

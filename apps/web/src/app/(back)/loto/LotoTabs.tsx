@@ -19,15 +19,16 @@ const LotoTabs = ({
     ...(showSettings ? [{ key: 'settings', label: 'Settings', href: '/loto/settings' }] : [])
   ]
 
+  // On a phone the tabs scroll sideways inside the bar instead of widening the page, like the help desk console nav.
   return (
-    <nav className='flex gap-1 border-b' aria-label='Lockout / Tagout sections'>
+    <nav className='flex min-w-0 gap-1 overflow-x-auto border-b pb-px' aria-label='Lockout / Tagout sections'>
       {tabs.map(tab => (
         <Link
           key={tab.key}
           href={tab.href}
           aria-current={tab.key === active ? 'page' : undefined}
           className={
-            '-mb-px border-b-2 px-4 py-2 text-sm font-medium ' +
+            'shrink-0 whitespace-nowrap border-b-2 px-4 py-2 text-sm font-medium ' +
             (tab.key === active ? 'border-primary text-primary' : 'text-textSecondary border-transparent hover:text-textPrimary')
           }
         >

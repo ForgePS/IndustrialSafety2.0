@@ -27,6 +27,7 @@ const PRINT_CSS = `@page { size: letter landscape; margin: 0.4in; }
 [data-loto-ack-report] th, [data-loto-ack-report] td { text-align: left; vertical-align: middle; padding: 6px 8px; border-bottom: 1px solid #e5e7eb; }
 [data-loto-ack-report] [data-print-only] { display: none; }
 [data-loto-ack-report] .loto-ack-nowrap { white-space: nowrap; }
+[data-loto-ack-report] .loto-ack-scroll { overflow-x: auto; }
 @media print {
   html, body { background: #fff !important; }
   body * { visibility: hidden !important; transition: none !important; backdrop-filter: none !important; }
@@ -34,6 +35,7 @@ const PRINT_CSS = `@page { size: letter landscape; margin: 0.4in; }
   [data-loto-ack-report] { position: absolute; inset: 0 auto auto 0; width: 100%; margin: 0; padding: 0; border: 0; box-shadow: none; color: #111827; background: #fff; font-size: 9pt; }
   [data-print-hide] { display: none !important; }
   [data-loto-ack-report] [data-print-only] { display: block; }
+  [data-loto-ack-report] .loto-ack-scroll { overflow: visible; }
   [data-loto-ack-report] thead { display: table-header-group; }
   [data-loto-ack-report] tr { break-inside: avoid; page-break-inside: avoid; }
   [data-loto-ack-report] th, [data-loto-ack-report] td { padding: 3px 6px; border-bottom: 1px solid #9ca3af; }
@@ -63,8 +65,10 @@ const formatDay = (value: string) => {
   return Number.isNaN(date.getTime()) ? value : date.toLocaleDateString('en-US', { timeZone: 'UTC', year: 'numeric', month: 'short', day: 'numeric' })
 }
 
+// On a phone the table scrolls sideways inside the card instead of widening the page; on paper it prints in full.
 const Rows = ({ rows, timeZone, showForm }: { rows: LotoAcknowledgmentRow[]; timeZone: string; showForm: boolean }) => (
-  <table data-testid='loto-ack-table'>
+  <div className='loto-ack-scroll'>
+  <table data-testid='loto-ack-table' className='min-w-[760px]'>
     <thead>
       <tr className='text-textSecondary text-xs uppercase tracking-wide'>
         <th>Employee</th>
@@ -123,6 +127,7 @@ const Rows = ({ rows, timeZone, showForm }: { rows: LotoAcknowledgmentRow[]; tim
       ))}
     </tbody>
   </table>
+  </div>
 )
 
 /**
