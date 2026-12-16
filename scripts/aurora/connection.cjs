@@ -13,6 +13,9 @@
 // line. FORGE_PSQL_DOCKER=<container> runs psql inside that container instead of on the host (local machines
 // without psql); the URL is then as seen from inside the container.
 const { spawnSync } = require('child_process')
+const fs = require('fs')
+const os = require('os')
+const path = require('path')
 const { lex } = require('../portability/sql.cjs')
 
 // ---------------------------------------------------------------------------
@@ -177,17 +180,51 @@ const pgOptions = (settings = {}, existing = '') =>
     .filter(Boolean)
     .join(' ')
 
+// `-f -` (a script on stdin) becomes `-f <temp file>` when psql runs on this machine. Piped, a script psql stops
+// part way through (ON_ERROR_STOP, a dropped connection) leaves the rest unwritten: spawnSync then reports EPIPE
+// instead of psql's own error, which is what the operator needs. A file also keeps a copy's 100+ MB script out of
+// a pipe. Returns the arguments to run and a cleanup.
+const scriptFromFile = (args, input) => {
+  const at = args.findIndex((arg, index) => arg === '-f' && args[index + 1] === '-')
+
+  if (input === undefined || at < 0) return { args, input, cleanup: () => {} }
+
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'forge-psql-'))
+  const file = path.join(dir, 'script.sql')
+
+  fs.writeFileSync(file, input, { mode: 0o600 })
+
+  return { args: [...args.slice(0, at + 1), file, ...args.slice(at + 2)], input: undefined, cleanup: () => fs.rmSync(dir, { recursive: true, force: true }) }
+}
+
 const spawnPsql = (connection, args, { input, settings = {}, env = process.env } = {}) => {
   const childEnv = { ...env, PGPASSWORD: connection.password || env.PGPASSWORD || '', PGOPTIONS: pgOptions(settings, env.PGOPTIONS), PGAPPNAME: env.PGAPPNAME || 'forge2-tools' }
   const container = env.FORGE_PSQL_DOCKER
-  const psqlArgs = [connection.url, '-X', ...args]
+  // Inside a container psql can't open this machine's files, so the script stays on stdin there.
+  const script = container ? { args, input, cleanup: () => {} } : scriptFromFile(args, input)
+  const psqlArgs = [connection.url, '-X', ...script.args]
   const [command, commandArgs] = container
     ? ['docker', ['exec', '-i', '-e', 'PGPASSWORD', '-e', 'PGOPTIONS', '-e', 'PGAPPNAME', container, 'psql', ...psqlArgs]]
     : ['psql', psqlArgs]
 
-  const result = spawnSync(command, commandArgs, { input, env: childEnv, encoding: 'utf8', maxBuffer: 1024 * 1024 * 1024 })
+  let result
 
-  if (result.error) throw new Error(`Could not run psql${container ? ` in ${container}` : ''}: ${result.error.message}`)
+  try {
+    result = spawnSync(command, commandArgs, { input: script.input, env: childEnv, encoding: 'utf8', maxBuffer: 1024 * 1024 * 1024 })
+  } finally {
+    script.cleanup()
+  }
+
+  if (result.error) {
+    // psql may have said why it stopped before the pipe broke: keep that.
+    const stderr = String(result.stderr || '').trim()
+    const error = new Error(`Could not run psql${container ? ` in ${container}` : ''}: ${result.error.message}${stderr ? `\n${stderr}` : ''}`)
+
+    error.stdout = result.stdout
+    error.stderr = result.stderr
+    error.status = result.status
+    throw error
+  }
 
   return result
 }
@@ -208,4 +245,4 @@ const runPsql = (connection, args, options) => {
   return result.stdout
 }
 
-module.exports = { LAYOUTS, layoutNamed, toLayout, parseUrl, connectionFromSecret, resolveConnection, readSecret, describe, pgOptions, spawnPsql, runPsql }
+module.exports = { LAYOUTS, layoutNamed, toLayout, parseUrl, connectionFromSecret, resolveConnection, readSecret, describe, pgOptions, scriptFromFile, spawnPsql, runPsql }

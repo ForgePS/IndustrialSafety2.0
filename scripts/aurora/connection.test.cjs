@@ -140,3 +140,35 @@ test('the copy keeps its mapping and reports in a folder or under an S3 prefix',
     Module._load = load
   }
 })
+
+test('a script piped to psql goes through a temp file, removed afterwards', () => {
+  const { scriptFromFile } = require('./connection.cjs')
+  const fs = require('fs')
+  const script = scriptFromFile(['-q', '-v', 'ON_ERROR_STOP=1', '-f', '-'], 'select 1;')
+
+  assert.equal(script.input, undefined)
+  assert.deepEqual(script.args.slice(0, 4), ['-q', '-v', 'ON_ERROR_STOP=1', '-f'])
+  assert.notEqual(script.args[4], '-')
+  assert.equal(fs.readFileSync(script.args[4], 'utf8'), 'select 1;')
+  script.cleanup()
+  assert.equal(fs.existsSync(script.args[4]), false)
+
+  // Without a piped script nothing changes.
+  const query = ['-At', '-c', 'select 1']
+
+  assert.deepEqual(scriptFromFile(query, undefined).args, query)
+  assert.deepEqual(scriptFromFile(['-f', 'x.sql'], 'ignored').args, ['-f', 'x.sql'])
+})
+
+test('psql stopping part way through a large script reports its own error, not EPIPE', { skip: !process.env.FORGE_TEST_DATABASE_URL && 'set FORGE_TEST_DATABASE_URL to run against a database' }, () => {
+  const { runPsql } = require('./connection.cjs')
+  const big = 'select 1;\n'.repeat(5_000_000) // ~50 MB, well past a pipe buffer
+  const script = `begin;\nselect 1/0;\n${big}commit;\n`
+
+  assert.throws(() => runPsql({ url: process.env.FORGE_TEST_DATABASE_URL }, ['-q', '-v', 'ON_ERROR_STOP=1', '-f', '-'], { input: script }), error => {
+    assert.match(error.message, /division by zero/)
+    assert.doesNotMatch(error.message, /EPIPE/)
+
+    return true
+  })
+})
