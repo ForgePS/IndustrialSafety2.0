@@ -18,8 +18,10 @@ import IncidentRcaSection from '../IncidentRcaSection'
 import DrugAlcoholDetails from '../DrugAlcoholDetails'
 import MedicalRefusalActions from '../MedicalRefusalActions'
 import MedicalRefusalDetails from '../MedicalRefusalDetails'
+import ReasonableSuspicionDetails from '../ReasonableSuspicionDetails'
 import { parseDrugAlcoholConsents } from '@/lib/forgeDrugAlcoholConsentRules'
 import { medicalRefusalHasContent, parseMedicalRefusal } from '@/lib/forgeMedicalRefusalRules'
+import { parseReasonableSuspicion, reasonableSuspicionHasContent } from '@/lib/forgeReasonableSuspicionRules'
 import type { IncidentFormValues } from '../actions'
 import { oshaRecordWithinScope } from '@/lib/forgeOsha'
 import { OSHA_RECORDABILITY_LABELS } from '@/lib/forgeOshaRules'
@@ -286,6 +288,8 @@ return asset ? [{
 
   const parsedRefusal = parseMedicalRefusal(incident.medical_refusal)
   const medicalRefusal = medicalRefusalHasContent(parsedRefusal) ? parsedRefusal : null
+  const parsedSuspicion = parseReasonableSuspicion(incident.reasonable_suspicion)
+  const reasonableSuspicion = reasonableSuspicionHasContent(parsedSuspicion) ? parsedSuspicion : null
   const drugAlcoholConsents = parseDrugAlcoholConsents(incident.drug_alcohol_consents)
 
   const values: IncidentFormValues = {
@@ -318,6 +322,14 @@ return asset ? [{
         </div>
         <div className='flex flex-wrap items-center gap-2'>
           {medicalRefusal ? <MedicalRefusalActions incidentId={incident.id} /> : null}
+          {reasonableSuspicion ? (
+            <Button variant='outline' asChild data-testid='reasonable-suspicion-print-link'>
+              <Link href={`/incidents/${incident.id}/reasonable-suspicion/print`}>
+                <TbPrinter />
+                Print reasonable suspicion
+              </Link>
+            </Button>
+          ) : null}
           {drugAlcoholConsents.length ? (
             <Button variant='outline' asChild data-testid='drug-alcohol-print-link'>
               <Link href={`/incidents/${incident.id}/drug-alcohol/print`}>
@@ -376,6 +388,7 @@ return asset ? [{
           incidentId={incident.id}
           initialValues={values}
           initialMedicalRefusal={medicalRefusal}
+          initialReasonableSuspicion={reasonableSuspicion}
           initialDrugAlcoholConsents={drugAlcoholConsents}
           locations={(locations || []).map((item: any) => ({
             id: item.id,
@@ -412,6 +425,7 @@ return asset ? [{
       )}
 
       {medicalRefusal && !canEdit ? <MedicalRefusalDetails incidentId={incident.id} refusal={medicalRefusal} /> : null}
+      {reasonableSuspicion && !canEdit ? <ReasonableSuspicionDetails incidentId={incident.id} observation={reasonableSuspicion} /> : null}
       {drugAlcoholConsents.length && !canEdit ? <DrugAlcoholDetails incidentId={incident.id} consents={drugAlcoholConsents} /> : null}
 
       {wcCases ? (

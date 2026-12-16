@@ -759,3 +759,46 @@ test("an incident's drug & alcohol consent forms come across with their signatur
   assert.deepEqual(map.incidentDrugAlcoholConsents({ source_payload: { drugAlcohol: { testingRequired: false, testStatus: 'not-started' } } }).value, [])
   assert.deepEqual(map.mapIncident({ id: 'x', created_at: '2025-08-02T15:30:00Z', source_payload: { category: 'injury' } }, { timeZone: 'UTC', locationId: null, divisionId: null, personnelId: null }).incident.drug_alcohol_consents, [])
 })
+
+test('a 1.0 Drug/Alcohol incident becomes Drug & Alcohol with its reasonable suspicion observation', () => {
+  const observerSignature = 'data:image/jpeg;base64,' + '/9j/'.repeat(80)
+  const reasonableSuspicion = {
+    observedAt: '2025-09-04T07:40',
+    indicators: ['odor-alcohol', 'unsteady-gait', 'not-a-sign'],
+    indicatorsOther: '',
+    observationNarrative: 'Strong odor of alcohol at the scale house; swaying while standing.',
+    dotCovered: 'yes',
+    observerName: 'Sam Ortiz',
+    observerTitle: 'Supervisor',
+    observerTrained: true,
+    observerSignature,
+    observerSignedAt: '2025-09-04T07:55',
+    secondObserverName: 'Lee Park',
+    secondObserverTitle: 'Lead',
+    secondObserverSignature: 'https://example.com/sig.png',
+    removedFromDuty: true,
+    removedFromDutyAt: '2025-09-04T07:45',
+    transportation: 'company-escort',
+    transportationOther: '',
+    employeeStatement: 'Says it was from last night.',
+    followUpNotes: ''
+  }
+  const mapped = map.mapIncident(
+    { id: 'rs', created_at: '2025-09-04T13:00:00Z', source_payload: { category: 'drug-alcohol', severity: 'low', dateOccurred: '2025-09-04T07:40', reasonableSuspicion } },
+    { timeZone: 'UTC', locationId: null, divisionId: null, personnelId: null }
+  )
+
+  assert.equal(mapped.incident.incident_type, 'drug_alcohol')
+  assert.deepEqual(mapped.incident.reasonable_suspicion.indicators, ['odor-alcohol', 'unsteady-gait'])
+  assert.equal(mapped.incident.reasonable_suspicion.dotCovered, true)
+  assert.equal(mapped.incident.reasonable_suspicion.observerSignature, observerSignature)
+  assert.equal(mapped.incident.reasonable_suspicion.secondObserverSignature, '', 'a signature kept as a link is not copied')
+  assert.match(mapped.problems.join('\n'), /second observer signature .* not copied/)
+  assert.equal(map.mapIncident({ id: 'x', created_at: '2025-09-04T13:00:00Z', source_payload: { category: 'injuries' } }, { timeZone: 'UTC', locationId: null, divisionId: null, personnelId: null }).incident.reasonable_suspicion, null)
+
+  // No observation in 1.0: the type, no observation.
+  const bare = map.incidentReasonableSuspicion({ source_payload: { category: 'drug-alcohol' } })
+
+  assert.equal(bare.value, null)
+  assert.match(bare.problems[0], /no reasonable suspicion observation/)
+})

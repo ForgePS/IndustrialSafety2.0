@@ -890,6 +890,19 @@ const buildPlan = ({ source, target, mapping, runId, operator, today }) => {
         continue
       }
 
+      // Likewise a 1.0 Drug/Alcohol incident copied as Other becomes Drug & Alcohol with its observation, once.
+      if (otherIncidents.has(copiedId) && readIncidents.get(row.id).category === 'drug-alcohol') {
+        const suspicion = map.incidentReasonableSuspicion(row)
+
+        for (const message of suspicion.problems) problem('incidents', 'industrial_incidents', row.id, message)
+        problem('incidents', 'industrial_incidents', row.id, 'Copied before as Other; now a Drug & Alcohol incident with its 1.0 reasonable suspicion observation.')
+        sql.push(
+          `update public.forge_incidents set incident_type = 'drug_alcohol', reasonable_suspicion = ${lit(suspicion.value)} where id = ${lit(copiedId)} and incident_type = 'other' and reasonable_suspicion is null;`
+        )
+        counts.incidents.toCopy += 1
+        continue
+      }
+
       counts.incidents.copied += 1
       continue
     }

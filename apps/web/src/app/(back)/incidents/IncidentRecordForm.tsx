@@ -1,6 +1,6 @@
 'use client'
 
-import { useMemo, useState, useTransition } from 'react'
+import { useEffect, useMemo, useState, useTransition } from 'react'
 
 import Link from 'next/link'
 import { useRouter } from 'next/navigation'
@@ -16,6 +16,7 @@ import { createIncident, updateIncident } from './actions'
 import type { IncidentFormValues } from './actions'
 import DrugAlcoholSection from './DrugAlcoholSection'
 import MedicalRefusalSection from './MedicalRefusalSection'
+import ReasonableSuspicionSection from './ReasonableSuspicionSection'
 import { drugAlcoholConsentsValidationMessage } from '@/lib/forgeDrugAlcoholConsentRules'
 import type { DrugAlcoholConsent } from '@/lib/forgeDrugAlcoholConsentRules'
 import {
@@ -24,6 +25,13 @@ import {
   medicalRefusalValidationMessage
 } from '@/lib/forgeMedicalRefusalRules'
 import type { MedicalRefusal } from '@/lib/forgeMedicalRefusalRules'
+import {
+  DRUG_ALCOHOL_CONSENT_REQUIRED,
+  DRUG_ALCOHOL_INCIDENT_TYPE,
+  emptyReasonableSuspicion,
+  reasonableSuspicionValidationMessage
+} from '@/lib/forgeReasonableSuspicionRules'
+import type { ReasonableSuspicion } from '@/lib/forgeReasonableSuspicionRules'
 
 type Field = {
   id: string
@@ -66,6 +74,7 @@ const IncidentRecordForm = ({
   form,
   initialValues = {},
   initialMedicalRefusal = null,
+  initialReasonableSuspicion = null,
   initialDrugAlcoholConsents = [],
   incidentId,
   locations,
@@ -75,6 +84,7 @@ const IncidentRecordForm = ({
   form: FormDefinition
   initialValues?: IncidentFormValues
   initialMedicalRefusal?: MedicalRefusal | null
+  initialReasonableSuspicion?: ReasonableSuspicion | null
   initialDrugAlcoholConsents?: DrugAlcoholConsent[]
   incidentId?: string
   locations: ResourceOption[]
@@ -99,6 +109,14 @@ const IncidentRecordForm = ({
   const [medicalRefusal, setMedicalRefusal] = useState<MedicalRefusal>(() => initialMedicalRefusal ?? emptyMedicalRefusal())
   const isMedicalRefusal = values.incident_type === MEDICAL_REFUSAL_INCIDENT_TYPE
   const [drugAlcoholConsents, setDrugAlcoholConsents] = useState<DrugAlcoholConsent[]>(initialDrugAlcoholConsents)
+  const [reasonableSuspicion, setReasonableSuspicion] = useState<ReasonableSuspicion>(() => initialReasonableSuspicion ?? emptyReasonableSuspicion())
+  const isDrugAlcohol = values.incident_type === DRUG_ALCOHOL_INCIDENT_TYPE
+  const occurredAt = String(values.occurred_at ?? '')
+
+  // As in 1.0, a new observation starts at the incident's date and time.
+  useEffect(() => {
+    if (isDrugAlcohol && occurredAt) setReasonableSuspicion(current => (current.observedAt ? current : { ...current, observedAt: occurredAt }))
+  }, [isDrugAlcohol, occurredAt])
 
   const sections = useMemo(() => {
     const map = new Map<string, { label: string; fields: Field[] }>()
@@ -214,6 +232,16 @@ return Array.from(map.entries())
       }
     }
 
+    if (isDrugAlcohol) {
+      const suspicionError = reasonableSuspicionValidationMessage(reasonableSuspicion) || (drugAlcoholConsents.length ? null : DRUG_ALCOHOL_CONSENT_REQUIRED)
+
+      if (suspicionError) {
+        toast('error', suspicionError)
+
+        return
+      }
+    }
+
     const consentError = drugAlcoholConsentsValidationMessage(drugAlcoholConsents)
 
     if (consentError) {
@@ -223,11 +251,12 @@ return Array.from(map.entries())
     }
 
     const refusal = isMedicalRefusal ? medicalRefusal : null
+    const suspicion = isDrugAlcohol ? reasonableSuspicion : null
 
     startTransition(async () => {
       const result = incidentId
-        ? await updateIncident({ incidentId, values, medicalRefusal: refusal, drugAlcoholConsents })
-        : await createIncident(values, refusal, drugAlcoholConsents)
+        ? await updateIncident({ incidentId, values, medicalRefusal: refusal, drugAlcoholConsents, reasonableSuspicion: suspicion })
+        : await createIncident(values, refusal, drugAlcoholConsents, suspicion)
 
       if ('error' in result) {
         toast('error', result.error || 'Unable to save incident.')
@@ -272,7 +301,15 @@ return
         <MedicalRefusalSection value={medicalRefusal} onChange={setMedicalRefusal} disabled={pending} />
       ) : null}
 
-      <DrugAlcoholSection value={drugAlcoholConsents} onChange={setDrugAlcoholConsents} disabled={pending} personnel={personnel} />
+      {isDrugAlcohol ? <ReasonableSuspicionSection value={reasonableSuspicion} onChange={setReasonableSuspicion} disabled={pending} /> : null}
+
+      <DrugAlcoholSection
+        value={drugAlcoholConsents}
+        onChange={setDrugAlcoholConsents}
+        disabled={pending}
+        personnel={personnel}
+        reasonableSuspicion={isDrugAlcohol}
+      />
 
       <div className='flex flex-wrap gap-3'>
         <Button onClick={save} disabled={pending}>{pending ? 'Saving...' : form.submitLabel}</Button>

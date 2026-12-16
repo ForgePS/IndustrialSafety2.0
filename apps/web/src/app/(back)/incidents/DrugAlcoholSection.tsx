@@ -322,12 +322,16 @@ const DrugAlcoholSection = ({
   value,
   onChange,
   disabled = false,
-  personnel
+  personnel,
+  reasonableSuspicion = false
 }: {
   value: DrugAlcoholConsent[]
   onChange: Dispatch<SetStateAction<DrugAlcoholConsent[]>>
   disabled?: boolean
   personnel: PersonOption[]
+
+  /** A Drug & Alcohol incident: the forms are for the reasonable-suspicion test, and new ones default to that reason. */
+  reasonableSuspicion?: boolean
 }) => {
   const patchers = useMemo(() => new Map<string, (partial: Partial<DrugAlcoholConsent>) => void>(), [])
 
@@ -345,8 +349,9 @@ const DrugAlcoholSection = ({
       <CardHeader>
         <CardTitle>{DRUG_ALCOHOL_CONSENT_TITLE}</CardTitle>
         <CardDescription>
-          Document post-accident or other required drug and/or alcohol testing, employee consent, and collection status. Add a separate consent
-          form for each employee involved.
+          {reasonableSuspicion
+            ? 'Employee consent, test type, collection, and results for the reasonable-suspicion test.'
+            : 'Document post-accident or other required drug and/or alcohol testing, employee consent, and collection status. Add a separate consent form for each employee involved.'}
         </CardDescription>
       </CardHeader>
       <CardContent className='flex flex-col gap-4'>
@@ -379,7 +384,7 @@ const DrugAlcoholSection = ({
             type='button'
             variant='outline'
             disabled={disabled || value.length >= MAX_DRUG_ALCOHOL_CONSENTS}
-            onClick={() => onChange(list => [...list, newDrugAlcoholConsent()])}
+            onClick={() => onChange(list => [...list, newDrugAlcoholConsent({}, reasonableSuspicion ? 'reasonable-suspicion' : 'post-accident')])}
           >
             {value.length === 0 ? 'Add consent form' : 'Add another employee'}
           </Button>

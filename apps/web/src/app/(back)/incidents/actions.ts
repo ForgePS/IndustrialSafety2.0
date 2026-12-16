@@ -7,6 +7,7 @@ import { getEffectiveForm } from '@/lib/forgeForms'
 import { incidentWithinScope } from '@/lib/forgeIncidents'
 import { drugAlcoholConsentsForSave } from '@/lib/forgeDrugAlcoholConsentRules'
 import { medicalRefusalForSave } from '@/lib/forgeMedicalRefusalRules'
+import { DRUG_ALCOHOL_CONSENT_REQUIRED, DRUG_ALCOHOL_INCIDENT_TYPE, reasonableSuspicionForSave } from '@/lib/forgeReasonableSuspicionRules'
 import { createRecordLink } from '@/lib/forgeRecordLinks'
 import { createRisk } from '@/lib/forgeRiskRegister'
 import { personnelRecordWithinScope } from '@/lib/forgeScope'
@@ -210,7 +211,12 @@ const consentsForSave = async (supabase: any, organizationId: string, raw: unkno
   return drugAlcoholConsentsForSave(raw, new Set((data || []).map((row: { id: string }) => row.id)))
 }
 
-export const createIncident = async (values: IncidentFormValues, medicalRefusal?: unknown, drugAlcoholConsents?: unknown) => {
+export const createIncident = async (
+  values: IncidentFormValues,
+  medicalRefusal?: unknown,
+  drugAlcoholConsents?: unknown,
+  reasonableSuspicion?: unknown
+) => {
   const context = await requireTenantPermission('incidents.create')
   const organizationId = context.activeOrganization.id
   const validation = await validateConfiguredForm({ organizationId, values })
@@ -221,6 +227,10 @@ export const createIncident = async (values: IncidentFormValues, medicalRefusal?
   const refusal = medicalRefusalForSave(payload.incident_type, medicalRefusal)
 
   if (!refusal.ok) return { error: refusal.error }
+
+  const suspicion = reasonableSuspicionForSave(payload.incident_type, reasonableSuspicion)
+
+  if (!suspicion.ok) return { error: suspicion.error }
 
   if (!payload.occurred_at || !payload.summary) {
     return { error: 'Date & Time and Summary are required.' }
@@ -234,6 +244,7 @@ export const createIncident = async (values: IncidentFormValues, medicalRefusal?
   const consents = await consentsForSave(supabase, organizationId, drugAlcoholConsents)
 
   if (!consents.ok) return { error: consents.error }
+  if (payload.incident_type === DRUG_ALCOHOL_INCIDENT_TYPE && !consents.value.length) return { error: DRUG_ALCOHOL_CONSENT_REQUIRED }
 
   const assignmentError = await validateLocationDivision({
     supabase,
@@ -285,6 +296,7 @@ export const createIncident = async (values: IncidentFormValues, medicalRefusal?
       status: 'draft',
       ...payload,
       medical_refusal: refusal.value,
+      reasonable_suspicion: suspicion.value,
       drug_alcohol_consents: consents.value,
       occurred_at: occurredAt.toISOString(),
       reported_by_user_id: context.user.id,
@@ -333,12 +345,14 @@ export const updateIncident = async ({
   incidentId,
   values,
   medicalRefusal,
-  drugAlcoholConsents
+  drugAlcoholConsents,
+  reasonableSuspicion
 }: {
   incidentId: string
   values: IncidentFormValues
   medicalRefusal?: unknown
   drugAlcoholConsents?: unknown
+  reasonableSuspicion?: unknown
 }) => {
   const context = await requireTenantPermission('incidents.edit')
   const organizationId = context.activeOrganization.id
@@ -378,9 +392,14 @@ export const updateIncident = async ({
 
   if (!refusal.ok) return { error: refusal.error }
 
+  const suspicion = reasonableSuspicionForSave(payload.incident_type, reasonableSuspicion)
+
+  if (!suspicion.ok) return { error: suspicion.error }
+
   const consents = await consentsForSave(supabase, organizationId, drugAlcoholConsents)
 
   if (!consents.ok) return { error: consents.error }
+  if (payload.incident_type === DRUG_ALCOHOL_INCIDENT_TYPE && !consents.value.length) return { error: DRUG_ALCOHOL_CONSENT_REQUIRED }
 
   const occurredAt = new Date(payload.occurred_at)
 
@@ -415,6 +434,7 @@ export const updateIncident = async ({
     .update({
       ...payload,
       medical_refusal: refusal.value,
+      reasonable_suspicion: suspicion.value,
       drug_alcohol_consents: consents.value,
       occurred_at: occurredAt.toISOString(),
       updated_by: context.user.id,

@@ -23,6 +23,13 @@ import {
   parseDrugAlcoholConsents,
   type DrugAlcoholConsent
 } from '../../apps/web/src/lib/forgeDrugAlcoholConsentRules.ts'
+import {
+  DRUG_ALCOHOL_INCIDENT_TYPE,
+  parseReasonableSuspicion,
+  reasonableSuspicionHasContent,
+  reasonableSuspicionValidationMessage,
+  type ReasonableSuspicion
+} from '../../apps/web/src/lib/forgeReasonableSuspicionRules.ts'
 
 export type Row = Record<string, unknown>
 
@@ -393,7 +400,7 @@ const INCIDENT_TYPES: Record<string, string> = {
   environmental: 'environmental',
   security: 'security',
   'medical-refusals': MEDICAL_REFUSAL_INCIDENT_TYPE,
-  'drug-alcohol': 'other'
+  'drug-alcohol': DRUG_ALCOHOL_INCIDENT_TYPE
 }
 
 const SEVERITIES: Record<string, string> = { low: 'minor', minor: 'minor', moderate: 'moderate', medium: 'moderate', serious: 'serious', high: 'serious', critical: 'critical', severe: 'critical' }
@@ -491,6 +498,36 @@ export const incidentMedicalRefusal = (row: Row): { value: MedicalRefusal | null
 }
 
 /**
+ * The supervisor's reasonable suspicion observation on a 1.0 Drug/Alcohol incident (payload.reasonableSuspicion,
+ * industrial-web reasonable-suspicion.ts), as 2.0 stores it in forge_incidents.reasonable_suspicion, read with 2.0's
+ * own parser. A signature 1.0 kept as a link instead of a drawn image isn't copied.
+ */
+export const incidentReasonableSuspicion = (row: Row): { value: ReasonableSuspicion | null; problems: string[] } => {
+  const value = parseReasonableSuspicion(unwrapPayload(row.source_payload).reasonableSuspicion)
+  const problems: string[] = []
+
+  for (const [key, who] of [
+    ['observerSignature', 'supervisor'],
+    ['secondObserverSignature', 'second observer']
+  ] as const) {
+    if (value[key] && !isDrugAlcoholSignature(value[key])) {
+      problems.push(`The ${who} signature on the reasonable suspicion observation isn't a drawn image 2.0 can show; not copied.`)
+      value[key] = ''
+    }
+  }
+
+  if (!reasonableSuspicionHasContent(value)) {
+    return { value: null, problems: ['Drug/Alcohol incident with no reasonable suspicion observation in 1.0; copied as Drug & Alcohol without it.'] }
+  }
+
+  const incomplete = reasonableSuspicionValidationMessage(value)
+
+  if (incomplete) problems.push(`Reasonable suspicion observation is incomplete (${incomplete}); copied as 1.0 had it. Review it.`)
+
+  return { value, problems }
+}
+
+/**
  * The Drug & Alcohol Consent and Test forms on a 1.0 incident (payload.drugAlcoholConsents, industrial-web
  * drug-alcohol-incident.ts), as 2.0 stores them in forge_incidents.drug_alcohol_consents. Older 1.0 incidents kept one
  * form as payload.drugAlcohol, for the person affected. Employee links follow the copied people; a signature 1.0 kept
@@ -568,6 +605,10 @@ export const mapIncident = (row: Row, context: IncidentContext) => {
 
   problems.push(...refusal.problems)
 
+  const suspicion = type === DRUG_ALCOHOL_INCIDENT_TYPE ? incidentReasonableSuspicion(row) : { value: null, problems: [] }
+
+  problems.push(...suspicion.problems)
+
   const consents = incidentDrugAlcoholConsents(row, context)
 
   problems.push(...consents.problems)
@@ -615,6 +656,7 @@ export const mapIncident = (row: Row, context: IncidentContext) => {
       osha_review_flag: type === 'injury' || Boolean(incident.oshaCaseId),
       workers_comp_review_flag: incident.workersComp,
       medical_refusal: refusal.value,
+      reasonable_suspicion: suspicion.value,
       drug_alcohol_consents: consents.value,
       submitted_at: reportedAt,
       approved_at: status === 'approved' || status === 'closed' ? updatedAt : null,

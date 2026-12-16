@@ -1,5 +1,3 @@
-import type { ReactNode } from 'react'
-
 import Link from 'next/link'
 import { notFound } from 'next/navigation'
 
@@ -22,6 +20,7 @@ import type { DrugAlcoholConsent } from '@/lib/forgeDrugAlcoholConsentRules'
 import { incidentWithinScope } from '@/lib/forgeIncidents'
 import { requireTenantPermission } from '@/lib/forgeTenantAuth'
 import PrintRcaButton from '../../rca/print/PrintRcaButton'
+import { Box, Choices, Heading, Line, Signature } from '../../../IncidentPrintParts'
 
 export const metadata: Metadata = { title: DRUG_ALCOHOL_CONSENT_TITLE }
 
@@ -37,49 +36,6 @@ const PRINT_CSS = `@page { size: letter; margin: 0.6in; }
   [data-drug-alcohol-print] h2 { break-after: avoid; }
   [data-drug-alcohol-print] article + article { break-before: page; }
 }`
-
-const Heading = ({ children }: { children: ReactNode }) => (
-  <h2 className='mb-2 border-b pb-1 text-sm font-bold uppercase tracking-wide'>{children}</h2>
-)
-
-const Box = ({ checked }: { checked: boolean }) => (
-  <span aria-hidden className='inline-flex h-4 w-4 shrink-0 items-center justify-center border border-gray-700 text-xs leading-none'>
-    {checked ? '✓' : ''}
-  </span>
-)
-
-const Choices = ({ options, checked, testId }: { options: ReadonlyArray<{ id: string; label: string }>; checked: (id: string) => boolean; testId?: string }) => (
-  <ul className='flex flex-wrap gap-x-5 gap-y-1' data-testid={testId}>
-    {options.map(option => (
-      <li key={option.id} className='flex items-center gap-2'>
-        <Box checked={checked(option.id)} />
-        <span>{option.label}</span>
-      </li>
-    ))}
-  </ul>
-)
-
-const Signature = ({ label, image, signedAt }: { label: string; image: string; signedAt: string }) => (
-  <div className='flex flex-col gap-1'>
-    <div className='flex h-20 items-end border-b'>
-      {image ? (
-        // eslint-disable-next-line @next/next/no-img-element
-        <img src={image} alt={label} className='h-20 max-w-full object-contain' />
-      ) : null}
-    </div>
-    <div className='flex justify-between text-xs'>
-      <span>{label}</span>
-      <span>Date / time: {signedAt ? formatDrugAlcoholDateTime(signedAt) : '__________'}</span>
-    </div>
-  </div>
-)
-
-const Line = ({ label, value }: { label: string; value: string }) => (
-  <div className='contents'>
-    <dt className='font-semibold'>{label}</dt>
-    <dd className='whitespace-pre-wrap'>{value || '—'}</dd>
-  </div>
-)
 
 const ConsentSheet = ({
   consent,
