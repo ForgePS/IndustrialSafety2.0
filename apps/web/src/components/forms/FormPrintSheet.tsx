@@ -20,6 +20,12 @@ const PRINT_CSS = `@page { size: letter; margin: 0.5in; }
   [data-print-hide] { display: none !important; }
   [data-form-print] .form-print-row, [data-form-print] .form-print-signature, [data-form-print] .form-print-content { break-inside: avoid; }
   [data-form-print] h2 { break-after: avoid; }
+  /* Block flow, not flex: Chrome fragments a flex column across pages badly enough to push the footer onto a page
+     of its own. The footer stays with the last field. */
+  [data-form-print] { display: block; }
+  [data-form-print] > * + * { margin-top: 1rem; }
+  [data-form-print] > header { margin-top: 0; }
+  [data-form-print] > :last-child { break-before: avoid; }
 }
 [data-form-print] .form-print-line { display: block; min-height: 1.5em; border-bottom: 1px solid #9ca3af; }
 [data-form-print] .form-print-box { display: inline-block; width: 0.9em; height: 0.9em; border: 1px solid #374151; vertical-align: -0.1em; margin-inline-end: 0.3em; }
