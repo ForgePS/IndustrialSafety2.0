@@ -4,6 +4,7 @@
 !apps/web/supabase/migrations
 !apps/web/src/lib/forgeFormImportRules.ts
 !apps/web/src/lib/forgeFormRules.ts
+!apps/web/src/lib/forgeMedicalRefusalRules.ts
 !scripts/portability/sql.cjs
 !scripts/legacy-migration/migrate-tenant.cjs
 !scripts/legacy-migration/forge1xMap.ts
