@@ -15,8 +15,8 @@ jobs:
     timeout-minutes: 40
     steps:
       - uses: actions/checkout@v7
-      # Docker Hub refuses anonymous pulls from shared runners; see the action.
-      - uses: ./.github/actions/docker-hub-mirror
+      # Docker Hub mirror and reserved host ports on the shared runner; see the action.
+      - uses: ./.github/actions/docker-runner-setup
       # The 1.0 copy's tests load TypeScript with --experimental-strip-types.
       - uses: actions/setup-node@v7
         with:
@@ -78,8 +78,8 @@ jobs:
     timeout-minutes: 75
     steps:
       - uses: actions/checkout@v7
-      # Docker Hub refuses anonymous pulls from shared runners; see the action.
-      - uses: ./.github/actions/docker-hub-mirror
+      # Docker Hub mirror and reserved host ports on the shared runner; see the action.
+      - uses: ./.github/actions/docker-runner-setup
       - uses: actions/setup-node@v7
         with:
           node-version: '22'
@@ -343,8 +343,8 @@ jobs:
     timeout-minutes: 90
     steps:
       - uses: actions/checkout@v7
-      # Docker Hub refuses anonymous pulls from shared runners; see the action.
-      - uses: ./.github/actions/docker-hub-mirror
+      # Docker Hub mirror and reserved host ports on the shared runner; see the action.
+      - uses: ./.github/actions/docker-runner-setup
       - uses: actions/setup-node@v7
         with:
           node-version: '22'
