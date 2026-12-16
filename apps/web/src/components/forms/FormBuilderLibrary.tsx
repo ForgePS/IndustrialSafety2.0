@@ -20,11 +20,26 @@ const STATUS_LABELS: Record<LibraryTemplate['status'], string> = { draft: 'Draft
 
 const formatDate = (value: string | null) => (value ? new Date(value).toLocaleDateString() : '—')
 
-/** The tab row shared by the forms pages: Forms, Submissions and (forms.manage) Manage templates. */
-export const FormsTabs = ({ active, canManage }: { active: 'forms' | 'submissions' | 'manage'; canManage: boolean }) => {
+/**
+ * The tab row shared by the forms pages: Forms, Submissions, (forms.submit) Assigned to me, (forms.assign) Assign
+ * to people and (forms.manage) Manage templates.
+ */
+export const FormsTabs = ({
+  active,
+  canManage,
+  canSubmit = false,
+  canAssign = false
+}: {
+  active: 'forms' | 'submissions' | 'manage' | 'assigned' | 'assignments'
+  canManage: boolean
+  canSubmit?: boolean
+  canAssign?: boolean
+}) => {
   const tabs = [
     { key: 'forms', label: 'Forms', href: '/forms' },
     { key: 'submissions', label: 'Submissions', href: '/forms/submissions' },
+    ...(canSubmit ? [{ key: 'assigned', label: 'Assigned to me', href: '/forms/assigned' }] : []),
+    ...(canAssign ? [{ key: 'assignments', label: 'Assign to people', href: '/forms/assignments' }] : []),
     ...(canManage ? [{ key: 'manage', label: 'Manage templates', href: '/forms?view=manage' }] : [])
   ]
 
@@ -51,12 +66,14 @@ const FormBuilderLibrary = ({
   templates,
   manage,
   canManage,
-  canSubmit
+  canSubmit,
+  canAssign = false
 }: {
   templates: LibraryTemplate[]
   manage: boolean
   canManage: boolean
   canSubmit: boolean
+  canAssign?: boolean
 }) => {
   const router = useRouter()
   const [search, setSearch] = useState('')
@@ -121,7 +138,7 @@ const FormBuilderLibrary = ({
         ) : null}
       </div>
 
-      <FormsTabs active={manage ? 'manage' : 'forms'} canManage={canManage} />
+      <FormsTabs active={manage ? 'manage' : 'forms'} canManage={canManage} canSubmit={canSubmit} canAssign={canAssign} />
 
       <Card>
         <CardContent className={'grid gap-4 p-5 ' + (manage ? 'md:grid-cols-[1fr_220px_180px]' : 'md:grid-cols-[1fr_220px]')}>

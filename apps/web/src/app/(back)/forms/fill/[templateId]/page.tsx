@@ -9,6 +9,7 @@ import { createServiceRoleClient } from '@repo/supabase/server'
 
 import FormSubmissionEditor from '@/components/forms/FormSubmissionEditor'
 import { loadLatestTemplateVersion } from '@/lib/forgeFormAccess'
+import { loadOwnOpenAssignment } from '@/lib/forgeFormAssignments'
 import { formPlacementOptions } from '@/lib/forgeFormSubmissions'
 import { getUserNames } from '@/lib/forgeLoto'
 import { requireTenantPermission } from '@/lib/forgeTenantAuth'
@@ -17,9 +18,17 @@ export const metadata: Metadata = { title: 'Fill Out Form' }
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 
-const FillFormPage = async ({ params }: { params: Promise<{ templateId: string }> }) => {
+const FillFormPage = async ({
+  params,
+  searchParams
+}: {
+  params: Promise<{ templateId: string }>
+  searchParams: Promise<Record<string, string | string[] | undefined>>
+}) => {
   const context = await requireTenantPermission('forms.submit')
   const { templateId } = await params
+  const query = await searchParams
+  const assignmentParam = typeof query.assignment === 'string' ? query.assignment : null
   const organizationId = context.activeOrganization.id
 
   if (!UUID.test(templateId)) notFound()
@@ -64,15 +73,34 @@ const FillFormPage = async ({ params }: { params: Promise<{ templateId: string }
     )
   }
 
+  // Filling a form assigned to you: the submission completes the assignment.
+  const assignment = assignmentParam ? await loadOwnOpenAssignment({ organizationId, userId: context.user.id, assignmentId: assignmentParam, templateId }) : null
+
   const [placement, names] = await Promise.all([
     formPlacementOptions({ organizationId, userId: context.user.id, scope: context.permission.scope ?? null }),
-    getUserNames({ organizationId, userIds: [context.user.id] })
+    getUserNames({ organizationId, userIds: [context.user.id, assignment?.assigned_by] })
   ])
 
   return (
     <div className='flex flex-col gap-6'>
       {header}
       <p className='text-textSecondary -mt-4 text-sm'>Version {version.version}</p>
+      {assignmentParam ? (
+        assignment ? (
+          <div className='bg-card rounded-lg border p-4 text-sm' data-testid='form-assignment-banner'>
+            <div className='text-textPrimary font-semibold'>
+              Assigned to you{assignment.assigned_by && names[assignment.assigned_by] ? ` by ${names[assignment.assigned_by]}` : ''}
+              {assignment.due_date ? `, due ${assignment.due_date}` : ''}
+            </div>
+            {assignment.note ? <p className='text-textSecondary mt-1 whitespace-pre-wrap'>{assignment.note}</p> : null}
+            <p className='text-textSecondary mt-1'>Submitting this form completes the assignment.</p>
+          </div>
+        ) : (
+          <div className='text-warning rounded-lg border p-4 text-sm' data-testid='form-assignment-closed'>
+            This form is no longer assigned to you (it was completed or cancelled). You can still fill it out on its own.
+          </div>
+        )
+      ) : null}
       <FormSubmissionEditor
         templateId={template.id}
         submissionId={randomUUID()}
@@ -86,6 +114,7 @@ const FillFormPage = async ({ params }: { params: Promise<{ templateId: string }
         initialLocationId={null}
         initialDivisionId={null}
         defaultSignerName={names[context.user.id] || context.user.email || ''}
+        assignmentId={assignment?.id || null}
       />
     </div>
   )

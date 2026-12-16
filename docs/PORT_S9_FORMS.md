@@ -9,6 +9,8 @@
 
 The module record forms (`forge_form_definitions`, `getEffectiveForm`) are unchanged and separate.
 
+Assigning forms to individual employees by employee number, new in 2.0, is described in [FORMS_PERSON_ASSIGNMENT.md](FORMS_PERSON_ASSIGNMENT.md).
+
 1.0 reference (under `legacy/forge-platform/apps`):
 - **Desktop UI:** `industrial-web/src/components/forms-workspace.tsx`, `lib/forms-module.ts`, `lib/form-yesno.ts`, `lib/form-checklist-import.ts`.
 - **Field app:** `field-web/src/lib/field-forms.ts`, `components/field-form-runner.tsx`.
