@@ -8,6 +8,8 @@ import { createServiceRoleClient } from '@repo/supabase/server'
 import { writeForgeAudit } from '@/lib/forgeAudit'
 import { getEffectiveTenantAccess } from '@/lib/forgeEffectiveAccess'
 import { formSubmissionActivity, loadFormSubmission, loadLatestTemplateVersion } from '@/lib/forgeFormAccess'
+import { submissionCompletesAssignment } from '@/lib/forgeFormAssignmentRules'
+import { completeFormAssignment, loadOwnOpenAssignment } from '@/lib/forgeFormAssignments'
 import { notifyFormPendingSignature } from '@/lib/forgeFormNotify'
 import type { FormField, FormSubmissionStatus, SignatureAnswer } from '@/lib/forgeFormRules'
 import {
@@ -41,6 +43,9 @@ export type SaveFormSubmissionInput = {
 
   /** The id to give a new submission (the fill page reserves it so photos can be attached before the first save). */
   newSubmissionId?: string
+
+  /** Fill a new submission against this open assignment of the signed-in user (forms assigned to people). */
+  assignmentId?: string | null
 
   /** Update this submission. */
   submissionId?: string
@@ -186,6 +191,17 @@ const validPlacement = async (organizationId: string, table: 'locations' | 'divi
   return data ? (data.id as string) : undefined
 }
 
+const loadPersonnel = async (organizationId: string, personnelId: string) => {
+  const { data } = await db()
+    .from('forge_personnel')
+    .select('id, first_name, last_name, employee_number, location_id, division_id')
+    .eq('organization_id', organizationId)
+    .eq('id', personnelId)
+    .maybeSingle()
+
+  return (data as { id: string; first_name: string; last_name: string; employee_number: string | null; location_id: string | null; division_id: string | null } | null) || null
+}
+
 const STATUS_MESSAGES: Record<string, string> = {
   submitted: 'Form submitted.',
   pending_signature: 'Form submitted; waiting for a supervisor or EHS Director signature.'
@@ -206,6 +222,7 @@ export const saveFormSubmission = async (input: SaveFormSubmissionInput): Promis
   let versionId: string | null
   let versionTitle: string
   let fields: FormField[]
+  let assignment: Awaited<ReturnType<typeof loadOwnOpenAssignment>> = null
 
   if (input.submissionId) {
     if (!UUID.test(input.submissionId)) return { ok: false, error: 'Form submission not found.' }
@@ -242,6 +259,12 @@ export const saveFormSubmission = async (input: SaveFormSubmissionInput): Promis
     if (!template) return { ok: false, error: 'Form not found.' }
     if (template.status === 'archived') return { ok: false, error: 'This form is archived and cannot be filled out.' }
 
+    if (input.assignmentId) {
+      assignment = await loadOwnOpenAssignment({ organizationId, userId: user.id, assignmentId: input.assignmentId, templateId: template.id })
+
+      if (!assignment) return { ok: false, error: 'This form is no longer assigned to you. It may have been completed or cancelled.' }
+    }
+
     const version = await loadLatestTemplateVersion({ organizationId, templateId: template.id })
 
     if (!version) return { ok: false, error: 'This form has not been published yet.' }
@@ -269,8 +292,16 @@ export const saveFormSubmission = async (input: SaveFormSubmissionInput): Promis
   const current = (existing?.status || null) as FormSubmissionStatus | null
   const status = resolveSubmissionStatus(fields, answers, mode, current)
 
-  // Subject person from the employee number answer; default the location / division from them.
-  const subject = await findSubjectPersonnel({ organizationId, employeeNumber: employeeNumberFromAnswers(fields, answers) })
+  // Subject person from the employee number answer, else the person the form is assigned to; default the
+  // location / division from them.
+  const assignmentId: string | null = existing ? existing.assignment_id || null : assignment?.id || null
+  const assigneeId: string | null = existing ? null : assignment?.personnel_id || null
+
+  const subject =
+    (await findSubjectPersonnel({ organizationId, employeeNumber: employeeNumberFromAnswers(fields, answers) })) ||
+    (assigneeId ? await loadPersonnel(organizationId, assigneeId) : null) ||
+    (existing?.subject_personnel_id && existing.assignment_id ? await loadPersonnel(organizationId, existing.subject_personnel_id) : null)
+
   const locationId = await validPlacement(organizationId, 'locations', input.locationId)
   const divisionId = await validPlacement(organizationId, 'divisions', input.divisionId)
 
@@ -322,6 +353,7 @@ export const saveFormSubmission = async (input: SaveFormSubmissionInput): Promis
         submission_number: number,
         template_id: templateId,
         template_version_id: versionId,
+        assignment_id: assignmentId,
         created_by: user.id,
         ...values
       })
@@ -363,6 +395,17 @@ export const saveFormSubmission = async (input: SaveFormSubmissionInput): Promis
       row_version: saved.row_version
     }
   }).catch(() => {})
+
+  // A submission against an assignment completes it once it leaves draft.
+  if (assignmentId && submissionCompletesAssignment(status)) {
+    const completed = await completeFormAssignment({ organizationId, assignmentId, submissionId: saved.id }).catch(() => false)
+
+    if (completed) {
+      await formSubmissionActivity({ ...activityBase, type: 'assignment_completed', message: 'Completes the form assigned to this person.', metadata: { assignment_id: assignmentId } })
+      revalidatePath('/forms/assigned')
+      revalidatePath('/forms/assignments')
+    }
+  }
 
   // Ask the EHS Director to sign when a form first lands waiting for their signature.
   if (status === 'pending_signature' && current !== 'pending_signature' && missingDirectorSignatures(fields, answers).length) {

@@ -2,7 +2,7 @@
   "product": "forge-industrial-safety-2.0",
   "version": "2.0.0",
   "basePath": "/v2",
-  "schemaVersion": "20261224100000",
+  "schemaVersion": "20261225130000",
   "database": {
     "schema": "forge2",
     "ledger": "forge2.schema_migrations"
@@ -1817,6 +1817,22 @@
       "defaultScope": "organization",
       "tenantAssignable": true,
       "sensitive": true
+    },
+    {
+      "key": "forms.assign",
+      "feature": "forms",
+      "group": "Forms",
+      "action": "assign",
+      "scopes": [
+        "own",
+        "assigned",
+        "location",
+        "division",
+        "organization"
+      ],
+      "defaultScope": "location",
+      "tenantAssignable": true,
+      "sensitive": false
     },
     {
       "key": "forms.edit",
@@ -6079,6 +6095,8 @@
       "/forklifts/trucks/[id]/edit",
       "/forklifts/trucks/new",
       "/forms",
+      "/forms/assigned",
+      "/forms/assignments",
       "/forms/fill/[templateId]",
       "/forms/import",
       "/forms/import/run",

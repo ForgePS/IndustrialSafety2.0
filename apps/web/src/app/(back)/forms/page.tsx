@@ -19,6 +19,7 @@ const FormsPage = async ({ searchParams }: { searchParams: Promise<Record<string
   const allowed = (key: string) => context.access.effective.some(item => item.permissionKey === key && item.allowed)
   const canManage = allowed('forms.manage')
   const canSubmit = allowed('forms.submit')
+  const canAssign = allowed('forms.assign')
   const manage = canManage && params.view === 'manage'
   const supabase = createServiceRoleClient() as any
 
@@ -64,7 +65,7 @@ const FormsPage = async ({ searchParams }: { searchParams: Promise<Record<string
     }
   })
 
-  return <FormBuilderLibrary templates={library} manage={manage} canManage={canManage} canSubmit={canSubmit} />
+  return <FormBuilderLibrary templates={library} manage={manage} canManage={canManage} canSubmit={canSubmit} canAssign={canAssign} />
 }
 
 export default FormsPage

@@ -62,7 +62,9 @@ const PortalPage = async ({ params }: { params: Promise<{ token: string }> }) =>
                 <div>
                   <div className='text-textPrimary font-semibold'>{form.title}</div>
                   <div className={form.needsSignature ? 'text-warning text-sm font-semibold' : 'text-success text-sm'}>
-                    {form.needsSignature
+                    {form.assignmentId
+                      ? `Assigned to you${form.dueDate ? `, due ${form.dueDate}` : ''}`
+                      : form.needsSignature
                       ? form.lastSignedAt
                         ? `Revised since you signed on ${usDate(form.lastSignedAt)}. Please sign again.`
                         : 'Not signed yet'

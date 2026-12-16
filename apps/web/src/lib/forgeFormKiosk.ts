@@ -4,6 +4,7 @@ import { createServiceRoleClient } from '@repo/supabase/server'
 
 import { writeForgeAudit } from '@/lib/forgeAudit'
 import { formSubmissionActivity, loadLatestTemplateVersion } from '@/lib/forgeFormAccess'
+import { completeFormAssignment, openAssignmentsForPersonnel } from '@/lib/forgeFormAssignments'
 import { notifyFormPendingSignature } from '@/lib/forgeFormNotify'
 import type { FormField, FormSchema, FormSubmissionStatus, SignatureAnswer } from '@/lib/forgeFormRules'
 import {
@@ -50,8 +51,12 @@ export type KioskFormListItem = {
   lastSubmissionNumber: string | null
   lastSignedAt: string | null
 
-  /** Never signed, or signed on an older version of the form (the policy was revised). */
+  /** Never signed, or signed on an older version of the form (the policy was revised), or assigned and still owed. */
   needsSignature: boolean
+
+  /** The open assignment of this form to the employee, when a supervisor assigned it to them. */
+  assignmentId: string | null
+  dueDate: string | null
 }
 
 const db = () => createServiceRoleClient() as any
@@ -61,18 +66,41 @@ const fullName = (person: KioskPerson) => `${person.first_name || ''} ${person.l
 /** Fields the kiosk cannot offer: photos need an app session to upload. */
 const unsupportedOnKiosk = (fields: FormField[]) => fields.some(field => field.type === 'photo')
 
-/** Kiosk-enabled templates the person may see: published, not archived, and for their location (or every location). */
+/**
+ * Templates the person may open on the kiosk, published and not archived: kiosk-enabled ones for their location (or
+ * every location), and any form assigned to them that is still open (with its assignment).
+ */
 const kioskTemplates = async (organizationId: string, person: KioskPerson) => {
-  const { data } = await db()
-    .from('forge_form_templates')
-    .select('id, title, description, location_id, current_version')
-    .eq('organization_id', organizationId)
-    .eq('kiosk_enabled', true)
-    .eq('status', 'active')
-    .gt('current_version', 0)
-    .order('title')
+  const [{ data }, assignments] = await Promise.all([
+    db()
+      .from('forge_form_templates')
+      .select('id, title, description, location_id, current_version')
+      .eq('organization_id', organizationId)
+      .eq('kiosk_enabled', true)
+      .eq('status', 'active')
+      .gt('current_version', 0)
+      .order('title'),
+    openAssignmentsForPersonnel(organizationId, person.id)
+  ])
 
-  return ((data || []) as any[]).filter(row => !row.location_id || row.location_id === person.location_id)
+  const kiosk = ((data || []) as any[]).filter(row => !row.location_id || row.location_id === person.location_id)
+  const assignmentByTemplate = new Map(assignments.map(row => [row.template_id, row]))
+  const missing = [...assignmentByTemplate.keys()].filter(id => !kiosk.some(row => row.id === id))
+
+  // A person owes a handful of forms, so this list stays short.
+  const { data: assigned } = missing.length
+    ? await db()
+        .from('forge_form_templates')
+        .select('id, title, description, location_id, current_version')
+        .eq('organization_id', organizationId)
+        .eq('status', 'active')
+        .gt('current_version', 0)
+        .in('id', missing)
+    : { data: [] }
+
+  return [...kiosk, ...((assigned || []) as any[])]
+    .map(row => ({ ...row, assignment: assignmentByTemplate.get(row.id) || null }))
+    .sort((a, b) => Number(Boolean(b.assignment)) - Number(Boolean(a.assignment)) || String(a.title).localeCompare(String(b.title)))
 }
 
 /** The forms offered to this employee on the kiosk, with when they last signed each one. */
@@ -114,7 +142,9 @@ export const listKioskForms = async (organizationId: string, person: KioskPerson
       version: Number(template.current_version),
       lastSubmissionNumber: last?.submission_number || null,
       lastSignedAt: last ? last.submitted_at || last.created_at : null,
-      needsSignature: !last || signedVersion < Number(template.current_version)
+      needsSignature: Boolean(template.assignment) || !last || signedVersion < Number(template.current_version),
+      assignmentId: template.assignment?.id || null,
+      dueDate: template.assignment?.due_date || null
     }
   })
 }
@@ -166,7 +196,8 @@ export const submitKioskForm = async ({
 
   if (!loaded) return { ok: false, error: 'This form is no longer available on the kiosk.' }
 
-  const { version } = loaded
+  const { version, template } = loaded
+  const assignmentId: string | null = template.assignment?.id || null
   const fields = version.schema.fields
   const input = raw && typeof raw === 'object' && !Array.isArray(raw) ? { ...(raw as Record<string, unknown>) } : {}
   const now = new Date().toISOString()
@@ -264,6 +295,7 @@ export const submitKioskForm = async ({
       location_id: person.location_id || linkLocationId || null,
       division_id: person.division_id || null,
       submitted_at: now,
+      assignment_id: assignmentId,
       source_system: KIOSK_SOURCE_SYSTEM,
       updated_at: now
     })
@@ -272,7 +304,7 @@ export const submitKioskForm = async ({
 
   if (error || !saved) return { ok: false, error: 'Unable to save the form right now. Try again.' }
 
-  const metadata = { template_version_id: version.id, kiosk_link_id: linkId, personnel_id: person.id }
+  const metadata = { template_version_id: version.id, kiosk_link_id: linkId, personnel_id: person.id, ...(assignmentId ? { assignment_id: assignmentId } : {}) }
 
   await formSubmissionActivity({
     organizationId,
@@ -295,6 +327,9 @@ export const submitKioskForm = async ({
     entityId: saved.id,
     afterValue: { submission_number: saved.submission_number, status, template_id: templateId, ...metadata }
   }).catch(() => undefined)
+
+  // Signing an assigned form at the kiosk completes the assignment.
+  if (assignmentId) await completeFormAssignment({ organizationId, assignmentId, submissionId: saved.id }).catch(() => false)
 
   if (status === 'pending_signature') await notifyFormPendingSignature({ organizationId, submissionId: saved.id, actorUserId: null })
 
