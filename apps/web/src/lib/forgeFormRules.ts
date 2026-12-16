@@ -327,6 +327,33 @@ export const isSignatureAnswerPresent = (value: unknown) => {
 export const isDeferredSignatureField = (field: FormField) =>
   field.type === 'signature' && (field.signatory === 'supervisor' || field.signatory === 'ehs_director')
 
+/**
+ * The users on the employee side of a submission, who may not also give its supervisor signature: the user linked
+ * to the person the form is about (subjectUserId), and anyone who signed one of its own (not deferred) signatures.
+ * A supervisor signature is a second person's check, so it can't come from the employee.
+ */
+export const employeeSideUserIds = (fields: FormField[], answers: Record<string, unknown>, subjectUserId?: string | null) => {
+  const ids = new Set<string>()
+
+  if (subjectUserId) ids.add(subjectUserId)
+
+  for (const field of fields) {
+    if (field.type !== 'signature' || isDeferredSignatureField(field)) continue
+
+    const answer = answers[field.id]
+
+    if (!isSignatureAnswerPresent(answer)) continue
+
+    const userId = String((answer as Record<string, unknown>).signedByUserId ?? '').trim()
+
+    if (userId) ids.add(userId)
+  }
+
+  return ids
+}
+
+export const EMPLOYEE_CANNOT_SIGN_AS_SUPERVISOR = 'The employee on this form can’t also sign as the supervisor. Someone else has to sign it.'
+
 export const missingDeferredSignatures = (fields: FormField[], answers: Record<string, unknown>) =>
   fields.filter(field => isDeferredSignatureField(field) && isFieldVisible(field, answers) && !isSignatureAnswerPresent(answers[field.id]))
 

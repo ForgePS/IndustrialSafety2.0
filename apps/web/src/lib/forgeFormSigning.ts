@@ -4,6 +4,8 @@ import { getEffectiveTenantAccess } from '@/lib/forgeEffectiveAccess'
 import { formSubmissionActivity, formSubmissionWithinScope, loadFormSubmission } from '@/lib/forgeFormAccess'
 import type { LoadedFormSubmission } from '@/lib/forgeFormAccess'
 import {
+  EMPLOYEE_CANNOT_SIGN_AS_SUPERVISOR,
+  employeeSideUserIds,
   formatAnswer,
   isDisplayField,
   isFieldVisible,
@@ -37,7 +39,9 @@ import { selectAllPages, selectInChunks } from '@/lib/forgeInChunks'
  *   holds for remote links too: an EHS Director link must be opened by the requested user, signed in.
  * - supervisor: in the app, a user with forms.edit within scope, or the person an open sign request was
  *   issued to (that request is used up by the signature). Through a link, the link itself is the authority
- *   (no sign-in, the signer types their name), as in 1.0.
+ *   (no sign-in, the signer types their name), as in 1.0. Never the employee side (employeeSideUserIds: the
+ *   person the form is about, or whoever signed its own signatures): not in the app, not signed in through a
+ *   link, and a link is never sent to them. 1.0 had no such check.
  * - any: signed while filling in; here only by a user with forms.edit within scope or the submission's own
  *   creator / submitter.
  * A signed field is never overwritten: clearFormSignature (forms.edit within scope, plus
@@ -216,6 +220,24 @@ const answersOf = (submission: any): Record<string, unknown> =>
 const findSignatureField = (loaded: LoadedFormSubmission, fieldId: string) =>
   loaded.version.schema.fields.find(field => field.id === fieldId && field.type === 'signature') || null
 
+/** The login linked to the person a submission is about, if any. */
+const subjectUserId = async (organizationId: string, submission: any): Promise<string | null> => {
+  if (!submission.subject_personnel_id) return null
+
+  const { data } = await db()
+    .from('forge_personnel')
+    .select('auth_user_id')
+    .eq('organization_id', organizationId)
+    .eq('id', submission.subject_personnel_id)
+    .maybeSingle()
+
+  return data?.auth_user_id || null
+}
+
+/** Users who may not give this submission's supervisor signature (see employeeSideUserIds). */
+const employeeSide = async (organizationId: string, loaded: LoadedFormSubmission, answers: Record<string, unknown>) =>
+  employeeSideUserIds(loaded.version.schema.fields, answers, await subjectUserId(organizationId, loaded.submission))
+
 /**
  * Why `actor` may not sign this field in the app, or null when they may. When the actor may sign only
  * because a request was issued to them, that request is returned so the caller can use it up.
@@ -315,6 +337,12 @@ export const signFormField = async ({
     if (isSignatureAnswerPresent(answers[field.id])) return fail('already_signed', `${field.label} is already signed.`)
 
     // Authorization (re-checked on every attempt; it is cheap next to a lost signature).
+    if (field.signatory === 'supervisor' && actor && (await employeeSide(organizationId, loaded, answers)).has(actor.userId)) {
+      if (claimedInApp) await releaseSignRequest(claimedInApp)
+
+      return fail('forbidden', EMPLOYEE_CANNOT_SIGN_AS_SUPERVISOR)
+    }
+
     if (method === 'remote_link') {
       const request = signRequestId ? await getSignRequest(signRequestId) : null
 
@@ -534,13 +562,14 @@ export type EligibleSigner = {
  */
 export const listEligibleSigners = async ({
   organizationId,
-  submission,
+  loaded,
   field
 }: {
   organizationId: string
-  submission: any
+  loaded: LoadedFormSubmission
   field: FormField
 }): Promise<EligibleSigner[]> => {
+  const { submission } = loaded
   const supabase = db()
 
   if (field.signatory === 'ehs_director') {
@@ -580,9 +609,18 @@ export const listEligibleSigners = async ({
       : Promise.resolve([] as string[])
   ])
 
+  // The employee side never gets a supervisor link: not the person the form is about, nor whoever signed it.
+  const excluded = await employeeSide(organizationId, loaded, answersOf(submission))
   const activeLocationUsers = [...(await activeMemberIds(organizationId, locationUsers as string[]))]
-  const personnel = (personnelRows as any[]).filter((row: any) => String(row.employment_status || 'active').toLowerCase() === 'active')
-  const userIds = [...new Set([...editors, ...activeLocationUsers])]
+
+  const personnel = (personnelRows as any[]).filter(
+    (row: any) =>
+      String(row.employment_status || 'active').toLowerCase() === 'active' &&
+      row.id !== submission.subject_personnel_id &&
+      !(row.auth_user_id && excluded.has(row.auth_user_id))
+  )
+
+  const userIds = [...new Set([...editors, ...activeLocationUsers])].filter(id => !excluded.has(id))
   const names = await userNames(userIds)
   const signers: EligibleSigner[] = []
   const coveredUsers = new Set<string>()
@@ -649,7 +687,7 @@ export const listEligibleSignersForField = async ({
 
   if ('error' in found) return found
 
-  return { signers: await listEligibleSigners({ organizationId, submission: found.loaded.submission, field: found.field }) }
+  return { signers: await listEligibleSigners({ organizationId, loaded: found.loaded, field: found.field }) }
 }
 
 /**
@@ -684,7 +722,7 @@ export const issueFormSignRequest = async ({
   if (!isFieldVisible(field, answers)) return { error: `${field.label} is not shown on this form.` }
   if (isSignatureAnswerPresent(answers[field.id])) return { error: `${field.label} is already signed.` }
 
-  const signers = await listEligibleSigners({ organizationId, submission, field })
+  const signers = await listEligibleSigners({ organizationId, loaded, field })
   const signer = signers.find(item => item.key === signerKey)
 
   if (!signer) return { error: 'Choose someone from the list of people who can sign this field.' }
@@ -914,6 +952,9 @@ export type SignaturePanelField = {
   signed: { name: string; at: string; method: string; image: string | null } | null
   waitingFor: string
   canSign: boolean
+
+  /** Set when the viewer is the employee on this form, so they can't give its supervisor signature. */
+  signBlocked: string | null
   canClear: boolean
   canRequest: boolean
   openRequests: OpenSignRequest[]
@@ -964,13 +1005,15 @@ export const getSignaturePanelData = async ({
 
   const open = await listOpenSignRequests({ organizationId, submissionId })
   const closed = status === 'archived' || Boolean(submission.archived_at)
+  const viewerIsEmployee = (await employeeSide(organizationId, loaded, answers)).has(userId)
 
   const fields = deferred.map(field => {
     const answer = answers[field.id]
     const signed = isSignatureAnswerPresent(answer) ? (answer as Partial<SignatureAnswer>) : null
     const requests = open.filter(request => request.fieldId === field.id)
     const requestedToMe = requests.some(request => request.requestedForUserId === userId)
-    const canSign = !closed && !signed && (field.signatory === 'ehs_director' ? isDirector : canEdit || requestedToMe)
+    const blocked = field.signatory === 'supervisor' && viewerIsEmployee && !closed && !signed
+    const canSign = !closed && !signed && !blocked && (field.signatory === 'ehs_director' ? isDirector : canEdit || requestedToMe)
 
     return {
       id: field.id,
@@ -986,6 +1029,7 @@ export const getSignaturePanelData = async ({
         : null,
       waitingFor: waitingForLabel(field.signatory),
       canSign,
+      signBlocked: blocked ? EMPLOYEE_CANNOT_SIGN_AS_SUPERVISOR : null,
       canClear: !closed && Boolean(signed) && canEdit && (field.signatory !== 'ehs_director' || isDirector),
       canRequest: !closed && !signed && canEdit && status === 'pending_signature',
       openRequests: canEdit ? requests : []
@@ -995,7 +1039,7 @@ export const getSignaturePanelData = async ({
   // A request sent to one of the viewer's personnel profiles also lets them sign (signFormField re-checks).
   if (personnelIds.length) {
     for (const field of fields) {
-      if (field.canSign || field.signed || closed || field.signatory !== 'supervisor') continue
+      if (field.canSign || field.signBlocked || field.signed || closed || field.signatory !== 'supervisor') continue
 
       const request = await findOpenSignRequestForUser({ organizationId, submissionId, fieldId: field.id, userId, personnelIds })
 

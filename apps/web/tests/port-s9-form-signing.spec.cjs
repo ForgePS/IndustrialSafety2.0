@@ -98,7 +98,7 @@ const schema = {
   ]
 }
 
-const fixture = { templateId: null, versionId: null, submissionIds: [], tokens: {} }
+const fixture = { templateId: null, versionId: null, submissionIds: [], tokens: {}, extraTemplateIds: [] }
 
 const submission = async id => (await rest(`/rest/v1/forge_form_submissions?id=eq.${id}&select=status,answers,row_version`))[0]
 
@@ -175,7 +175,9 @@ test.afterAll(async () => {
     await rest(`/rest/v1/forge_form_submissions?id=in.(${ids})`, { method: 'DELETE' }).catch(() => {})
   }
 
-  if (fixture.templateId) await rest(`/rest/v1/forge_form_templates?id=eq.${fixture.templateId}`, { method: 'DELETE' }).catch(() => {})
+  for (const id of [fixture.templateId, ...fixture.extraTemplateIds].filter(Boolean)) {
+    await rest(`/rest/v1/forge_form_templates?id=eq.${id}`, { method: 'DELETE' }).catch(() => {})
+  }
 })
 
 test('a user without Sign as EHS Director cannot sign the EHS Director field', async ({ page }) => {
@@ -245,6 +247,70 @@ test('admin signs the EHS Director field in the app', async ({ page }) => {
   const activity = await rest(`/rest/v1/forge_form_submission_activity?submission_id=eq.${first}&activity_type=eq.signed&select=message,metadata`)
 
   expect(activity.some(item => item.metadata.field_id === EHS && item.metadata.method === 'in_app')).toBe(true)
+})
+
+test('the employee who signed a form cannot also sign it as the supervisor', async ({ page }) => {
+  const employeeSchema = {
+    fields: [
+      { id: 'task', label: 'Task performed', type: 'text', required: true },
+      { id: 'employee-signature', label: 'Employee Signature', type: 'signature', signatory: 'any' },
+      { id: SUPERVISOR, label: 'Supervisor Signature', type: 'signature', signatory: 'supervisor' }
+    ]
+  }
+  const [template] = await rest('/rest/v1/forge_form_templates', {
+    method: 'POST',
+    body: { organization_id: ORG, title: `S9 Self-sign Form ${RUN}`, status: 'active', schema: employeeSchema, current_version: 1, created_by: ADMIN }
+  })
+
+  fixture.extraTemplateIds.push(template.id)
+
+  const [version] = await rest('/rest/v1/forge_form_template_versions', {
+    method: 'POST',
+    body: { organization_id: ORG, template_id: template.id, version: 1, title: template.title, schema: employeeSchema, published_by: ADMIN }
+  })
+  const signedByAdmin = {
+    image: 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==',
+    signedAt: new Date().toISOString(),
+    signedByName: 'Forge 2.0 Local Admin',
+    signedByUserId: ADMIN,
+    method: 'in_app'
+  }
+  const [row] = await rest('/rest/v1/forge_form_submissions', {
+    method: 'POST',
+    body: {
+      organization_id: ORG,
+      template_id: template.id,
+      template_version_id: version.id,
+      title: template.title,
+      submission_number: `FRM-S9SIG-${RUN}-SELF`,
+      status: 'pending_signature',
+      answers: { task: `Self-sign check ${RUN}`, 'employee-signature': signedByAdmin },
+      created_by: ADMIN,
+      submitted_by: ADMIN,
+      submitted_at: new Date().toISOString()
+    }
+  })
+
+  fixture.submissionIds.push(row.id)
+
+  await login(page, 'admin@forge2.local')
+  await open(page, `/forms/submissions/${row.id}`)
+
+  const supervisorRow = page.getByTestId('form-signature-panel').locator(`[data-field-id="${SUPERVISOR}"]`)
+
+  // No Sign button, and the reason is shown.
+  await expect(supervisorRow.getByTestId('sign-blocked')).toContainText('can’t also sign as the supervisor', { timeout: 60000 })
+  await expect(supervisorRow.getByTestId('sign-field')).toHaveCount(0)
+
+  // A sign link can still be sent, but never to the employee.
+  await supervisorRow.getByTestId('request-signature').click()
+  await expect(supervisorRow.getByTestId('send-sign-request')).toBeVisible({ timeout: 30000 })
+  await expect(supervisorRow.locator('option', { hasText: 'Forge 2.0 Local Admin' })).toHaveCount(0)
+
+  const after = await submission(row.id)
+
+  expect(after.answers[SUPERVISOR]).toBeUndefined()
+  expect(after.status).toBe('pending_signature')
 })
 
 test('a supervisor link is signed without sign-in and completes the form', async ({ browser }) => {

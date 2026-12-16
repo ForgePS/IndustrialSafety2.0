@@ -225,6 +225,12 @@ const SignatureFieldRow = ({ submissionId, field, viewerName }: { submissionId: 
         </div>
       ) : null}
 
+      {field.signBlocked ? (
+        <div className='text-textSecondary text-sm' data-testid='sign-blocked'>
+          {field.signBlocked}
+        </div>
+      ) : null}
+
       {!signing && !requesting ? (
         <div className='flex flex-wrap gap-2'>
           {field.canSign ? (

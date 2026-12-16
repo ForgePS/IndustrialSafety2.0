@@ -286,3 +286,22 @@ test('the LOTO acknowledgment definition normalizes cleanly and waits for the su
   assert.deepEqual(rules.validateAnswers(normalized.fields, answers, { final: true }), [])
   assert.equal(rules.resolveSubmissionStatus(normalized.fields, answers, 'submit'), 'pending_signature')
 })
+
+test('employeeSideUserIds: the person the form is about and whoever signed its own signatures', () => {
+  const fields = schema([
+    { id: 'employee-signature', label: 'Employee Signature', type: 'signature', signatory: 'any' },
+    { id: 'witness', label: 'Witness Signature', type: 'signature' },
+    { id: 'supervisor-signature', label: 'Supervisor Signature', type: 'signature', signatory: 'supervisor' }
+  ])
+  const answers = {
+    'employee-signature': { ...SIG, signedByUserId: 'user-employee' },
+    witness: { ...SIG, signedByUserId: null },
+    'supervisor-signature': { ...SIG, signedByUserId: 'user-supervisor' }
+  }
+
+  assert.deepEqual([...rules.employeeSideUserIds(fields, answers, 'user-subject')].sort(), ['user-employee', 'user-subject'])
+  // A signature given through a link (no user) and the supervisor's own signature don't count.
+  assert.deepEqual([...rules.employeeSideUserIds(fields, answers)], ['user-employee'])
+  assert.equal(rules.employeeSideUserIds(fields, {}, null).size, 0)
+  assert.match(rules.EMPLOYEE_CANNOT_SIGN_AS_SUPERVISOR, /can’t also sign as the supervisor/)
+})
