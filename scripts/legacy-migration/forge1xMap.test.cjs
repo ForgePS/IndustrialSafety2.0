@@ -466,6 +466,24 @@ test('training records: course, dates, score, certificates as 1.0 lists them', (
   assert.equal(map.readTrainingRecord({ title: 'Y', archived_at: '2025-01-01', source_payload: {} }, 'UTC').archived, true)
 })
 
+test('training records: a person 1.0 knows only by employee number becomes an inactive 2.0 person', () => {
+  const read = map.readTrainingRecord({ title: 'PPE policy', completed_at: '2024-01-02T12:00:00Z', source_payload: { employeeNumber: 'EMP-0500', importEmployeeName: 'Morgan,  Riley' } }, 'UTC')
+
+  assert.equal(read.employeeNumber, 'EMP-0500')
+  assert.equal(read.employeeName, 'Morgan, Riley')
+  assert.equal(map.readTrainingRecord({ title: 'PPE policy', source_payload: {} }, 'UTC').employeeName, null)
+  assert.deepEqual(map.mapTrainingOnlyPerson('EMP-0500', read.employeeName), {
+    first_name: 'Riley',
+    last_name: 'Morgan',
+    employee_number: 'EMP-0500',
+    employment_status: 'inactive',
+    custom_data: { source_system: 'forge_1x', created_from: 'training_records', note: map.TRAINING_ONLY_PERSON_NOTE }
+  })
+  const nameless = map.mapTrainingOnlyPerson('EMP-0501', null)
+
+  assert.equal(`${nameless.first_name} ${nameless.last_name}`, 'Employee EMP-0501', 'no name on the records: named by the number')
+})
+
 test('training LMS: courses, assignments and graded completions', () => {
   assert.deepEqual(map.mapTrainingCourse({ id: 's1', title: 'Lockout', edition: '2024', description: 'LOTO basics', status: 'PUBLISHED', created_at: '2025-01-01T00:00:00Z' }), {
     title: 'Lockout',

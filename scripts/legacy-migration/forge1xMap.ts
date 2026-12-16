@@ -1807,6 +1807,8 @@ export const readTrainingRecord = (row: Row, timeZone: string) => {
     courseTitle,
     courseCode: text(payload.courseCode).slice(0, 40) || null,
     employeeNumber: text(payload.employeeNumber) || null,
+    // The name the row carries for its person: the spreadsheet import keeps the sheet's (importEmployeeName).
+    employeeName: cleanName(firstText(payload, ['employeeName', 'importEmployeeName', 'personnelName', 'traineeName'])) || null,
     archived: Boolean(row.archived_at) || text(row.status).toUpperCase() === 'ARCHIVED',
     completion: completedAt
       ? {
@@ -1826,6 +1828,24 @@ export const readTrainingRecord = (row: Row, timeZone: string) => {
       : null,
     certificates: trainingCertificates(payload),
     problems
+  }
+}
+
+export const TRAINING_ONLY_PERSON_NOTE = 'Added from Forge 1.0 training history only: 1.0 had no personnel record for this employee number.'
+
+/**
+ * A person 1.0 knows only from training records (an employee number with no 1.0 personnel record: mostly former
+ * employees) as an inactive 2.0 person, so their training history has someone to belong to.
+ */
+export const mapTrainingOnlyPerson = (employeeNumber: string, name: string | null) => {
+  const split = splitName(name)
+
+  return {
+    first_name: split.first || 'Employee',
+    last_name: split.last || text(employeeNumber),
+    employee_number: text(employeeNumber),
+    employment_status: 'inactive',
+    custom_data: { source_system: 'forge_1x', created_from: 'training_records', note: TRAINING_ONLY_PERSON_NOTE }
   }
 }
 
