@@ -6145,6 +6145,7 @@
       "/incidents/[id]",
       "/incidents/[id]/drug-alcohol/print",
       "/incidents/[id]/medical-refusal/print",
+      "/incidents/[id]/print",
       "/incidents/[id]/rca/print",
       "/incidents/[id]/reasonable-suspicion/print",
       "/incidents/create",
