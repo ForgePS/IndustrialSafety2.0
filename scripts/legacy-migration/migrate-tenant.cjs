@@ -50,9 +50,10 @@ const MODULES = ['structure', 'users', 'personnel', 'incidents', 'osha', 'correc
 
 /**
  * Counted apart in reports. Files belong to the incidents module when it's switched, photos (kept inside 1.0's
- * corrective actions and form answers) to corrective_actions and forms, certificates (on training records) to training.
+ * corrective actions and form answers) to corrective_actions and forms, certificates (on training records) and
+ * training_people (people 1.0 knows only from training records, added to 2.0 as inactive personnel) to training.
  */
-const COUNTED = [...MODULES, 'files', 'photos', 'certificates']
+const COUNTED = [...MODULES, 'files', 'photos', 'certificates', 'training_people']
 
 /** 1.0's document storage, which 2.0 keeps: files are recorded in 2.0 where 1.0 stored them (see storage.ts). */
 const LEGACY_DOCUMENTS_BUCKET = 'forge-1x-documents'
@@ -1727,6 +1728,59 @@ const buildPlan = ({ source, target, mapping, runId, operator, today }) => {
   }
 
   const personnelByLogin = new Map(source.personnel.filter(row => UUID.test(map.text(row.user_auth_id))).map(row => [map.text(row.user_auth_id), row.id]))
+  // 1.0 people by employee number, archived ones included: the 1.0 id, or null when two share the number.
+  const sourceByNumber = new Map()
+
+  for (const person of source.personnel) {
+    const key = map.employeeNumberKey(person.employee_number)
+
+    if (key) sourceByNumber.set(key, sourceByNumber.has(key) ? null : person.id)
+  }
+
+  // People 1.0 knows only from training records: an employee number on a record that would be copied, with no 1.0
+  // personnel record (mostly former employees). Each number becomes one inactive 2.0 person, linked by its key, so the
+  // history has someone to belong to. 2.0's active people are matched first, as before.
+  const trainingPeople = new Map()
+  const trainingNumbers = new Map()
+
+  for (const row of source.trainingRecords) {
+    const read = map.readTrainingRecord(row, timeZone)
+    const key = map.employeeNumberKey(read.employeeNumber)
+
+    if (!key || read.archived || !read.completion || (row.personnel_id && personnelIds.get(row.personnel_id))) continue
+    // Added by an earlier apply: 2.0 has the number now, so it is counted here rather than matched afresh.
+    if (sourceByNumber.has(key) || (numberKeys.has(key) && !existing('training_employee_number', key, 'forge_personnel'))) continue
+    const seen = trainingNumbers.get(key)
+
+    if (!seen) trainingNumbers.set(key, { employeeNumber: read.employeeNumber, name: read.employeeName, records: 1 })
+    else {
+      seen.records += 1
+      if (!seen.name) seen.name = read.employeeName
+    }
+  }
+
+  for (const [key, { employeeNumber, name, records }] of trainingNumbers) {
+    counts.training_people.source += 1
+    const done = existing('training_employee_number', key, 'forge_personnel')
+
+    if (done) {
+      trainingPeople.set(key, done)
+      counts.training_people.copied += 1
+      continue
+    }
+
+    const id = crypto.randomUUID()
+
+    sql.push(insert('public.forge_personnel', { id, organization_id: org, ...map.mapTrainingOnlyPerson(employeeNumber, name) }))
+    trainingPeople.set(key, id)
+    link('training_employee_number', { id: key, updated_at: null }, 'forge_personnel', id)
+    problem('training_people', 'training_employee_number', key, `Employee number ${employeeNumber} has no 1.0 personnel record; added to 2.0 as an inactive person${name ? ` (${name})` : ''} with their ${records} training record(s).`)
+    counts.training_people.toCopy += 1
+  }
+
+  if (trainingNumbers.size) {
+    problem('training_people', 'training_employee_number', null, `${trainingNumbers.size} employee number(s) on 1.0 training records have no 1.0 personnel record: each is an inactive 2.0 person holding that training (${counts.training_people.copied} already added, ${counts.training_people.toCopy} to add).`)
+  }
 
   /** A person's 2.0 record: an id, SQL that finds one by employee number, or null. */
   const trainee = ({ personnelId, userId, employeeNumber }) => {
@@ -1736,6 +1790,11 @@ const buildPlan = ({ source, target, mapping, runId, operator, today }) => {
     const key = map.employeeNumberKey(employeeNumber)
 
     if (key && numberKeys.has(key)) return { id: raw(`(select id from public.forge_personnel where organization_id = ${lit(org)} and archived_at is null and employee_number_key = ${lit(key)} limit 1)`), key: `number:${key}` }
+    // Not active in 2.0: the copy of the one 1.0 person with that number (archived, or copied without it), else the
+    // person added for training records alone.
+    const known = (key && sourceByNumber.get(key) && personnelIds.get(sourceByNumber.get(key))) || (key && trainingPeople.get(key))
+
+    if (known) return { id: known, key: known }
 
     return null
   }
@@ -3482,7 +3541,7 @@ const TARGET_TABLES = {
   forge_qr_issue_reports: 'public.forge_qr_issue_reports'
 }
 
-const MODULE_OF = { industrial_sites: 'structure', industrial_departments: 'structure', industrial_positions: 'structure', users: 'users', industrial_personnel: 'personnel', industrial_incidents: 'incidents', industrial_osha_cases: 'osha', osha_form300a: 'osha', forge_documents: 'files', industrial_corrective_actions: 'corrective_actions', industrial_form_definitions: 'forms', industrial_form_submissions: 'forms', inline_photos: 'photos', training_course_name: 'training', ...Object.fromEntries(Object.values(SUPPLY_SOURCE).map(table => [table, 'supplies'])), ...Object.fromEntries(Object.values(TRAINING_SOURCE).map(table => [table, 'training'])), ...Object.fromEntries(Object.values(SCAN_SOURCE).map(table => [table, 'scan'])), qr_issue_reports: 'scan', industrial_equipment: 'equipment', industrial_equipment_document_links: 'equipment' }
+const MODULE_OF = { industrial_sites: 'structure', industrial_departments: 'structure', industrial_positions: 'structure', users: 'users', industrial_personnel: 'personnel', industrial_incidents: 'incidents', industrial_osha_cases: 'osha', osha_form300a: 'osha', forge_documents: 'files', industrial_corrective_actions: 'corrective_actions', industrial_form_definitions: 'forms', industrial_form_submissions: 'forms', inline_photos: 'photos', training_course_name: 'training', training_employee_number: 'training_people', ...Object.fromEntries(Object.values(SUPPLY_SOURCE).map(table => [table, 'supplies'])), ...Object.fromEntries(Object.values(TRAINING_SOURCE).map(table => [table, 'training'])), ...Object.fromEntries(Object.values(SCAN_SOURCE).map(table => [table, 'scan'])), qr_issue_reports: 'scan', industrial_equipment: 'equipment', industrial_equipment_document_links: 'equipment' }
 
 /**
  * Things only the company can decide, which block switching a module until they're decided (problems marked

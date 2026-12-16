@@ -165,8 +165,16 @@ const TR_FORK = id()
 const TR_NUMBER = id()
 const TR_NODATE = id()
 const TR_ARCHIVED = id()
+// Training records for an employee number with no 1.0 personnel record (a former employee), and the cases that keep
+// today's behaviour: no employee number at all, an unknown number never completed, and one deleted.
+const TR_FORMER = id()
+const TR_FORMER_CERT = id()
+const TR_NOBODY = id()
+const TR_FORMER_NODATE = id()
+const TR_FORMER_ARCHIVED = id()
 const D_CERT = id()
 const D_CERT_WRONG = id()
+const D_CERT_FORMER = id()
 // Scan: 1.0 QR links with the tokens printed on their stickers (1.0 keeps only the sha256), what they point at, and
 // their scan log and audit events.
 const QR_LOC = id()
@@ -527,7 +535,9 @@ const seedSource = () => {
 
     -- Training: an LMS course assigned twice (Pat finished and was graded; Sam hasn't started; Pat again through their
     -- login; someone with no 2.0 record), and training records: Pat's forklift card with a certificate (and an upload
-    -- that belongs elsewhere in 1.0), Sam's found by employee number, one never completed and one deleted.
+    -- that belongs elsewhere in 1.0), Sam's found by employee number, one never completed and one deleted. Then a
+    -- former employee 1.0 knows only from two training records (EMP-0500 and 500, one with a certificate), and three
+    -- that stay out: one with no person or employee number, an unknown number never completed, and one deleted.
     insert into industrial_training_sources (id, tenant_id, title, edition, description, status, created_at, updated_at) values
       (${q(TS_LOTO)}, ${q(T)}, 'Lockout basics', '2024', 'LOTO for operators', 'PUBLISHED', '2025-01-01 12:00+00', '2025-01-01 12:00+00');
     insert into industrial_training_assignments (id, tenant_id, title, source_id, due_at, passing_percent, status, created_at, updated_at) values
@@ -546,9 +556,17 @@ const seedSource = () => {
        '2025-03-04 15:00+00', '2025-03-04 15:00+00', null),
       (${q(TR_NUMBER)}, ${q(T)}, 'Forklift operator', 'ACTIVE', null, '2025-04-04 15:00+00', null, null, 'training_database_xlsx', ${json({ employeeNumber: 'EMP-7' })}, '2025-04-04 15:00+00', '2025-04-04 15:00+00', null),
       (${q(TR_NODATE)}, ${q(T)}, 'Ladders', 'ACTIVE', 'Ladders', null, null, ${q(P_SAM)}, 'manual_entry', '{}'::jsonb, '2025-04-05 15:00+00', '2025-04-05 15:00+00', null),
-      (${q(TR_ARCHIVED)}, ${q(T)}, 'Ladders', 'ACTIVE', 'Ladders', '2025-04-06 15:00+00', null, ${q(P_SAM)}, 'manual_entry', '{}'::jsonb, '2025-04-06 15:00+00', '2025-04-06 15:00+00', '2025-04-07 15:00+00');
+      (${q(TR_ARCHIVED)}, ${q(T)}, 'Ladders', 'ACTIVE', 'Ladders', '2025-04-06 15:00+00', null, ${q(P_SAM)}, 'manual_entry', '{}'::jsonb, '2025-04-06 15:00+00', '2025-04-06 15:00+00', '2025-04-07 15:00+00'),
+      (${q(TR_FORMER)}, ${q(T)}, 'Lockout basics', 'ACTIVE', null, '2023-05-02 15:00+00', null, null, 'training_database_xlsx',
+       ${json({ employeeNumber: 'EMP-0500', importEmployeeName: 'Morgan,  Riley', pendingPersonnelLink: true })}, '2025-05-02 15:00+00', '2025-05-02 15:00+00', null),
+      (${q(TR_FORMER_CERT)}, ${q(T)}, 'Forklift', 'ACTIVE', 'Forklift Operator', '2023-06-02 15:00+00', null, null, 'manual_entry',
+       ${json({ employeeNumber: '500', certificateUploads: [{ documentId: D_CERT_FORMER, fileName: 'riley-card.pdf', contentType: 'application/pdf' }] })}, '2025-05-03 15:00+00', '2025-05-03 15:00+00', null),
+      (${q(TR_NOBODY)}, ${q(T)}, 'Ladders', 'ACTIVE', 'Ladders', '2023-06-03 15:00+00', null, null, 'manual_entry', '{}'::jsonb, '2025-05-04 15:00+00', '2025-05-04 15:00+00', null),
+      (${q(TR_FORMER_NODATE)}, ${q(T)}, 'Ladders', 'ACTIVE', 'Ladders', null, null, null, 'manual_entry', ${json({ employeeNumber: 'EMP-0600' })}, '2025-05-05 15:00+00', '2025-05-05 15:00+00', null),
+      (${q(TR_FORMER_ARCHIVED)}, ${q(T)}, 'Ladders', 'ACTIVE', 'Ladders', '2023-06-05 15:00+00', null, null, 'manual_entry', ${json({ employeeNumber: 'EMP-0700' })}, '2025-05-06 15:00+00', '2025-05-06 15:00+00', '2025-05-07 15:00+00');
     insert into forge_documents (id, tenant_id, original_filename, stored_filename, object_key, bucket_name, mime_type, file_size_bytes, malware_scan_status, upload_status, uploaded_at, uploaded_by_user_id, source) values
       (${q(D_CERT)}, ${q(T)}, 'card.pdf', 'card.pdf', ${q(`tenants/${T}/training-records/${TR_FORK}/card.pdf`)}, 'forge-docs-test', 'application/pdf', 20480, 'CLEAN', 'COMPLETE', '2025-03-04 16:00+00', ${q(U_ADMIN)}, 'INDUSTRIAL_TRAINING_RECORD'),
+      (${q(D_CERT_FORMER)}, ${q(T)}, 'riley-card.pdf', 'riley-card.pdf', ${q(`tenants/${T}/training-records/${TR_FORMER_CERT}/riley-card.pdf`)}, 'forge-docs-test', 'application/pdf', 10240, 'CLEAN', 'COMPLETE', '2023-06-02 16:00+00', ${q(U_ADMIN)}, 'INDUSTRIAL_TRAINING_RECORD'),
       (${q(D_CERT_WRONG)}, ${q(T)}, 'other.pdf', 'other.pdf', ${q(`tenants/${T}/incidents/x/other.pdf`)}, 'forge-docs-test', 'application/pdf', 2048, 'CLEAN', 'COMPLETE', '2025-03-04 16:00+00', ${q(U_ADMIN)}, 'INDUSTRIAL_INCIDENT');
 
     -- Scan: a location QR on employee numbers (its daily checklist and a JSA link don't carry over), the yard pump's
@@ -1035,8 +1053,9 @@ const main = () => {
   assert.equal(one(`select concat_ws('|', resource_type, resource_id = ${q(linkOf('industrial_form_submissions', S_SIGN))}, file_name, storage_bucket) from forge_record_evidence where id = ${q(formPhoto)}`), 'form_submission|t|a.png|forge-evidence', 'the answer holds the evidence id, as 2.0 keeps photo answers')
 
   // training: courses, assignments, completions and certificates
-  assert.deepEqual(report.counts.training, { source: 9, copied: 0, toCopy: 7, skipped: 3 })
-  assert.deepEqual(report.counts.certificates, { source: 2, copied: 0, toCopy: 1, skipped: 1 })
+  assert.deepEqual(report.counts.training, { source: 13, copied: 0, toCopy: 9, skipped: 6 })
+  assert.deepEqual(report.counts.certificates, { source: 3, copied: 0, toCopy: 2, skipped: 1 })
+  assert.deepEqual(report.counts.training_people, { source: 1, copied: 0, toCopy: 1, skipped: 0 }, 'one person for EMP-0500 and 500')
   const loto = linkOf('industrial_training_sources', TS_LOTO)
 
   assert.equal(one(`select concat_ws('|', title, description, is_active, custom_data->>'source_system') from forge_training_courses where id = ${q(loto)}`), 'Lockout basics|LOTO for operators\n\nEdition: 2024|t|forge_1x')
@@ -1066,12 +1085,27 @@ const main = () => {
   assert.equal(one(`select personnel_id = ${q(sam)} from forge_training_completions where id = ${q(linkOf('industrial_training_records', TR_NUMBER))}`), 't', 'found by employee number')
   assert.equal(linkOf('industrial_training_records', TR_NODATE), '')
   assert.equal(linkOf('industrial_training_records', TR_ARCHIVED), '')
+
+  // A former employee 1.0 knows only from training records: one inactive 2.0 person holds both, and the certificate.
+  const former = linkOf('training_employee_number', '500')
+
+  assert.ok(former, 'linked by the employee number key')
+  assert.equal(
+    one(`select concat_ws('|', first_name, last_name, employee_number, employment_status, archived_at is null, custom_data->>'source_system', custom_data->>'created_from', custom_data->>'note') from forge_personnel where id = ${q(former)}`),
+    'Riley|Morgan|EMP-0500|inactive|t|forge_1x|training_records|Added from Forge 1.0 training history only: 1.0 had no personnel record for this employee number.'
+  )
+  for (const record of [TR_FORMER, TR_FORMER_CERT]) {
+    assert.equal(one(`select personnel_id = ${q(former)} from forge_training_completions where id = ${q(linkOf('industrial_training_records', record))}`), 't')
+  }
+  assert.equal(one(`select file_name from forge_training_completion_files where completion_id = ${q(linkOf('industrial_training_records', TR_FORMER_CERT))}`), 'riley-card.pdf')
+  for (const record of [TR_NOBODY, TR_FORMER_NODATE, TR_FORMER_ARCHIVED]) assert.equal(linkOf('industrial_training_records', record), '')
+  assert.equal(one(`select count(*) from forge_personnel where organization_id = ${q(ORG)} and employee_number_key in ('600', '700')`), '0', 'no one added for records that are not copied')
   assert.equal(
     one(`select concat_ws('|', storage_bucket, storage_path, file_name, content_type, byte_size, uploaded_by = ${q(dana)}) from forge_training_completion_files where completion_id = ${q(fork)}`),
     `forge-1x-documents|tenants/${T}/training-records/${TR_FORK}/card.pdf|card.pdf|application/pdf|20480|t`,
     'the certificate stays where 1.0 stored it'
   )
-  for (const expected of [/Assignment of "Lockout 2025" not copied: the person has no 2\.0 record/, /"Ladders" not copied: it has no completion date/, /Certificate "other\.pdf" .* isn't a training record upload in 1\.0/]) assert.match(notes, expected)
+  for (const expected of [/Employee number EMP-0500 has no 1\.0 personnel record; added to 2\.0 as an inactive person \(Morgan, Riley\) with their 2 training record\(s\)/, /1 employee number\(s\) on 1\.0 training records have no 1\.0 personnel record/, /"Ladders" not copied: the person has no 2\.0 record/, /Assignment of "Lockout 2025" not copied: the person has no 2\.0 record/, /"Ladders" not copied: it has no completion date/, /Certificate "other\.pdf" .* isn't a training record upload in 1\.0/]) assert.match(notes, expected)
 
   // equipment: 2.0 assets with 1.0's tag as their number where 2.0 doesn't use it yet. The pump was deleted in 1.0.
   assert.deepEqual(report.counts.equipment, { source: 4, copied: 0, toCopy: 3, skipped: 1 })
@@ -1183,9 +1217,10 @@ const main = () => {
   assert.equal(one(`select next_value from forge_qr_sequences where organization_id = ${q(ORG)}`), '3', "2.0's numbering carries on after QR-000002")
 
   assert.match(again, /supplies\s+36\s+34\s+0\s+2/)
-  assert.match(again, /training\s+9\s+7\s+0\s+3/)
+  assert.match(again, /training\s+13\s+9\s+0\s+6/)
+  assert.match(again, /training_people\s+1\s+1\s+0\s+0/, 'the person added for training records is not added twice')
   assert.match(again, /photos\s+6\s+4\s+0\s+2/)
-  assert.match(again, /certificates\s+2\s+1\s+0\s+1/)
+  assert.match(again, /certificates\s+3\s+2\s+0\s+1/)
   assert.equal(one(`select jsonb_array_length(answers->'photos') from forge_form_submissions where id = ${q(linkOf('industrial_form_submissions', S_SIGN))}`), '1', 'the photo answer is not added twice')
 
   assert.match(again, /incidents\s+4\s+4\s+0\s+1/)
@@ -1210,7 +1245,7 @@ const main = () => {
   assert.match(cli(['apply', '--operator', 'Test Operator']), /incidents\s+4\s+4\s+0\s+1/, 'changed in 2.0 since: left as it is')
   assert.equal(one(`select incident_type from forge_incidents where id = ${q(refusal)}`), 'injury')
   target(`update forge_incidents set incident_type = 'medical_refusal' where id = ${q(refusal)};`)
-  assert.equal(one(`select count(*) from forge_personnel where organization_id = ${q(ORG)}`), '4')
+  assert.equal(one(`select count(*) from forge_personnel where organization_id = ${q(ORG)}`), '5', 'the 4 copied, and the former employee from training records')
 
   // A module can't be switched before verify.
   assert.match(cli(['switch', '--module', 'incidents', '--operator', 'Test Operator'], { fail: true }), /must be a successful verify/)
