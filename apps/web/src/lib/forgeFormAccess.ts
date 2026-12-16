@@ -23,7 +23,8 @@ export type FormSubmissionScopeRow = {
   division_id?: string | null
 }
 
-const ownPersonnelIds = async (organizationId: string, userId: string) => {
+/** The personnel profiles linked to this app user (submissions about them are their own). */
+export const ownPersonnelIds = async (organizationId: string, userId: string) => {
   const supabase = createServiceRoleClient() as any
 
   const { data } = await supabase.from('forge_personnel').select('id').eq('organization_id', organizationId).eq('auth_user_id', userId)

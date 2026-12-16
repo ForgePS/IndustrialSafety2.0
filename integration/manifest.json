@@ -6139,6 +6139,7 @@
       "/loto",
       "/loto-print",
       "/loto/[id]",
+      "/loto/acknowledgments",
       "/loto/create",
       "/loto/lockouts",
       "/loto/lockouts/[id]",

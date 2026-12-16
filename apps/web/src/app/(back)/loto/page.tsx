@@ -75,7 +75,7 @@ const LotoPage = async ({ searchParams }: { searchParams: Promise<Record<string,
       canCreate={allowed('loto.create')}
       canRetire={allowed('loto.retire')}
       statusLabels={Object.fromEntries(statusLookup.options.map(option => [option.key, option.label]))}
-      tabs={<LotoTabs active='procedures' showSettings={allowed('loto.settings')} />}
+      tabs={<LotoTabs active='procedures' showSettings={allowed('loto.settings')} showAcknowledgments={allowed('forms.view')} />}
     />
   )
 }
