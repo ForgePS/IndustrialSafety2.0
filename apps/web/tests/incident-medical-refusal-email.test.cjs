@@ -97,6 +97,9 @@ test('PDF: the whole form, both signatures (PNG from 2.0, JPEG copied from 1.0),
     'I am making this decision voluntarily and without coercion.',
     'Other: Telehealth call',
     'I decline all medical evaluation and treatment offered at this time.',
+    'I accepted limited first aid but decline additional medical evaluation or treatment.',
+    'I decline ambulance transportation and intend to seek medical evaluation by another means.',
+    rules.MEDICAL_REFUSAL_PATIENT_STATEMENT_PROMPT,
     'I bumped my knee and it feels fine.',
     'Date / time: 12/15/2026 9:30 AM',
     'Name: Pat Lee',
@@ -123,5 +126,26 @@ test('PDF: no statement, no signatures and text outside the PDF fonts still rend
   const text = await pdfText(bytes)
 
   assert.ok(text.includes('The employee did not write a statement.'))
+  assert.ok(text.includes('Additional comments / observations'.toUpperCase()) && text.includes('None.'), 'the comments section prints even when empty')
   assert.equal(await imageCount(bytes), 0, 'an unreadable signature is left blank, not an error')
+})
+
+test('PDF: the company logo is drawn at the top; an unreadable logo is left out', async () => {
+  const input = {
+    organizationName: 'Acme Mill',
+    incidentNumber: 'INC-2026-000012',
+    summary: 'Knee bumped on a pallet',
+    occurred: '12/15/2026, 9:00:00 AM',
+    location: 'Mill',
+    refusal: refusal({ employeeDecision: 'other', employeeDecisionOther: 'Will see my own doctor' }),
+    generatedOn: 'December 15, 2026'
+  }
+  const withLogo = await renderMedicalRefusalPdf({ ...input, logo: { bytes: new Uint8Array(Buffer.from(PNG, 'base64')), type: 'image/png' } })
+
+  assert.equal(await imageCount(withLogo), 3, 'the logo and both signatures')
+  assert.ok((await pdfText(withLogo)).includes('Other: Will see my own doctor'))
+
+  const broken = await renderMedicalRefusalPdf({ ...input, logo: { bytes: new Uint8Array([0x89, 0x50, 0x4e, 0x47, 1, 2, 3, 4]), type: 'image/png' } })
+
+  assert.equal(await imageCount(broken), 2)
 })

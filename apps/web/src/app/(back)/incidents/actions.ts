@@ -2,9 +2,12 @@
 
 import { revalidatePath } from 'next/cache'
 import { createServiceRoleClient } from '@repo/supabase/server'
+
 import { getEffectiveForm } from '@/lib/forgeForms'
 import { incidentWithinScope } from '@/lib/forgeIncidents'
+import { drugAlcoholConsentsForSave } from '@/lib/forgeDrugAlcoholConsentRules'
 import { medicalRefusalForSave } from '@/lib/forgeMedicalRefusalRules'
+import { DRUG_ALCOHOL_CONSENT_REQUIRED, DRUG_ALCOHOL_INCIDENT_TYPE, reasonableSuspicionForSave } from '@/lib/forgeReasonableSuspicionRules'
 import { createRecordLink } from '@/lib/forgeRecordLinks'
 import { createRisk } from '@/lib/forgeRiskRegister'
 import { personnelRecordWithinScope } from '@/lib/forgeScope'
@@ -15,7 +18,9 @@ export type IncidentFormValues = Record<string, string | boolean | null>
 const cleanText = (value: unknown) => {
   if (typeof value !== 'string') return null
   const cleaned = value.trim()
-  return cleaned ? cleaned : null
+
+  
+return cleaned ? cleaned : null
 }
 
 const validateConfiguredForm = async ({
@@ -192,7 +197,26 @@ const writeAudit = async ({
   })
 }
 
-export const createIncident = async (values: IncidentFormValues, medicalRefusal?: unknown) => {
+/** The incident's drug & alcohol consent forms, checked; an employee link is kept only for this company's people. */
+const consentsForSave = async (supabase: any, organizationId: string, raw: unknown) => {
+  const ids = (Array.isArray(raw) ? raw : [])
+    .map(item => (item && typeof item === 'object' ? String((item as { personnelId?: unknown }).personnelId ?? '') : ''))
+    .filter(id => /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(id))
+    .slice(0, 100)
+
+  const { data } = ids.length
+    ? await supabase.from('forge_personnel').select('id').eq('organization_id', organizationId).in('id', ids)
+    : { data: [] }
+
+  return drugAlcoholConsentsForSave(raw, new Set((data || []).map((row: { id: string }) => row.id)))
+}
+
+export const createIncident = async (
+  values: IncidentFormValues,
+  medicalRefusal?: unknown,
+  drugAlcoholConsents?: unknown,
+  reasonableSuspicion?: unknown
+) => {
   const context = await requireTenantPermission('incidents.create')
   const organizationId = context.activeOrganization.id
   const validation = await validateConfiguredForm({ organizationId, values })
@@ -204,14 +228,23 @@ export const createIncident = async (values: IncidentFormValues, medicalRefusal?
 
   if (!refusal.ok) return { error: refusal.error }
 
+  const suspicion = reasonableSuspicionForSave(payload.incident_type, reasonableSuspicion)
+
+  if (!suspicion.ok) return { error: suspicion.error }
+
   if (!payload.occurred_at || !payload.summary) {
     return { error: 'Date & Time and Summary are required.' }
   }
 
   const occurredAt = new Date(payload.occurred_at)
+
   if (Number.isNaN(occurredAt.getTime())) return { error: 'Incident Date & Time is invalid.' }
 
   const supabase = createServiceRoleClient() as any
+  const consents = await consentsForSave(supabase, organizationId, drugAlcoholConsents)
+
+  if (!consents.ok) return { error: consents.error }
+  if (payload.incident_type === DRUG_ALCOHOL_INCIDENT_TYPE && !consents.value.length) return { error: DRUG_ALCOHOL_CONSENT_REQUIRED }
 
   const assignmentError = await validateLocationDivision({
     supabase,
@@ -263,6 +296,8 @@ export const createIncident = async (values: IncidentFormValues, medicalRefusal?
       status: 'draft',
       ...payload,
       medical_refusal: refusal.value,
+      reasonable_suspicion: suspicion.value,
+      drug_alcohol_consents: consents.value,
       occurred_at: occurredAt.toISOString(),
       reported_by_user_id: context.user.id,
       created_by: context.user.id,
@@ -302,17 +337,22 @@ export const createIncident = async (values: IncidentFormValues, medicalRefusal?
   })
 
   revalidatePath('/incidents')
-  return { id: incident.id, message: 'Incident created.' }
+  
+return { id: incident.id, message: 'Incident created.' }
 }
 
 export const updateIncident = async ({
   incidentId,
   values,
-  medicalRefusal
+  medicalRefusal,
+  drugAlcoholConsents,
+  reasonableSuspicion
 }: {
   incidentId: string
   values: IncidentFormValues
   medicalRefusal?: unknown
+  drugAlcoholConsents?: unknown
+  reasonableSuspicion?: unknown
 }) => {
   const context = await requireTenantPermission('incidents.edit')
   const organizationId = context.activeOrganization.id
@@ -321,6 +361,7 @@ export const updateIncident = async ({
   if ('error' in validation) return validation
 
   const supabase = createServiceRoleClient() as any
+
   const { data: before } = await supabase
     .from('forge_incidents')
     .select('*')
@@ -329,6 +370,7 @@ export const updateIncident = async ({
     .maybeSingle()
 
   if (!before) return { error: 'Incident not found.' }
+
   if (!['draft','returned'].includes(before.status)) {
     return { error: 'Only Draft or Returned incidents can be edited.' }
   }
@@ -343,13 +385,24 @@ export const updateIncident = async ({
   if (!allowed) return { error: 'This incident is outside your edit scope.' }
 
   const payload = buildPayload(values)
+
   if (!payload.occurred_at || !payload.summary) return { error: 'Date & Time and Summary are required.' }
 
   const refusal = medicalRefusalForSave(payload.incident_type, medicalRefusal)
 
   if (!refusal.ok) return { error: refusal.error }
 
+  const suspicion = reasonableSuspicionForSave(payload.incident_type, reasonableSuspicion)
+
+  if (!suspicion.ok) return { error: suspicion.error }
+
+  const consents = await consentsForSave(supabase, organizationId, drugAlcoholConsents)
+
+  if (!consents.ok) return { error: consents.error }
+  if (payload.incident_type === DRUG_ALCOHOL_INCIDENT_TYPE && !consents.value.length) return { error: DRUG_ALCOHOL_CONSENT_REQUIRED }
+
   const occurredAt = new Date(payload.occurred_at)
+
   if (Number.isNaN(occurredAt.getTime())) return { error: 'Incident Date & Time is invalid.' }
 
   const assignmentError = await validateLocationDivision({
@@ -381,6 +434,8 @@ export const updateIncident = async ({
     .update({
       ...payload,
       medical_refusal: refusal.value,
+      reasonable_suspicion: suspicion.value,
+      drug_alcohol_consents: consents.value,
       occurred_at: occurredAt.toISOString(),
       updated_by: context.user.id,
       updated_at: new Date().toISOString()
@@ -413,7 +468,8 @@ export const updateIncident = async ({
 
   revalidatePath('/incidents')
   revalidatePath('/incidents/' + incidentId)
-  return { message: 'Incident updated.' }
+  
+return { message: 'Incident updated.' }
 }
 
 export const submitIncident = async (incidentId: string) => {
@@ -441,6 +497,7 @@ export const submitIncident = async (incidentId: string) => {
   if (!allowed) return { error: 'This incident is outside your submit scope.' }
 
   const now = new Date().toISOString()
+
   const { data: after, error } = await supabase
     .from('forge_incidents')
     .update({
@@ -481,7 +538,8 @@ export const submitIncident = async (incidentId: string) => {
 
   revalidatePath('/incidents')
   revalidatePath('/incidents/' + incidentId)
-  return { message: 'Incident submitted for review.' }
+  
+return { message: 'Incident submitted for review.' }
 }
 
 export const approveIncident = async (incidentId: string) => {
@@ -509,6 +567,7 @@ export const approveIncident = async (incidentId: string) => {
   if (!allowed) return { error: 'This incident is outside your approval scope.' }
 
   const now = new Date().toISOString()
+
   const { data: after, error } = await supabase
     .from('forge_incidents')
     .update({
@@ -546,7 +605,8 @@ export const approveIncident = async (incidentId: string) => {
 
   revalidatePath('/incidents')
   revalidatePath('/incidents/' + incidentId)
-  return { message: 'Incident approved.' }
+  
+return { message: 'Incident approved.' }
 }
 
 export const returnIncident = async ({
@@ -563,6 +623,7 @@ export const returnIncident = async ({
   if (!cleanReason) return { error: 'A return reason is required.' }
 
   const supabase = createServiceRoleClient() as any
+
   const { data: before } = await supabase
     .from('forge_incidents')
     .select('*')
@@ -583,6 +644,7 @@ export const returnIncident = async ({
   if (!allowed) return { error: 'This incident is outside your approval scope.' }
 
   const now = new Date().toISOString()
+
   const { data: after, error } = await supabase
     .from('forge_incidents')
     .update({
@@ -621,7 +683,8 @@ export const returnIncident = async ({
 
   revalidatePath('/incidents')
   revalidatePath('/incidents/' + incidentId)
-  return { message: 'Incident returned for correction.' }
+  
+return { message: 'Incident returned for correction.' }
 }
 
 export const closeIncident = async (incidentId: string) => {
@@ -649,6 +712,7 @@ export const closeIncident = async (incidentId: string) => {
   if (!allowed) return { error: 'This incident is outside your close scope.' }
 
   const now = new Date().toISOString()
+
   const { data: after, error } = await supabase
     .from('forge_incidents')
     .update({
@@ -686,7 +750,8 @@ export const closeIncident = async (incidentId: string) => {
 
   revalidatePath('/incidents')
   revalidatePath('/incidents/' + incidentId)
-  return { message: 'Incident closed.' }
+  
+return { message: 'Incident closed.' }
 }
 
 export type CrossModuleActionResult =
@@ -717,6 +782,7 @@ export const createRiskFromIncident = async (
     scope: context.permission.scope,
     incident
   })
+
   if (!mayView) return { error: 'Incident not found.' }
 
   const locationDivisionError = await validateLocationDivision({
@@ -725,6 +791,7 @@ export const createRiskFromIncident = async (
     locationId: incident.location_id || null,
     divisionId: incident.division_id || null
   })
+
   if (locationDivisionError) return { error: locationDivisionError }
 
   const result = await createRisk({
@@ -761,9 +828,12 @@ export const createRiskFromIncident = async (
     .eq('incident_id', incident.id)
 
   const assetLinkErrors: string[] = []
+
   for (const row of incidentAssets || []) {
     const assetId = row?.asset_id
+
     if (!assetId) continue
+
     const assetLink = await createRecordLink({
       sourceResourceType: 'risk_register',
       sourceResourceId: result.risk.id,
@@ -771,6 +841,7 @@ export const createRiskFromIncident = async (
       targetResourceId: assetId,
       relationshipType: 'involves_asset'
     })
+
     if ('error' in assetLink && assetLink.error) {
       assetLinkErrors.push(String(assetLink.error))
     }
@@ -780,9 +851,11 @@ export const createRiskFromIncident = async (
   revalidatePath('/risk-register/' + result.risk.id)
 
   const warnings: string[] = []
+
   if ('error' in linkResult && linkResult.error) {
     warnings.push('Source relationship was not created: ' + String(linkResult.error))
   }
+
   if (assetLinkErrors.length) {
     warnings.push(
       'Asset link(s) were not created: ' + assetLinkErrors.slice(0, 3).join('; ')

@@ -14,6 +14,7 @@ import { LEGACY_DOCUMENTS_BUCKET, s3DriverFromEnv } from './storageS3'
  */
 export type StorageBucket =
   | 'forge-1x-documents'
+  | 'forge-branding'
   | 'forge-chemical-sds'
   | 'forge-contractors'
   | 'forge-documents'

@@ -2,6 +2,8 @@ import Link from 'next/link'
 import { notFound } from 'next/navigation'
 
 import type { Metadata } from 'next'
+import { TbPrinter } from 'react-icons/tb'
+import { Button } from '@repo/ui/components/ui/button'
 import { Badge } from '@repo/ui/components/ui/badge'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@repo/ui/components/ui/card'
 import { createServiceRoleClient } from '@repo/supabase/server'
@@ -13,9 +15,13 @@ import IncidentEquipment from '../IncidentEquipment'
 import IncidentCrossModuleActions from '../IncidentCrossModuleActions'
 import IncidentOshaPanel from '../IncidentOshaPanel'
 import IncidentRcaSection from '../IncidentRcaSection'
+import DrugAlcoholDetails from '../DrugAlcoholDetails'
 import MedicalRefusalActions from '../MedicalRefusalActions'
 import MedicalRefusalDetails from '../MedicalRefusalDetails'
+import ReasonableSuspicionDetails from '../ReasonableSuspicionDetails'
+import { parseDrugAlcoholConsents } from '@/lib/forgeDrugAlcoholConsentRules'
 import { medicalRefusalHasContent, parseMedicalRefusal } from '@/lib/forgeMedicalRefusalRules'
+import { parseReasonableSuspicion, reasonableSuspicionHasContent } from '@/lib/forgeReasonableSuspicionRules'
 import type { IncidentFormValues } from '../actions'
 import { oshaRecordWithinScope } from '@/lib/forgeOsha'
 import { OSHA_RECORDABILITY_LABELS } from '@/lib/forgeOshaRules'
@@ -65,6 +71,7 @@ const IncidentDetailPage = async ({ params }: { params: Promise<{ id: string }> 
     getEffectiveLookup({ organizationId, lookupKey: 'incidents.type' }),
     getEffectiveLookup({ organizationId, lookupKey: 'incidents.severity' }),
     getIncidentActivity({ organizationId, incidentId: id }),
+
     // Checks the viewer's access to this incident and records.evidence.view itself; none gives an empty list.
     listRecordEvidence({ organizationId, resourceType: 'incident', resourceId: id })
   ])
@@ -154,7 +161,9 @@ const IncidentDetailPage = async ({ params }: { params: Promise<{ id: string }> 
 
       linkedEquipment = links.flatMap((link: any) => {
         const asset = byId.get(link.asset_id) as any
-        return asset ? [{
+
+        
+return asset ? [{
           linkId: link.id, assetId: asset.id, assetNumber: asset.asset_number,
           name: asset.name, status: asset.status, condition: asset.condition
         }] : []
@@ -279,6 +288,9 @@ const IncidentDetailPage = async ({ params }: { params: Promise<{ id: string }> 
 
   const parsedRefusal = parseMedicalRefusal(incident.medical_refusal)
   const medicalRefusal = medicalRefusalHasContent(parsedRefusal) ? parsedRefusal : null
+  const parsedSuspicion = parseReasonableSuspicion(incident.reasonable_suspicion)
+  const reasonableSuspicion = reasonableSuspicionHasContent(parsedSuspicion) ? parsedSuspicion : null
+  const drugAlcoholConsents = parseDrugAlcoholConsents(incident.drug_alcohol_consents)
 
   const values: IncidentFormValues = {
     incident_type: incident.incident_type,
@@ -310,6 +322,22 @@ const IncidentDetailPage = async ({ params }: { params: Promise<{ id: string }> 
         </div>
         <div className='flex flex-wrap items-center gap-2'>
           {medicalRefusal ? <MedicalRefusalActions incidentId={incident.id} /> : null}
+          {reasonableSuspicion ? (
+            <Button variant='outline' asChild data-testid='reasonable-suspicion-print-link'>
+              <Link href={`/incidents/${incident.id}/reasonable-suspicion/print`}>
+                <TbPrinter />
+                Print reasonable suspicion
+              </Link>
+            </Button>
+          ) : null}
+          {drugAlcoholConsents.length ? (
+            <Button variant='outline' asChild data-testid='drug-alcohol-print-link'>
+              <Link href={`/incidents/${incident.id}/drug-alcohol/print`}>
+                <TbPrinter />
+                Print drug & alcohol consent
+              </Link>
+            </Button>
+          ) : null}
           <IncidentCrossModuleActions
             incidentId={incident.id}
             canCreateRisk={canCreateRisk}
@@ -360,6 +388,8 @@ const IncidentDetailPage = async ({ params }: { params: Promise<{ id: string }> 
           incidentId={incident.id}
           initialValues={values}
           initialMedicalRefusal={medicalRefusal}
+          initialReasonableSuspicion={reasonableSuspicion}
+          initialDrugAlcoholConsents={drugAlcoholConsents}
           locations={(locations || []).map((item: any) => ({
             id: item.id,
             label: item.code ? item.name + ' (' + item.code + ')' : item.name
@@ -395,6 +425,8 @@ const IncidentDetailPage = async ({ params }: { params: Promise<{ id: string }> 
       )}
 
       {medicalRefusal && !canEdit ? <MedicalRefusalDetails incidentId={incident.id} refusal={medicalRefusal} /> : null}
+      {reasonableSuspicion && !canEdit ? <ReasonableSuspicionDetails incidentId={incident.id} observation={reasonableSuspicion} /> : null}
+      {drugAlcoholConsents.length && !canEdit ? <DrugAlcoholDetails incidentId={incident.id} consents={drugAlcoholConsents} /> : null}
 
       {wcCases ? (
         <Card data-testid='incident-wc-panel'>

@@ -1,6 +1,10 @@
 import type { Metadata } from 'next'
 import { createServiceRoleClient } from '@repo/supabase/server'
+
 import CompanyExperienceManager from './CompanyExperienceManager'
+import CompanyLogoCard from './CompanyLogoCard'
+import { loadCompanyLogo } from '@/lib/forgeCompanyLogo'
+import { companyLogoDataUrl } from '@/lib/forgeCompanyLogoRules'
 import { requireTenantPermission } from '@/lib/forgeTenantAuth'
 
 export const metadata: Metadata = { title: 'Company Settings' }
@@ -11,7 +15,8 @@ const CompanySettingsPage = async () => {
 
   const [
     { data: elements },
-    { data: overrides }
+    { data: overrides },
+    logo
   ] = await Promise.all([
     supabase
       .from('forge_experience_elements')
@@ -23,7 +28,8 @@ const CompanySettingsPage = async () => {
     supabase
       .from('forge_tenant_experience_overrides')
       .select('*')
-      .eq('organization_id', context.activeOrganization.id)
+      .eq('organization_id', context.activeOrganization.id),
+    loadCompanyLogo(context.activeOrganization.id)
   ])
 
   const overrideByElement = new Map<string, any>((overrides || []).map((item: any) => [item.element_id, item]))
@@ -56,6 +62,8 @@ const CompanySettingsPage = async () => {
           Customize the parts of Forge that have been opened by Forge Creator. Protected system behavior remains locked.
         </p>
       </div>
+
+      <CompanyLogoCard logo={logo ? companyLogoDataUrl(logo) : null} canManage={canManage} />
 
       {canManage ? (
         <CompanyExperienceManager items={items} />

@@ -31,6 +31,12 @@ const ORG = '20000000-0000-4000-8000-000000000100'
 const ADMIN = '20000000-0000-4000-8000-000000000001'
 const RUN = Date.now().toString().slice(-6)
 
+// A small placeholder logo (PNG) for the company-logo test.
+const LOGO_PNG = Buffer.from(
+  'iVBORw0KGgoAAAANSUhEUgAAAGAAAAAcCAIAAAARGi3VAAAACXBIWXMAAAPoAAAD6AG1e1JrAAAAzElEQVR4nO2YQQ6AIAwE+4j9/1fx4EUTpUp3pZLO1YQOYyKqtaKL9S8XFcihAjlUoKmBcEY6S+Rg32gdEU0UOdjHZjuKoSIHfiDcSwz4TXcgB8KD2epGXAdmIDyeqmtEd6AFwss9KxopHDiBMLRbbiORAyEQAvtkNdI5RAMhvMPkK4QCIf39j68zHgh/eILEVzsFWu8MeosfaLG3mAH8QCu9B8extb+k4lw8pOHR9GRw6J1iGcyQwME55jFPK49D/ZN2qEAOFcihArU+G60Hix1Of0LKAAAAAElFTkSuQmCC',
+  'base64'
+)
+
 const PNG = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg=='
 
 test.describe.configure({ mode: 'serial' })
@@ -186,6 +192,7 @@ test.beforeAll(async () => {
 })
 
 test.afterAll(async () => {
+  await rest(`/rest/v1/organizations?id=eq.${ORG}`, { method: 'PATCH', body: { logo_path: null }, prefer: 'return=minimal' }).catch(() => {})
   const imported = await importedTemplates().catch(() => [])
   const templateIds = [fixture.templateId, ...imported.map(row => row.id)].filter(Boolean)
 
@@ -242,6 +249,37 @@ test('a filled print shows answers, the Yes/No note and the signature image', as
   await expect(signature.getByTestId('form-print-signature-image')).toHaveAttribute('src', PNG)
   await expect(signature).toContainText('Signed by Pat Printer')
   await expect(sheet.locator('[data-print-field="supervisor-signature"]')).toContainText('Awaiting Supervisor')
+  await expect(sheet.locator('[data-print-content="intro"]')).toContainText(`Check the press before use ${RUN}.`)
+})
+
+test('blank and filled prints carry the company logo once one is set', async ({ page }) => {
+  await login(page, 'admin@forge2.local')
+  await open(page, `/forms/templates/${fixture.templateId}/print`)
+  await expect(page.locator('[data-form-print="blank"]')).toBeVisible()
+  await expect(page.getByTestId('form-print-logo')).toHaveCount(0)
+
+  const uploaded = await page.request.post(baseURL + '/company/settings/logo', {
+    headers: { Origin: baseURL },
+    multipart: { file: { name: 'logo.png', mimeType: 'image/png', buffer: LOGO_PNG } }
+  })
+
+  expect(uploaded.status()).toBe(200)
+
+  for (const url of [`/forms/templates/${fixture.templateId}/print`, `/forms/submissions/${fixture.submissionId}/print`]) {
+    await open(page, url)
+
+    const logo = page.getByTestId('form-print-logo')
+
+    await expect(logo).toBeVisible()
+    expect(await logo.evaluate(image => image.complete && image.naturalWidth > 0)).toBe(true)
+  }
+
+  const removed = await page.request.delete(baseURL + '/company/settings/logo', { headers: { Origin: baseURL } })
+
+  expect(removed.status()).toBe(200)
+  await open(page, `/forms/submissions/${fixture.submissionId}/print`)
+  await expect(page.locator('[data-form-print="filled"]')).toBeVisible()
+  await expect(page.getByTestId('form-print-logo')).toHaveCount(0)
 })
 
 test("an own-scope user gets 404 on someone else's submission print", async ({ page }) => {

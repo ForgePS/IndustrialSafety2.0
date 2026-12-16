@@ -721,3 +721,102 @@ test('equipment: the mapping file setting', () => {
   ])
   assert.deepEqual(map.checkMapping({ ...base, equipmentTypes: ['forklift'] }, known), ['equipmentTypes: must be an object such as { "Forklift": "forklift" }.'])
 })
+
+test("an incident's drug & alcohol consent forms come across with their signatures and employee links", () => {
+  const employeeSignature = 'data:image/jpeg;base64,' + '/9j/'.repeat(80)
+  const consent = {
+    id: 'da-1',
+    employeeName: 'Pat Driver',
+    personnelId: '0198aaaa-0000-7000-8000-000000000001',
+    testingRequired: true,
+    reason: 'post-accident',
+    reasonOther: '',
+    consent: { informed: true, voluntaryConsent: true, understandsRefusal: true, authorizesResults: true, mayAskQuestions: true },
+    employeeSignature,
+    employeeSignedAt: '2025-08-02T10:15',
+    witnessName: 'Sam Ortiz',
+    witnessSignature: 'https://example.com/sig.png',
+    witnessSignedAt: '',
+    testStatus: 'completed',
+    substances: ['drug', 'alcohol'],
+    collectionSite: 'Stuttgart clinic',
+    orderedAt: '2025-08-02T11:00',
+    completedAt: '2025-08-02T12:30',
+    resultNotes: 'Negative',
+    additionalComments: ''
+  }
+  const copied = new Map([['0198aaaa-0000-7000-8000-000000000001', '22222222-2222-4222-8222-222222222222']])
+  const row = {
+    id: 'da',
+    created_at: '2025-08-02T15:30:00Z',
+    source_payload: { category: 'vehicle', severity: 'low', dateOccurred: '2025-08-02T10:00', drugAlcoholConsents: [consent, { id: 'untouched' }] }
+  }
+  const mapped = map.mapIncident(row, { timeZone: 'UTC', locationId: null, divisionId: null, personnelId: null, personnelIdOf: id => copied.get(id) || null })
+
+  assert.equal(mapped.incident.drug_alcohol_consents.length, 1, 'an untouched form is dropped')
+  const [form] = mapped.incident.drug_alcohol_consents
+
+  assert.equal(form.personnelId, '22222222-2222-4222-8222-222222222222')
+  assert.equal(form.employeeSignature, employeeSignature)
+  assert.equal(form.witnessSignature, '', 'a signature kept as a link is not copied')
+  assert.equal(form.resultNotes, 'Negative')
+  assert.deepEqual(form.substances, ['drug', 'alcohol'])
+  assert.match(mapped.problems.join('\n'), /Pat Driver: the witness signature on the drug & alcohol consent isn't a drawn image/)
+
+  // The older single form (payload.drugAlcohol) belongs to the person affected.
+  const legacy = map.incidentDrugAlcoholConsents(
+    { source_payload: { personAffected: 'Jo Smith', personnelId: 'p-1', drugAlcohol: { testingRequired: false, reason: 'post-accident', testStatus: 'completed' } } },
+    { personnelId: '33333333-3333-4333-8333-333333333333' }
+  )
+
+  assert.equal(legacy.value.length, 1)
+  assert.equal(legacy.value[0].employeeName, 'Jo Smith')
+  assert.equal(legacy.value[0].personnelId, '33333333-3333-4333-8333-333333333333')
+
+  // Nothing filled in: no forms.
+  assert.deepEqual(map.incidentDrugAlcoholConsents({ source_payload: { drugAlcohol: { testingRequired: false, testStatus: 'not-started' } } }).value, [])
+  assert.deepEqual(map.mapIncident({ id: 'x', created_at: '2025-08-02T15:30:00Z', source_payload: { category: 'injury' } }, { timeZone: 'UTC', locationId: null, divisionId: null, personnelId: null }).incident.drug_alcohol_consents, [])
+})
+
+test('a 1.0 Drug/Alcohol incident becomes Drug & Alcohol with its reasonable suspicion observation', () => {
+  const observerSignature = 'data:image/jpeg;base64,' + '/9j/'.repeat(80)
+  const reasonableSuspicion = {
+    observedAt: '2025-09-04T07:40',
+    indicators: ['odor-alcohol', 'unsteady-gait', 'not-a-sign'],
+    indicatorsOther: '',
+    observationNarrative: 'Strong odor of alcohol at the scale house; swaying while standing.',
+    dotCovered: 'yes',
+    observerName: 'Sam Ortiz',
+    observerTitle: 'Supervisor',
+    observerTrained: true,
+    observerSignature,
+    observerSignedAt: '2025-09-04T07:55',
+    secondObserverName: 'Lee Park',
+    secondObserverTitle: 'Lead',
+    secondObserverSignature: 'https://example.com/sig.png',
+    removedFromDuty: true,
+    removedFromDutyAt: '2025-09-04T07:45',
+    transportation: 'company-escort',
+    transportationOther: '',
+    employeeStatement: 'Says it was from last night.',
+    followUpNotes: ''
+  }
+  const mapped = map.mapIncident(
+    { id: 'rs', created_at: '2025-09-04T13:00:00Z', source_payload: { category: 'drug-alcohol', severity: 'low', dateOccurred: '2025-09-04T07:40', reasonableSuspicion } },
+    { timeZone: 'UTC', locationId: null, divisionId: null, personnelId: null }
+  )
+
+  assert.equal(mapped.incident.incident_type, 'drug_alcohol')
+  assert.deepEqual(mapped.incident.reasonable_suspicion.indicators, ['odor-alcohol', 'unsteady-gait'])
+  assert.equal(mapped.incident.reasonable_suspicion.dotCovered, true)
+  assert.equal(mapped.incident.reasonable_suspicion.observerSignature, observerSignature)
+  assert.equal(mapped.incident.reasonable_suspicion.secondObserverSignature, '', 'a signature kept as a link is not copied')
+  assert.match(mapped.problems.join('\n'), /second observer signature .* not copied/)
+  assert.equal(map.mapIncident({ id: 'x', created_at: '2025-09-04T13:00:00Z', source_payload: { category: 'injuries' } }, { timeZone: 'UTC', locationId: null, divisionId: null, personnelId: null }).incident.reasonable_suspicion, null)
+
+  // No observation in 1.0: the type, no observation.
+  const bare = map.incidentReasonableSuspicion({ source_payload: { category: 'drug-alcohol' } })
+
+  assert.equal(bare.value, null)
+  assert.match(bare.problems[0], /no reasonable suspicion observation/)
+})

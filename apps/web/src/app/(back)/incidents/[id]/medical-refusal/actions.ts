@@ -13,6 +13,7 @@ import {
   medicalRefusalRecipientsError,
   parseMedicalRefusalRecipients
 } from '@/lib/forgeMedicalRefusalEmailRules'
+import { loadCompanyLogo } from '@/lib/forgeCompanyLogo'
 import { renderMedicalRefusalPdf } from '@/lib/forgeMedicalRefusalPdf'
 import { medicalRefusalHasContent, parseMedicalRefusal } from '@/lib/forgeMedicalRefusalRules'
 import { getEmailAdapter } from '@/lib/forgeNotifications'
@@ -91,7 +92,8 @@ export const emailMedicalRefusal = async ({ incidentId, to, note }: { incidentId
     occurred: new Date(incident.occurred_at).toLocaleString('en-US'),
     location: [incident.locations?.name, incident.divisions?.name].filter(Boolean).join(' · '),
     refusal,
-    generatedOn: new Date().toLocaleDateString('en-US', { year: 'numeric', month: 'long', day: 'numeric' })
+    generatedOn: new Date().toLocaleDateString('en-US', { year: 'numeric', month: 'long', day: 'numeric' }),
+    logo: await loadCompanyLogo(organizationId)
   })
 
   const fileName = medicalRefusalFileName(incident.incident_number)

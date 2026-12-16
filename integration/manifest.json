@@ -2,7 +2,7 @@
   "product": "forge-industrial-safety-2.0",
   "version": "2.0.0",
   "basePath": "/v2",
-  "schemaVersion": "20261225130000",
+  "schemaVersion": "20261226120000",
   "database": {
     "schema": "forge2",
     "ledger": "forge2.schema_migrations"
@@ -5944,6 +5944,7 @@
       "/closeout/[token]",
       "/company/settings",
       "/company/settings/forms",
+      "/company/settings/logo",
       "/company/settings/lookups",
       "/contractors",
       "/contractors/[id]",
@@ -6142,8 +6143,10 @@
       "/imports/upload",
       "/incidents",
       "/incidents/[id]",
+      "/incidents/[id]/drug-alcohol/print",
       "/incidents/[id]/medical-refusal/print",
       "/incidents/[id]/rca/print",
+      "/incidents/[id]/reasonable-suspicion/print",
       "/incidents/create",
       "/inspections",
       "/inspections/[id]",

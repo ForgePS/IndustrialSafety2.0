@@ -18,8 +18,14 @@ const PRINT_CSS = `@page { size: letter; margin: 0.5in; }
   [data-form-print], [data-form-print] * { visibility: visible !important; }
   [data-form-print] { position: absolute; inset: 0 auto auto 0; width: 100%; max-width: none; padding: 0; border: 0; box-shadow: none; color: #111827; background: #fff; font-size: 10.5pt; }
   [data-print-hide] { display: none !important; }
-  [data-form-print] .form-print-row, [data-form-print] .form-print-signature { break-inside: avoid; }
+  [data-form-print] .form-print-row, [data-form-print] .form-print-signature, [data-form-print] .form-print-content { break-inside: avoid; }
   [data-form-print] h2 { break-after: avoid; }
+  /* Block flow, not flex: Chrome fragments a flex column across pages badly enough to push the footer onto a page
+     of its own. The footer stays with the last field. */
+  [data-form-print] { display: block; }
+  [data-form-print] > * + * { margin-top: 1rem; }
+  [data-form-print] > header { margin-top: 0; }
+  [data-form-print] > :last-child { break-before: avoid; }
 }
 [data-form-print] .form-print-line { display: block; min-height: 1.5em; border-bottom: 1px solid #9ca3af; }
 [data-form-print] .form-print-box { display: inline-block; width: 0.9em; height: 0.9em; border: 1px solid #374151; vertical-align: -0.1em; margin-inline-end: 0.3em; }
@@ -219,6 +225,9 @@ const FilledValue = ({ field, answers }: { field: FormField; answers: Record<str
 
 export type FormPrintSheetProps = {
   companyName: string
+
+  /** The company logo as a data URL (Company Settings → Company logo), or null for none. */
+  logo?: string | null
   title: string
   subtitle: string
   fields: FormField[]
@@ -229,7 +238,7 @@ export type FormPrintSheetProps = {
 } & ({ mode: 'blank' } | { mode: 'filled'; answers: Record<string, unknown> })
 
 const FormPrintSheet = (props: FormPrintSheetProps) => {
-  const { companyName, title, subtitle, fields, meta, footer, backHref, backLabel } = props
+  const { companyName, logo, title, subtitle, fields, meta, footer, backHref, backLabel } = props
   const blank = props.mode === 'blank'
   const answers = props.mode === 'filled' ? props.answers : {}
   const shown = blank ? fields : fields.filter(field => isFieldVisible(field, answers))
@@ -246,8 +255,11 @@ const FormPrintSheet = (props: FormPrintSheetProps) => {
       </div>
 
       <header className='flex flex-wrap items-end justify-between gap-3 border-b-2 pb-3'>
-        <div className='font-semibold' data-testid='form-print-company'>
-          {companyName}
+        <div className='flex items-center gap-3'>
+          {logo ? <img src={logo} alt={`${companyName} logo`} className='max-h-16 max-w-48 object-contain' data-testid='form-print-logo' /> : null}
+          <div className='font-semibold' data-testid='form-print-company'>
+            {companyName}
+          </div>
         </div>
         <div className='text-end'>
           <h1 className='text-2xl font-bold' data-testid='form-print-title'>
@@ -283,7 +295,7 @@ const FormPrintSheet = (props: FormPrintSheetProps) => {
 
           if (field.type === 'content') {
             return (
-              <section key={field.id} className='my-2 rounded border bg-gray-50 p-3 text-gray-900'>
+              <section key={field.id} className='form-print-content my-2 rounded border bg-gray-50 p-3 text-gray-900' data-print-content={field.id}>
                 {field.label && field.label !== 'Instructions' ? <div className='mb-1 font-semibold'>{field.label}</div> : null}
                 <p className='whitespace-pre-wrap'>{field.content || ''}</p>
               </section>

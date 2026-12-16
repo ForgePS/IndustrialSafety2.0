@@ -6,17 +6,20 @@ import { notFound } from 'next/navigation'
 import type { Metadata } from 'next'
 import { createServiceRoleClient } from '@repo/supabase/server'
 
+import { loadCompanyLogo } from '@/lib/forgeCompanyLogo'
+import { companyLogoDataUrl } from '@/lib/forgeCompanyLogoRules'
 import { incidentWithinScope } from '@/lib/forgeIncidents'
 import {
   MEDICAL_REFUSAL_CONFIRMATION_OPTIONS,
+  MEDICAL_REFUSAL_DECISION_OPTIONS,
   MEDICAL_REFUSAL_EMERGENCY_NOTICE,
   MEDICAL_REFUSAL_EMPLOYEE_STATEMENT,
   MEDICAL_REFUSAL_INTRO,
+  MEDICAL_REFUSAL_PATIENT_STATEMENT_PROMPT,
   MEDICAL_REFUSAL_TITLE,
   MEDICAL_REFUSAL_WITNESS_STATEMENT,
   MEDICAL_SERVICES_OFFERED_OPTIONS,
   formatMedicalRefusalDateTime,
-  medicalRefusalDecisionLabel,
   medicalRefusalHasContent,
   parseMedicalRefusal
 } from '@/lib/forgeMedicalRefusalRules'
@@ -85,6 +88,8 @@ const MedicalRefusalPrintPage = async ({ params }: { params: Promise<{ id: strin
 
   if (!medicalRefusalHasContent(refusal)) notFound()
 
+  const logo = await loadCompanyLogo(organizationId)
+
   const reference: Array<[string, string]> = [
     ['Incident', `${incident.incident_number} · ${incident.summary}`],
     ['Occurred', new Date(incident.occurred_at).toLocaleString('en-US')],
@@ -101,8 +106,14 @@ const MedicalRefusalPrintPage = async ({ params }: { params: Promise<{ id: strin
         </Link>
       </div>
 
-      <header className='flex flex-wrap items-end justify-between gap-3 border-b-2 pb-3'>
-        <div className='font-semibold'>{context.activeOrganization.name}</div>
+      <header className='flex flex-wrap items-center justify-between gap-3 border-b-2 pb-3'>
+        <div className='flex items-center gap-3'>
+          {logo ? (
+            // eslint-disable-next-line @next/next/no-img-element
+            <img src={companyLogoDataUrl(logo)} alt={`${context.activeOrganization.name} logo`} className='max-h-16 max-w-48 object-contain' data-testid='medical-refusal-print-logo' />
+          ) : null}
+          <div className='font-semibold'>{context.activeOrganization.name}</div>
+        </div>
         <h1 className='text-end text-xl font-bold'>{MEDICAL_REFUSAL_TITLE}</h1>
       </header>
 
@@ -148,11 +159,22 @@ const MedicalRefusalPrintPage = async ({ params }: { params: Promise<{ id: strin
 
       <section>
         <Heading>Employee decision</Heading>
-        <p>{medicalRefusalDecisionLabel(refusal) || <span className='text-textSecondary italic'>Not recorded.</span>}</p>
+        <ul className='flex flex-col gap-1' data-testid='medical-refusal-print-decisions'>
+          {MEDICAL_REFUSAL_DECISION_OPTIONS.map(option => (
+            <li key={option.id} className='flex items-start gap-2'>
+              <Box checked={refusal.employeeDecision === option.id} />
+              <span>
+                {option.label}
+                {option.id === 'other' && refusal.employeeDecisionOther ? `: ${refusal.employeeDecisionOther}` : ''}
+              </span>
+            </li>
+          ))}
+        </ul>
       </section>
 
       <section>
         <Heading>Patient statement</Heading>
+        <p className='text-textSecondary mb-2 italic'>{MEDICAL_REFUSAL_PATIENT_STATEMENT_PROMPT}</p>
         {refusal.patientStatement ? (
           <p className='whitespace-pre-wrap' data-testid='medical-refusal-print-statement'>{refusal.patientStatement}</p>
         ) : (
@@ -180,14 +202,16 @@ const MedicalRefusalPrintPage = async ({ params }: { params: Promise<{ id: strin
         <Signature label='Representative / witness signature' image={refusal.witnessSignature} signedAt={refusal.witnessSignedAt} />
       </section>
 
-      {refusal.additionalComments ? (
-        <section>
-          <Heading>Additional comments / observations</Heading>
+      <section>
+        <Heading>Additional comments / observations</Heading>
+        {refusal.additionalComments ? (
           <p className='whitespace-pre-wrap'>{refusal.additionalComments}</p>
-        </section>
-      ) : null}
+        ) : (
+          <p className='text-textSecondary italic'>None.</p>
+        )}
+      </section>
 
-      <p className='rounded-md border border-gray-400 p-3 font-semibold'>{MEDICAL_REFUSAL_EMERGENCY_NOTICE}</p>
+      <p className='break-inside-avoid rounded-md border border-gray-400 p-3 font-semibold'>{MEDICAL_REFUSAL_EMERGENCY_NOTICE}</p>
 
       <div className='text-textSecondary flex justify-between border-t pt-2 text-xs'>
         <span>
