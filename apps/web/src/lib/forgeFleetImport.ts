@@ -2,6 +2,7 @@ import { createServiceRoleClient } from '@repo/supabase/server'
 
 import { writeForgeAudit } from '@/lib/forgeAudit'
 import { fleetActivity, scopedVehicleIds, vehicleWithinScope } from '@/lib/forgeFleetAccess'
+import { employeeNumberKey } from '@/lib/forgeFormRules'
 import { cleanVehicleInput, mapCsvHeaders, mapCsvRow, parseCsv, rowMatchKey, vehicleMatchKeys } from '@/lib/forgeFleetImportRules'
 import { normalizeVin } from '@/lib/forgeFleetRules'
 import { ensureCompanyDriver, vehicleDbMessage, type FleetContext } from '@/lib/forgeFleetVehicles'
@@ -94,15 +95,22 @@ export const runFleetImport = async ({ context, text, dryRun }: { context: Fleet
 
   const people = (personnelResult.data || []) as any[]
 
+  // Employee numbers compare by key, as the database does: "EMP-1002" and "1002" are the same person.
+  const sameNumber = (person: any, value: string) => {
+    const key = employeeNumberKey(value)
+
+    return Boolean(key) && employeeNumberKey(person.employee_number) === key
+  }
+
   const findDriver = (employeeNumber: string | null, name: string | null) => {
     if (employeeNumber) {
-      const match = people.find(person => person.employee_number && lower(person.employee_number) === lower(employeeNumber))
+      const match = people.find(person => sameNumber(person, employeeNumber))
 
       if (match) return { person: match }
     }
 
     if (name) {
-      const byNumber = people.find(person => person.employee_number && lower(person.employee_number) === lower(name))
+      const byNumber = people.find(person => sameNumber(person, name))
 
       if (byNumber) return { person: byNumber }
 

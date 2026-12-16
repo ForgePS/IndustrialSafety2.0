@@ -9,6 +9,7 @@
  */
 
 import { parseCsv, parseDateText } from './forgeFleetImportRules.ts'
+import { employeeNumberKey } from './forgeFormRules.ts'
 
 export { parseCsv }
 
@@ -637,9 +638,14 @@ export const importMatchKeys = (type: ImportType, row: Record<string, unknown>):
   const keys: (string | null)[] = []
 
   switch (type) {
-    case 'personnel':
-      keys.push(row.employee_number ? `emp:${norm(row.employee_number)}` : null, row.email ? `email:${norm(row.email)}` : null)
+    case 'personnel': {
+      // Employee numbers compare by key, as the database does: "EMP-1002" and "1002" are the same person.
+      const emp = employeeNumberKey(row.employee_number == null ? null : String(row.employee_number))
+
+      keys.push(emp ? `emp:${emp}` : null, row.email ? `email:${norm(row.email)}` : null)
       break
+    }
+
     case 'locations':
       keys.push(row.code ? `code:${norm(row.code)}` : null, row.name ? `name:${norm(row.name)}` : null)
       break
@@ -717,6 +723,9 @@ export const updatePatch = (existing: Record<string, unknown>, incoming: Record<
   for (const [key, value] of Object.entries(incoming)) {
     if (value === undefined || value === null || value === '') continue
     if (Array.isArray(value) && value.length === 0) continue
+
+    // "1002" in the file is the same number as "EMP-1002" on file: keep the number as written there.
+    if (key === 'employee_number' && employeeNumberKey(String(value)) === employeeNumberKey(existing[key] == null ? null : String(existing[key]))) continue
     if (JSON.stringify(existing[key] ?? null) !== JSON.stringify(value)) patch[key] = value
   }
 
