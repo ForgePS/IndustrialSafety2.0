@@ -624,7 +624,15 @@ export type Tier2Row = {
 
 /** forge_chemical_tier2: maximum and average daily amounts at a facility for a reporting year. */
 export const tier2FromDb = async (organizationId: string, locationId: string, year: number) => {
-  const { data, error } = await db().rpc('forge_chemical_tier2', { p_organization_id: organizationId, p_location_id: locationId, p_year: year })
+  // One row per chemical; a facility's report must list every one, so read past the 1,000-row cap (it applies to
+  // function results too) in the function's own order, which ends in the unique chemical id.
+  const { data, error } = await selectAllPages<any>((from, to) =>
+    db()
+      .rpc('forge_chemical_tier2', { p_organization_id: organizationId, p_location_id: locationId, p_year: year })
+      .order('product_name')
+      .order('chemical_id')
+      .range(from, to)
+  )
 
   if (error) throw new Error(error.message)
 

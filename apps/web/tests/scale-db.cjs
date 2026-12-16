@@ -4,7 +4,8 @@
  * code the pages use and checks that every row comes back, with no "URI too long" from a long .in() list:
  * - getScopedPersonnel (personnel list), getScopedIncidents (incident list), getTrainingOverview (training),
  *   loadLibraryDocuments (document library);
- * - trainingGapsFromDb (chemical training gaps, a database function's result, which the row cap applies to as well);
+ * - database function results, which the row cap applies to as well: trainingGapsFromDb (chemical training gaps),
+ *   rackStandingFromDb (warehouse rack standing, one row per rack) and tier2FromDb (the Tier II report);
  * - getDashboardData: its panels swallow errors and come back null, so each one is checked for a value and a count.
  * Synthetic data only. The organization is deleted at the end (its rows cascade).
  *
@@ -41,6 +42,7 @@ const PEOPLE = 1200
 const INCIDENTS = 1100
 const COURSES = 7
 const DOCUMENTS = 1100
+const RACKS = 1100
 
 register(pathToFileURL(path.join(__dirname, 'support/ts-alias-hooks.mjs')).href)
 
@@ -104,7 +106,7 @@ async function main() {
     const year = today.slice(0, 4)
     const [location] = await request('/rest/v1/locations', { method: 'POST', body: { organization_id: ORG, name: 'Main plant', code: 'MAIN' } })
 
-    console.log(`  seeding ${PEOPLE} people, ${INCIDENTS} incidents, ${PEOPLE * COURSES} assignments, ${DOCUMENTS} documents ...`)
+    console.log(`  seeding ${PEOPLE} people, ${INCIDENTS} incidents, ${PEOPLE * COURSES} assignments, ${DOCUMENTS} documents, ${RACKS} racks ...`)
 
     const people = await insertMany(
       'forge_personnel',
@@ -174,18 +176,29 @@ async function main() {
       p_data: { chemical_id: chemicalId, location_id: location.id, area: 'Tank farm', size: 1, unit: 'gal' }
     })
 
+    // Racks go through their save function (direct writes are refused), ten at a time.
+    for (let index = 0; index < RACKS; index += 10) {
+      await Promise.all(
+        Array.from({ length: Math.min(10, RACKS - index) }, (_, i) =>
+          rpc('forge_warehouse_rack_save', { p_organization_id: ORG, p_actor_user_id: ADMIN, p_rack_id: null, p_data: { location_id: location.id, label: `Scale rack ${pad(index + i)}` } })
+        )
+      )
+    }
+
     await insertMany(
       'forge_documents',
       Array.from({ length: DOCUMENTS }, (_, i) => ({ organization_id: ORG, document_number: `SC-${pad(i)}`, name: `Scale document ${pad(i)}`, created_by: ADMIN, updated_by: ADMIN }))
     )
 
-    const [{ getScopedPersonnel }, { getScopedIncidents }, { getTrainingOverview }, { loadLibraryDocuments }, { getDashboardData }, { trainingGapsFromDb }] = await Promise.all([
+    const [{ getScopedPersonnel }, { getScopedIncidents }, { getTrainingOverview }, { loadLibraryDocuments }, { getDashboardData }, { trainingGapsFromDb, tier2FromDb }, { rackStandingFromDb }] =
+      await Promise.all([
       lib('forgePersonnel'),
       lib('forgeIncidents'),
       lib('forgeTraining'),
       lib('forgeDocumentLibraryServer'),
       lib('forgeDashboard'),
-      lib('forgeChemicalAccess')
+      lib('forgeChemicalAccess'),
+      lib('forgeWarehouseAccess')
     ])
     const permission = grants(['x'])[0]
     const scope = { organizationId: ORG, userId: ADMIN, permission }
@@ -219,6 +232,14 @@ async function main() {
 
     assert(gaps.length === PEOPLE && new Set(gaps.map(gap => gap.personnel_id)).size === PEOPLE, `chemical training gaps return all ${PEOPLE} people lacking the course`)
     assert(gaps.every((gap, i) => i === 0 || gaps[i - 1].person_name <= gap.person_name), 'gaps stay in name order across pages')
+
+    const standing = await rackStandingFromDb(ORG)
+
+    assert(standing.size === RACKS, `warehouse rack standing returns all ${RACKS} racks`)
+
+    const tier2 = await tier2FromDb(ORG, location.id, Number(year))
+
+    assert(tier2.length === 1 && tier2[0].chemical_id === chemicalId, 'the Tier II report reads its function page by page (one chemical on site)')
 
     const dashboard = await getDashboardData({
       organizationId: ORG,

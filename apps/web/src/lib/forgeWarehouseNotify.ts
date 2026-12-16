@@ -4,7 +4,7 @@ import { getEffectiveTenantAccess } from '@/lib/forgeEffectiveAccess'
 import { isTenantFeatureAvailable } from '@/lib/forgeFeatureAvailability'
 import { fetchAllRows } from '@/lib/forgeFetchAll'
 import { fetchInChunks, selectAllPages, selectInChunks } from '@/lib/forgeInChunks'
-import { companyTimeZone, covers, loadWarehouseSettings, warehouseRights } from '@/lib/forgeWarehouseAccess'
+import { companyTimeZone, covers, loadWarehouseSettings, rackStandingRows, warehouseRights } from '@/lib/forgeWarehouseAccess'
 import type { WarehouseRights } from '@/lib/forgeWarehouseAccess'
 import { COMPONENT_LABELS, daysBetween, formatDate, todayIn, UNSAFE_DOCK_HOURS } from '@/lib/forgeWarehouseRules'
 import type { Component } from '@/lib/forgeWarehouseRules'
@@ -255,7 +255,7 @@ export const queueWarehouseNotices = async (organizationId: string, now = new Da
   const today = todayIn(timeZone, now)
 
   const [standing, racks, damage, docks, checks] = await Promise.all([
-    supabase.rpc('forge_warehouse_rack_standing', { p_organization_id: organizationId, p_rack_id: null }),
+    rackStandingRows(organizationId),
     fetchAllRows(() => supabase.from('forge_warehouse_racks').select('id, rack_number, label, location_id').eq('organization_id', organizationId).neq('status', 'removed').order('id'), 'Unable to load racks'),
     fetchAllRows(
       () =>
