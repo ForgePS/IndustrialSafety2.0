@@ -309,6 +309,8 @@ return
         disabled={pending}
         personnel={personnel}
         reasonableSuspicion={isDrugAlcohol}
+        incidentId={incidentId}
+        savedConsentIds={initialDrugAlcoholConsents.map(consent => consent.id)}
       />
 
       <div className='flex flex-wrap gap-3'>

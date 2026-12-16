@@ -321,6 +321,12 @@ return asset ? [{
           <p className='text-textSecondary mt-2'>{incident.summary}</p>
         </div>
         <div className='flex flex-wrap items-center gap-2'>
+          <Button variant='outline' asChild data-testid='incident-print-link'>
+            <Link href={`/incidents/${incident.id}/print`}>
+              <TbPrinter />
+              Print incident
+            </Link>
+          </Button>
           {medicalRefusal ? <MedicalRefusalActions incidentId={incident.id} /> : null}
           {reasonableSuspicion ? (
             <Button variant='outline' asChild data-testid='reasonable-suspicion-print-link'>

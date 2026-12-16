@@ -21,8 +21,17 @@ const DrugAlcoholDetails = ({ incidentId, consents }: { incidentId: string; cons
     <CardContent className='flex flex-col gap-6 text-sm'>
       {consents.map((consent, index) => (
         <div key={consent.id} className='flex flex-col gap-3'>
-          <div className='font-semibold'>
-            Consent form {index + 1} - {consent.employeeName}
+          <div className='flex flex-wrap items-center justify-between gap-2'>
+            <div className='font-semibold'>
+              Consent form {index + 1} - {consent.employeeName}
+            </div>
+            <Link
+              className='text-primary text-sm hover:underline'
+              href={`/incidents/${incidentId}/drug-alcohol/print?consent=${encodeURIComponent(consent.id)}`}
+              data-testid='drug-alcohol-consent-print-link'
+            >
+              Print this form
+            </Link>
           </div>
           <dl className='grid gap-2 md:grid-cols-[200px_minmax(0,1fr)]'>
             {drugAlcoholConsentDetailRows(consent).map(row => (

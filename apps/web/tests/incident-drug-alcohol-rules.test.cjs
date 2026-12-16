@@ -122,3 +122,13 @@ test('detail rows show what was recorded', () => {
   assert.equal('Result / MRO notes' in byLabel, false)
   assert.equal(rules.drugAlcoholReasonLabel(complete({ reason: 'other', reasonOther: 'Client request' })), 'Other: Client request')
 })
+
+test('a printout shows every form, or only the one asked for, keeping its number on the incident', () => {
+  const forms = [complete({ id: 'first' }), complete({ id: 'second', employeeName: 'Lee Loader' }), complete({ id: 'third' })]
+
+  assert.deepEqual(rules.drugAlcoholConsentsToPrint(forms).map(item => [item.consent.id, item.number]), [['first', 1], ['second', 2], ['third', 3]])
+  assert.deepEqual(rules.drugAlcoholConsentsToPrint(forms, 'second').map(item => [item.consent.employeeName, item.number]), [['Lee Loader', 2]])
+  assert.deepEqual(rules.drugAlcoholConsentsToPrint(forms, 'missing'), [])
+  assert.equal(rules.drugAlcoholConsentsToPrint(forms, '').length, 3)
+  assert.equal(rules.drugAlcoholConsentsToPrint([]).length, 0)
+})

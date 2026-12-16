@@ -3,6 +3,9 @@
 import { useCallback, useMemo } from 'react'
 import type { Dispatch, SetStateAction } from 'react'
 
+import Link from 'next/link'
+import { TbPrinter } from 'react-icons/tb'
+
 import { Button } from '@repo/ui/components/ui/button'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@repo/ui/components/ui/card'
 import { Input } from '@repo/ui/components/ui/input'
@@ -323,12 +326,18 @@ const DrugAlcoholSection = ({
   onChange,
   disabled = false,
   personnel,
-  reasonableSuspicion = false
+  reasonableSuspicion = false,
+  incidentId,
+  savedConsentIds = []
 }: {
   value: DrugAlcoholConsent[]
   onChange: Dispatch<SetStateAction<DrugAlcoholConsent[]>>
   disabled?: boolean
   personnel: PersonOption[]
+
+  /** A saved incident: its saved consent forms can be printed from here (the printout shows the saved form). */
+  incidentId?: string
+  savedConsentIds?: readonly string[]
 
   /** A Drug & Alcohol incident: the forms are for the reasonable-suspicion test, and new ones default to that reason. */
   reasonableSuspicion?: boolean
@@ -370,9 +379,24 @@ const DrugAlcoholSection = ({
                 Consent form {index + 1}
                 {consent.employeeName.trim() ? ` - ${consent.employeeName.trim()}` : ''}
               </span>
-              <Button type='button' size='sm' variant='outline' disabled={disabled} onClick={() => onChange(list => list.filter(item => item.id !== consent.id))}>
-                Remove
-              </Button>
+              <div className='flex items-center gap-2'>
+                {incidentId && savedConsentIds.includes(consent.id) ? (
+                  <Button type='button' size='sm' variant='outline' asChild data-testid='drug-alcohol-consent-print-link'>
+                    <Link
+                      href={`/incidents/${incidentId}/drug-alcohol/print?consent=${encodeURIComponent(consent.id)}`}
+                      target='_blank'
+                      rel='noopener'
+                      title='Prints this form as last saved. Save first to print your changes.'
+                    >
+                      <TbPrinter />
+                      Print
+                    </Link>
+                  </Button>
+                ) : null}
+                <Button type='button' size='sm' variant='outline' disabled={disabled} onClick={() => onChange(list => list.filter(item => item.id !== consent.id))}>
+                  Remove
+                </Button>
+              </div>
             </div>
             <div className='p-4'>
               <ConsentForm value={consent} disabled={disabled} personnel={personnel} patch={patchFor(consent.id)} />
