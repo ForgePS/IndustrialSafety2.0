@@ -3,7 +3,8 @@
  * consent and test, used for post-accident testing): on a draft incident, add a consent form linked to an employee;
  * the save is refused without the employee signature, saves with one; a second employee typed by name; then both show
  * read-only on the submitted incident, and the printout has one page per employee with the company logo, every
- * acknowledgment and the signatures.
+ * acknowledgment and the signatures. Each form also prints on its own (from the incident and from the editor), and
+ * the incident report printout (/incidents/[id]/print) carries every consent form in full.
  *
  * Run: pnpm exec playwright test apps/web/tests/incident-drug-alcohol.spec.cjs --reporter=line --workers=1
  */
@@ -203,4 +204,48 @@ test('the consent forms show on the submitted incident and print one page per em
   }
 
   await expect(page.getByTestId('drug-alcohol-print-logo')).toHaveCount(2)
+})
+
+test('each consent form prints on its own, and the incident printout carries every form in full', async ({ page }) => {
+  await login(page, 'admin@forge2.local')
+  await open(page, '/incidents/' + fixture.incident.id)
+
+  // One form from the read-only incident: only that employee's sheet, numbered as on the incident.
+  const formLinks = page.getByTestId('drug-alcohol-details').getByTestId('drug-alcohol-consent-print-link')
+
+  await expect(formLinks).toHaveCount(2, { timeout: 60000 })
+  await formLinks.nth(1).click()
+  await page.waitForURL(url => url.pathname.endsWith('/drug-alcohol/print') && url.searchParams.has('consent'))
+  await expect(page.getByTestId('drug-alcohol-print-consent')).toHaveCount(1)
+  await expect(page.getByTestId('drug-alcohol-print-consent')).toContainText(`Visitor Driver ${RUN}`)
+  await expect(page.getByTestId('drug-alcohol-print-consent')).toContainText('Consent form 2 of 2')
+
+  // The incident report: details, then each consent form with its wording, boxes, signature and collection status.
+  await open(page, '/incidents/' + fixture.incident.id)
+  await page.getByTestId('incident-print-link').click()
+  await page.waitForURL(`**/incidents/${fixture.incident.id}/print`)
+  await expect(page.getByTestId('incident-print-details')).toContainText(fixture.incident.incident_number)
+  await expect(page.getByTestId('incident-print-consent-summary')).toContainText(`Visitor Driver ${RUN}`)
+
+  const sheets = page.getByTestId('drug-alcohol-print-consent')
+
+  await expect(sheets).toHaveCount(2)
+  await expect(sheets.first()).toContainText(PERSON.label)
+  await expect(sheets.first().getByTestId('drug-alcohol-print-intro')).toContainText('Following a workplace incident')
+  await expect(sheets.first().getByTestId('drug-alcohol-print-acknowledgments').locator('li[data-checked="yes"]')).toHaveCount(5)
+  await expect(sheets.first().getByRole('img', { name: 'Employee signature' })).toBeVisible()
+  await expect(sheets.first().getByTestId('drug-alcohol-print-status')).toBeVisible()
+  await expect(sheets.first()).toContainText(`Stuttgart clinic ${RUN}`)
+  await expect(sheets.nth(1).getByTestId('drug-alcohol-print-acknowledgments').locator('li[data-checked="yes"]')).toHaveCount(0)
+
+  // Back in draft, the editor offers Print on each saved form.
+  await rest(`/rest/v1/forge_incidents?id=eq.${fixture.incident.id}`, { method: 'PATCH', body: { status: 'draft' }, prefer: 'return=minimal' })
+  await open(page, '/incidents/' + fixture.incident.id)
+
+  const editorLinks = page.getByTestId('drug-alcohol-section').getByTestId('drug-alcohol-consent-print-link')
+
+  await expect(editorLinks).toHaveCount(2, { timeout: 60000 })
+  const consents = (await stored()).drug_alcohol_consents
+
+  await expect(editorLinks.first()).toHaveAttribute('href', `/incidents/${fixture.incident.id}/drug-alcohol/print?consent=${consents[0].id}`)
 })

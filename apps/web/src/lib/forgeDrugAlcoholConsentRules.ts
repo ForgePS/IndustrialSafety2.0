@@ -298,3 +298,12 @@ export const drugAlcoholConsentDetailRows = (value: DrugAlcoholConsent): Array<{
     { label: 'Result / MRO notes', value: value.resultNotes },
     { label: 'Additional comments', value: value.additionalComments }
   ].filter(row => row.value !== '')
+
+/**
+ * The consent forms a printout shows, each with its number on the incident ("Consent form 2 of 3"): every form, or
+ * only the one whose id is consentId (none when the incident has no such form).
+ */
+export const drugAlcoholConsentsToPrint = (consents: readonly DrugAlcoholConsent[], consentId?: string | null) =>
+  consents
+    .map((consent, index) => ({ consent, number: index + 1 }))
+    .filter(item => !consentId || item.consent.id === consentId)
