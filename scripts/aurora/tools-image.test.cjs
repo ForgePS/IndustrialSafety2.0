@@ -9,7 +9,12 @@ const path = require('path')
 const root = path.resolve(__dirname, '../..')
 const ENTRY_POINTS = ['scripts/aurora/migrate-aurora.cjs', 'scripts/legacy-migration/migrate-tenant.cjs']
 
-/** The repo files an entry point loads with relative requires, itself included, as repo-relative paths. */
+// Relative requires, and relative imports in the .ts files they load (`import ... from './x.ts'`, `import './x.ts'`).
+// Type-only imports are erased when the .ts file runs, so they need no file; forgeMedicalRefusalRules.ts, which
+// forge1xMap.ts imports, was missing from the image on 2026-12-16 because only requires were followed.
+const LOCAL_LOAD = /(?:require\(\s*|^\s*import\s+(?!type\s)(?:[^'";]*?\sfrom\s+)?)['"](\.{1,2}\/[^'"]+)['"]/gm
+
+/** The repo files an entry point loads with relative requires or imports, itself included, as repo-relative paths. */
 const localFiles = entry => {
   const seen = new Set()
 
@@ -18,9 +23,11 @@ const localFiles = entry => {
     seen.add(file)
     const source = fs.readFileSync(file, 'utf8')
 
-    for (const [, request] of source.matchAll(/require\(\s*['"](\.{1,2}\/[^'"]+)['"]\s*\)/g)) {
+    for (const [, request] of source.matchAll(LOCAL_LOAD)) {
       const base = path.resolve(path.dirname(file), request)
-      const resolved = [base, `${base}.cjs`, `${base}.js`, `${base}.ts`].find(candidate => fs.existsSync(candidate) && fs.statSync(candidate).isFile())
+      const resolved = [base, `${base}.cjs`, `${base}.js`, `${base}.ts`].find(
+        candidate => fs.existsSync(candidate) && fs.statSync(candidate).isFile()
+      )
 
       assert.ok(resolved, `${path.relative(root, file)} requires ${request}, which does not exist`)
       visit(resolved)
