@@ -1,0 +1,28 @@
+name: Docker runner setup
+description: >
+  Prepares a shared GitHub runner for the jobs that start Docker containers. (1) Pull Docker Hub images through
+  Google's public mirror (mirror.gcr.io): GitHub's runners share addresses, so anonymous Docker Hub pulls are often
+  refused ("429 Too Many Requests" or "authentication required"), failing jobs before any test runs. Docker tries the
+  mirror first and falls back to Docker Hub for anything it doesn't have, so image names stay as they are everywhere
+  else. (2) Reserve the fixed host ports the containers publish, so Linux never hands them out to the runner's own
+  outgoing connections: local Supabase's 35420-35429 (apps/web/supabase/config.toml) and the off-Supabase stack's
+  54440-54449 (integration/aurora/stack/docker-compose.yml) both sit inside Linux's ephemeral range (32768-60999), and
+  supabase start once failed with "failed to bind host port 0.0.0.0:35422/tcp: address already in use".
+runs:
+  using: composite
+  steps:
+    - name: Reserve the containers' host ports
+      shell: bash
+      run: |
+        set -euo pipefail
+        sudo sysctl -w net.ipv4.ip_local_reserved_ports=35420-35429,54440-54449
+    - name: Pull Docker Hub images through mirror.gcr.io
+      shell: bash
+      run: |
+        set -euo pipefail
+        config=/etc/docker/daemon.json
+        current=$(sudo cat "$config" 2>/dev/null || echo '{}')
+        echo "$current" | jq '."registry-mirrors" = ["https://mirror.gcr.io"]' | sudo tee "$config" >/dev/null
+        sudo systemctl restart docker
+        for i in $(seq 1 30); do docker info >/dev/null 2>&1 && break; sleep 1; done
+        docker info --format '{{json .RegistryConfig.Mirrors}}'

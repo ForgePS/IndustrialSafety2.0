@@ -33,6 +33,8 @@ jobs:
     timeout-minutes: 25
     steps:
       - uses: actions/checkout@v7
+      # Docker Hub mirror and reserved host ports on the shared runner; see the action.
+      - uses: ./.github/actions/docker-runner-setup
       - uses: supabase/setup-cli@v2
         with:
           version: 3.5.0
