@@ -29,7 +29,7 @@ const subheading = 'text-textPrimary mb-2 text-sm font-semibold'
  * A saved signature is shown as an image until someone chooses to sign again; the pad itself starts blank
  * (and reports "no signature" when it mounts), so it only replaces the saved one on request.
  */
-const SignatureField = ({
+export const SignatureField = ({
   label,
   value,
   disabled,

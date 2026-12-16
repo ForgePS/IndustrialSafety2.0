@@ -1,6 +1,7 @@
 'use client'
 
 import { useMemo, useState, useTransition } from 'react'
+
 import Link from 'next/link'
 import { useRouter } from 'next/navigation'
 import { Button } from '@repo/ui/components/ui/button'
@@ -10,9 +11,13 @@ import { Label } from '@repo/ui/components/ui/label'
 import { Switch } from '@repo/ui/components/ui/switch'
 import { Textarea } from '@repo/ui/components/ui/textarea'
 import { toast } from '@repo/ui/utils/toast'
+
 import { createIncident, updateIncident } from './actions'
 import type { IncidentFormValues } from './actions'
+import DrugAlcoholSection from './DrugAlcoholSection'
 import MedicalRefusalSection from './MedicalRefusalSection'
+import { drugAlcoholConsentsValidationMessage } from '@/lib/forgeDrugAlcoholConsentRules'
+import type { DrugAlcoholConsent } from '@/lib/forgeDrugAlcoholConsentRules'
 import {
   MEDICAL_REFUSAL_INCIDENT_TYPE,
   emptyMedicalRefusal,
@@ -61,6 +66,7 @@ const IncidentRecordForm = ({
   form,
   initialValues = {},
   initialMedicalRefusal = null,
+  initialDrugAlcoholConsents = [],
   incidentId,
   locations,
   divisions,
@@ -69,6 +75,7 @@ const IncidentRecordForm = ({
   form: FormDefinition
   initialValues?: IncidentFormValues
   initialMedicalRefusal?: MedicalRefusal | null
+  initialDrugAlcoholConsents?: DrugAlcoholConsent[]
   incidentId?: string
   locations: ResourceOption[]
   divisions: ResourceOption[]
@@ -76,6 +83,7 @@ const IncidentRecordForm = ({
 }) => {
   const router = useRouter()
   const [pending, startTransition] = useTransition()
+
   const [values, setValues] = useState<IncidentFormValues>(() => {
     const next: IncidentFormValues = { ...initialValues }
 
@@ -90,14 +98,18 @@ const IncidentRecordForm = ({
 
   const [medicalRefusal, setMedicalRefusal] = useState<MedicalRefusal>(() => initialMedicalRefusal ?? emptyMedicalRefusal())
   const isMedicalRefusal = values.incident_type === MEDICAL_REFUSAL_INCIDENT_TYPE
+  const [drugAlcoholConsents, setDrugAlcoholConsents] = useState<DrugAlcoholConsent[]>(initialDrugAlcoholConsents)
 
   const sections = useMemo(() => {
     const map = new Map<string, { label: string; fields: Field[] }>()
+
     for (const field of form.fields) {
       if (!map.has(field.sectionKey)) map.set(field.sectionKey, { label: field.sectionLabel, fields: [] })
       map.get(field.sectionKey)?.fields.push(field)
     }
-    return Array.from(map.entries())
+
+    
+return Array.from(map.entries())
   }, [form.fields])
 
   const setValue = (key: string, value: string | boolean | null) => {
@@ -202,16 +214,25 @@ const IncidentRecordForm = ({
       }
     }
 
+    const consentError = drugAlcoholConsentsValidationMessage(drugAlcoholConsents)
+
+    if (consentError) {
+      toast('error', consentError)
+
+      return
+    }
+
     const refusal = isMedicalRefusal ? medicalRefusal : null
 
     startTransition(async () => {
       const result = incidentId
-        ? await updateIncident({ incidentId, values, medicalRefusal: refusal })
-        : await createIncident(values, refusal)
+        ? await updateIncident({ incidentId, values, medicalRefusal: refusal, drugAlcoholConsents })
+        : await createIncident(values, refusal, drugAlcoholConsents)
 
       if ('error' in result) {
         toast('error', result.error || 'Unable to save incident.')
-        return
+        
+return
       }
 
       toast('success', 'message' in result ? String(result.message) : 'Incident saved.')
@@ -250,6 +271,8 @@ const IncidentRecordForm = ({
       {isMedicalRefusal ? (
         <MedicalRefusalSection value={medicalRefusal} onChange={setMedicalRefusal} disabled={pending} />
       ) : null}
+
+      <DrugAlcoholSection value={drugAlcoholConsents} onChange={setDrugAlcoholConsents} disabled={pending} personnel={personnel} />
 
       <div className='flex flex-wrap gap-3'>
         <Button onClick={save} disabled={pending}>{pending ? 'Saving...' : form.submitLabel}</Button>

@@ -17,6 +17,12 @@ import {
   parseMedicalRefusal,
   type MedicalRefusal
 } from '../../apps/web/src/lib/forgeMedicalRefusalRules.ts'
+import {
+  drugAlcoholConsentValidationMessage,
+  isDrugAlcoholSignature,
+  parseDrugAlcoholConsents,
+  type DrugAlcoholConsent
+} from '../../apps/web/src/lib/forgeDrugAlcoholConsentRules.ts'
 
 export type Row = Record<string, unknown>
 
@@ -402,7 +408,15 @@ export const incidentStatus = (status: unknown) => {
   return 'submitted'
 }
 
-export type IncidentContext = { timeZone: string; locationId: string | null; divisionId: string | null; personnelId: string | null }
+export type IncidentContext = {
+  timeZone: string
+  locationId: string | null
+  divisionId: string | null
+  personnelId: string | null
+
+  /** The 2.0 employee a 1.0 personnel id was copied to (for the drug & alcohol consent forms). */
+  personnelIdOf?: (sourceId: string) => string | null
+}
 
 /** The 1.0 incident as 1.0's screens read it: the payload's fields, with the row's own columns as fallbacks. */
 export const readIncident = (row: Row) => {
@@ -476,6 +490,50 @@ export const incidentMedicalRefusal = (row: Row): { value: MedicalRefusal | null
   return { value, problems }
 }
 
+/**
+ * The Drug & Alcohol Consent and Test forms on a 1.0 incident (payload.drugAlcoholConsents, industrial-web
+ * drug-alcohol-incident.ts), as 2.0 stores them in forge_incidents.drug_alcohol_consents. Older 1.0 incidents kept one
+ * form as payload.drugAlcohol, for the person affected. Employee links follow the copied people; a signature 1.0 kept
+ * as a link instead of a drawn image isn't copied.
+ */
+export const incidentDrugAlcoholConsents = (
+  row: Row,
+  context: { personnelId?: string | null; personnelIdOf?: (sourceId: string) => string | null } = {}
+): { value: DrugAlcoholConsent[]; problems: string[] } => {
+  const payload = unwrapPayload(row.source_payload)
+  const legacy = !Array.isArray(payload.drugAlcoholConsents)
+  const incident = readIncident(row)
+  const problems: string[] = []
+
+  const value = parseDrugAlcoholConsents(legacy ? [payload.drugAlcohol] : payload.drugAlcoholConsents).map((consent, index) => {
+    const sourcePersonnelId = consent.personnelId || (legacy ? incident.personnelId : '')
+    const personnelId = (sourcePersonnelId && context.personnelIdOf?.(sourcePersonnelId)) || (legacy ? context.personnelId || '' : '')
+    const employeeName = consent.employeeName || (legacy ? incident.personAffected : '')
+    const label = employeeName || `Consent form ${index + 1}`
+
+    for (const [key, who] of [
+      ['employeeSignature', 'employee'],
+      ['witnessSignature', 'witness']
+    ] as const) {
+      if (consent[key] && !isDrugAlcoholSignature(consent[key])) {
+        problems.push(`${label}: the ${who} signature on the drug & alcohol consent isn't a drawn image 2.0 can show; not copied.`)
+        consent[key] = ''
+      }
+    }
+
+    if (sourcePersonnelId && !personnelId) problems.push(`${label}: the drug & alcohol consent's employee wasn't copied; kept by name.`)
+
+    const copied = { ...consent, employeeName, personnelId }
+    const incomplete = employeeName ? drugAlcoholConsentValidationMessage(copied) : 'no employee'
+
+    if (incomplete) problems.push(`${label}: drug & alcohol consent is incomplete (${incomplete}); copied as 1.0 had it. Review it.`)
+
+    return copied
+  })
+
+  return { value, problems }
+}
+
 /** Witness names typed as one line ("Pat Lee, Sam Ortiz; Kim"), one per person. */
 export const splitWitnesses = (value: unknown) =>
   text(value)
@@ -509,6 +567,10 @@ export const mapIncident = (row: Row, context: IncidentContext) => {
   const refusal = type === MEDICAL_REFUSAL_INCIDENT_TYPE ? incidentMedicalRefusal(row) : { value: null, problems: [] }
 
   problems.push(...refusal.problems)
+
+  const consents = incidentDrugAlcoholConsents(row, context)
+
+  problems.push(...consents.problems)
 
   if (!severity) {
     severity = 'minor'
@@ -553,6 +615,7 @@ export const mapIncident = (row: Row, context: IncidentContext) => {
       osha_review_flag: type === 'injury' || Boolean(incident.oshaCaseId),
       workers_comp_review_flag: incident.workersComp,
       medical_refusal: refusal.value,
+      drug_alcohol_consents: consents.value,
       submitted_at: reportedAt,
       approved_at: status === 'approved' || status === 'closed' ? updatedAt : null,
       closed_at: status === 'closed' ? updatedAt : null,

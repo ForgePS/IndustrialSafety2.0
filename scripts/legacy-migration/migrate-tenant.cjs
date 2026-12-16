@@ -450,6 +450,8 @@ const loadTarget = (db, organizationId) => {
     trainingAssignmentKeys: db.rows(`select course_id, personnel_id, assigned_at from forge_training_assignments where organization_id = ${o}`).map(row => `${row.course_id}|${row.personnel_id}|${Date.parse(row.assigned_at)}`),
     // Where incidents copied before landed, for OSHA cases placed by their incident.
     // Copied incidents still Other with no refusal form: copies made before 1.0's medical refusals had a 2.0 type.
+    // Copied incidents with no drug & alcohol consent forms yet (copied before 2.0 had them, or none in 1.0).
+    incidentsWithoutConsents: db.rows(`select i.id from forge_incidents i where i.organization_id = ${o} and i.drug_alcohol_consents = '[]'::jsonb and i.id in (select target_id from forge_legacy_links where organization_id = ${o} and target_table = 'forge_incidents')`).map(row => row.id),
     otherIncidents: db.rows(`select i.id from forge_incidents i where i.organization_id = ${o} and i.incident_type = 'other' and i.medical_refusal is null and i.id in (select target_id from forge_legacy_links where organization_id = ${o} and target_table = 'forge_incidents')`).map(row => row.id),
     incidentLocations: db.rows(`select i.id, i.location_id from forge_incidents i where i.organization_id = ${o} and i.id in (select target_id from forge_legacy_links where organization_id = ${o} and target_table = 'forge_incidents')`),
     // 1.0 objects already recorded in 2.0: each storage path is recorded once.
@@ -841,6 +843,8 @@ const buildPlan = ({ source, target, mapping, runId, operator, today }) => {
   const pending = []
   const incidentLocation = new Map(target.incidentLocations.map(row => [row.id, row.location_id || null]))
   const otherIncidents = new Set(target.otherIncidents)
+  const incidentsWithoutConsents = new Set(target.incidentsWithoutConsents)
+  const personnelIdOf = sourceId => (UUID.test(sourceId) ? personnelIds.get(sourceId) || null : null)
 
   for (const row of source.incidents) {
     readIncidents.set(row.id, map.readIncident(row))
@@ -855,6 +859,22 @@ const buildPlan = ({ source, target, mapping, runId, operator, today }) => {
     counts.incidents.source += 1
     if (incidentIds.has(row.id)) {
       const copiedId = incidentIds.get(row.id)
+
+      // Drug & alcohol consent forms on an incident copied before 2.0 had them come across now, once: the update only
+      // touches an incident still without any, so forms added in 2.0 since are never overwritten.
+      if (incidentsWithoutConsents.has(copiedId)) {
+        const read = readIncidents.get(row.id)
+        const consents = map.incidentDrugAlcoholConsents(row, {
+          personnelId: UUID.test(read.personnelId) ? personnelIds.get(read.personnelId) || null : null,
+          personnelIdOf
+        })
+
+        if (consents.value.length) {
+          for (const message of consents.problems) problem('incidents', 'industrial_incidents', row.id, message)
+          problem('incidents', 'industrial_incidents', row.id, `Copied before 2.0 had drug & alcohol consent forms; its ${consents.value.length} 1.0 form${consents.value.length === 1 ? '' : 's'} added now.`)
+          sql.push(`update public.forge_incidents set drug_alcohol_consents = ${lit(consents.value)} where id = ${lit(copiedId)} and drug_alcohol_consents = '[]'::jsonb;`)
+        }
+      }
 
       // A medical refusal copied as Other (before 2.0 had the type) gets its type and signed form now, once: the update
       // only touches an incident still Other with no form, so nobody's later change in 2.0 is overwritten.
@@ -880,7 +900,8 @@ const buildPlan = ({ source, target, mapping, runId, operator, today }) => {
       timeZone,
       locationId: siteId ? siteLocation.get(siteId) || null : null,
       divisionId: divisionOf(read.division),
-      personnelId: UUID.test(read.personnelId) ? personnelIds.get(read.personnelId) || null : null
+      personnelId: UUID.test(read.personnelId) ? personnelIds.get(read.personnelId) || null : null,
+      personnelIdOf
     })
 
     for (const message of mapped.problems) problem('incidents', 'industrial_incidents', row.id, message)
