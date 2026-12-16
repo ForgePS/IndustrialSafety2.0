@@ -231,3 +231,18 @@ test('repeated headings are numbered, not refused', () => {
   assert.deepEqual(rules.uniqueHeaders(['Name', 'Contact', 'contact', 'Contact', '', '']), ['Name', 'Contact', 'contact (2)', 'Contact (3)', '', ''])
   assert.deepEqual(rules.uniqueHeaders(['A', 'A (2)', 'A']), ['A', 'A (2)', 'A (3)'])
 })
+
+test('employee numbers match by key, as the database does', () => {
+  // A file number of "1002" is the person on file as "EMP-1002" (forge_employee_number_key).
+  assert.deepEqual(rules.importMatchKeys('personnel', { employee_number: '1002' }), ['emp:1002'])
+  assert.deepEqual(rules.importMatchKeys('personnel', { employee_number: 'EMP-1002' }), ['emp:1002'])
+  assert.deepEqual(rules.importMatchKeys('personnel', { employee_number: 'emp 0042', email: 'A@B.COM' }), ['emp:42', 'email:a@b.com'])
+  assert.deepEqual(rules.importMatchKeys('personnel', { employee_number: 1002 }), ['emp:1002'])
+  assert.deepEqual(rules.importMatchKeys('personnel', { employee_number: 'EMP-' }), [], 'a bare prefix is no number')
+})
+
+test('an update keeps the employee number as written on file when only its format differs', () => {
+  assert.deepEqual(rules.updatePatch({ employee_number: 'EMP-1002', job_title: 'Clerk' }, { employee_number: '1002', job_title: 'Clerk' }), {})
+  assert.deepEqual(rules.updatePatch({ employee_number: 'EMP-1002' }, { employee_number: '1003' }), { employee_number: '1003' })
+  assert.deepEqual(rules.updatePatch({ employee_number: null }, { employee_number: '1002' }), { employee_number: '1002' })
+})

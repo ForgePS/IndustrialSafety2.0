@@ -5,6 +5,7 @@ import type { Chemical, Container } from '@/lib/forgeChemicalAccess'
 import { chemicalRpc, companyTimeZone, loadChemical, loadComponents, loadContainer } from '@/lib/forgeChemicalAccess'
 import { todayIn } from '@/lib/forgeChemicalRules'
 import type { EffectivePermission } from '@/lib/forgeEffectiveAccess'
+import { employeeNumberKey } from '@/lib/forgeFormRules'
 import { fetchAllRows } from '@/lib/forgeFetchAll'
 import { selectAllPages, selectInChunks } from '@/lib/forgeInChunks'
 import { runFleetImport } from '@/lib/forgeFleetImport'
@@ -603,7 +604,9 @@ const peopleIndex = (people: Person[]) => {
 
   for (const person of people) {
     if (person.email) add('email:' + norm(person.email), person)
-    if (person.employee_number) add('emp:' + norm(person.employee_number), person)
+    const emp = employeeNumberKey(person.employee_number)
+
+    if (emp) add('emp:' + emp, person)
     const first = norm(person.first_name).replace(/\./g, '')
     const last = norm(person.last_name).replace(/\./g, '')
 
@@ -619,7 +622,7 @@ const peopleIndex = (people: Person[]) => {
 /** A supervisor by email, employee number or name ("Last, First M" or "First Last"); only an unambiguous match counts. */
 const findSupervisor = (index: Map<string, Person[]>, text: unknown): { person?: Person; warning?: string } => {
   const value = String(text ?? '').trim()
-  const keys = value.includes('@') ? ['email:' + norm(value)] : ['emp:' + norm(value), ...personNameKeys(value).map(key => 'name:' + key)]
+  const keys = value.includes('@') ? ['email:' + norm(value)] : ['emp:' + (employeeNumberKey(value) ?? ''), ...personNameKeys(value).map(key => 'name:' + key)]
 
   for (const key of keys) {
     const hits = index.get(key) ?? []
@@ -722,20 +725,21 @@ const personnelAdapter: Adapter = {
       table: 'forge_personnel',
       values: personnelValues,
       stillNew: async mapped => {
-        // Only the people who could match this row (same employee number or email), not the whole company.
+        // Only the people who could match this row (same employee number key or email), not the whole company.
         const like = (value: unknown) => String(value).trim().replace(/[\\%_]/g, match => `\\${match}`)
+        const emp = present(mapped.employee_number) ? employeeNumberKey(String(mapped.employee_number)) : null
         const candidates: Person[] = []
 
-        for (const [column, value] of [['employee_number', mapped.employee_number], ['email', mapped.email]] as const) {
+        for (const [column, value] of [['employee_number_key', emp], ['email', mapped.email]] as const) {
           if (!present(value)) continue
 
-          const { data, error } = await db()
+          const query = db()
             .from('forge_personnel')
             .select('id, first_name, last_name, employee_number, email, auth_user_id')
             .eq('organization_id', ctx.organizationId)
             .is('archived_at', null)
-            .ilike(column, like(value))
-            .limit(5)
+
+          const { data, error } = await (column === 'email' ? query.ilike('email', like(value)) : query.eq('employee_number_key', value as string)).limit(5)
 
           if (error) throw new Error('Unable to load personnel')
           candidates.push(...((data ?? []) as Person[]))
@@ -829,12 +833,12 @@ const addMonths = (date: string, months: number) => {
 const trainingAdapter: Adapter = {
   prepare: async (ctx, rows) => {
     const [people, courses] = await Promise.all([loadPeople(ctx), loadCourses(ctx)])
-    const byNumber = new Map(people.filter(person => person.employee_number).map(person => [norm(person.employee_number), person]))
+    const byNumber = new Map(people.filter(person => employeeNumberKey(person.employee_number)).map(person => [employeeNumberKey(person.employee_number) as string, person]))
     const byEmail = new Map(people.filter(person => person.email).map(person => [norm(person.email), person]))
 
     const prepared = rows.map(source => {
       const row: PreparedRow = { ...source, mapped: { ...source.mapped }, problems: [...source.problems], warnings: [...source.warnings], existing: null }
-      const person = (present(row.mapped.employee_number) && byNumber.get(norm(row.mapped.employee_number))) || (present(row.mapped.email) && byEmail.get(norm(row.mapped.email))) || null
+      const person = (present(row.mapped.employee_number) && byNumber.get(employeeNumberKey(String(row.mapped.employee_number)) ?? '')) || (present(row.mapped.email) && byEmail.get(norm(row.mapped.email))) || null
 
       if (person) {
         row.mapped.personnel_id = person.id
