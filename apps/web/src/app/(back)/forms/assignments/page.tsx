@@ -64,7 +64,7 @@ const FormAssignmentsPage = async ({ searchParams }: { searchParams: Promise<Rec
       <FormsTabs active='assignments' canManage={allowed('forms.manage')} canSubmit={allowed('forms.submit')} canAssign />
 
       {canAssign ? (
-        <FormAssignPanel templates={forms} initialTemplateId={filters.templateId} />
+        <FormAssignPanel key={organizationId} templates={forms} initialTemplateId={filters.templateId} />
       ) : (
         <Card>
           <CardHeader>
