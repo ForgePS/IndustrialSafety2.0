@@ -445,6 +445,8 @@ const loadTarget = (db, organizationId) => {
     assetLocations: db.rows(`select id, location_id from forge_assets where organization_id = ${o} and id in (select target_id from forge_legacy_links where organization_id = ${o} and target_table = 'forge_assets')`),
     trainingAssignmentKeys: db.rows(`select course_id, personnel_id, assigned_at from forge_training_assignments where organization_id = ${o}`).map(row => `${row.course_id}|${row.personnel_id}|${Date.parse(row.assigned_at)}`),
     // Where incidents copied before landed, for OSHA cases placed by their incident.
+    // Copied incidents still Other with no refusal form: copies made before 1.0's medical refusals had a 2.0 type.
+    otherIncidents: db.rows(`select i.id from forge_incidents i where i.organization_id = ${o} and i.incident_type = 'other' and i.medical_refusal is null and i.id in (select target_id from forge_legacy_links where organization_id = ${o} and target_table = 'forge_incidents')`).map(row => row.id),
     incidentLocations: db.rows(`select i.id, i.location_id from forge_incidents i where i.organization_id = ${o} and i.id in (select target_id from forge_legacy_links where organization_id = ${o} and target_table = 'forge_incidents')`),
     // 1.0 objects already recorded in 2.0: each storage path is recorded once.
     legacyPaths: db.rows(`select storage_path from forge_record_evidence where organization_id = ${o} and storage_bucket = 'forge-1x-documents' union all select storage_path from forge_training_completion_files where organization_id = ${o} and storage_bucket = 'forge-1x-documents'`).map(row => row.storage_path)
@@ -834,6 +836,7 @@ const buildPlan = ({ source, target, mapping, runId, operator, today }) => {
   const newIncidents = []
   const pending = []
   const incidentLocation = new Map(target.incidentLocations.map(row => [row.id, row.location_id || null]))
+  const otherIncidents = new Set(target.otherIncidents)
 
   for (const row of source.incidents) {
     readIncidents.set(row.id, map.readIncident(row))
@@ -847,6 +850,22 @@ const buildPlan = ({ source, target, mapping, runId, operator, today }) => {
 
     counts.incidents.source += 1
     if (incidentIds.has(row.id)) {
+      const copiedId = incidentIds.get(row.id)
+
+      // A medical refusal copied as Other (before 2.0 had the type) gets its type and signed form now, once: the update
+      // only touches an incident still Other with no form, so nobody's later change in 2.0 is overwritten.
+      if (otherIncidents.has(copiedId) && readIncidents.get(row.id).category === 'medical-refusals') {
+        const refusal = map.incidentMedicalRefusal(row)
+
+        for (const message of refusal.problems) problem('incidents', 'industrial_incidents', row.id, message)
+        problem('incidents', 'industrial_incidents', row.id, 'Copied before as Other; now a Medical Refusal with its 1.0 acknowledgment.')
+        sql.push(
+          `update public.forge_incidents set incident_type = 'medical_refusal', medical_refusal = ${lit(refusal.value)} where id = ${lit(copiedId)} and incident_type = 'other' and medical_refusal is null;`
+        )
+        counts.incidents.toCopy += 1
+        continue
+      }
+
       counts.incidents.copied += 1
       continue
     }

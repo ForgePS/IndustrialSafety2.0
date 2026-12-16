@@ -63,6 +63,22 @@ const I_APP = id()
 const I_IMPORT = id()
 const I_ARCHIVED = id()
 const I_NODATE = id()
+const I_REFUSAL = id()
+// 1.0's signature pad saved JPEG data URLs.
+const REFUSAL_SIGNATURE = 'data:image/jpeg;base64,' + '/9j/'.repeat(80)
+const REFUSAL_FORM = {
+  confirmations: { voluntary: true, askedQuestions: true, understandsRisks: true, documentsDecision: true, mayRequestLater: true, doesNotWaiveRights: true },
+  servicesOffered: ['clinic', 'ambulance'],
+  employeeDecision: 'decline-ambulance',
+  employeeStatementAck: true,
+  employeeSignature: REFUSAL_SIGNATURE,
+  employeeSignedAt: '2025-10-01T08:15',
+  witnessName: 'Sam Ortiz',
+  witnessTitle: 'Supervisor',
+  witnessSignature: REFUSAL_SIGNATURE,
+  witnessSignedAt: '2025-10-01T08:20',
+  additionalComments: 'Will see own doctor.'
+}
 const C_DAYS = id()
 const C_PRIVACY = id()
 const C_DUPLICATE = id()
@@ -314,7 +330,10 @@ const seedSource = () => {
        '2025-07-21 22:00+00', '2025-08-01 15:00+00', null),
       (${q(I_IMPORT)}, ${q(T)}, null, null, 'ACTIVE', ${q(importPayload)}::jsonb, '2025-07-22 10:00+00', '2025-07-22 10:00+00', null),
       (${q(I_ARCHIVED)}, ${q(T)}, null, 'Entered twice', 'ACTIVE', '{}'::jsonb, '2025-08-01 10:00+00', '2025-08-01 10:00+00', now()),
-      (${q(I_NODATE)}, ${q(T)}, ${q(SITE_YARD)}, 'Spill near dock', 'ACTIVE', ${json({ category: 'environmental' })}, '2025-09-05 14:00+00', '2025-09-05 14:00+00', null);
+      (${q(I_NODATE)}, ${q(T)}, ${q(SITE_YARD)}, 'Spill near dock', 'ACTIVE', ${json({ category: 'environmental' })}, '2025-09-05 14:00+00', '2025-09-05 14:00+00', null),
+      (${q(I_REFUSAL)}, ${q(T)}, ${q(SITE_MILL)}, 'Declined the clinic', 'ACTIVE',
+       ${json({ category: 'medical-refusals', severity: 'low', dateOccurred: '2025-10-01T08:00', personAffected: 'Kim Diaz', medicalRefusalAcknowledgment: REFUSAL_FORM })},
+       '2025-10-01 14:00+00', '2025-10-01 14:00+00', null);
 
     insert into industrial_osha_cases (id, tenant_id, site_id, title, status, record_date, personnel_id, source_payload, created_at, updated_at, archived_at) values
       (${q(C_DAYS)}, ${q(T)}, ${q(SITE_MILL)}, 'Pat Lee', 'OPEN', '2025-07-21', ${q(P_PAT)},
@@ -763,7 +782,19 @@ const main = () => {
   )
   assert.equal(linkOf('industrial_incidents', I_ARCHIVED), '', 'archived incident not copied')
   assert.equal(one(`select incident_number || '|' || (occurred_at at time zone 'UTC') from forge_incidents where id = ${q(linkOf('industrial_incidents', I_NODATE))}`), 'INC-2025-000003|2025-09-05 14:00:00', 'no date: the date it was entered')
-  assert.equal(one(`select next_value from forge_incident_sequences where organization_id = ${q(ORG)} and incident_year = 2025`), '4', 'new 2025 incidents continue after the copied ones')
+  const refusalForm = { ...REFUSAL_FORM, servicesOther: '', employeeDecisionOther: '', patientStatement: '' }
+
+  assert.equal(
+    one(`select concat_ws('|', incident_number, incident_type, severity) from forge_incidents where id = ${q(linkOf('industrial_incidents', I_REFUSAL))}`),
+    'INC-2025-000004|medical_refusal|minor',
+    "a 1.0 medical refusal is a Medical Refusal, not Other"
+  )
+  assert.deepEqual(
+    JSON.parse(one(`select medical_refusal from forge_incidents where id = ${q(linkOf('industrial_incidents', I_REFUSAL))}`)),
+    refusalForm,
+    'its acknowledgment comes across, both signatures included; 1.0 had no patient statement'
+  )
+  assert.equal(one(`select next_value from forge_incident_sequences where organization_id = ${q(ORG)} and incident_year = 2025`), '5', 'new 2025 incidents continue after the copied ones')
   assert.equal(one(`select count(*) from forge_domain_event_outbox where organization_id = ${q(ORG)} and resource_type = 'incident'`), '0', 'old incidents raise no "submitted" events')
 
   // incident files: recorded as evidence on the incident, where 1.0 stored them
@@ -823,7 +854,7 @@ const main = () => {
   }
 
   assert.deepEqual(report.counts.users, { source: 3, copied: 0, toCopy: 1, skipped: 2 })
-  assert.deepEqual(report.counts.incidents, { source: 3, copied: 0, toCopy: 3, skipped: 1 })
+  assert.deepEqual(report.counts.incidents, { source: 4, copied: 0, toCopy: 4, skipped: 1 })
   assert.deepEqual(report.counts.files, { source: 5, copied: 0, toCopy: 2, skipped: 3 })
   assert.deepEqual(report.counts.corrective_actions, { source: 4, copied: 0, toCopy: 4, skipped: 1 })
 
@@ -1157,13 +1188,28 @@ const main = () => {
   assert.match(again, /certificates\s+2\s+1\s+0\s+1/)
   assert.equal(one(`select jsonb_array_length(answers->'photos') from forge_form_submissions where id = ${q(linkOf('industrial_form_submissions', S_SIGN))}`), '1', 'the photo answer is not added twice')
 
-  assert.match(again, /incidents\s+3\s+3\s+0\s+1/)
+  assert.match(again, /incidents\s+4\s+4\s+0\s+1/)
   assert.match(again, /files\s+5\s+2\s+0\s+3/)
   assert.match(again, /corrective_actions\s+4\s+4\s+0\s+1/)
   assert.equal(one(`select count(*) from forge_corrective_actions where organization_id = ${q(ORG)}`), '5')
   assert.match(again, /forms\s+8\s+8\s+0\s+2/)
   assert.equal(one(`select count(*) from forge_form_submissions where organization_id = ${q(ORG)}`), '6')
-  assert.equal(one(`select count(*) from forge_incidents where organization_id = ${q(ORG)}`), '3')
+  assert.equal(one(`select count(*) from forge_incidents where organization_id = ${q(ORG)}`), '4')
+
+  // A medical refusal an earlier copy made Other, before 2.0 had the type: the next apply gives it its type and form,
+  // once, and leaves alone one somebody has since changed in 2.0.
+  const refusal = linkOf('industrial_incidents', I_REFUSAL)
+
+  target(`update forge_incidents set incident_type = 'other', medical_refusal = null where id = ${q(refusal)};`)
+  assert.match(cli(['verify', '--operator', 'Test Operator'], { fail: true }), /\[incidents\] 1 record\(s\) still to copy/)
+  assert.match(cli(['apply', '--operator', 'Test Operator']), /incidents\s+4\s+3\s+1\s+1/)
+  assert.equal(one(`select incident_type from forge_incidents where id = ${q(refusal)}`), 'medical_refusal')
+  assert.deepEqual(JSON.parse(one(`select medical_refusal from forge_incidents where id = ${q(refusal)}`)), refusalForm)
+  assert.match(cli(['apply', '--operator', 'Test Operator']), /incidents\s+4\s+4\s+0\s+1/)
+  target(`update forge_incidents set incident_type = 'injury' where id = ${q(refusal)};`)
+  assert.match(cli(['apply', '--operator', 'Test Operator']), /incidents\s+4\s+4\s+0\s+1/, 'changed in 2.0 since: left as it is')
+  assert.equal(one(`select incident_type from forge_incidents where id = ${q(refusal)}`), 'injury')
+  target(`update forge_incidents set incident_type = 'medical_refusal' where id = ${q(refusal)};`)
   assert.equal(one(`select count(*) from forge_personnel where organization_id = ${q(ORG)}`), '4')
 
   // A module can't be switched before verify.

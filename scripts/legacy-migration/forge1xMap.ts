@@ -9,6 +9,15 @@
  * - OSHA cases and 300A: legacy/forge-platform/apps/platform-api/src/modules/industrial/osha-helpers.ts
  */
 
+import {
+  MEDICAL_REFUSAL_INCIDENT_TYPE,
+  isMedicalRefusalSignature,
+  medicalRefusalHasContent,
+  medicalRefusalValidationMessage,
+  parseMedicalRefusal,
+  type MedicalRefusal
+} from '../../apps/web/src/lib/forgeMedicalRefusalRules.ts'
+
 export type Row = Record<string, unknown>
 
 // ---------------------------------------------------------------------------
@@ -377,7 +386,7 @@ const INCIDENT_TYPES: Record<string, string> = {
   vehicle: 'vehicle',
   environmental: 'environmental',
   security: 'security',
-  'medical-refusals': 'other',
+  'medical-refusals': MEDICAL_REFUSAL_INCIDENT_TYPE,
   'drug-alcohol': 'other'
 }
 
@@ -433,6 +442,40 @@ export const readIncident = (row: Row) => {
   }
 }
 
+/**
+ * The Medical Evaluation / Treatment Refusal Acknowledgment on a 1.0 medical refusal (payload.medicalRefusalAcknowledgment,
+ * industrial-web medical-refusal-acknowledgment.ts), as 2.0 stores it in forge_incidents.medical_refusal. 2.0 reads it
+ * with its own parser, so the answers and both signatures mean the same; 1.0 had no patient statement, so it stays empty.
+ * A signature 1.0 kept as a link instead of a drawn image isn't copied (2.0 shows only drawn signatures).
+ */
+export const incidentMedicalRefusal = (row: Row): { value: MedicalRefusal | null; problems: string[] } => {
+  const raw = record(unwrapPayload(row.source_payload).medicalRefusalAcknowledgment)
+  const value = parseMedicalRefusal(raw)
+  const problems: string[] = []
+
+  value.patientStatement = ''
+
+  for (const [key, label] of [
+    ['employeeSignature', 'employee'],
+    ['witnessSignature', 'witness'],
+  ] as const) {
+    if (value[key] && !isMedicalRefusalSignature(value[key])) {
+      problems.push(`The ${label} signature on the medical refusal isn't a drawn image 2.0 can show; not copied.`)
+      value[key] = ''
+    }
+  }
+
+  if (!medicalRefusalHasContent(value)) {
+    return { value: null, problems: ['Medical refusal with no signed acknowledgment in 1.0; copied as a Medical Refusal without the form.'] }
+  }
+
+  const incomplete = medicalRefusalValidationMessage(value)
+
+  if (incomplete) problems.push(`Medical refusal acknowledgment is incomplete (${incomplete}); copied as 1.0 had it. Review it.`)
+
+  return { value, problems }
+}
+
 /** Witness names typed as one line ("Pat Lee, Sam Ortiz; Kim"), one per person. */
 export const splitWitnesses = (value: unknown) =>
   text(value)
@@ -462,6 +505,10 @@ export const mapIncident = (row: Row, context: IncidentContext) => {
   let severity = SEVERITIES[incident.severity] || (type === 'near_miss' ? 'near_miss' : null)
 
   if (!incident.category) problems.push('No incident type in 1.0; set to Other.')
+
+  const refusal = type === MEDICAL_REFUSAL_INCIDENT_TYPE ? incidentMedicalRefusal(row) : { value: null, problems: [] }
+
+  problems.push(...refusal.problems)
 
   if (!severity) {
     severity = 'minor'
@@ -505,6 +552,7 @@ export const mapIncident = (row: Row, context: IncidentContext) => {
       property_damage: type === 'property_damage',
       osha_review_flag: type === 'injury' || Boolean(incident.oshaCaseId),
       workers_comp_review_flag: incident.workersComp,
+      medical_refusal: refusal.value,
       submitted_at: reportedAt,
       approved_at: status === 'approved' || status === 'closed' ? updatedAt : null,
       closed_at: status === 'closed' ? updatedAt : null,

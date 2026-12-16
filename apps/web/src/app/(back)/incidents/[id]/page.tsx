@@ -13,6 +13,7 @@ import IncidentEquipment from '../IncidentEquipment'
 import IncidentCrossModuleActions from '../IncidentCrossModuleActions'
 import IncidentOshaPanel from '../IncidentOshaPanel'
 import IncidentRcaSection from '../IncidentRcaSection'
+import MedicalRefusalActions from '../MedicalRefusalActions'
 import MedicalRefusalDetails from '../MedicalRefusalDetails'
 import { medicalRefusalHasContent, parseMedicalRefusal } from '@/lib/forgeMedicalRefusalRules'
 import type { IncidentFormValues } from '../actions'
@@ -308,14 +309,7 @@ const IncidentDetailPage = async ({ params }: { params: Promise<{ id: string }> 
           <p className='text-textSecondary mt-2'>{incident.summary}</p>
         </div>
         <div className='flex flex-wrap items-center gap-2'>
-          {medicalRefusal ? (
-            <Link
-              className='text-primary text-sm font-semibold hover:underline'
-              href={`/incidents/${incident.id}/medical-refusal/print`}
-            >
-              Print refusal acknowledgment
-            </Link>
-          ) : null}
+          {medicalRefusal ? <MedicalRefusalActions incidentId={incident.id} /> : null}
           <IncidentCrossModuleActions
             incidentId={incident.id}
             canCreateRisk={canCreateRisk}

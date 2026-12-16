@@ -28,9 +28,10 @@ export const metadata: Metadata = { title: MEDICAL_REFUSAL_TITLE }
 // Printable acknowledgment (1.0 printed it inside platform-api industrial/incident-print.ts), letter size.
 const PRINT_CSS = `@page { size: letter; margin: 0.6in; }
 @media print {
-  body * { visibility: hidden !important; }
+  html, body { background: #fff !important; }
+  body * { visibility: hidden !important; background-color: transparent !important; box-shadow: none !important; }
   [data-refusal-print], [data-refusal-print] * { visibility: visible !important; }
-  [data-refusal-print] { position: absolute; inset: 0 auto auto 0; width: 100%; max-width: none; padding: 0; color: #111827; font-size: 10.5pt; }
+  [data-refusal-print] { position: absolute; inset: 0 auto auto 0; width: 100%; max-width: none; padding: 0; border-radius: 0; color: #111827; font-size: 10.5pt; }
   [data-print-hide] { display: none !important; }
   [data-refusal-print] section { break-inside: avoid; }
   [data-refusal-print] h2 { break-after: avoid; }

@@ -88,3 +88,11 @@ test('save stores the acknowledgment only on medical refusal incidents', () => {
   const refused = rules.medicalRefusalForSave('medical_refusal', {})
   assert.equal(refused.ok, false)
 })
+
+test('signatures: 2.0 PNG and the JPEG refusals copied from 1.0 keep; links and other images do not', () => {
+  assert.equal(rules.isMedicalRefusalSignature(SIGNATURE), true)
+  assert.equal(rules.isMedicalRefusalSignature('data:image/jpeg;base64,' + '/9j/'.repeat(80)), true)
+  assert.equal(rules.isMedicalRefusalSignature('data:image/svg+xml;base64,' + 'A'.repeat(400)), false)
+  assert.equal(rules.isMedicalRefusalSignature('https://example.com/' + 'a'.repeat(300) + '.png'), false)
+  assert.equal(rules.medicalRefusalValidationMessage(complete({ employeeSignature: 'data:image/jpeg;base64,' + 'A'.repeat(400) })), null)
+})

@@ -116,6 +116,76 @@ test('an incident from a spreadsheet import, with no severity', () => {
   assert.deepEqual(bare.problems.map(problem => problem.split(';')[0]), ['No date it happened', 'No incident type in 1.0', 'No severity in 1.0'])
 })
 
+test('a 1.0 medical refusal is a Medical Refusal with its signed acknowledgment', () => {
+  // 1.0's signature pad saved JPEG data URLs.
+  const employeeSignature = 'data:image/jpeg;base64,' + '/9j/'.repeat(80)
+  const witnessSignature = 'data:image/jpeg;base64,' + 'QUJD'.repeat(80)
+  const acknowledgment = {
+    confirmations: { voluntary: true, askedQuestions: true, understandsRisks: true, documentsDecision: true, mayRequestLater: true, doesNotWaiveRights: 'true' },
+    servicesOffered: ['clinic', 'ambulance', 'not-a-service'],
+    servicesOther: '',
+    employeeDecision: 'decline-ambulance',
+    employeeDecisionOther: '',
+    employeeStatementAck: true,
+    employeeSignature,
+    employeeSignedAt: '2025-08-02T10:15',
+    witnessName: 'Sam Ortiz',
+    witnessTitle: 'Supervisor',
+    witnessSignature,
+    witnessSignedAt: '2025-08-02T10:20',
+    additionalComments: 'Will see own doctor.',
+    patientStatement: 'not a 1.0 field'
+  }
+  const row = {
+    id: 'mr1',
+    created_at: '2025-08-02T15:30:00Z',
+    source_payload: JSON.stringify({ category: 'medical-refusals', severity: 'low', dateOccurred: '2025-08-02T10:00', personAffected: 'Jo Smith', medicalRefusalAcknowledgment: acknowledgment })
+  }
+  const mapped = map.mapIncident(row, { timeZone: 'America/Chicago', locationId: null, divisionId: null, personnelId: null })
+
+  assert.equal(mapped.incident.incident_type, 'medical_refusal')
+  assert.deepEqual(mapped.problems, [])
+  assert.deepEqual(mapped.incident.medical_refusal, {
+    confirmations: { voluntary: true, askedQuestions: true, understandsRisks: true, documentsDecision: true, mayRequestLater: true, doesNotWaiveRights: true },
+    servicesOffered: ['clinic', 'ambulance'],
+    servicesOther: '',
+    employeeDecision: 'decline-ambulance',
+    employeeDecisionOther: '',
+    patientStatement: '',
+    employeeStatementAck: true,
+    employeeSignature,
+    employeeSignedAt: '2025-08-02T10:15',
+    witnessName: 'Sam Ortiz',
+    witnessTitle: 'Supervisor',
+    witnessSignature,
+    witnessSignedAt: '2025-08-02T10:20',
+    additionalComments: 'Will see own doctor.'
+  })
+  assert.equal(map.incidentMedicalRefusal(row).value.patientStatement, '', '1.0 had no patient statement')
+
+  // A signature kept as a link, and a form missing its employee signature: copied as 1.0 had it, and reported.
+  const linked = map.incidentMedicalRefusal({
+    source_payload: { category: 'medical-refusals', medicalRefusalAcknowledgment: { ...acknowledgment, employeeSignature: '', witnessSignature: 'https://example.com/sig.png' } }
+  })
+
+  assert.equal(linked.value.witnessSignature, '')
+  assert.equal(linked.value.witnessName, 'Sam Ortiz')
+  assert.match(linked.problems[0], /witness signature .* not copied/)
+  assert.match(linked.problems[1], /incomplete \(Employee signature is required\.\)/)
+
+  // A refusal with no form at all (a spreadsheet import): the type, no form.
+  const bare = map.mapIncident({ id: 'mr2', created_at: '2025-08-02T15:30:00Z', source_payload: { category: 'medical-refusals', severity: 'low' } }, { timeZone: 'UTC', locationId: null, divisionId: null, personnelId: null })
+
+  assert.equal(bare.incident.incident_type, 'medical_refusal')
+  assert.equal(bare.incident.medical_refusal, null)
+  assert.match(bare.problems.join('\n'), /no signed acknowledgment in 1\.0/)
+
+  // Other types carry no form, whatever the payload holds.
+  const injury = map.mapIncident({ id: 'i3', created_at: '2025-08-02T15:30:00Z', source_payload: { category: 'injuries', severity: 'low', medicalRefusalAcknowledgment: acknowledgment } }, { timeZone: 'UTC', locationId: null, divisionId: null, personnelId: null })
+
+  assert.equal(injury.incident.medical_refusal, null)
+})
+
 test('OSHA recordability, outcome, type and case number', () => {
   assert.equal(map.recordability({ privacyCase: 'true', recordability: 'NOT_RECORDABLE' }), 'PRIVACY_CASE')
   assert.equal(map.recordability({ recordability: 'not recordable' }), 'NOT_RECORDABLE')
