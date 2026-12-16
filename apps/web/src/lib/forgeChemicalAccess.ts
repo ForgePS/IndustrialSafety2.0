@@ -2,7 +2,7 @@ import { createServiceRoleClient } from '@repo/supabase/server'
 
 import type { EffectivePermission } from '@/lib/forgeEffectiveAccess'
 import { fetchAllRows, inChunks } from '@/lib/forgeFetchAll'
-import { newestFirst, selectAllPages, selectInChunks } from '@/lib/forgeInChunks'
+import { byColumns, newestFirst, selectAllPages, selectInChunks } from '@/lib/forgeInChunks'
 import type { ChemicalSettings, StorageProblem } from '@/lib/forgeChemicalRules'
 import { isUuid, normalizeChemicalSettings } from '@/lib/forgeChemicalRules'
 import { getTenantScopeAssignments } from '@/lib/forgeScope'
@@ -573,11 +573,20 @@ export type TrainingGap = {
 
 /** forge_chemical_training_gaps: people at locations with a chemical in use who lack a required (or the HazCom) course. */
 export const trainingGapsFromDb = async (organizationId: string, { chemicalId, locationId }: { chemicalId?: string | null; locationId?: string | null } = {}) => {
-  const { data, error } = await db().rpc('forge_chemical_training_gaps', { p_organization_id: organizationId, p_chemical_id: chemicalId || null, p_location_id: locationId || null })
+  // One row per location, course and person, so at a real company's size the result passes the 1,000-row cap (it
+  // applies to function results too). Page on that unique key, then restore the function's order.
+  const { data, error } = await selectAllPages<TrainingGap>((from, to) =>
+    db()
+      .rpc('forge_chemical_training_gaps', { p_organization_id: organizationId, p_chemical_id: chemicalId || null, p_location_id: locationId || null })
+      .order('location_id')
+      .order('course_id')
+      .order('personnel_id')
+      .range(from, to)
+  )
 
   if (error) throw new Error(error.message)
 
-  return (data || []) as TrainingGap[]
+  return (data || []).sort(byColumns<TrainingGap>('location_name', 'course_title', 'person_name'))
 }
 
 /** The listed extremely hazardous substances among these CAS numbers (forge_chemical_ehs_list). */
