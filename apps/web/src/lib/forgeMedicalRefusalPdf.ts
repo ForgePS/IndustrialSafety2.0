@@ -3,17 +3,19 @@ import type { PDFFont, PDFImage, PDFPage } from 'pdf-lib'
 
 import {
   MEDICAL_REFUSAL_CONFIRMATION_OPTIONS,
+  MEDICAL_REFUSAL_DECISION_OPTIONS,
   MEDICAL_REFUSAL_EMERGENCY_NOTICE,
   MEDICAL_REFUSAL_EMPLOYEE_STATEMENT,
   MEDICAL_REFUSAL_INTRO,
+  MEDICAL_REFUSAL_PATIENT_STATEMENT_PROMPT,
   MEDICAL_REFUSAL_TITLE,
   MEDICAL_REFUSAL_WITNESS_STATEMENT,
   MEDICAL_SERVICES_OFFERED_OPTIONS,
   formatMedicalRefusalDateTime,
-  isMedicalRefusalSignature,
-  medicalRefusalDecisionLabel
+  isMedicalRefusalSignature
 } from './forgeMedicalRefusalRules.ts'
 import type { MedicalRefusal } from './forgeMedicalRefusalRules.ts'
+import type { CompanyLogo } from './forgeCompanyLogoRules.ts'
 
 /**
  * The completed Medical Evaluation / Treatment Refusal Acknowledgment as a letter-size PDF: the same sections, wording
@@ -82,6 +84,9 @@ export type MedicalRefusalPdfInput = {
   location: string
   refusal: MedicalRefusal
   generatedOn: string
+
+  /** The company logo (Company Settings), printed at the top left. */
+  logo?: CompanyLogo | null
 }
 
 export const renderMedicalRefusalPdf = async (input: MedicalRefusalPdfInput): Promise<Uint8Array> => {
@@ -182,7 +187,23 @@ export const renderMedicalRefusalPdf = async (input: MedicalRefusalPdfInput): Pr
     y -= LINE
   }
 
-  // Header
+  // Header: the logo (when the company has one and it can be read), then the company name and the title.
+  let logo: PDFImage | null = null
+
+  try {
+    logo = input.logo ? (input.logo.type === 'image/jpeg' ? await document.embedJpg(input.logo.bytes) : await document.embedPng(input.logo.bytes)) : null
+  } catch {
+    logo = null
+  }
+
+  if (logo) {
+    const scale = Math.min(160 / logo.width, 48 / logo.height, 1)
+    const height = logo.height * scale
+
+    page.drawImage(logo, { x: MARGIN, y: y - height, width: logo.width * scale, height })
+    y -= height + 8
+  }
+
   page.drawText(printable(input.organizationName), { x: MARGIN, y: y - 11, size: 11, font: bold, color: INK })
   y -= 18
 
@@ -226,9 +247,16 @@ export const renderMedicalRefusalPdf = async (input: MedicalRefusalPdfInput): Pr
   }
 
   heading('Employee decision')
-  paragraph(medicalRefusalDecisionLabel(refusal) || 'Not recorded.')
+
+  for (const option of MEDICAL_REFUSAL_DECISION_OPTIONS) {
+    checkbox(
+      refusal.employeeDecision === option.id,
+      option.id === 'other' && refusal.employeeDecisionOther ? `${option.label}: ${refusal.employeeDecisionOther}` : option.label
+    )
+  }
 
   heading('Patient statement')
+  paragraph(MEDICAL_REFUSAL_PATIENT_STATEMENT_PROMPT, { gap: 4 })
   paragraph(refusal.patientStatement || 'The employee did not write a statement.')
 
   heading('Employee statement', 190)
@@ -244,10 +272,8 @@ export const renderMedicalRefusalPdf = async (input: MedicalRefusalPdfInput): Pr
   y -= 6
   await signature('Representative / witness signature', refusal.witnessSignature, refusal.witnessSignedAt)
 
-  if (refusal.additionalComments) {
-    heading('Additional comments / observations')
-    paragraph(refusal.additionalComments)
-  }
+  heading('Additional comments / observations')
+  paragraph(refusal.additionalComments || 'None.')
 
   const notice = wrap(MEDICAL_REFUSAL_EMERGENCY_NOTICE, bold, SIZE, CONTENT_WIDTH - 16)
 

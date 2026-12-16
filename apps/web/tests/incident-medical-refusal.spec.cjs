@@ -2,7 +2,8 @@
  * Browser checks for the medical refusal acknowledgment on incidents (port of 1.0 Incidents -> Medical Refusals,
  * plus the Patient Statement): fill the acknowledgment on a draft medical refusal incident, the save is refused
  * without the employee signature, it saves with one, the patient statement persists, then shows read-only on the
- * submitted incident and on the printable acknowledgment.
+ * submitted incident and on the printable acknowledgment, which also prints every decision option, both signatures and
+ * the company logo set on Company Settings.
  *
  * Run: pnpm exec playwright test apps/web/tests/incident-medical-refusal.spec.cjs --reporter=line --workers=1
  */
@@ -24,6 +25,11 @@ const SERVICE_ROLE_KEY = process.env.SERVICE_ROLE_KEY || process.env.SUPABASE_SE
 const ORG = '20000000-0000-4000-8000-000000000100'
 const ADMIN = '20000000-0000-4000-8000-000000000001'
 const RUN = Date.now().toString().slice(-6)
+// A small placeholder logo (PNG).
+const LOGO_PNG = Buffer.from(
+  'iVBORw0KGgoAAAANSUhEUgAAAGAAAAAcCAIAAAARGi3VAAAACXBIWXMAAAPoAAAD6AG1e1JrAAAAzElEQVR4nO2YQQ6AIAwE+4j9/1fx4EUTpUp3pZLO1YQOYyKqtaKL9S8XFcihAjlUoKmBcEY6S+Rg32gdEU0UOdjHZjuKoSIHfiDcSwz4TXcgB8KD2epGXAdmIDyeqmtEd6AFwss9KxopHDiBMLRbbiORAyEQAvtkNdI5RAMhvMPkK4QCIf39j68zHgh/eILEVzsFWu8MeosfaLG3mAH8QCu9B8extb+k4lw8pOHR9GRw6J1iGcyQwME55jFPK49D/ZN2qEAOFcihArU+G60Hix1Of0LKAAAAAElFTkSuQmCC',
+  'base64'
+)
 const STATEMENT = `I twisted my ankle stepping off the dock plate ${RUN}.\nIt feels fine now and I would rather finish my shift.`
 
 test.describe.configure({ mode: 'serial' })
@@ -91,6 +97,7 @@ test.beforeAll(async () => {
 })
 
 test.afterAll(async () => {
+  await rest(`/rest/v1/organizations?id=eq.${ORG}`, { method: 'PATCH', body: { logo_path: null }, prefer: 'return=minimal' }).catch(() => {})
   if (fixture.incident) {
     await rest(`/rest/v1/forge_incidents?id=eq.${fixture.incident.id}`, { method: 'DELETE', prefer: 'return=minimal' }).catch(() => {})
   }
@@ -152,4 +159,45 @@ test('the statement shows on the submitted incident and on the printed acknowled
   await page.waitForURL(`**/incidents/${fixture.incident.id}/medical-refusal/print`)
   await expect(page.getByTestId('medical-refusal-print-statement')).toHaveText(STATEMENT)
   await expect(page.getByRole('heading', { name: 'Medical Evaluation / Treatment Refusal Acknowledgment' })).toBeVisible()
+})
+
+test('the printout carries the company logo, every decision option and the signature', async ({ page }) => {
+  await login(page, 'admin@forge2.local')
+  await open(page, '/company/settings')
+
+  const card = page.getByTestId('company-logo')
+
+  await expect(card).toBeVisible({ timeout: 60000 })
+
+  // A file that is not a PNG or JPEG (whatever its name) is refused.
+  await card.getByLabel('Logo image').setInputFiles({ name: 'logo.png', mimeType: 'image/png', buffer: Buffer.from('<svg xmlns="http://www.w3.org/2000/svg"/>') })
+  await card.getByRole('button', { name: /Upload logo|Replace logo/ }).click()
+  await expect(page.getByText('Choose a PNG or JPEG image for the logo.')).toBeVisible({ timeout: 30000 })
+
+  await card.getByLabel('Logo image').setInputFiles({ name: 'logo.png', mimeType: 'image/png', buffer: LOGO_PNG })
+  await card.getByRole('button', { name: /Upload logo|Replace logo/ }).click()
+  await expect(card.getByTestId('company-logo-image')).toBeVisible({ timeout: 30000 })
+  expect((await rest(`/rest/v1/organizations?id=eq.${ORG}&select=logo_path`))[0].logo_path).toMatch(new RegExp(`^${ORG}/logo-.+\\.png$`))
+
+  await open(page, `/incidents/${fixture.incident.id}/medical-refusal/print`)
+
+  const loaded = locator => locator.evaluate(image => image.complete && image.naturalWidth > 0)
+
+  await expect(page.getByTestId('medical-refusal-print-logo')).toBeVisible({ timeout: 60000 })
+  expect(await loaded(page.getByTestId('medical-refusal-print-logo'))).toBe(true)
+  expect(await loaded(page.getByRole('img', { name: 'Employee signature' }))).toBe(true)
+
+  const decisions = page.getByTestId('medical-refusal-print-decisions').getByRole('listitem')
+
+  await expect(decisions).toHaveCount(4)
+  await expect(decisions.nth(2)).toContainText('I decline ambulance transportation and intend to seek medical evaluation by another means.')
+  await expect(page.getByText('In your own words, describe what happened')).toBeVisible()
+  await expect(page.getByRole('heading', { name: 'Additional comments / observations' })).toBeVisible()
+
+  // Removing the logo takes it off the printout.
+  await open(page, '/company/settings')
+  await card.getByRole('button', { name: 'Remove' }).click()
+  await expect(card.getByText('No logo')).toBeVisible({ timeout: 30000 })
+  await open(page, `/incidents/${fixture.incident.id}/medical-refusal/print`)
+  await expect(page.getByTestId('medical-refusal-print-logo')).toHaveCount(0)
 })
