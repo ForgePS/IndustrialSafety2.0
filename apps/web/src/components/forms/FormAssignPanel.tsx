@@ -72,7 +72,11 @@ export const AssignmentReport = ({ resolution, done }: { resolution: AssigneeRes
 /** Assign a published form to people by employee number: type or paste numbers, or pick people by name. */
 const FormAssignPanel = ({ templates, initialTemplateId }: { templates: { id: string; title: string }[]; initialTemplateId: string }) => {
   const router = useRouter()
-  const [templateId, setTemplateId] = useState(initialTemplateId || templates[0]?.id || '')
+  const [chosenId, setTemplateId] = useState(initialTemplateId || templates[0]?.id || '')
+
+  // The select always shows a listed form, so act on one: a chosen id that isn't listed (no longer published, or from
+  // the URL) falls back to the first form, as the select displays it.
+  const templateId = templates.some(template => template.id === chosenId) ? chosenId : templates[0]?.id || ''
   const [numbers, setNumbers] = useState('')
   const [dueDate, setDueDate] = useState('')
   const [note, setNote] = useState('')
