@@ -70,7 +70,7 @@ Role templates: read-only, supervisor, safety manager and company administrator.
 
 ## Files
 
-- **Database:** `20261227100000_s30_sanitation.sql`, which creates:
+- **Database:** `20261229100000_s30_sanitation.sql`, which creates:
   - Tables: counters, profiles, zones, areas, checklists, inspections, findings, dust measurements and activity.
   - The 19 built-in checklists, updated in place (with a new version when their questions change).
   - `forge_sanitation_*` functions for scoring, recurrence, numbering and every workflow.
