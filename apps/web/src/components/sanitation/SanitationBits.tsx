@@ -35,6 +35,7 @@ const TABS = [
   { key: 'areas', label: 'Zones & areas', href: '/sanitation/areas' },
   { key: 'templates', label: 'Checklists', href: '/sanitation/templates' },
   { key: 'chemicals', label: 'Chemicals', href: '/sanitation/chemicals' },
+  { key: 'reports', label: 'Reports', href: '/sanitation/reports' },
   { key: 'settings', label: 'Facility profiles', href: '/sanitation/settings' }
 ]
 

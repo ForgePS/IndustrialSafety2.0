@@ -3,6 +3,7 @@ import Link from 'next/link'
 import { notFound } from 'next/navigation'
 import { Card, CardContent, CardHeader, CardTitle } from '@repo/ui/components/ui/card'
 
+import EmailPdfForm from '@/components/sanitation/EmailPdfForm'
 import InspectionRunner from '@/components/sanitation/InspectionRunner'
 import { PrintButton } from '@/components/sanitation/SanitationButtons'
 import {
@@ -27,6 +28,7 @@ import {
   rightsAt,
   userNameMap
 } from '@/lib/forgeSanitation'
+import { emailRecipients } from '@/lib/forgeSanitationReports'
 import { formatInches, isUuid, SEVERITY_LABELS } from '@/lib/forgeSanitationRules'
 import { sanitationPage } from '@/lib/forgeSanitationServer'
 
@@ -46,13 +48,16 @@ const InspectionPage = async ({ params }: { params: Promise<{ id: string }> }) =
   if (!inspection || !rightsAt(page.rights, inspection.location_id).view) notFound()
   const can = rightsAt(page.rights, inspection.location_id)
 
-  const [area, locations, findings, dust, activity, timeZone] = await Promise.all([
+  const completed = inspection.status === 'completed'
+
+  const [area, locations, findings, dust, activity, timeZone, recipients] = await Promise.all([
     inspection.area_id ? loadArea(page.organizationId, inspection.area_id) : null,
     locationNames(page.organizationId),
     listFindings({ organizationId: page.organizationId, grant: page.grant, inspectionId: inspection.id }),
     listDust({ organizationId: page.organizationId, grant: page.grant, inspectionId: inspection.id }),
     activityFor(inspection.id),
-    companyTimeZone(page.organizationId)
+    companyTimeZone(page.organizationId),
+    completed ? emailRecipients(page.organizationId) : []
   ])
 
   const names = await userNameMap([inspection.inspector_user_id, ...activity.map(row => row.actor_user_id), ...dust.map(row => row.measured_by)])
@@ -71,8 +76,14 @@ const InspectionPage = async ({ params }: { params: Promise<{ id: string }> }) =
           .filter(Boolean)
           .join(' · ')}
       >
+        {completed ? (
+          <a href={`/sanitation/inspections/${inspection.id}/pdf`} className='hover:bg-muted rounded-md border px-4 py-2 text-sm font-medium' data-download-pdf>
+            Download PDF
+          </a>
+        ) : null}
         {inspection.status !== 'in_progress' ? <PrintButton /> : null}
       </SanitationHeader>
+      {completed ? <EmailPdfForm inspectionId={inspection.id} people={recipients} /> : null}
       <SanitationTabs active='inspections' />
 
       <div className='flex flex-wrap items-center gap-3 text-sm' data-inspection-summary>
