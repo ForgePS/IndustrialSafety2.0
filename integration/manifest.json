@@ -2,7 +2,7 @@
   "product": "forge-industrial-safety-2.0",
   "version": "2.0.0",
   "basePath": "/v2",
-  "schemaVersion": "20261228100000",
+  "schemaVersion": "20261229100000",
   "database": {
     "schema": "forge2",
     "ledger": "forge2.schema_migrations"
@@ -181,7 +181,7 @@
     },
     {
       "key": "grain_sanitation",
-      "name": "Grain Sanitation",
+      "name": "Sanitation",
       "category": "Specialty",
       "type": "module",
       "state": "enabled",
@@ -4491,6 +4491,54 @@
       "sensitive": false
     },
     {
+      "key": "sanitation.inspect",
+      "feature": "grain_sanitation",
+      "group": "Sanitation",
+      "action": "inspect",
+      "scopes": [
+        "own",
+        "assigned",
+        "location",
+        "division",
+        "organization"
+      ],
+      "defaultScope": "location",
+      "tenantAssignable": true,
+      "sensitive": false
+    },
+    {
+      "key": "sanitation.manage",
+      "feature": "grain_sanitation",
+      "group": "Sanitation",
+      "action": "manage",
+      "scopes": [
+        "own",
+        "assigned",
+        "location",
+        "division",
+        "organization"
+      ],
+      "defaultScope": "location",
+      "tenantAssignable": true,
+      "sensitive": true
+    },
+    {
+      "key": "sanitation.view",
+      "feature": "grain_sanitation",
+      "group": "Sanitation",
+      "action": "view",
+      "scopes": [
+        "own",
+        "assigned",
+        "location",
+        "division",
+        "organization"
+      ],
+      "defaultScope": "location",
+      "tenantAssignable": true,
+      "sensitive": false
+    },
+    {
       "key": "supplies.inspect",
       "feature": "safety_supplies",
       "group": "Safety Supplies",
@@ -5809,6 +5857,17 @@
       "routeLive": true
     },
     {
+      "key": "nav.sanitation",
+      "parent": null,
+      "label": "Sanitation",
+      "route": "/sanitation",
+      "feature": "grain_sanitation",
+      "category": "Compliance Programs",
+      "sortOrder": 192,
+      "enabled": true,
+      "routeLive": true
+    },
+    {
       "key": "nav.supplies",
       "parent": null,
       "label": "Safety Supplies",
@@ -6299,6 +6358,28 @@
       "/risk-register/[id]",
       "/risk-register/create",
       "/risk-register/matrices",
+      "/sanitation",
+      "/sanitation/areas",
+      "/sanitation/areas/[id]/edit",
+      "/sanitation/areas/new",
+      "/sanitation/dust",
+      "/sanitation/dust/new",
+      "/sanitation/dust/photos",
+      "/sanitation/findings",
+      "/sanitation/findings/[id]",
+      "/sanitation/findings/new",
+      "/sanitation/inspections",
+      "/sanitation/inspections/[id]",
+      "/sanitation/inspections/[id]/photos",
+      "/sanitation/inspections/new",
+      "/sanitation/photo",
+      "/sanitation/settings",
+      "/sanitation/templates",
+      "/sanitation/templates/[id]",
+      "/sanitation/templates/[id]/edit",
+      "/sanitation/templates/new",
+      "/sanitation/zones/[id]/edit",
+      "/sanitation/zones/new",
       "/scan",
       "/scan/[token]",
       "/scan/[token]/crane",
