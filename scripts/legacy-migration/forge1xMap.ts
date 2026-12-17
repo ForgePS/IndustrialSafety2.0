@@ -30,6 +30,7 @@ import {
   reasonableSuspicionValidationMessage,
   type ReasonableSuspicion
 } from '../../apps/web/src/lib/forgeReasonableSuspicionRules.ts'
+import { normalizeLotoArrows, normalizePrecautions, normalizeRestorationChecks, normalizeSequence, lotoEnergyLetter } from '../../apps/web/src/lib/forgeLotoRules.ts'
 
 export type Row = Record<string, unknown>
 
@@ -2148,6 +2149,9 @@ export const mapTrainingCompletion = (row: Row) => {
 /** Where a 1.0 QR's target goes in 2.0: the 1.0 table it names, the 2.0 table it was copied to, and the 2.0 target type. */
 export type ScanPlacement = { type: 'location' | 'asset' | 'vehicle' | 'form'; sourceTable: string; targetTable: string; waitsFor: string | null }
 
+// A LOTO procedure's QR becomes a QR on the procedure's equipment (2.0 opens LOTO from its equipment's scan menu): the
+// copy resolves the copied procedure to its asset.
+
 const SCAN_PLACEMENTS: Record<string, ScanPlacement> = {
   LOCATION: { type: 'location', sourceTable: 'industrial_sites', targetTable: 'locations', waitsFor: null },
   SITE: { type: 'location', sourceTable: 'industrial_sites', targetTable: 'locations', waitsFor: null },
@@ -2156,12 +2160,12 @@ const SCAN_PLACEMENTS: Record<string, ScanPlacement> = {
   TOOL: { type: 'asset', sourceTable: 'industrial_equipment', targetTable: 'forge_assets', waitsFor: 'equipment' },
   VEHICLE: { type: 'vehicle', sourceTable: 'industrial_fleet_vehicles', targetTable: 'forge_fleet_vehicles', waitsFor: 'fleet vehicles' },
   FORM: { type: 'form', sourceTable: 'industrial_form_definitions', targetTable: 'forge_form_templates', waitsFor: 'forms' },
-  FORM_DEFINITION: { type: 'form', sourceTable: 'industrial_form_definitions', targetTable: 'forge_form_templates', waitsFor: 'forms' }
+  FORM_DEFINITION: { type: 'form', sourceTable: 'industrial_form_definitions', targetTable: 'forge_form_templates', waitsFor: 'forms' },
+  LOTO_PROCEDURE: { type: 'asset', sourceTable: 'industrial_loto_procedures', targetTable: 'forge_loto_procedures', waitsFor: 'LOTO procedure' }
 }
 
 /** Why 2.0 has no place for a QR pointing at this (1.0 target types with no 2.0 QR target). */
 const SCAN_NO_PLACE: Record<string, string> = {
-  LOTO_PROCEDURE: "2.0 opens a LOTO procedure from its equipment's QR code, and 1.0's LOTO procedures aren't copied yet",
   SUPPLY_ITEM: "2.0's supply QR codes are request stations, not items, kits, units or rooms",
   SAFETY_SUPPLY: "2.0's supply QR codes are request stations, not items, kits, units or rooms",
   SUPPLY_KIT: "2.0's supply QR codes are request stations, not items, kits, units or rooms",
@@ -2229,7 +2233,7 @@ const SCAN_LINKED_IDS: Array<[string[], string]> = [
  * A 1.0 action_config as 2.0's (forgeScanRules QrActionConfig). In 1.0 a switch that isn't set is on, as in 2.0.
  * 1.0's inspection checklists and the records a QR linked to aren't copied, so those come back as notes.
  */
-export const mapScanConfig = (raw: unknown, options: { employeeReturnToService?: boolean } = {}) => {
+export const mapScanConfig = (raw: unknown, options: { employeeReturnToService?: boolean; lotoCopied?: boolean } = {}) => {
   const config = record(raw) || {}
   const flag = (aliases: string[]) => {
     for (const alias of aliases) {
@@ -2247,6 +2251,8 @@ export const mapScanConfig = (raw: unknown, options: { employeeReturnToService?:
   if (checklists.length) notes.push(`Its ${checklists.map(freq => freq.toLowerCase()).join(', ')} inspection checklist${checklists.length > 1 ? 's' : ''} in 1.0 ${checklists.length > 1 ? "aren't" : "isn't"} copied (1.0's inspection templates aren't): choose a 2.0 checklist on the QR code.`)
 
   for (const [aliases, what] of SCAN_LINKED_IDS) {
+    // A LOTO procedure copied onto the QR's own equipment opens from its menu (View LOTO).
+    if (what === 'a LOTO procedure' && options.lotoCopied) continue
     if (aliases.some(alias => text(config[alias]))) notes.push(`It linked to ${what} in 1.0, which 2.0's scan menu doesn't carry.`)
   }
 
@@ -2267,6 +2273,13 @@ export const mapScanConfig = (raw: unknown, options: { employeeReturnToService?:
     },
     notes
   }
+}
+
+/** The LOTO procedure a 1.0 QR's settings link to (1.0 sets it on a LOTO procedure's QR), or ''. */
+export const scanLotoProcedureId = (raw: unknown) => {
+  const config = record(raw) || {}
+
+  return SCAN_LINKED_IDS[0][0].map(alias => text(config[alias])).find(Boolean) || ''
 }
 
 /** The QR number: 1.0's display code (printed on the sticker) when it can be one, else null for 2.0 to number it. */
@@ -2505,3 +2518,327 @@ export const assetNumberOf = (tag: unknown) => {
 
   return value && value.length <= 40 && !/[\u0000-\u001f]/.test(value) ? value : null
 }
+
+// ---------------------------------------------------------------------------
+// LOTO procedures (industrial_loto_procedures, with their energy sources, isolation points and steps)
+// ---------------------------------------------------------------------------
+//
+// Read as 1.0 reads them (legacy/forge-platform/apps/platform-api/src/modules/industrial/industrial-domain.service.ts
+// getLotoDetail, normalizeLotoProcedureDisplay, deriveLotoProcedureChildrenFromPayload, createLoto and
+// transitionLotoProcedure; apps/industrial-web/src/lib/loto.ts for the editor's payload). The procedure row is thin:
+// the editor's form lives in its payload (precautions as `notes`, print text, sequences, restoration checks, photos),
+// and each lockout point the editor saves becomes a row in each child table, whose payload is the editor's step. Older
+// imports have no child rows: 1.0 then builds them from the payload's steps, and so does the copy.
+//
+// 2.0 (apps/web/supabase/migrations/20260924250000_forge_loto_runtime.sql, 20261115170000_forge_loto_parity.sql) keeps
+// one row per lockout point (forge_loto_energy_sources: the energy, where it is isolated, the devices and how zero
+// energy is verified), ordered steps, and photos per point or of the equipment.
+
+const plainLotoText = (value: unknown) => {
+  const value_ = typeof value === 'string' ? value.trim() : ''
+
+  return value_ && !value_.includes('[object Object]') ? value_ : ''
+}
+
+/** 1.0 procedure status → 2.0's (draft, review, approved, retired), or null for one deleted (archived) in 1.0. */
+export const lotoStatus = (row: Row): { status: 'draft' | 'review' | 'approved' | 'retired'; note: string | null } | null => {
+  if (row.archived_at) return null
+  const word = scanTargetKey(row.status)
+
+  if (['', 'DRAFT', 'NEW'].includes(word)) return { status: 'draft', note: null }
+  if (word === 'NEEDS_CORRECTION' || word === 'RETURNED') return { status: 'draft', note: null }
+  if (['IN_REVIEW', 'PENDING_APPROVAL', 'SUBMITTED', 'REVIEW', 'PENDING'].includes(word)) return { status: 'review', note: null }
+  if (['ACTIVE', 'APPROVED', 'PUBLISHED', 'CURRENT', 'IN_USE'].includes(word)) return { status: 'approved', note: null }
+  if (['CLOSED', 'RETIRED', 'INACTIVE', 'OBSOLETE', 'SUPERSEDED', 'ARCHIVED'].includes(word)) return { status: 'retired', note: null }
+
+  return { status: 'draft', note: `Its 1.0 status "${text(row.status)}" isn't one of 2.0's; copied as a draft. Review it.` }
+}
+
+/** 2.0's energy type lookup key (loto.energy_type) for a 1.0 energy name and tag code. */
+const LOTO_LETTER_TYPE: Record<string, string> = { E: 'electrical', P: 'pneumatic', H: 'hydraulic', M: 'mechanical', G: 'gravity', CG: 'gravity', T: 'thermal', C: 'chemical' }
+
+export const lotoEnergyType = (name: unknown, code: unknown) => {
+  const words = nameKey(name)
+
+  if (/stored|capacitor|spring|accumulator/.test(words)) return 'stored_energy'
+
+  return LOTO_LETTER_TYPE[lotoEnergyLetter(text(code), text(name)) || ''] || 'other'
+}
+
+export type LotoPhotoEntry = { url: string; fileName: string; caption: string | null; annotations: ReturnType<typeof normalizeLotoArrows> }
+
+/** Photos of one slot (the equipment, or one lockout point), as 1.0's editor keeps them: an array, or older single fields. */
+export const lotoPhotos = (list: unknown, legacy: { url?: unknown; fileName?: unknown; annotations?: unknown; caption?: unknown } = {}): LotoPhotoEntry[] => {
+  const entries: LotoPhotoEntry[] = []
+
+  for (const item of Array.isArray(list) ? list : []) {
+    const row = record(item)
+
+    if (!row) continue
+    const url = firstText(row, ['imageUrl', 'stepImageUrl', 'equipmentImageUrl', 'stepImageStorageKey', 'equipmentImageStorageKey', 'url'])
+
+    if (!url) continue
+    entries.push({
+      url,
+      fileName: firstText(row, ['fileName', 'stepImageFileName', 'equipmentImageFileName', 'filename']),
+      caption: firstText(row, ['caption', 'equipmentImageCaption']) || null,
+      annotations: normalizeLotoArrows(row.annotations ?? row.stepImageAnnotations ?? row.equipmentImageAnnotations)
+    })
+  }
+
+  if (entries.length) return entries
+  const url = text(legacy.url)
+
+  return url ? [{ url, fileName: text(legacy.fileName), caption: text(legacy.caption) || null, annotations: normalizeLotoArrows(legacy.annotations) }] : []
+}
+
+/** Where a LOTO photo is: a data URL the copy can store, or a link or 1.0 storage key it can't (2.0 keeps LOTO photos apart). */
+export const lotoPhotoKind = (url: string) => (/^data:/i.test(url) ? 'data' : /^https?:\/\//i.test(url) ? 'link' : 'stored')
+
+export type LotoPoint = {
+  sourceTable: string | null
+  sourceIds: Array<[string, string]>
+  energy_type: string
+  energy_code: string | null
+  source_name: string
+  magnitude: string | null
+  isolation_location: string
+  isolation_device: string | null
+  lockout_device: string | null
+  verification_method: string
+  notes: string | null
+  photos: LotoPhotoEntry[]
+  missing: string[]
+}
+
+export type LotoStep = { sourceId: string | null; step_type: string; title: string; instructions: string; verification_required: boolean; verification_instructions: string | null }
+
+const LOTO_STEP_TYPES: Record<string, [string, string]> = {
+  SHUTDOWN: ['shutdown', 'Shut down equipment'],
+  ISOLATION: ['isolate', 'Isolate energy'],
+  VERIFICATION: ['verify', 'Verify isolation'],
+  RESTART: ['restore', 'Restore to service'],
+  OTHER: ['other', 'Step']
+}
+
+const NOT_RECORDED = 'Not recorded in Forge 1.0'
+
+/** A 1.0 lockout point (an editor step, with its child rows when 1.0 has them) as a 2.0 energy source. */
+const lotoPoint = (form: Row, { energy, point, verification }: { energy?: Row | null; point?: Row | null; verification?: string } = {}): LotoPoint => {
+  const nested = record(form.energySource) || record(form.energy) || {}
+  const isolation = record(form.isolation) || record(form.isolationPoint) || {}
+  const code = firstText(form, ['descriptionCode', 'code'])
+  const energyName = cleanName(firstText(form, ['energySourceName', 'energyType']) || text(energy?.energy_type) || firstText(nested, ['name', 'energySourceName', 'type']) || code)
+  const location = cleanName(text(point?.location_description) || firstText(form, ['isolationLocationText', 'locationDescription', 'location']) || firstText(isolation, ['locationText', 'locationDescription']))
+  const lockoutDevice = cleanName(firstText(form, ['lockoutDeviceName', 'deviceName']) || firstText(isolation, ['lockoutDeviceName']))
+  const pointLabel = cleanName(text(point?.label))
+  const verify = cleanName(verification || firstText(form, ['verificationMethodName', 'verificationMethod']) || (typeof form.verification === 'string' ? text(form.verification) : ''))
+  const custom = cleanName(firstText(form, ['customDescription', 'customText']))
+  const printed = text(firstText(form, ['printedProcedureDescription', 'printedDescription', 'instruction', 'text', 'stepText']))
+  const type = lotoEnergyType(energyName, code)
+  const sourceName = custom || energyName || pointLabel || 'Energy source'
+  const notes = [
+    printed && printed !== sourceName ? printed : '',
+    text(energy?.description) || firstText(form, ['energyNotes', 'description']),
+    pointLabel && ![location, lockoutDevice, energyName].includes(pointLabel) ? `Isolation point in 1.0: ${pointLabel}` : '',
+    type === 'other' && energyName && nameKey(energyName) !== 'other' ? `Energy type in 1.0: ${energyName}` : ''
+  ].filter(Boolean)
+
+  return {
+    sourceTable: null,
+    sourceIds: [],
+    energy_type: type,
+    energy_code: code ? code.slice(0, 20) : null,
+    source_name: sourceName.slice(0, 300),
+    magnitude: cleanName(firstText(form, ['energyMagnitude', 'magnitude']) || text(energy?.magnitude) || firstText(nested, ['magnitude', 'energyMagnitude'])) || null,
+    isolation_location: location || NOT_RECORDED,
+    isolation_device: cleanName(text(point?.isolation_method) || firstText(form, ['isolationAction', 'isolationMethod', 'method']) || firstText(isolation, ['action', 'method'])) || null,
+    lockout_device: lockoutDevice || null,
+    verification_method: verify || NOT_RECORDED,
+    notes: [...new Set(notes)].join('\n') || null,
+    photos: lotoPhotos(form.stepImages, { url: firstText(form, ['stepImageUrl', 'stepImageStorageKey']), fileName: form.stepImageFileName, annotations: form.stepImageAnnotations }),
+    missing: [location ? '' : 'where it is isolated', verify ? '' : 'how zero energy is verified'].filter(Boolean)
+  }
+}
+
+/** A 1.0 step row (industrial_loto_steps, or one 1.0 derives from the payload) as a 2.0 step. */
+const lotoStep = (phase: unknown, instruction: string, isVerification: boolean, sourceId: string | null, label = ''): LotoStep => {
+  const [stepType, title] = LOTO_STEP_TYPES[scanTargetKey(phase)] || LOTO_STEP_TYPES.OTHER
+  const body = text(instruction) || title
+
+  return {
+    sourceId,
+    step_type: isVerification ? 'verify' : stepType,
+    title: (label ? `${isVerification ? 'Verify isolation' : title}: ${label}` : isVerification ? 'Verify isolation' : title).slice(0, 200),
+    instructions: body,
+    verification_required: isVerification,
+    verification_instructions: isVerification ? body : null
+  }
+}
+
+/**
+ * The lockout points and steps of a 1.0 procedure: from its child rows when it has any (as 1.0 shows it), otherwise
+ * built from the payload's steps as 1.0 builds them. Each point and step names the 1.0 rows it came from.
+ */
+export const lotoContent = (procedure: Row, children: { energySources: Row[]; isolationPoints: Row[]; steps: Row[] }) => {
+  const payload = unwrapPayload(procedure.source_payload)
+  const live = (rows: Row[]) => rows.filter(row => !row.archived_at).sort((a, b) => Number(a.sort_order ?? a.step_number ?? 0) - Number(b.sort_order ?? b.step_number ?? 0))
+  const energySources = live(children.energySources)
+  const isolationPoints = live(children.isolationPoints)
+  const steps = live(children.steps)
+  const points: LotoPoint[] = []
+  const outSteps: LotoStep[] = []
+
+  if (energySources.length || isolationPoints.length || steps.length) {
+    const energyById = new Map(energySources.map(row => [String(row.id), row]))
+    const used = new Set<string>()
+    const verificationOf = (pointId: string) =>
+      steps
+        .filter(step => step.is_verification && String(step.isolation_point_id) === pointId)
+        .map(step => text(step.instruction).replace(/^Verify zero energy:\s*/i, ''))
+        .find(Boolean)
+
+    for (const row of isolationPoints) {
+      const energy = row.energy_source_id ? energyById.get(String(row.energy_source_id)) || null : null
+      const form = unwrapPayload(row.source_payload)
+      const made = lotoPoint(Object.keys(form).length ? form : unwrapPayload(energy?.source_payload), { energy, point: row, verification: verificationOf(String(row.id)) })
+
+      made.sourceIds.push(['industrial_loto_isolation_points', String(row.id)])
+      if (energy && !used.has(String(energy.id))) {
+        used.add(String(energy.id))
+        made.sourceIds.push(['industrial_loto_energy_sources', String(energy.id)])
+      }
+      points.push(made)
+    }
+
+    // Energy sources no isolation point names: a point of their own.
+    for (const energy of energySources.filter(row => !used.has(String(row.id)))) {
+      const made = lotoPoint(unwrapPayload(energy.source_payload), { energy })
+
+      made.sourceIds.push(['industrial_loto_energy_sources', String(energy.id)])
+      points.push(made)
+    }
+
+    const pointLabel = new Map(isolationPoints.map(row => [String(row.id), cleanName(row.label)]))
+
+    for (const step of [...steps].sort((a, b) => Number(a.step_number ?? 0) - Number(b.step_number ?? 0))) {
+      outSteps.push(lotoStep(step.step_phase, text(step.instruction), Boolean(step.is_verification), String(step.id), step.isolation_point_id ? pointLabel.get(String(step.isolation_point_id)) || '' : ''))
+    }
+  } else {
+    // As 1.0's deriveLotoProcedureChildrenFromPayload: one point per payload step, an isolation step for it, and a
+    // verification step when it names how.
+    const rows = (Array.isArray(payload.steps) ? payload.steps : []).map(item => record(item) || {})
+    const ordered = rows.map((row, index) => ({ row, index, number: Number(row.stepNumber ?? row.order ?? row.sortOrder ?? index + 1) || index + 1 })).sort((a, b) => a.number - b.number)
+
+    for (const { row } of ordered) {
+      if (!firstText(row, ['energySourceName', 'energyType', 'descriptionCode', 'customDescription', 'instruction', 'text', 'stepText', 'printedProcedureDescription', 'lockoutDeviceName', 'label', 'isolationLocationText', 'locationDescription', 'verificationMethodName'])) continue
+      const made = lotoPoint(row)
+
+      points.push(made)
+      const label = made.energy_code || made.source_name
+      const printed = firstText(row, ['instruction', 'text', 'stepText', 'printedProcedureDescription', 'printedDescription'])
+      const built = [
+        made.source_name !== 'Energy source' ? `Isolate ${made.source_name}` : '',
+        made.magnitude ? `(${made.magnitude})` : '',
+        made.isolation_location !== NOT_RECORDED ? `at ${made.isolation_location}` : '',
+        made.isolation_device ? `by ${made.isolation_device}` : '',
+        made.lockout_device ? `using ${made.lockout_device}` : ''
+      ]
+        .filter(Boolean)
+        .join(' ')
+
+      outSteps.push(lotoStep(row.stepPhase ?? row.phase ?? 'ISOLATION', printed || built, false, null, label))
+      if (made.verification_method !== NOT_RECORDED) outSteps.push(lotoStep('VERIFICATION', `Verify zero energy: ${made.verification_method}`, true, null, label))
+    }
+  }
+
+  return { points, steps: outSteps }
+}
+
+/** 1.0's precautions (the payload's `notes`), as 2.0's: a category and text each. */
+export const lotoPrecautions = (raw: unknown) => {
+  const items = typeof raw === 'string' ? [{ key: 'note-0', category: 'General', text: raw }] : Array.isArray(raw) ? raw : []
+  const list = items
+    .map((item, index) => {
+      if (typeof item === 'string') return { key: `note-${index}`, category: 'General', text: item }
+      const row = record(item) || {}
+
+      return { key: firstText(row, ['id', 'key']), category: firstText(row, ['category']) || 'General', text: firstText(row, ['text', 'body', 'note', 'content']) || firstText(row, ['shortName']) }
+    })
+    .filter(item => text(item.text))
+
+  return { precautions: normalizePrecautions(list), given: list.length }
+}
+
+/** A sequence (shutdown or restore): 2.0 needs a step name and a description on each row. */
+export const lotoSequence = (raw: unknown) => {
+  const rows = (Array.isArray(raw) ? raw : [])
+    .map(item => record(item) || {})
+    .map((row, index) => {
+      const step = firstText(row, ['step', 'title', 'name'])
+      const description = firstText(row, ['description', 'text'])
+
+      return step || description ? { step: step || `Step ${index + 1}`, description: description || step } : null
+    })
+    .filter(Boolean)
+
+  return { sequence: normalizeSequence(rows), given: rows.length }
+}
+
+/** The procedure itself: what the copy puts on the 2.0 procedure, with the 1.0 fields 2.0 has no column for. */
+export const readLotoProcedure = (row: Row) => {
+  const payload = unwrapPayload(row.source_payload)
+  const revision = text(row.revision) || text(payload.revision) || '1'
+  const revisionNumber = Number(/^\D{0,4}(\d{1,6})(?:\.0+)?$/.exec(revision)?.[1]) || null
+  const checks = (Array.isArray(payload.restorationChecks) ? payload.restorationChecks : []).map(item =>
+    typeof item === 'string' ? { label: item } : { key: firstText(record(item) || {}, ['checkKey', 'id', 'key']), label: firstText(record(item) || {}, ['label', 'text', 'instruction', 'checkLabel', 'name']) }
+  )
+  const attachments = (Array.isArray(payload.attachments) ? payload.attachments : [])
+    .map(item => record(item) || {})
+    .map((item, index) => firstText(item, ['filename', 'name', 'title']) || firstText(item, ['url', 'storageKey', 'downloadUrl']) || `Attachment ${index + 1}`)
+  const returns = (Array.isArray(payload.reviewReturnHistory) ? payload.reviewReturnHistory : [])
+    .map(item => record(item) || {})
+    .map(item => ({ notes: text(item.notes), at: item.returnedAt || null, userId: text(item.returnedByUserId) || null, name: text(item.returnedByName) || null }))
+    .filter(item => item.notes)
+
+  if (!returns.length && text(payload.reviewReturnNotes)) returns.push({ notes: text(payload.reviewReturnNotes), at: payload.reviewReturnedAt || null, userId: text(payload.reviewReturnedByUserId) || null, name: text(payload.reviewReturnedByName) || null })
+
+  return {
+    payload,
+    title: cleanName(row.title) || (firstText(payload, ['equipmentName', 'equipmentUnit', 'equipment']) ? `${cleanName(firstText(payload, ['equipmentName', 'equipmentUnit', 'equipment']))} LOTO` : 'LOTO procedure'),
+    number: cleanName(row.procedure_number) || cleanName(payload.procedureNumber),
+    revision,
+    revisionNumber,
+    scope: plainLotoText(row.scope) || plainLotoText(payload.scope) || plainLotoText(payload.description) || plainLotoText(payload.workDescription) || null,
+    notes: text(row.notes) || null,
+    precautions: lotoPrecautions(payload.notes),
+    printPurpose: plainLotoText(payload.printPurpose) || null,
+    printScope: plainLotoText(payload.printScopeStatement) || plainLotoText(payload.printScope) || null,
+    printEnforcement: plainLotoText(payload.printEnforcement) || null,
+    shutdown: lotoSequence(payload.shutdownSequence),
+    restore: lotoSequence(payload.restoreSequence),
+    restorationChecks: normalizeRestorationChecks(checks.filter(item => item.label)),
+    restorationGiven: checks.filter(item => item.label).length,
+    approvedAt: row.approved_at || payload.approvedAt || payload.activatedAt || null,
+    approvedByUserId: text(payload.approvedByUserId) || null,
+    approvedByName: text(payload.approvedByName) || null,
+    submittedAt: payload.submittedForReviewAt || null,
+    effectiveAt: row.effective_at || payload.effectiveAt || null,
+    reviewDue: payload.reviewDueAt || payload.reviewDue || null,
+    returns,
+    equipment: {
+      id: UUID_PATTERN.test(text(row.equipment_id)) ? text(row.equipment_id) : UUID_PATTERN.test(text(payload.equipmentId)) ? text(payload.equipmentId) : '',
+      tag: firstText(payload, ['equipmentExternalId', 'equipmentNumber', 'assetTag']),
+      name: cleanName(firstText(payload, ['equipmentName', 'equipmentUnit', 'equipment'])),
+      type: cleanName(firstText(payload, ['equipmentTypeName', 'equipmentTypeNameSnapshot', 'equipmentType']))
+    },
+    siteName: cleanName(firstText(payload, ['siteName', 'siteNameSnapshot', 'site'])),
+    areaName: cleanName(firstText(payload, ['areaName', 'areaNameSnapshot', 'area', 'processLine'])),
+    departmentName: cleanName(firstText(payload, ['departmentName', 'departmentNameSnapshot', 'department'])),
+    divisionName: cleanName(firstText(payload, ['divisionName', 'divisionNameSnapshot', 'division'])),
+    tags: (Array.isArray(payload.tags) ? payload.tags : text(payload.tags) ? [payload.tags] : []).map(text).filter(Boolean),
+    attachments,
+    equipmentPhotos: lotoPhotos(payload.equipmentImages, { url: firstText(payload, ['equipmentImageUrl', 'equipmentImageStorageKey']), fileName: payload.equipmentImageFileName, annotations: payload.equipmentImageAnnotations, caption: payload.equipmentImageCaption })
+  }
+}
+
