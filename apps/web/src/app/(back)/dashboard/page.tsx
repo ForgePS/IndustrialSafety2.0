@@ -60,7 +60,14 @@ const DashboardPage = async ({ searchParams }: { searchParams: Promise<Record<st
     'safety-index': data.safetyIndex ? <SafetyIndexCard periods={data.safetyIndex.periods} dotCompliance={data.safetyIndex.dotCompliance} /> : null,
     'task-scheduler': data.taskScheduler ? <TaskSchedulerBlock schedule={data.taskScheduler} /> : null,
     'incident-trend': data.incidentTrend ? <IncidentTrendBlock months={data.incidentTrend} years={data.incidentYears} todayIso={data.todayIso} /> : null,
-    'injury-history': data.injuryHistory ? <InjuryHistoryBlock rows={data.injuryHistory} hasOsha={data.injuryHistory.some(row => row.recordables !== null)} /> : null,
+    'injury-history': data.injuryHistory ? (
+      <InjuryHistoryBlock
+        rows={data.injuryHistory}
+        months={data.injuryHistoryMonths}
+        hasOsha={data.injuryHistory.some(row => row.recordables !== null)}
+        todayIso={data.todayIso}
+      />
+    ) : null,
     'inspections-by-site': data.inspectionsBySite ? <InspectionsBySiteBlock rows={data.inspectionsBySite} /> : null,
     'body-map': data.bodyMap ? <BodyMapCard data={data.bodyMap} initialPeriod={parseBodyMapPeriod(params.bodyMap)} title='Injury Body Map' /> : null,
     workspace: <WorkspaceBlock modules={resolvePinnedModules(modules, layout.pinnedModules)} />

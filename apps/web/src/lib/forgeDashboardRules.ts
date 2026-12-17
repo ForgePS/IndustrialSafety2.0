@@ -315,6 +315,87 @@ export const injuryHistory = ({ incidents, oshaCases, todayIso, years = 5 }: { i
   return rows
 }
 
+export const INJURY_HISTORY_MAX_YEARS = 10
+
+export type InjuryHistorySeries = 'injuries' | 'lostTimeCases'
+
+export type InjuryHistoryMonth = { injuries: number; lostTimeCases: number; daysAway: number }
+
+export type InjuryHistoryYear = InjuryHistoryMonth & {
+  year: number
+
+  /** Jan–Dec, index 0 = January. Months after the current one are zero for this year and are not drawn. */
+  months: InjuryHistoryMonth[]
+}
+
+const emptyHistoryMonth = (): InjuryHistoryMonth => ({ injuries: 0, lostTimeCases: 0, daysAway: 0 })
+
+/**
+ * Injury History graph (port of 1.0 buildInjuryHistory): per year, oldest first, injury incidents and lost-time
+ * cases by month. A lost-time case is a recordable, not voided OSHA case with days away from work; it counts in its
+ * log year (calendar_year, else the injury date's year) and in its injury month when that falls in the log year.
+ * Every year in the window is present, so years with no records are zero lines.
+ */
+export const injuryHistoryByMonth = ({
+  incidents,
+  oshaCases,
+  todayIso,
+  years = INJURY_HISTORY_MAX_YEARS
+}: {
+  incidents: TrendIncident[]
+  oshaCases: Array<HistoryOshaCase & { calendar_year?: number | null }> | null
+  todayIso: string
+  years?: number
+}): InjuryHistoryYear[] => {
+  const current = Number(todayIso.slice(0, 4))
+
+  const rows: InjuryHistoryYear[] = Array.from({ length: years }, (_, index) => ({
+    year: current - years + 1 + index,
+    ...emptyHistoryMonth(),
+    months: Array.from({ length: 12 }, emptyHistoryMonth)
+  }))
+
+  const byYear = new Map(rows.map(row => [row.year, row]))
+
+  for (const incident of incidents) {
+    if (incident.status === 'draft' || !(incident.involves_injury || incident.incident_type === 'injury')) continue
+
+    const date = isoDay(incident.occurred_at)
+    const row = byYear.get(Number(date.slice(0, 4)))
+    const month = Number(date.slice(5, 7))
+
+    if (!row) continue
+
+    row.injuries += 1
+    if (month >= 1 && month <= 12) row.months[month - 1].injuries += 1
+  }
+
+  for (const item of oshaCases || []) {
+    if (item.status === 'voided' || (item.recordability && item.recordability !== 'recordable')) continue
+    if (item.case_outcome !== 'days_away') continue
+
+    const date = isoDay(item.injury_date)
+    const logYear = Number(item.calendar_year) || Number(date.slice(0, 4))
+    const row = byYear.get(logYear)
+
+    if (!row) continue
+
+    // Same cap as the OSHA log: days away count up to 180.
+    const days = Math.min(180, Math.max(0, Number(item.days_away || 0)))
+    const month = Number(date.slice(0, 4)) === logYear ? Number(date.slice(5, 7)) : 0
+
+    row.lostTimeCases += 1
+    row.daysAway += days
+
+    if (month >= 1 && month <= 12) {
+      row.months[month - 1].lostTimeCases += 1
+      row.months[month - 1].daysAway += days
+    }
+  }
+
+  return rows
+}
+
 /** Counts per label, largest first; blank labels become `fallback`. */
 export const countByLabel = (labels: Array<string | null | undefined>, fallback = 'No location') => {
   const counts = new Map<string, number>()

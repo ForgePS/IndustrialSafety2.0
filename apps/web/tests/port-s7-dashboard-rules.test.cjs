@@ -124,6 +124,48 @@ test('injuryHistory counts recordable, DART and days away from the OSHA columns'
   assert.equal(withoutOsha[0].recordables, null)
 })
 
+test('injuryHistoryByMonth: injuries and lost-time cases per month, 10 years oldest first', () => {
+  const years = rules.injuryHistoryByMonth({
+    incidents: [
+      { occurred_at: '2026-03-01T00:00:00Z', involves_injury: true, status: 'approved' },
+      { occurred_at: '2026-03-20T00:00:00Z', incident_type: 'injury', status: 'closed' },
+      { occurred_at: '2026-04-01T00:00:00Z', incident_type: 'near_miss', status: 'closed' },
+      { occurred_at: '2026-05-01T00:00:00Z', involves_injury: true, status: 'draft' },
+      { occurred_at: '2017-06-01T00:00:00Z', involves_injury: true, status: 'closed' },
+      { occurred_at: '2016-06-01T00:00:00Z', involves_injury: true, status: 'closed' }
+    ],
+    oshaCases: [
+      { injury_date: '2026-03-01', calendar_year: 2026, status: 'open', recordability: 'recordable', case_outcome: 'days_away', days_away: 4 },
+      { injury_date: '2026-04-01', calendar_year: 2026, status: 'open', recordability: 'recordable', case_outcome: 'days_away', days_away: 400 },
+      { injury_date: '2026-05-01', calendar_year: 2026, status: 'open', recordability: 'recordable', case_outcome: 'job_transfer_restriction', restricted_days: 5 },
+      { injury_date: '2026-06-01', calendar_year: 2026, status: 'voided', recordability: 'recordable', case_outcome: 'days_away', days_away: 3 },
+      { injury_date: '2024-12-30', calendar_year: 2025, status: 'closed', recordability: 'recordable', case_outcome: 'days_away', days_away: 2 }
+    ],
+    todayIso: TODAY
+  })
+
+  assert.deepEqual(
+    years.map(year => year.year),
+    [2017, 2018, 2019, 2020, 2021, 2022, 2023, 2024, 2025, 2026]
+  )
+
+  const current = years[9]
+
+  assert.equal(current.injuries, 2)
+  assert.equal(current.months[2].injuries, 2)
+  assert.equal(current.lostTimeCases, 2)
+  assert.deepEqual(current.months[2], { injuries: 2, lostTimeCases: 1, daysAway: 4 })
+  assert.deepEqual(current.months[3], { injuries: 0, lostTimeCases: 1, daysAway: 180 })
+  assert.equal(current.daysAway, 184)
+
+  // Logged in 2025 with a 2024 injury date: counts in 2025's total, in no month.
+  assert.equal(years[8].lostTimeCases, 1)
+  assert.equal(years[8].months.reduce((sum, month) => sum + month.lostTimeCases, 0), 0)
+
+  assert.equal(years[0].injuries, 1)
+  assert.equal(years[7].injuries, 0)
+})
+
 test('countByLabel groups blanks and sorts by count', () => {
   assert.deepEqual(rules.countByLabel(['Plant', null, 'Yard', 'Plant', ' ']), [
     { label: 'No location', count: 2 },
