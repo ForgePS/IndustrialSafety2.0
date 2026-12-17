@@ -112,5 +112,11 @@
     "path": "/api/forge-ai/watch/cron",
     "cadence": "daily",
     "secret": "FORGE_AI_CRON_SECRET"
+  },
+  {
+    "name": "sanitation",
+    "path": "/api/sanitation/cron",
+    "cadence": "hourly",
+    "secret": "FORGE_CRON_SECRET"
   }
 ]

@@ -148,6 +148,23 @@ const validateTarget = async ({
     return { target: { type: targetType, id: row.id, label: row.name } }
   }
 
+  // Port slice 30c: sanitation area and pest device QRs are made on the area or device page; here they keep their target.
+  if (targetType === 'sanitation_area' || targetType === 'pest_device') {
+    if (!targetId || current?.target_type !== targetType || current?.target_id !== targetId) return { error: 'Make sanitation QR codes from the area or pest device page.' }
+
+    const { data: row } = await supabase
+      .from(targetType === 'sanitation_area' ? 'forge_sanitation_areas' : 'forge_sanitation_pest_devices')
+      .select(targetType === 'sanitation_area' ? 'id, name, location_id' : 'id, device_number, location_id')
+      .eq('organization_id', organizationId)
+      .eq('id', targetId)
+      .maybeSingle()
+
+    if (!row) return { error: 'The area or pest device was not found.' }
+    if (!(await locationWithinScope({ organizationId, userId, scope, locationId: row.location_id }))) return { error: 'This QR code is outside your QR Management scope.' }
+
+    return { target: { type: targetType, id: row.id, label: targetType === 'sanitation_area' ? row.name : 'Pest device ' + row.device_number } }
+  }
+
   // Port slice 25: production line QRs are made on the line page; here they keep their target.
   if (targetType === 'mfg_line') {
     if (!targetId || current?.target_type !== targetType || current?.target_id !== targetId) return { error: 'Make production line QR codes from the line page.' }

@@ -69,7 +69,11 @@ const ScanPageShell = ({
                       ? ['Safety supply requests', target.roomName, target.locationName].filter(Boolean).join(' · ')
                       : target.type === 'area'
                         ? ['Area', target.code, target.locationName].filter(Boolean).join(' · ')
-                        : 'Form'}
+                        : target.type === 'sanitation_area'
+                          ? ['Sanitation area', target.zoneName, target.locationName].filter(Boolean).join(' · ')
+                          : target.type === 'pest_device'
+                            ? ['Pest device ' + target.number, target.locationName].filter(Boolean).join(' · ')
+                            : 'Form'}
             {' · '}
             {qr.qrNumber}
           </p>

@@ -7,6 +7,16 @@ import { vehicleDisplayName } from '@/lib/forgeFleetRules'
 import { selectAllPages, selectInChunks } from '@/lib/forgeInChunks'
 import { getTenantScopeAssignments } from '@/lib/forgeScope'
 
+/** QR targets that live at a location (scope follows the target's location): the target table per type. */
+const PLACED_QR_TABLES: Record<string, string> = {
+  warehouse_rack: 'forge_warehouse_racks',
+  warehouse_dock: 'forge_warehouse_docks',
+  mfg_line: 'forge_mfg_lines',
+  supply_station: 'forge_supply_stations',
+  sanitation_area: 'forge_sanitation_areas',
+  pest_device: 'forge_sanitation_pest_devices'
+}
+
 export const getForgeQrBaseUrl = () => {
   const value =
     process.env.QR_BASE_URL ||
@@ -120,9 +130,10 @@ export const qrCodeWithinScope = async ({
   // Port slice 24: rack and dock-door QRs follow the rack's or dock's location.
   // Port slice 25: production line QRs follow the line's location.
   // Port slice 28b: request station QRs follow the station's location.
-  if (qrCode.target_type === 'warehouse_rack' || qrCode.target_type === 'warehouse_dock' || qrCode.target_type === 'mfg_line' || qrCode.target_type === 'supply_station') {
+  // Port slice 30c: sanitation area and pest device QRs follow the area's or device's location.
+  if (PLACED_QR_TABLES[qrCode.target_type]) {
     const { data: row } = await (createServiceRoleClient() as any)
-      .from(qrCode.target_type === 'warehouse_rack' ? 'forge_warehouse_racks' : qrCode.target_type === 'mfg_line' ? 'forge_mfg_lines' : qrCode.target_type === 'supply_station' ? 'forge_supply_stations' : 'forge_warehouse_docks')
+      .from(PLACED_QR_TABLES[qrCode.target_type])
       .select('location_id')
       .eq('organization_id', organizationId)
       .eq('id', qrCode.target_id)
@@ -196,16 +207,20 @@ export const getScopedQrCodes = async ({
   const dockIds = warehouseIds('warehouse_dock')
   const mfgLineIds = warehouseIds('mfg_line')
   const stationIds = warehouseIds('supply_station')
+  const sanitationAreaIds = warehouseIds('sanitation_area')
+  const pestDeviceIds = warehouseIds('pest_device')
 
   // Target lookups by id, in slices so a company with thousands of QR codes stays under the URL and row limits.
   const targetsById = (table: string, columns: string, ids: string[]) =>
     selectInChunks<any>(ids, chunk => supabase.from(table).select(columns).eq('organization_id', organizationId).in('id', chunk).order('id'))
 
-  const [racksResult, docksResult, linesResult, stationsResult] = await Promise.all([
+  const [racksResult, docksResult, linesResult, stationsResult, sanitationAreasResult, pestDevicesResult] = await Promise.all([
     targetsById('forge_warehouse_racks', 'id, rack_number, label, location_id', rackIds),
     targetsById('forge_warehouse_docks', 'id, door_number, location_id', dockIds),
     targetsById('forge_mfg_lines', 'id, line_number, name, location_id', mfgLineIds),
-    targetsById('forge_supply_stations', 'id, name, location_id', stationIds)
+    targetsById('forge_supply_stations', 'id, name, location_id', stationIds),
+    targetsById('forge_sanitation_areas', 'id, name, location_id', sanitationAreaIds),
+    targetsById('forge_sanitation_pest_devices', 'id, device_number, placement, location_id', pestDeviceIds)
   ])
 
   const warehouseLocationById = new Map<string, string>()
@@ -231,13 +246,23 @@ export const getScopedQrCodes = async ({
     warehouseNameById.set(station.id, { name: station.name, detail: 'Request station' })
   }
 
+  for (const area of (sanitationAreasResult.data || []) as any[]) {
+    warehouseLocationById.set(area.id, area.location_id)
+    warehouseNameById.set(area.id, { name: area.name, detail: 'Sanitation area' })
+  }
+
+  for (const device of (pestDevicesResult.data || []) as any[]) {
+    warehouseLocationById.set(device.id, device.location_id)
+    warehouseNameById.set(device.id, { name: device.placement || device.device_number, detail: device.device_number })
+  }
+
   const rows = (data || []).filter((row: any) => {
     if (!allowedAssetIds || !allowedLocationIds || !allowedVehicleIds) return true
     if (row.target_type === 'asset') return allowedAssetIds.has(row.target_id)
     if (row.target_type === 'vehicle') return allowedVehicleIds.has(row.target_id)
     if (row.target_type === 'location') return allowedLocationIds.has(row.target_id)
     if (row.target_type === 'form') return Boolean(permission.scope)
-    if (row.target_type === 'warehouse_rack' || row.target_type === 'warehouse_dock' || row.target_type === 'mfg_line' || row.target_type === 'supply_station') return warehouseLocationById.has(row.target_id) && allowedLocationIds.has(warehouseLocationById.get(row.target_id) as string)
+    if (PLACED_QR_TABLES[row.target_type]) return warehouseLocationById.has(row.target_id) && allowedLocationIds.has(warehouseLocationById.get(row.target_id) as string)
 
     return false
   })
@@ -291,7 +316,7 @@ export const getScopedQrCodes = async ({
 }
 
 export type QrTarget = {
-  type: 'asset' | 'location' | 'form' | 'vehicle' | 'area' | 'warehouse_rack' | 'warehouse_dock' | 'mfg_line' | 'supply_station'
+  type: 'asset' | 'location' | 'form' | 'vehicle' | 'area' | 'warehouse_rack' | 'warehouse_dock' | 'mfg_line' | 'supply_station' | 'sanitation_area' | 'pest_device'
   id: string
   name: string
   detail: string | null
@@ -414,6 +439,25 @@ export const getQrTarget = async ({
           href: '/supplies/stations/' + data.id,
           asset: null
         }
+      : null
+  }
+
+  if (targetType === 'sanitation_area') {
+    const { data } = await supabase.from('forge_sanitation_areas').select('id, name').eq('organization_id', organizationId).eq('id', targetId).maybeSingle()
+
+    return data ? { type: 'sanitation_area', id: data.id, name: data.name, detail: 'Sanitation area', href: '/sanitation/areas/' + data.id, asset: null } : null
+  }
+
+  if (targetType === 'pest_device') {
+    const { data } = await supabase
+      .from('forge_sanitation_pest_devices')
+      .select('id, device_number, placement')
+      .eq('organization_id', organizationId)
+      .eq('id', targetId)
+      .maybeSingle()
+
+    return data
+      ? { type: 'pest_device', id: data.id, name: data.placement || data.device_number, detail: data.device_number, href: '/sanitation/pests/' + data.id, asset: null }
       : null
   }
 

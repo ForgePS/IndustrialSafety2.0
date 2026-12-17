@@ -956,3 +956,122 @@ test('scan: the LOTO procedure a QR links to', () => {
   assert.deepEqual(map.mapScanConfig({ lotoProcedureId: 'abc' }).notes, ["It linked to a LOTO procedure in 1.0, which 2.0's scan menu doesn't carry."])
   assert.deepEqual(map.mapScanConfig({ lotoProcedureId: 'abc' }, { lotoCopied: true }).notes, [], 'copied onto the same asset: its menu opens it')
 })
+
+test('sanitation checklists: 1.0 sections become 2.0 sections, answers keyed to them, with extras kept', () => {
+  const template = { description: 'Daily', sections: [{ id: 'hk', title: 'Housekeeping', questions: [{ id: 'HK Dust', label: 'Dust', riskLevel: 'CRITICAL', autoFail: true }, { id: 'hk-floor', label: 'Floor', riskLevel: 'MAJOR' }] }] }
+  const checklist = map.sanitationSections(JSON.stringify(template))
+
+  assert.equal(checklist.description, 'Daily')
+  assert.equal(checklist.sections[0].questions[0].riskLevel, 'critical')
+  const dustId = checklist.ids.get('HK Dust')
+
+  assert.match(dustId, /^[a-z0-9][a-z0-9_-]*$/, "1.0's id becomes one 2.0 accepts")
+  assert.equal(checklist.ids.get('hk-floor'), 'hk-floor')
+
+  const answers = map.sanitationResponses(
+    { 'HK Dust': { result: 'FAIL', notes: 'Ledges', photos: [{ objectKey: 'tenants/t/sanitation/a.jpg', sizeBytes: 10 }] }, 'hk-floor': 'PASS', retired: { answer: 'N/A', label: 'Old question', severity: 'MAJOR' } },
+    checklist.sections,
+    checklist.ids
+  )
+
+  assert.deepEqual(answers.responses[dustId], { answer: 'fail', notes: 'Ledges' })
+  assert.equal(answers.responses['hk-floor'].answer, 'pass')
+  assert.equal(answers.photos[dustId].length, 1)
+  assert.equal(answers.sections.length, 2, 'an answer to a question no longer on the checklist is kept')
+  assert.equal(answers.sections[1].questions[0].label, 'Old question')
+  assert.equal(answers.sections[1].questions[0].riskLevel, 'major')
+  assert.equal(answers.responses.retired.answer, 'na')
+
+  const done = map.mapSanitationInspection({ status: 'COMPLETED', completed_at: '2025-04-01T12:00:00Z', created_at: '2025-04-01T11:00:00Z' }, answers.sections, answers.responses, false)
+
+  assert.equal(done.status, 'completed')
+  assert.equal(done.compliance_status, 'critical_fail', 'scored as 2.0 scores when 1.0 kept no result')
+  assert.equal(done.score_percent, 0)
+  assert.equal(done.failed_count, 1)
+  assert.equal(map.mapSanitationInspection({ status: 'COMPLETED', score_percent: 92.5, compliance_status: 'PASS' }, answers.sections, answers.responses, false).score_percent, 92.5)
+  const cancelled = map.mapSanitationInspection({ status: 'CANCELLED', updated_at: '2025-04-02T00:00:00Z' }, answers.sections, answers.responses, false)
+
+  assert.equal(cancelled.status, 'discarded')
+  assert.equal(cancelled.discard_reason, 'Cancelled in Forge 1.0.')
+  assert.equal(map.mapSanitationInspection({ status: 'IN_PROGRESS' }, [], {}, false).status, 'in_progress')
+  assert.equal(map.mapSanitationTemplate({ template_json: { sections: [] } }), null)
+  assert.equal(map.mapSanitationTemplate({ name: 'Mine', category: 'PRE_OP', template_json: template }).template.category, 'preop')
+})
+
+test('sanitation signatures: drawn when 1.0 kept the image, typed in the signer name otherwise', () => {
+  const drawn = map.sanitationSignature([{ name: 'Pat', dataUrl: 'data:image/png;base64,AAAA', signedAt: '2025-01-01T00:00:00Z' }], 'Other', null)
+
+  assert.deepEqual(drawn, { kind: 'drawn', name: 'Pat', value: 'data:image/png;base64,AAAA', signed_at: '2025-01-01T00:00:00.000Z' })
+  assert.deepEqual(map.sanitationSignature(null, 'Sam', '2025-01-02T00:00:00Z'), { kind: 'typed', name: 'Sam', value: null, signed_at: '2025-01-02T00:00:00.000Z' })
+  assert.equal(map.sanitationSignature('[]', '', null).name, 'Signed in Forge 1.0')
+})
+
+test('sanitation records: statuses, numbers and the rules 2.0 checks', () => {
+  assert.equal(map.mapSanitationFinding({ status: 'RESOLVED', severity: 'HIGH', recurrence_count: 3, category: 'Dust Control' }).status, 'closed')
+  const finding = map.mapSanitationFinding({ status: 'OPEN', severity: 'MAJOR', recurrence_count: 0, regulation_refs: '["OSHA 1910.272", "OSHA 1910.272"]' })
+
+  assert.deepEqual([finding.severity, finding.recurrence_count, finding.is_recurring, finding.regulation_refs], ['major', 1, false, ['OSHA 1910.272']])
+  assert.equal(map.mapSanitationFinding({ category: 'Dust Control' }).category, 'dust_control')
+
+  const dust = map.mapSanitationDust({ dust_depth: 4, unit: 'MM', is_priority_area: true, exceeds_action_level: false }, 0.125)
+
+  assert.equal(dust.dust.depth_in, 0.1575)
+  assert.equal(dust.dust.exceeds, true, 'over the action level is worked out as 2.0 does')
+  assert.equal(dust.notes.length, 1)
+  assert.ok(map.mapSanitationDust({ dust_depth: null }, 0.125).error)
+
+  const schedule = map.mapSanitationSchedule({ title: 'Legs', frequency: 'CUSTOM', frequency_custom: 'Every 10 days', ppe_required: '["Gloves"]', verification_method: 'ATP_SWAB' })
+
+  assert.equal(schedule.schedule.frequency, 'monthly')
+  assert.match(schedule.notes[0], /Every 10 days/)
+  assert.equal(schedule.schedule.verification_method, 'atp')
+  assert.deepEqual(schedule.schedule.ppe, ['Gloves'])
+  assert.equal(map.mapSanitationSchedule({ frequency: 'BI_WEEKLY' }).schedule.frequency, 'biweekly')
+
+  const task = map.mapSanitationTask({ status: 'COMPLETED', completed_at: '2025-05-01T10:00:00Z', verification_required: true }, 'Jo')
+
+  assert.equal(task.status, 'awaiting_verification')
+  assert.equal(task.signature.name, 'Jo')
+  assert.equal(map.mapSanitationTask({ status: 'COMPLETED', verification_required: false, updated_at: '2025-05-01T10:00:00Z' }, 'Jo').status, 'closed')
+  assert.equal(map.mapSanitationTask({ status: 'SKIPPED' }, '').cancel_reason, 'Skipped in Forge 1.0.')
+
+  const atp = map.mapSanitationVerification({ method: 'ATP', result: 'FAIL' }, 'Vi')
+
+  assert.equal(atp.verification.method, 'other', 'ATP with no reading is recorded as Other')
+  assert.match(atp.verification.notes, /Reclean required/)
+  assert.equal(map.mapSanitationVerification({ method: 'ATP', result: 'PASS', result_data: { rlu: 12 } }, 'Vi').verification.atp_rlu, 12)
+
+  assert.ok(map.mapSanitationAirRequest({ status: 'APPROVED', equipment_status_confirmed: true }).error, 'approved without the ignition checks is not copied')
+  assert.equal(map.mapSanitationAirRequest({ status: 'DENIED', denial_reason: 'Running' }).request.decision_note, 'Running')
+
+  const spill = map.mapSanitationSpill({ status: 'CLOSED', building: 'Mill', area: 'Bay 2', product: '', reported_at: '2025-03-01T00:00:00Z' })
+
+  assert.deepEqual([spill.status, spill.exact_location, spill.product, spill.close_note], ['closed', 'Mill - Bay 2', 'Not recorded in Forge 1.0', 'Closed in Forge 1.0.'])
+  assert.ok(spill.cleaned_at && spill.verified_at, 'a closed spill has every step before it')
+
+  const pest = map.mapSanitationPestCheck({ activity_level: 'MEDIUM', number_observed: 3 })
+
+  assert.deepEqual([pest.activity_level, pest.pest_category], ['moderate', 'other'])
+  assert.equal(map.mapSanitationPestCheck({}).activity_level, 'none')
+  assert.equal(map.mapSanitationPestDevice({ device_type: 'BAIT', pest_type: 'MICE' }).device_type, 'bait_station')
+
+  const sample = map.mapSanitationSample({ pass_fail: 'FAIL', sample_type: 'LISTERIA', collected_at: '2025-02-01T00:00:00Z' })
+
+  assert.deepEqual([sample.status, sample.sample_type, sample.result], ['failed', 'swab', 'Fail'])
+  assert.equal(map.mapSanitationConcern({ status: 'CONVERTED' }, true).status, 'converted')
+  assert.equal(map.mapSanitationConcern({ status: 'CONVERTED' }, false).status, 'resolved', 'converted to a finding that was not copied')
+  assert.equal(map.sanitationChemicalPurpose('Food contact sanitizer'), 'sanitizer')
+  assert.equal(map.matchSanitationChemical({ name: ' Quat  Sanitizer', manufacturer: 'Acme' }, [{ id: 'a', product_name: 'quat sanitizer', manufacturer: 'ACME' }, { id: 'b', product_name: 'Other' }]), 'a')
+  assert.equal(map.matchSanitationChemical({ name: 'Quat Sanitizer' }, [{ id: 'a', product_name: 'Quat Sanitizer' }, { id: 'b', product_name: 'Quat Sanitizer' }]), null, 'two products of that name: no match')
+
+  const taken = new Set(['san-2025-000001'])
+
+  assert.deepEqual(map.sanitationNumber('SAN-2025-000002', 'abcdef12-0000', taken, 'SAN'), { number: 'SAN-2025-000002', changed: false })
+  assert.deepEqual(map.sanitationNumber('SAN-2025-000001', 'abcdef12-0000', taken, 'SAN'), { number: 'SAN-2025-000001-1X-ABCDEF', changed: true })
+  assert.deepEqual(map.sanitationCounters(['SAN-2025-000002', 'SAN-2025-000010', 'FND-2024-000003', 'SAN-2025-000001-1X-ABCDEF']), [
+    { kind: 'SAN', year: 2025, last: 10 },
+    { kind: 'FND', year: 2024, last: 3 }
+  ])
+  assert.equal(map.mapSanitationProfile({ dust_action_threshold_inches: 50, facility_types: ['grain elevator'] }).profile.dust_threshold_in, 0.125)
+  assert.deepEqual(map.mapSanitationProfile({ facility_types: ['grain elevator'] }).profile.facility_types, ['Grain Elevator'])
+})

@@ -694,6 +694,75 @@ const seedSource = () => {
   `)
 }
 
+// Sanitation (port slice 30): a profile, two zones (one 1.0 kept for the whole company), three areas (one at another
+// location than its zone, one with no site), a company checklist with a question id 2.0 doesn't accept, a completed
+// inspection (a failed answer with an uploaded photo and one 1.0 stored, an answer to a retired question, a drawn
+// signature) and one in progress with no checklist, a dust measurement over the action level that raised a finding
+// (with a copied corrective action), a resolved finding, a chemical in 2.0's inventory and one that isn't, a schedule
+// with a frequency 2.0 lacks, a verified and a scheduled cleaning task, ATP verifications (one on an inspection only),
+// a closed spill with a photo, a pest device and a sighting, a failed sample, an approved compressed-air request and one
+// approved without its ignition checks, and a concern turned into the resolved finding.
+const SAN = Object.fromEntries(
+  ['PROFILE', 'Z_MILL', 'Z_CO', 'A_LEG', 'A_DOCK', 'A_NOSITE', 'TPL', 'IN_DONE', 'IN_OPEN', 'DUST', 'F_DUST', 'F_YARD', 'CH_QUAT', 'CH_FOAM', 'MS', 'T_DONE', 'T_OPEN', 'V_TASK', 'V_INSP', 'SPILL', 'PD', 'PC', 'EM', 'AIR', 'AIR_BAD', 'CON'].map(key => [key, id()])
+)
+const SAN_PHOTO_KEY = () => `tenants/${T}/sanitation/inspections/${SAN.IN_DONE}/photos/p1.jpg`
+
+const seedSanitation = () => {
+  const template = { description: 'Checks before start-up', sections: [{ id: 'hk', title: 'Housekeeping', questions: [{ id: 'HK Dust', label: 'Leg dust', riskLevel: 'CRITICAL', autoFail: true }, { id: 'hk-floor', label: 'Floors', riskLevel: 'MINOR' }] }] }
+  const responses = {
+    'HK Dust': { result: 'FAIL', notes: 'Ledges over 1/8 inch', photos: [{ id: 'a', fileName: 'ledge.jpg', dataUrl: REFUSAL_SIGNATURE }, { id: 'b', fileName: 'leg.jpg', contentType: 'image/jpeg', objectKey: SAN_PHOTO_KEY(), sizeBytes: 2048 }] },
+    'hk-floor': { result: 'PASS' },
+    'old-q': { result: 'NA', label: 'Retired question' }
+  }
+
+  source(`
+    insert into industrial_sanitation_facility_profiles (id, tenant_id, site_id, facility_types, compliance_frameworks, dust_action_threshold_inches, dust_measurement_unit) values
+      (${q(SAN.PROFILE)}, ${q(T)}, ${q(SITE_MILL)}, ${json(['grain elevator', 'Pet food'])}, ${json(['OSHA 29 CFR 1910.272'])}, 0.125, 'INCHES');
+    insert into industrial_sanitation_zones (id, tenant_id, site_id, code, name, is_food_contact, created_at) values
+      (${q(SAN.Z_MILL)}, ${q(T)}, ${q(SITE_MILL)}, 'Z1', 'Zone 1', true, '2025-01-01 12:00+00'),
+      (${q(SAN.Z_CO)}, ${q(T)}, null, 'CO', 'Company zone', false, '2025-01-01 12:01+00');
+    insert into industrial_sanitation_locations (id, tenant_id, site_id, zone_id, building, area, name, location_type, is_priority_housekeeping, priority_reason, created_at) values
+      (${q(SAN.A_LEG)}, ${q(T)}, ${q(SITE_MILL)}, ${q(SAN.Z_CO)}, 'Mill', 'Head house', 'Leg 1', 'BIN', true, 'Within 35 ft of the leg', '2025-01-02 12:00+00'),
+      (${q(SAN.A_DOCK)}, ${q(T)}, ${q(SITE_YARD)}, ${q(SAN.Z_MILL)}, null, null, 'Dock', 'LOADING_DOCK', false, null, '2025-01-02 12:01+00'),
+      (${q(SAN.A_NOSITE)}, ${q(T)}, null, null, null, null, 'Somewhere', 'AREA', false, null, '2025-01-02 12:02+00');
+    insert into industrial_sanitation_templates (id, tenant_id, ownership_scope, code, name, category, version_number, template_json, status, created_at) values
+      (${q(SAN.TPL)}, ${q(T)}, 'TENANT', 'MY-PREOP', 'My pre-op', 'PRE_OP', 3, ${json(template)}, 'ACTIVE', '2025-01-03 12:00+00');
+    insert into industrial_sanitation_inspections (id, tenant_id, site_id, location_id, template_id, template_version, inspection_number, title, status, inspector_user_id, started_at, completed_at, responses_json, signatures_json, created_at, updated_at) values
+      (${q(SAN.IN_DONE)}, ${q(T)}, ${q(SITE_MILL)}, ${q(SAN.A_LEG)}, ${q(SAN.TPL)}, 3, 'SAN-2025-000005', 'Leg 1 pre-op', 'COMPLETED', ${q(U_ADMIN)}, '2025-04-01 12:00+00', '2025-04-01 12:30+00',
+       ${json(responses)}, ${json([{ name: 'Dana Reyes', dataUrl: 'data:image/png;base64,iVBORw0KGgo=', signedAt: '2025-04-01T12:30:00Z' }])}, '2025-04-01 12:00+00', '2025-04-01 12:30+00'),
+      (${q(SAN.IN_OPEN)}, ${q(T)}, ${q(SITE_YARD)}, null, null, 1, 'SAN-2025-000006', 'Yard walk', 'IN_PROGRESS', null, '2025-04-02 12:00+00', null, ${json({ walkway: 'PASS' })}, '[]'::jsonb, '2025-04-02 12:00+00', '2025-04-02 12:00+00');
+    insert into industrial_sanitation_findings (id, tenant_id, site_id, inspection_id, location_id, finding_number, category, title, severity, status, question_key, regulation_refs, photos_json, recurrence_count, corrective_action_id, reported_by_user_id, closed_at, created_at, updated_at) values
+      (${q(SAN.F_DUST)}, ${q(T)}, ${q(SITE_MILL)}, ${q(SAN.IN_DONE)}, ${q(SAN.A_LEG)}, 'FND-2025-000007', 'DUST', 'Leg dust over the action level', 'CRITICAL', 'OPEN', 'HK Dust', ${json(['OSHA 1910.272(j)(2)'])}, '[]'::jsonb, 2, ${q(CA_INSPECTION)}, ${q(U_ADMIN)}, null, '2025-04-01 12:31+00', '2025-04-01 12:31+00'),
+      (${q(SAN.F_YARD)}, ${q(T)}, ${q(SITE_YARD)}, null, null, 'FND-2025-000008', 'Pest', 'Droppings by the dock', 'MINOR', 'RESOLVED', null, '[]'::jsonb, '[]'::jsonb, 1, null, null, '2025-04-05 12:00+00', '2025-04-03 12:00+00', '2025-04-05 12:00+00');
+    insert into industrial_sanitation_dust_measurements (id, tenant_id, site_id, inspection_id, finding_id, location_id, measurement_number, surface, dust_depth, unit, dust_depth_inches, exceeds_action_level, action_threshold_inches, is_priority_area, measured_at, created_at) values
+      (${q(SAN.DUST)}, ${q(T)}, ${q(SITE_MILL)}, ${q(SAN.IN_DONE)}, ${q(SAN.F_DUST)}, ${q(SAN.A_LEG)}, 'DUST-2025-000003', 'Beam', 4, 'MM', 0.1575, true, 0.125, true, '2025-04-01 12:20+00', '2025-04-01 12:20+00');
+    insert into industrial_sanitation_chemicals (id, tenant_id, site_id, name, manufacturer, intended_use, concentration, food_contact_approved, restricted_areas, created_at) values
+      (${q(SAN.CH_QUAT)}, ${q(T)}, ${q(SITE_MILL)}, 'Quat  Sanitizer', 'Acme', 'Food contact sanitizer', '200 ppm', true, ${json([SAN.A_LEG])}, '2025-01-04 12:00+00'),
+      (${q(SAN.CH_FOAM)}, ${q(T)}, ${q(SITE_MILL)}, 'Mystery Foam', null, 'Cleaner', null, false, '[]'::jsonb, '2025-01-04 12:01+00');
+    insert into industrial_sanitation_master_schedule (id, tenant_id, site_id, location_id, title, cleaning_task, frequency, frequency_custom, assigned_personnel_id, ppe_required, chemicals_required, verification_method, food_contact_surface, revision_number, status, created_at) values
+      (${q(SAN.MS)}, ${q(T)}, ${q(SITE_MILL)}, ${q(SAN.A_LEG)}, 'Clean leg boot', 'Clean leg boot and pit', 'CUSTOM', 'Every 10 days', ${q(P_PAT)}, ${json(['Gloves', 'Respirator'])}, ${json([SAN.CH_QUAT, SAN.CH_FOAM])}, 'ATP', true, 2, 'ACTIVE', '2025-01-05 12:00+00');
+    insert into industrial_sanitation_cleaning_tasks (id, tenant_id, site_id, master_schedule_id, location_id, task_number, title, status, due_at, assigned_personnel_id, assigned_user_id, started_at, completed_at, chemicals_used, verification_required, created_at, updated_at) values
+      (${q(SAN.T_DONE)}, ${q(T)}, ${q(SITE_MILL)}, ${q(SAN.MS)}, ${q(SAN.A_LEG)}, 'CLN-2025-000004', 'Clean leg boot', 'VERIFIED', '2025-04-10 12:00+00', ${q(P_PAT)}, ${q(U_ADMIN)}, '2025-04-10 11:00+00', '2025-04-10 11:45+00', ${json([{ name: 'Quat Sanitizer' }])}, true, '2025-04-09 12:00+00', '2025-04-10 13:00+00'),
+      (${q(SAN.T_OPEN)}, ${q(T)}, ${q(SITE_MILL)}, ${q(SAN.MS)}, null, 'CLN-2025-000005', 'Clean leg boot', 'SCHEDULED', '2025-04-20 12:00+00', null, null, null, null, '[]'::jsonb, true, '2025-04-11 12:00+00', '2025-04-11 12:00+00');
+    insert into industrial_sanitation_verifications (id, tenant_id, site_id, cleaning_task_id, inspection_id, method, result, verified_by_user_id, verified_at, result_data, created_at) values
+      (${q(SAN.V_TASK)}, ${q(T)}, ${q(SITE_MILL)}, ${q(SAN.T_DONE)}, null, 'ATP', 'PASS', ${q(U_ADMIN)}, '2025-04-10 13:00+00', ${json({ rlu: 40 })}, '2025-04-10 13:00+00'),
+      (${q(SAN.V_INSP)}, ${q(T)}, ${q(SITE_MILL)}, null, ${q(SAN.IN_DONE)}, 'VISUAL', 'PASS', ${q(U_ADMIN)}, '2025-04-01 13:00+00', '{}'::jsonb, '2025-04-01 13:00+00');
+    insert into industrial_sanitation_spills (id, tenant_id, site_id, spill_number, building, area, product, status, photos_json, reported_by_user_id, reported_at, cleaned_at, verified_at, corrective_action_id, created_at, updated_at) values
+      (${q(SAN.SPILL)}, ${q(T)}, ${q(SITE_MILL)}, 'SPILL-2025-000001', 'Mill', 'Bay 2', 'Corn', 'CLOSED', ${json([REFUSAL_SIGNATURE])}, ${q(U_ADMIN)}, '2025-05-01 12:00+00', '2025-05-01 13:00+00', '2025-05-01 14:00+00', ${q(CA_MANUAL)}, '2025-05-01 12:00+00', '2025-05-01 15:00+00');
+    insert into industrial_sanitation_pest_devices (id, tenant_id, site_id, device_number, qr_token, device_type, pest_type, building, area, service_frequency, status, created_at) values
+      (${q(SAN.PD)}, ${q(T)}, ${q(SITE_YARD)}, 'PD-0001', 'tok-${RUN}', 'BAIT', 'MICE', 'Warehouse', 'North wall', 'WEEKLY', 'ACTIVE', '2025-01-06 12:00+00');
+    insert into industrial_sanitation_pest_findings (id, tenant_id, site_id, device_id, activity_level, number_observed, droppings, observed_at, reported_by_user_id, created_at) values
+      (${q(SAN.PC)}, ${q(T)}, ${q(SITE_YARD)}, ${q(SAN.PD)}, 'MEDIUM', 2, true, '2025-04-15 12:00+00', ${q(U_ADMIN)}, '2025-04-15 12:00+00');
+    insert into industrial_sanitation_environmental_samples (id, tenant_id, site_id, sample_number, sample_point, sample_type, collected_at, collected_by_user_id, result, pass_fail, status, created_at, updated_at) values
+      (${q(SAN.EM)}, ${q(T)}, ${q(SITE_MILL)}, 'EM-2025-000002', 'Leg boot door', 'ATP', '2025-04-16 12:00+00', ${q(U_ADMIN)}, '450 RLU', 'FAIL', 'COMPLETED', '2025-04-16 12:00+00', '2025-04-17 12:00+00');
+    insert into industrial_sanitation_compressed_air_requests (id, tenant_id, site_id, request_number, area_identified, equipment_status_confirmed, ignition_sources_addressed, other_ignition_controlled, status, requested_by_user_id, approved_by_user_id, approved_at, created_at) values
+      (${q(SAN.AIR)}, ${q(T)}, ${q(SITE_MILL)}, 'CAIR-2025-000001', 'Head house beams', true, true, true, 'APPROVED', ${q(U_ADMIN)}, ${q(U_ADMIN)}, '2025-04-18 12:00+00', '2025-04-18 11:00+00'),
+      (${q(SAN.AIR_BAD)}, ${q(T)}, ${q(SITE_MILL)}, 'CAIR-2025-000002', 'Gallery', true, false, false, 'APPROVED', ${q(U_ADMIN)}, ${q(U_ADMIN)}, '2025-04-19 12:00+00', '2025-04-19 11:00+00');
+    insert into industrial_sanitation_concern_reports (id, tenant_id, site_id, concern_type, description, status, finding_id, reported_by_user_id, reported_at, created_at) values
+      (${q(SAN.CON)}, ${q(T)}, ${q(SITE_YARD)}, 'PESTS', 'Droppings by the dock door', 'CONVERTED', ${q(SAN.F_YARD)}, ${q(U_ADMIN)}, '2025-04-03 11:00+00', '2025-04-03 11:00+00');
+  `)
+}
+
 // ---------------------------------------------------------------------------
 // 2.0 company (as Creator makes one: the six tenant roles)
 // ---------------------------------------------------------------------------
@@ -718,6 +787,9 @@ const seedTarget = () => {
     -- A LOTO procedure 2.0 already has, numbered like the pump's 1.0 procedure.
     insert into public.forge_loto_procedures (organization_id, procedure_number, asset_id, title)
     select ${q(ORG)}, 'LOTO-7', id, 'Scale lockout' from public.forge_assets where organization_id = ${q(ORG)} and asset_number = 'AST-000001';
+    -- The chemical 1.0's sanitation chemical "Quat Sanitizer" is matched to (2.0 approves sanitation chemicals from its inventory).
+    select set_config('forge.chemical_workflow', 'on', false);
+    insert into public.forge_chemicals (organization_id, chemical_number, product_name, manufacturer, status) values (${q(ORG)}, 'CHM-1X-${RUN}', 'Quat Sanitizer', 'ACME', 'approved');
     -- A QR code 2.0 already has, numbered like the pump's 1.0 sticker.
     insert into public.forge_qr_codes (organization_id, qr_number, name, target_type, target_id, default_action)
     select ${q(ORG)}, 'QR-000001', 'Yard gate', 'location', id, 'scan_menu' from public.locations where organization_id = ${q(ORG)} and name = 'North Yard';
@@ -750,7 +822,7 @@ const cleanup = () => {
 
   try {
     asSuperuser(`begin; set local session_replication_role = replica;
-      ${['industrial_qr_link_audit_events', 'industrial_qr_link_scan_events', 'qr_link_versions', 'qr_links', 'industrial_scan_qr_codes', 'industrial_loto_records', 'industrial_loto_procedure_revisions', 'industrial_loto_steps', 'industrial_loto_isolation_points', 'industrial_loto_energy_sources', 'industrial_loto_procedures', 'industrial_equipment', 'industrial_personnel_disciplinary_actions', 'industrial_training_completions', 'industrial_training_assignment_assignees', 'industrial_training_assignments', 'industrial_training_sources', 'industrial_training_records', 'industrial_supply_audit_log', 'industrial_supply_recall_events', 'industrial_supply_settings', 'industrial_supply_inspections', 'industrial_supply_kit_items', 'industrial_supply_kits', 'industrial_supply_request_events', 'industrial_supply_request_items', 'industrial_supply_requests', 'industrial_supply_count_items', 'industrial_supply_counts', 'industrial_supply_receipts', 'industrial_supply_purchase_order_items', 'industrial_supply_purchase_orders', 'industrial_supply_transfers', 'industrial_supply_transactions', 'industrial_supply_employee_assignments', 'industrial_supply_serials', 'industrial_supply_lots', 'industrial_supply_location_inventory', 'industrial_supply_item_variants', 'industrial_supply_items', 'industrial_supply_vendors', 'industrial_supply_locations', 'industrial_supply_categories', 'industrial_form_submissions', 'industrial_form_definitions', 'industrial_corrective_actions', 'forge_documents', 'industrial_osha_cases', 'industrial_incidents', 'industrial_personnel', 'industrial_positions', 'industrial_employment_types', 'industrial_departments', 'industrial_sites', 'membership_role_assignments', 'roles', 'user_tenant_memberships', 'authentication_identities', 'users', 'persons', 'tenant_settings']
+      ${['industrial_sanitation_concern_reports', 'industrial_sanitation_compressed_air_requests', 'industrial_sanitation_environmental_samples', 'industrial_sanitation_pest_findings', 'industrial_sanitation_pest_devices', 'industrial_sanitation_spills', 'industrial_sanitation_verifications', 'industrial_sanitation_cleaning_tasks', 'industrial_sanitation_master_schedule', 'industrial_sanitation_chemicals', 'industrial_sanitation_dust_measurements', 'industrial_sanitation_findings', 'industrial_sanitation_inspections', 'industrial_sanitation_templates', 'industrial_sanitation_locations', 'industrial_sanitation_zones', 'industrial_sanitation_facility_profiles', 'industrial_qr_link_audit_events', 'industrial_qr_link_scan_events', 'qr_link_versions', 'qr_links', 'industrial_scan_qr_codes', 'industrial_loto_records', 'industrial_loto_procedure_revisions', 'industrial_loto_steps', 'industrial_loto_isolation_points', 'industrial_loto_energy_sources', 'industrial_loto_procedures', 'industrial_equipment', 'industrial_personnel_disciplinary_actions', 'industrial_training_completions', 'industrial_training_assignment_assignees', 'industrial_training_assignments', 'industrial_training_sources', 'industrial_training_records', 'industrial_supply_audit_log', 'industrial_supply_recall_events', 'industrial_supply_settings', 'industrial_supply_inspections', 'industrial_supply_kit_items', 'industrial_supply_kits', 'industrial_supply_request_events', 'industrial_supply_request_items', 'industrial_supply_requests', 'industrial_supply_count_items', 'industrial_supply_counts', 'industrial_supply_receipts', 'industrial_supply_purchase_order_items', 'industrial_supply_purchase_orders', 'industrial_supply_transfers', 'industrial_supply_transactions', 'industrial_supply_employee_assignments', 'industrial_supply_serials', 'industrial_supply_lots', 'industrial_supply_location_inventory', 'industrial_supply_item_variants', 'industrial_supply_items', 'industrial_supply_vendors', 'industrial_supply_locations', 'industrial_supply_categories', 'industrial_form_submissions', 'industrial_form_definitions', 'industrial_corrective_actions', 'forge_documents', 'industrial_osha_cases', 'industrial_incidents', 'industrial_personnel', 'industrial_positions', 'industrial_employment_types', 'industrial_departments', 'industrial_sites', 'membership_role_assignments', 'roles', 'user_tenant_memberships', 'authentication_identities', 'users', 'persons', 'tenant_settings']
         .map(table => `delete from ${table} where tenant_id in (${q(T)}, ${q(OTHER_T)});`)
         .join('\n')}
       delete from tenants where id in (${q(T)}, ${q(OTHER_T)});
@@ -778,6 +850,7 @@ const main = () => {
   }
 
   seedSource()
+  seedSanitation()
   seedTarget()
 
   // inventory: a draft mapping to review
@@ -986,6 +1059,78 @@ const main = () => {
     'writeup.pdf|forge-1x-documents|document|Write-up from Forge 1.0|forge_1x',
     'the write-up stays where 1.0 stored it'
   )
+
+  // sanitation: placed by area or site, 1.0's numbers kept, photos as evidence on the record, records closed as in 1.0
+  assert.deepEqual(report.counts.sanitation, { source: 26, copied: 0, toCopy: 22, skipped: 4 })
+  for (const expected of [
+    /Not copied: it has no site or zone that says where it is/,
+    /Not copied: "Mystery Foam" isn't one product in 2\.0's chemical inventory/,
+    /Not copied: it isn't on a cleaning task/,
+    /Not copied: 1\.0 has it approved without the equipment and ignition checks/,
+    /Its zone is at another 2\.0 location; it is copied without a zone/,
+    /Its frequency "Every 10 days" isn't one 2\.0 has/,
+    /2\.0 links corrective actions to findings/
+  ])
+    assert.match(notes, expected)
+  const sanLink = (table, sourceId) => linkOf(`industrial_sanitation_${table}`, sourceId)
+  const legArea = sanLink('locations', SAN.A_LEG)
+  const inspection = sanLink('inspections', SAN.IN_DONE)
+
+  assert.equal(one(`select concat_ws('|', l.name, array_to_string(p.facility_types, ','), p.dust_threshold_in, p.dust_unit) from forge_sanitation_profiles p join locations l on l.id = p.location_id where p.organization_id = ${q(ORG)}`), 'Main Mill|Grain Elevator,Pet food|0.1250|in')
+  assert.equal(one(`select concat_ws('|', z.code, l.name) from forge_sanitation_zones z join locations l on l.id = z.location_id where z.id = ${q(sanLink('zones', SAN.Z_CO))}`), 'CO|Main Mill', 'a company-wide 1.0 zone goes where its areas are')
+  assert.equal(one(`select concat_ws('|', name, area_type, building, floor_area, is_priority, zone_id = ${q(sanLink('zones', SAN.Z_CO))}) from forge_sanitation_areas where id = ${q(legArea)}`), 'Leg 1|bin_silo|Mill|Head house|t|t')
+  assert.equal(one(`select zone_id is null from forge_sanitation_areas where id = ${q(sanLink('locations', SAN.A_DOCK))}`), 't')
+  assert.equal(one(`select concat_ws('|', category, version, sections->0->'questions'->0->>'riskLevel') from forge_sanitation_templates where id = ${q(sanLink('templates', SAN.TPL))}`), 'preop|3|critical')
+  assert.equal(
+    one(`select concat_ws('|', inspection_number, status, compliance_status, score_percent, failed_count, is_preop, template_id = ${q(sanLink('templates', SAN.TPL))}, area_id = ${q(legArea)}, signature->>'kind', signature->>'name', jsonb_array_length(sections)) from forge_sanitation_inspections where id = ${q(inspection)}`),
+    'SAN-2025-000005|completed|production_hold|0.0|1|t|t|t|drawn|Dana Reyes|2',
+    'scored as 2.0 scores (a failed pre-op holds production); the retired question kept in its own section'
+  )
+  const dustQuestion = one(`select k from forge_sanitation_inspections, jsonb_object_keys(responses) k where id = ${q(inspection)} and responses->k->>'answer' = 'fail'`)
+
+  assert.match(dustQuestion, /^[a-z0-9][a-z0-9_-]*$/)
+  assert.equal(one(`select jsonb_array_length(responses->${q(dustQuestion)}->'photos') from forge_sanitation_inspections where id = ${q(inspection)}`), '2')
+  assert.deepEqual(
+    rows(`select concat_ws('|', e.storage_bucket, e.description, 'x' || substr(p, 1, 3)) from forge_sanitation_inspections i, jsonb_array_elements_text(i.responses->${q(dustQuestion)}->'photos') p join forge_record_evidence e on e.id = substr(p, 4)::uuid where i.id = ${q(inspection)} and e.resource_type = 'sanitation_inspection' and e.resource_id = i.id order by e.storage_bucket`),
+    ['forge-1x-documents|Inspection photo from Forge 1.0|x1x:', 'forge-evidence|Inspection photo from Forge 1.0|x1x:'],
+    'photos listed as 1x:<evidence id>: the uploaded one and the one 1.0 stored'
+  )
+  assert.equal(one(`select count(*) from forge_record_evidence where resource_type = 'sanitation_inspection' and resource_id = ${q(inspection)} and storage_bucket = 'forge-1x-documents' and storage_path = ${q(SAN_PHOTO_KEY())}`), '1')
+  assert.equal(one(`select concat_ws('|', status, template_id is null, jsonb_array_length(sections), l.name) from forge_sanitation_inspections i join locations l on l.id = i.location_id where i.id = ${q(sanLink('inspections', SAN.IN_OPEN))}`), 'in_progress|t|1|North Yard')
+
+  const dustFinding = sanLink('findings', SAN.F_DUST)
+
+  assert.equal(
+    one(`select concat_ws('|', d.measurement_number, d.depth_in, d.exceeds, d.inspection_id = ${q(inspection)}, d.finding_id = ${q(dustFinding)}) from forge_sanitation_dust d where d.id = ${q(sanLink('dust_measurements', SAN.DUST))}`),
+    'DUST-2025-000003|0.1575|t|t|t'
+  )
+  assert.equal(
+    one(`select concat_ws('|', finding_number, severity, status, is_recurring, capa_id = ${q(linkOf('industrial_corrective_actions', CA_INSPECTION))}, dust_id is not null, array_to_string(regulation_refs, ',')) from forge_sanitation_findings where id = ${q(dustFinding)}`),
+    'FND-2025-000007|critical|open|t|t|t|OSHA 1910.272(j)(2)'
+  )
+  assert.equal(one(`select concat_ws('|', status, close_note) from forge_sanitation_findings where id = ${q(sanLink('findings', SAN.F_YARD))}`), 'closed|Closed in Forge 1.0.')
+  assert.equal(one(`select concat_ws('|', c.purpose, c.food_contact_approved, cardinality(c.restricted_area_ids), k.product_name) from forge_sanitation_chemicals c join forge_chemicals k on k.id = c.chemical_id where c.id = ${q(sanLink('chemicals', SAN.CH_QUAT))}`), 'sanitizer|t|1|Quat Sanitizer')
+  assert.equal(
+    one(`select concat_ws('|', frequency, verification_method, array_to_string(ppe, ','), cardinality(chemical_ids), assigned_personnel_id = ${q(pat)}, food_contact) from forge_sanitation_schedules where id = ${q(sanLink('master_schedule', SAN.MS))}`),
+    'monthly|atp|Gloves,Respirator|1|t|t'
+  )
+  assert.equal(one(`select concat_ws('|', task_number, status, signature->>'name', schedule_id is not null, completed_by is not null) from forge_sanitation_tasks where id = ${q(sanLink('cleaning_tasks', SAN.T_DONE))}`), 'CLN-2025-000004|verified|Dana Reyes|t|t')
+  assert.equal(one(`select concat_ws('|', status, area_id is null) from forge_sanitation_tasks where id = ${q(sanLink('cleaning_tasks', SAN.T_OPEN))}`), 'scheduled|f', "a task without an area takes its schedule's")
+  assert.equal(one(`select concat_ws('|', method, result, atp_rlu) from forge_sanitation_verifications where id = ${q(sanLink('verifications', SAN.V_TASK))}`), 'atp|pass|40')
+  const spill = sanLink('spills', SAN.SPILL)
+
+  assert.equal(one(`select concat_ws('|', spill_number, status, exact_location, close_note, cardinality(photos), photos[1] like '1x:%') from forge_sanitation_spills where id = ${q(spill)}`), 'SPILL-2025-000001|closed|Mill - Bay 2|Closed in Forge 1.0.|1|t')
+  assert.equal(one(`select storage_bucket from forge_record_evidence where resource_type = 'sanitation_spill' and resource_id = ${q(spill)}`), 'forge-evidence', 'a data URL photo is uploaded')
+  assert.equal(one(`select concat_ws('|', device_number, device_type, target_pest, placement, service_frequency) from forge_sanitation_pest_devices where id = ${q(sanLink('pest_devices', SAN.PD))}`), 'PD-0001|bait_station|rodent|Warehouse - North wall|weekly')
+  assert.equal(one(`select concat_ws('|', activity_level, pest_category, number_observed, droppings, device_id is not null) from forge_sanitation_pest_checks where id = ${q(sanLink('pest_findings', SAN.PC))}`), 'moderate|other|2|t|t')
+  assert.equal(one(`select concat_ws('|', sample_number, sample_type, status, result) from forge_sanitation_samples where id = ${q(sanLink('environmental_samples', SAN.EM))}`), 'EM-2025-000002|atp|failed|450 RLU')
+  assert.equal(one(`select concat_ws('|', request_number, status, decided_by is not null) from forge_sanitation_air_requests where id = ${q(sanLink('compressed_air_requests', SAN.AIR))}`), 'CAIR-2025-000001|approved|t')
+  assert.equal(one(`select concat_ws('|', concern_type, status, finding_id = ${q(sanLink('findings', SAN.F_YARD))}, concern_number like 'CON-%') from forge_sanitation_concerns where id = ${q(sanLink('concern_reports', SAN.CON))}`), 'pest|converted|t|t')
+  assert.deepEqual(
+    rows(`select kind || ':' || year || ':' || last_value from forge_sanitation_counters where organization_id = ${q(ORG)} and kind in ('SAN', 'FND', 'DUST', 'CLN') order by kind`),
+    ['CLN:2025:5', 'DUST:2025:3', 'FND:2025:8', 'SAN:2025:6'],
+    "2.0's numbering moves past the copied numbers"
+  )
   assert.deepEqual(report.counts.corrective_actions, { source: 4, copied: 0, toCopy: 4, skipped: 1 })
 
   // corrective actions: numbered in the order raised, around the number 2.0 already used
@@ -1159,7 +1304,7 @@ const main = () => {
   assert.match(plan, new RegExp(`NEEDS A DECISION before switching osha: 1 recordable OSHA case\\(s\\)[^]*industrial_osha_cases ${C_UNPLACED_RECORDABLE}`))
 
   // inline photos: stored as evidence on the CAPA and the submission; uploaded ones are in 2.0's storage
-  assert.deepEqual(report.counts.photos, { source: 7, copied: 0, toCopy: 5, skipped: 2 }, 'the close-out repeat of a photo counts once')
+  assert.deepEqual(report.counts.photos, { source: 10, copied: 0, toCopy: 8, skipped: 2 }, 'the close-out repeat of a photo counts once')
   const inspectionCapa = linkOf('industrial_corrective_actions', CA_INSPECTION)
   const photoRows = rows(`select concat_ws('|', file_name, storage_bucket, content_type, size_bytes, evidence_type, description, uploaded_by is null, source_system, storage_path) from forge_record_evidence where resource_type = 'corrective_action' and resource_id = ${q(inspectionCapa)} order by file_name`)
 
@@ -1472,13 +1617,14 @@ const main = () => {
   assert.match(again, /supplies\s+41\s+37\s+0\s+4/)
   assert.match(again, /training\s+15\s+11\s+0\s+6/, 'the merged course is not copied again')
   assert.match(again, /training_people\s+1\s+1\s+0\s+0/, 'the person added for training records is not added twice')
-  assert.match(again, /photos\s+7\s+5\s+0\s+2/)
+  assert.match(again, /photos\s+10\s+8\s+0\s+2/)
   assert.match(again, /certificates\s+3\s+2\s+0\s+1/)
   assert.equal(one(`select jsonb_array_length(answers->'photos') from forge_form_submissions where id = ${q(linkOf('industrial_form_submissions', S_SIGN))}`), '1', 'the photo answer is not added twice')
 
   assert.match(again, /incidents\s+4\s+4\s+0\s+1/)
   assert.match(again, /files\s+7\s+3\s+0\s+4/)
   assert.match(again, /discipline\s+4\s+3\s+0\s+1/)
+  assert.match(again, /sanitation\s+26\s+22\s+0\s+4/)
   assert.match(again, /corrective_actions\s+4\s+4\s+0\s+1/)
   assert.equal(one(`select count(*) from forge_corrective_actions where organization_id = ${q(ORG)}`), '5')
   assert.match(again, /forms\s+8\s+8\s+0\s+2/)

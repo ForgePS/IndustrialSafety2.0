@@ -73,7 +73,7 @@ export const queueSanitationNotice = async ({
   resource: { type: string; id: string }
   notice: { title: string; body: string; link: string }
   recipients: string[]
-  actorUserId: string
+  actorUserId: string | null
 }) => {
   const to = [...new Set(recipients.filter(Boolean))]
 

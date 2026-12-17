@@ -28,7 +28,9 @@ export const QR_TARGET_TYPE_LABELS: Record<ScanTargetType, string> = {
   warehouse_rack: 'Warehouse rack',
   warehouse_dock: 'Dock door',
   mfg_line: 'Production line',
-  supply_station: 'Supply request station'
+  supply_station: 'Supply request station',
+  sanitation_area: 'Sanitation area',
+  pest_device: 'Pest device'
 }
 
 /** Actions an asset QR can open straight away; location, form and vehicle QRs always open the scan menu. */
@@ -100,6 +102,10 @@ export const scanRecordHref = (recordType: string | null | undefined, recordId: 
       return '/supplies/stations/' + recordId
     case 'supply_request':
       return '/supplies/requests/' + recordId
+    case 'sanitation_area':
+      return '/sanitation/areas/' + recordId
+    case 'pest_device':
+      return '/sanitation/pests/' + recordId
     default:
       return null
   }
@@ -124,7 +130,9 @@ export const SCAN_RECORD_TYPE_LABELS: Record<string, string> = {
   warehouse_dock_check: 'Dock check',
   mfg_line: 'Production line',
   supply_station: 'Supply request station',
-  supply_request: 'Supply request'
+  supply_request: 'Supply request',
+  sanitation_area: 'Sanitation area',
+  pest_device: 'Pest device'
 }
 
 export type QrScanSummary = {

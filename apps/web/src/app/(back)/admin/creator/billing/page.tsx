@@ -1,4 +1,5 @@
 // Next Imports
+import Link from 'next/link'
 import type { Metadata } from 'next'
 
 // Third-party Imports
@@ -16,13 +17,11 @@ const Page = () => {
       </div>
       <Card>
         <CardHeader>
-          <CardTitle>Foundation active</CardTitle>
-          <CardDescription>This section is now part of the Creator control-plane build.</CardDescription>
+          <CardTitle>Not built yet</CardTitle>
+          <CardDescription>This Creator area has no screens yet. Nothing here is saved or applied.</CardDescription>
         </CardHeader>
         <CardContent>
-          <p className='text-textSecondary text-sm'>
-            Database structures for this area are being introduced first so the UI can be built against stable multi-tenant rules rather than hard-coded demo data.
-          </p>
+          <p className='text-textSecondary text-sm'>A company&apos;s plan is set under <Link className='text-primary' href='/admin/creator/subscriptions'>Plans & Subscriptions</Link>.</p>
         </CardContent>
       </Card>
     </div>
