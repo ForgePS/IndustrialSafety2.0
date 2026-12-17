@@ -268,7 +268,8 @@ const cli = (args, { fail = false, env = {} } = {}) => {
     const output = execFileSync(process.execPath, ['--experimental-strip-types', '--no-warnings', CLI, ...args, '--tenant', T, '--org', ORG, ...SOURCE_ARGS, '--out', OUT], {
       encoding: 'utf8',
       stdio: ['pipe', 'pipe', 'pipe'],
-      env: { ...process.env, FORGE_2X_EVIDENCE_STORE: EVIDENCE, FORGE_S3_BUCKET: '', ...env }
+      // LOTO procedures read one at a time, so the batched reading of their whole rows runs across batches.
+      env: { ...process.env, FORGE_2X_EVIDENCE_STORE: EVIDENCE, FORGE_S3_BUCKET: '', FORGE_COPY_LOTO_BATCH: '1', ...env }
     })
 
     if (fail) assert.fail(`Expected ${args[0]} to fail:\n${output}`)
@@ -1440,6 +1441,11 @@ const main = () => {
   const lotoPhotoFile = path.join(EVIDENCE, 'forge-loto', ...lotoPhotos[0].split('|').pop().split('/'))
 
   assert.equal(fs.readFileSync(lotoPhotoFile).toString('base64'), PNG, "the photo is in 2.0's forge-loto storage")
+  const pumpSnapshot = one(`select snapshot::text from forge_legacy_links where organization_id = ${q(ORG)} and source_table = 'industrial_loto_procedures' and source_id = ${q(LP_PUMP)}`)
+
+  assert.ok(!pumpSnapshot.includes(PNG), "the procedure's link keeps its 1.0 row without the inline photos")
+  assert.match(pumpSnapshot, /data:image\/png;base64,\(photo left out of this snapshot\)/)
+  assert.match(pumpSnapshot, /Pump 3 from the east/, 'and with the rest of its payload')
   assert.equal(one(`select next_value from forge_loto_sequences where organization_id = ${q(ORG)}`), '9')
   const againReport = JSON.parse(fs.readFileSync(fs.readdirSync(OUT).filter(name => name.includes('-apply-') && name.endsWith('.json')).map(name => path.join(OUT, name)).sort().pop(), 'utf8'))
   const againNotes = againReport.problems.map(item => item.message).join('\n')
