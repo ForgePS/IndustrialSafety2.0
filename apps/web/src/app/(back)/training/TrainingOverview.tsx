@@ -1,6 +1,6 @@
 'use client'
 
-import { useMemo, useState, useTransition } from 'react'
+import { useDeferredValue, useMemo, useState, useTransition } from 'react'
 
 import Link from 'next/link'
 import { usePathname } from 'next/navigation'
@@ -69,6 +69,22 @@ const STATUS_OPTIONS: Array<{ key: AssignmentStatusFilter; label: string }> = [
   { key: 'all', label: 'All statuses' }
 ]
 
+// A real company has thousands of assignments and completions. Drawing every row (each assignment with its own manage
+// buttons) froze the browser, so each list shows this many rows and grows on request; counts and filters cover all rows.
+const ROWS_STEP = 100
+
+const ShowMore = ({ shown, total, onMore, testId }: { shown: number; total: number; onMore: () => void; testId: string }) =>
+  total > shown ? (
+    <div className='flex flex-wrap items-center justify-center gap-3 border-t p-4 text-sm' data-testid={testId}>
+      <span className='text-textSecondary'>
+        Showing {shown} of {total}
+      </span>
+      <Button size='sm' variant='outline' onClick={onMore}>
+        Show {Math.min(ROWS_STEP, total - shown)} more
+      </Button>
+    </div>
+  ) : null
+
 const field = 'border-input bg-card h-[38px] max-w-full rounded-md border px-3 text-sm'
 
 const personName = (item: { forge_personnel: Assignment['forge_personnel'] }) =>
@@ -124,8 +140,12 @@ const TrainingOverview = ({
   const [filters, setFilters] = useState<AssignmentFilters>(initialFilters)
   const [courseList, setCourseList] = useState<CourseListFilter>(initialCourseList)
   const [pending, startTransition] = useTransition()
+  const [assignmentRows, setAssignmentRows] = useState(ROWS_STEP)
+  const [completionRows, setCompletionRows] = useState(ROWS_STEP)
 
-  const q = search.trim().toLowerCase()
+  // Typing updates the box at once; the lists catch up when React has time, so a keystroke never waits on them.
+  const q = useDeferredValue(search.trim().toLowerCase())
+  const deferredFilters = useDeferredValue(filters)
 
   // Keeps the filters in the URL so a filtered list can be shared or reloaded. The native history API updates the
   // address without a server round trip (all rows are already loaded).
@@ -147,6 +167,7 @@ const TrainingOverview = ({
     const next = { ...filters, ...patch }
 
     setFilters(next)
+    setAssignmentRows(ROWS_STEP)
     syncUrl(next, courseList)
   }
 
@@ -189,11 +210,11 @@ const TrainingOverview = ({
           employeeNumber: item.forge_personnel?.employee_number || null,
           courseTitle: item.forge_training_courses?.title || ''
         })),
-        filters,
+        deferredFilters,
         todayIso,
         groupMembers
       ),
-    [assignments, filters, groupMembers, todayIso]
+    [assignments, deferredFilters, groupMembers, todayIso]
   )
 
   const allCourses = useMemo(() => [...courses, ...archivedCourses].sort((a, b) => a.title.localeCompare(b.title)), [archivedCourses, courses])
@@ -290,7 +311,11 @@ const TrainingOverview = ({
         <CardContent className='p-5'>
           <div className='relative'>
             <TbSearch className='text-textSecondary absolute left-3 top-1/2 -translate-y-1/2' />
-            <Input value={search} onChange={event => setSearch(event.target.value)} placeholder='Search courses and completions...' className='pl-10' />
+            <Input value={search} onChange={event => {
+                setSearch(event.target.value)
+                setCompletionRows(ROWS_STEP)
+              }}
+              placeholder='Search courses and completions...' className='pl-10' />
           </div>
         </CardContent>
       </Card>
@@ -414,7 +439,7 @@ const TrainingOverview = ({
           </TableHeader>
           <TableBody>
             {filteredAssignments.length ? (
-              filteredAssignments.map(item => {
+              filteredAssignments.slice(0, assignmentRows).map(item => {
                 const late = assignmentOverdue(item, todayIso)
 
                 return (
@@ -454,6 +479,12 @@ const TrainingOverview = ({
             )}
           </TableBody>
         </Table>
+        <ShowMore
+          shown={Math.min(assignmentRows, filteredAssignments.length)}
+          total={filteredAssignments.length}
+          onMore={() => setAssignmentRows(rows => rows + ROWS_STEP)}
+          testId='assignments-show-more'
+        />
       </Card>
 
       <Card>
@@ -474,7 +505,7 @@ const TrainingOverview = ({
           </TableHeader>
           <TableBody>
             {filteredCompletions.length ? (
-              filteredCompletions.map(item => (
+              filteredCompletions.slice(0, completionRows).map(item => (
                 <TableRow key={item.id}>
                   <TableCell>{personName(item)}</TableCell>
                   <TableCell>{item.forge_training_courses?.title || 'Unknown course'}</TableCell>
@@ -505,6 +536,12 @@ const TrainingOverview = ({
             )}
           </TableBody>
         </Table>
+        <ShowMore
+          shown={Math.min(completionRows, filteredCompletions.length)}
+          total={filteredCompletions.length}
+          onMore={() => setCompletionRows(rows => rows + ROWS_STEP)}
+          testId='completions-show-more'
+        />
       </Card>
     </div>
   )
