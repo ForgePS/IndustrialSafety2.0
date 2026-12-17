@@ -6,11 +6,11 @@ import { useRouter } from 'next/navigation'
 import { Button } from '@repo/ui/components/ui/button'
 import { toast } from '@repo/ui/utils/toast'
 
-import { addStandardZones, archiveArea, archiveTemplate, archiveZone } from '@/app/(back)/sanitation/actions'
+import { addStandardZones, archiveArea, archiveChemical, archiveSchedule, archiveTemplate, archiveZone, generateDueTasks } from '@/app/(back)/sanitation/actions'
 
 /** Port slice 30a: small one-click Sanitation actions (archive, standard zones, print). */
 
-const ARCHIVE = { zone: archiveZone, area: archiveArea, template: archiveTemplate } as const
+const ARCHIVE = { zone: archiveZone, area: archiveArea, template: archiveTemplate, schedule: archiveSchedule, chemical: archiveChemical } as const
 
 export const ArchiveButton = ({ kind, id, name, redirectTo }: { kind: keyof typeof ARCHIVE; id: string; name: string; redirectTo: string }) => {
   const router = useRouter()
@@ -70,3 +70,29 @@ export const PrintButton = () => (
     Print
   </Button>
 )
+
+/** Port slice 30b: make the due cleaning tasks now (the hourly run does the same). */
+export const GenerateTasksButton = () => {
+  const router = useRouter()
+  const [pending, startTransition] = useTransition()
+
+  return (
+    <Button
+      type='button'
+      variant='outline'
+      disabled={pending}
+      data-generate-tasks
+      onClick={() =>
+        startTransition(async () => {
+          const result = await generateDueTasks()
+
+          if (result.error) return void toast('error', result.error)
+          toast('success', result.message || 'Done.')
+          router.refresh()
+        })
+      }
+    >
+      {pending ? 'Making tasks…' : 'Make due tasks now'}
+    </Button>
+  )
+}

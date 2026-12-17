@@ -97,6 +97,8 @@ export type ScanTarget =
       locationName: string | null
       divisionId: null
     }
+  | { type: 'sanitation_area'; id: string; name: string; zoneName: string | null; locationId: string; locationName: string | null; divisionId: null }
+  | { type: 'pest_device'; id: string; name: string; number: string; status: string; locationId: string; locationName: string | null; divisionId: null }
 
 /** The target fields buildScanActions needs (asset status, or vehicle status and DOT regulation). */
 export const scanMenuTargetInput = (target: ScanTarget) => ({
@@ -105,7 +107,8 @@ export const scanMenuTargetInput = (target: ScanTarget) => ({
   vehicleDotRegulated: target.type === 'vehicle' ? target.dotRegulated : null,
   warehouseStatus: target.type === 'warehouse_rack' || target.type === 'warehouse_dock' ? target.status : null,
   mfgStatus: target.type === 'mfg_line' ? target.status : null,
-  supplyStationStatus: target.type === 'supply_station' ? target.status : null
+  supplyStationStatus: target.type === 'supply_station' ? target.status : null,
+  sanitationActive: target.type === 'sanitation_area' || (target.type === 'pest_device' && target.status === 'active')
 })
 
 /**
@@ -259,6 +262,50 @@ export const loadScanTarget = async (qr: ScanQr): Promise<ScanTarget | null> => 
 
     return data && !data.archived_at
       ? { type: 'warehouse_dock', id: data.id, name: `Dock door ${data.door_number}`, number: data.door_number, status: data.status, locationId: data.location_id, locationName: data.locations?.name || null, divisionId: null }
+      : null
+  }
+
+  // Port slice 30c: a sanitation area or pest device (archived ones are gone).
+  if (qr.targetType === 'sanitation_area') {
+    const { data } = await supabase
+      .from('forge_sanitation_areas')
+      .select('id, name, archived_at, location_id, locations(name), forge_sanitation_zones(name)')
+      .eq('organization_id', qr.organizationId)
+      .eq('id', qr.targetId)
+      .maybeSingle()
+
+    return data && !data.archived_at
+      ? {
+          type: 'sanitation_area',
+          id: data.id,
+          name: data.name,
+          zoneName: data.forge_sanitation_zones?.name || null,
+          locationId: data.location_id,
+          locationName: data.locations?.name || null,
+          divisionId: null
+        }
+      : null
+  }
+
+  if (qr.targetType === 'pest_device') {
+    const { data } = await supabase
+      .from('forge_sanitation_pest_devices')
+      .select('id, device_number, placement, status, archived_at, location_id, locations(name)')
+      .eq('organization_id', qr.organizationId)
+      .eq('id', qr.targetId)
+      .maybeSingle()
+
+    return data && !data.archived_at
+      ? {
+          type: 'pest_device',
+          id: data.id,
+          name: data.placement || data.device_number,
+          number: data.device_number,
+          status: data.status,
+          locationId: data.location_id,
+          locationName: data.locations?.name || null,
+          divisionId: null
+        }
       : null
   }
 

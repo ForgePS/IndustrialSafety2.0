@@ -21,7 +21,15 @@ export const MFG_SCAN_TARGET_TYPES = ['mfg_line'] as const
 
 /** Port slice 28b: safety supply request stations, made from the station page (not offered in the generic QR form). */
 export const SUPPLY_SCAN_TARGET_TYPES = ['supply_station'] as const
-export type ScanTargetType = (typeof SCAN_TARGET_TYPES)[number] | (typeof WAREHOUSE_SCAN_TARGET_TYPES)[number] | (typeof MFG_SCAN_TARGET_TYPES)[number] | (typeof SUPPLY_SCAN_TARGET_TYPES)[number]
+
+/** Port slice 30c: sanitation area and pest device stickers, made from the area and device pages. */
+export const SANITATION_SCAN_TARGET_TYPES = ['sanitation_area', 'pest_device'] as const
+export type ScanTargetType =
+  | (typeof SCAN_TARGET_TYPES)[number]
+  | (typeof WAREHOUSE_SCAN_TARGET_TYPES)[number]
+  | (typeof MFG_SCAN_TARGET_TYPES)[number]
+  | (typeof SUPPLY_SCAN_TARGET_TYPES)[number]
+  | (typeof SANITATION_SCAN_TARGET_TYPES)[number]
 
 export const SCAN_ACCESS_MODES = ['signed_in', 'employee_number', 'public_report'] as const
 export type ScanAccessMode = (typeof SCAN_ACCESS_MODES)[number]
@@ -195,6 +203,13 @@ export type ScanActionId =
   | 'mfg_safety_stop'
   | 'supply_request'
   | 'supply_request_status'
+  | 'sanitation_inspect'
+  | 'sanitation_dust'
+  | 'sanitation_spill'
+  | 'sanitation_concern'
+  | 'sanitation_area_record'
+  | 'sanitation_pest_check'
+  | 'sanitation_pest_record'
 
 export type ScanAction = {
   id: ScanActionId
@@ -254,6 +269,9 @@ export type ScanMenuInput = {
 
   /** Port slice 28b: the request station's status (only an active station takes requests). */
   supplyStationStatus?: string | null
+
+  /** Port slice 30c: the sanitation area or pest device is in use (archived ones offer nothing). */
+  sanitationActive?: boolean
 }
 
 const has = (viewer: ScanViewer, ...keys: string[]) => viewer.kind === 'user' && keys.some(key => viewer.permissions.includes(key))
@@ -394,12 +412,37 @@ const buildSupplyScanActions = (input: ScanMenuInput): ScanAction[] => {
   ]
 }
 
+/**
+ * Port slice 30c: a sanitation area sticker opens the area's sanitation work (inspect, measure dust, report a spill or
+ * a concern, see the area); a pest device sticker records a check on the device. These are sign-in actions: the pages
+ * they open check the person's sanitation rights at the location again.
+ */
+const buildSanitationScanActions = (input: ScanMenuInput): ScanAction[] => {
+  if (!input.sanitationActive) return []
+  const id = input.targetId
+
+  if (input.targetType === 'pest_device')
+    return [
+      { id: 'sanitation_pest_check', label: 'Record a pest check', description: 'What you found at this device, and any service done.', href: `/sanitation/pests/${id}/check` },
+      { id: 'sanitation_pest_record', label: 'Device history', description: 'Past checks and findings at this device.', href: `/sanitation/pests/${id}` }
+    ]
+
+  return [
+    { id: 'sanitation_inspect', label: 'Start a sanitation inspection', description: 'Inspect this area with its checklist.', href: `/sanitation/inspections/new?area=${id}` },
+    { id: 'sanitation_dust', label: 'Measure dust', description: 'Record a dust depth reading here.', href: `/sanitation/dust/new?area=${id}` },
+    { id: 'sanitation_spill', label: 'Report a spill', description: 'Grain, product or chemical spilled here.', href: `/sanitation/spills/new?area=${id}` },
+    { id: 'sanitation_concern', label: 'Report a sanitation concern', description: 'Pests, trash, leaks, foreign material or anything else.', href: `/sanitation/concerns/new?area=${id}` },
+    { id: 'sanitation_area_record', label: 'Area status', description: 'Inspections, findings and cleaning for this area.', href: `/sanitation/areas/${id}` }
+  ]
+}
+
 /** Every action this QR offers, before the viewer filter. */
 export const buildScanActions = (input: ScanMenuInput): ScanAction[] => {
   if (input.targetType === 'vehicle') return buildVehicleScanActions(input)
   if (input.targetType === 'warehouse_rack' || input.targetType === 'warehouse_dock') return buildWarehouseScanActions(input)
   if (input.targetType === 'mfg_line') return buildMfgScanActions(input)
   if (input.targetType === 'supply_station') return buildSupplyScanActions(input)
+  if (input.targetType === 'sanitation_area' || input.targetType === 'pest_device') return buildSanitationScanActions(input)
 
   const { config, targetType } = input
   const isAsset = targetType === 'asset'
@@ -557,6 +600,16 @@ export const canUseScanAction = (action: ScanAction, viewer: ScanViewer, accessM
       return viewer.kind !== 'anonymous' || accessMode === 'public_report'
     case 'supply_request_status':
       return viewer.kind !== 'anonymous'
+    case 'sanitation_inspect':
+    case 'sanitation_dust':
+    case 'sanitation_pest_check':
+      return has(viewer, 'sanitation.inspect')
+    case 'sanitation_spill':
+    case 'sanitation_concern':
+      return has(viewer, 'sanitation.inspect', 'sanitation.clean', 'sanitation.verify', 'sanitation.manage')
+    case 'sanitation_area_record':
+    case 'sanitation_pest_record':
+      return has(viewer, 'sanitation.view')
     case 'mfg_startup_check':
       return has(viewer, 'manufacturing.operate', 'manufacturing.manage')
     case 'mfg_safety_stop':

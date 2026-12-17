@@ -2,7 +2,7 @@
 import type { Metadata } from 'next'
 
 // Third-party Imports
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@repo/ui/components/ui/card'
+import { Card, CardDescription, CardHeader, CardTitle } from '@repo/ui/components/ui/card'
 
 export const metadata: Metadata = { title: 'Navigation Builder' }
 
@@ -16,14 +16,9 @@ const Page = () => {
       </div>
       <Card>
         <CardHeader>
-          <CardTitle>Foundation active</CardTitle>
-          <CardDescription>This section is now part of the Creator control-plane build.</CardDescription>
+          <CardTitle>Not built yet</CardTitle>
+          <CardDescription>This Creator area has no screens yet. Nothing here is saved or applied.</CardDescription>
         </CardHeader>
-        <CardContent>
-          <p className='text-textSecondary text-sm'>
-            Database structures for this area are being introduced first so the UI can be built against stable multi-tenant rules rather than hard-coded demo data.
-          </p>
-        </CardContent>
       </Card>
     </div>
   )
