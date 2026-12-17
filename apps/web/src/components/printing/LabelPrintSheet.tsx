@@ -1,8 +1,12 @@
 'use client'
 
-import { useMemo, useState } from 'react'
+import { useMemo, useState, useTransition } from 'react'
 
+import { useRouter } from 'next/navigation'
 import { Button } from '@repo/ui/components/ui/button'
+import { toast } from '@repo/ui/utils/toast'
+
+import { printToPrinter } from '@/app/(back)/printing/printer-actions'
 
 import type { LabelField, LabelLayout } from '@/lib/forgeLabelRender'
 import { builtInValues, labelValues, renderLabel } from '@/lib/forgeLabelRender'
@@ -11,8 +15,8 @@ import { field } from './PrintingBits'
 
 /**
  * Port slice 32a: print a template from the browser. The label prints at its real size, one a page: choose the label
- * printer and its label stock in the print dialog, at 100% scale. Printing through printers and the Forge bridge comes
- * in 32b.
+ * printer and its label stock in the print dialog, at 100% scale. Slice 32b: or send it to a published printer, which
+ * prints it through its Forge Printer Bridge.
  */
 
 const pad = (n: number) => String(n).padStart(2, '0')
@@ -55,9 +59,35 @@ const printLabels = (svg: string, count: number, widthIn: number, heightIn: numb
   }, 50)
 }
 
-const LabelPrintSheet = ({ layout, widthIn, heightIn, dpi, fields }: { layout: LabelLayout; widthIn: number; heightIn: number; dpi: number; fields: LabelField[] }) => {
+export type PrinterChoice = { id: string; name: string; note: string | null; isDefault: boolean }
+
+const BROWSER = 'browser'
+
+const LabelPrintSheet = ({
+  layout,
+  widthIn,
+  heightIn,
+  dpi,
+  fields,
+  templateId,
+  version,
+  printers = []
+}: {
+  layout: LabelLayout
+  widthIn: number
+  heightIn: number
+  dpi: number
+  fields: LabelField[]
+  templateId?: string
+  version?: string | null
+  printers?: PrinterChoice[]
+}) => {
+  const router = useRouter()
+  const [pending, startTransition] = useTransition()
   const [entered, setEntered] = useState<Record<string, string>>({})
   const [copies, setCopies] = useState(1)
+  const [target, setTarget] = useState((printers.find(printer => printer.isDefault) || printers[0])?.id || BROWSER)
+  const chosen = printers.find(printer => printer.id === target)
   const now = useMemo(today, [])
   const { values, missing } = useMemo(() => labelValues(fields, entered, builtInValues(now.date, now.time)), [fields, entered, now])
   const shown = useMemo(() => renderLabel(layout, { widthIn, heightIn, dpi }, values, { frame: true }), [layout, widthIn, heightIn, dpi, values])
@@ -70,7 +100,16 @@ const LabelPrintSheet = ({ layout, widthIn, heightIn, dpi, fields }: { layout: L
         className='flex max-w-xl flex-col gap-3 print:hidden'
         onSubmit={event => {
           event.preventDefault()
-          if (!missing.length && printed.printable) printLabels(printed.svg, count, widthIn, heightIn)
+          if (missing.length || !printed.printable) return
+          if (!chosen || !templateId) return printLabels(printed.svg, count, widthIn, heightIn)
+          startTransition(async () => {
+            const result = await printToPrinter({ templateId, printerId: chosen.id, values: entered, copies: count, version: version || undefined })
+
+            if (result.error) return void toast('error', result.error)
+            toast('success', result.message || 'Sent.')
+            if (result.warning) toast('warning', result.warning)
+            if (result.id) router.push('/printing/jobs/' + result.id)
+          })
         }}
       >
         {fields.map(item => (
@@ -89,19 +128,36 @@ const LabelPrintSheet = ({ layout, widthIn, heightIn, dpi, fields }: { layout: L
             />
           </label>
         ))}
+        {printers.length ? (
+          <label className='flex flex-col gap-1 text-sm font-medium'>
+            Printer
+            <select className={field} value={target} onChange={event => setTarget(event.target.value)} data-print-target>
+              {printers.map(printer => (
+                <option key={printer.id} value={printer.id}>
+                  {printer.name}
+                  {printer.isDefault ? ' (default)' : ''}
+                </option>
+              ))}
+              <option value={BROWSER}>This computer’s print dialog</option>
+            </select>
+            {chosen?.note ? <span className='text-xs font-normal text-amber-700 dark:text-amber-300'>{chosen.note}</span> : null}
+          </label>
+        ) : null}
         <label className='flex w-32 flex-col gap-1 text-sm font-medium'>
           Copies
           <input className={field} type='number' min={1} max={100} name='copies' value={copies} onChange={event => setCopies(Number(event.target.value))} />
         </label>
         {missing.length ? <p className='text-sm text-amber-700 dark:text-amber-300'>Fill in {missing.join(', ')}.</p> : null}
         <div>
-          <Button type='submit' disabled={missing.length > 0 || !printed.printable} data-print-now>
-            Print {count === 1 ? 'label' : count + ' labels'}
+          <Button type='submit' disabled={pending || missing.length > 0 || !printed.printable} data-print-now>
+            {chosen ? 'Send ' + (count === 1 ? 'label' : count + ' labels') + ' to printer' : 'Print ' + (count === 1 ? 'label' : count + ' labels')}
           </Button>
         </div>
-        <p className='text-textSecondary text-xs'>
-          In the print dialog, choose the label printer and {widthIn} × {heightIn} in labels, with margins off and scale at 100%.
-        </p>
+        {chosen ? null : (
+          <p className='text-textSecondary text-xs'>
+            In the print dialog, choose the label printer and {widthIn} × {heightIn} in labels, with margins off and scale at 100%.
+          </p>
+        )}
       </form>
       <div className='flex flex-col gap-2 print:hidden'>
         <div className='inline-block rounded border bg-white shadow-sm [&>svg]:h-auto [&>svg]:w-full' style={{ width: 480, maxWidth: '100%' }} data-label-preview dangerouslySetInnerHTML={{ __html: shown.svg }} />

@@ -193,7 +193,7 @@ async function main() {
       `select string_agg(permission_key || ':' || tenant_can_scope, ',' order by permission_key) from public.forge_permission_registry where feature_key = 'label_printing';`
     ).trim()
 
-    assert.equal(permissions, 'printing.print:true,printing.templates:false,printing.view:true')
+    assert.equal(permissions, 'printing.manage:true,printing.print:true,printing.templates:false,printing.view:true')
     const roles = psql(
       `select string_agg(distinct r.role_key, ',' order by r.role_key) from public.forge_tenant_role_permissions rp join public.forge_tenant_roles r on r.id = rp.role_id join public.forge_permission_registry p on p.id = rp.permission_id where p.permission_key = 'printing.templates' and rp.allowed;`
     ).trim()

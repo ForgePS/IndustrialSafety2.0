@@ -9,6 +9,9 @@ export const field = 'bg-background w-full rounded-md border px-3 py-2 text-sm'
 
 const TABS = [
   { key: 'templates', label: 'Label templates', href: '/printing' },
+  { key: 'jobs', label: 'Print jobs', href: '/printing/jobs' },
+  { key: 'printers', label: 'Printers', href: '/printing/printers' },
+  { key: 'bridges', label: 'Bridges', href: '/printing/bridges' },
   { key: 'media', label: 'Media profiles', href: '/printing/media' }
 ]
 
@@ -64,3 +67,36 @@ export const LabelImage = ({ svg, maxWidth = 480, className = '' }: { svg: strin
     dangerouslySetInnerHTML={{ __html: svg }}
   />
 )
+
+const JOB_CLASSES: Record<string, string> = {
+  COMPLETED: 'bg-success/20 text-success',
+  SENT_TO_PRINTER: 'bg-success/20 text-success',
+  FAILED: 'bg-destructive text-destructive-foreground',
+  EXPIRED: 'bg-destructive/15 text-destructive',
+  PRINT_RESULT_UNKNOWN: 'bg-amber-100 text-amber-800 dark:bg-amber-900/40 dark:text-amber-200',
+  CANCELLED: 'bg-muted text-textSecondary'
+}
+
+export const JobStatusBadge = ({ status, label }: { status: string; label: string }) => (
+  <Badge size='sm' className={JOB_CLASSES[status] || 'bg-primary/15 text-primary'} data-job-status={status}>
+    {label}
+  </Badge>
+)
+
+export const OnlineBadge = ({ online, label }: { online: boolean; label?: string }) => (
+  <Badge size='sm' className={online ? 'bg-success/20 text-success' : 'bg-muted text-textSecondary'} data-online={online ? 'yes' : 'no'}>
+    {label || (online ? 'Online' : 'Offline')}
+  </Badge>
+)
+
+/** "3 min ago" for a time, or "never". */
+export const since = (value: string | null, now = Date.now()) => {
+  if (!value) return 'never'
+  const seconds = Math.max(0, Math.round((now - Date.parse(value)) / 1000))
+
+  if (seconds < 60) return 'just now'
+  if (seconds < 3600) return Math.round(seconds / 60) + ' min ago'
+  if (seconds < 86400) return Math.round(seconds / 3600) + ' h ago'
+
+  return new Date(value).toLocaleDateString('en-US', { dateStyle: 'medium' })
+}
