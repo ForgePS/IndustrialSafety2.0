@@ -2,7 +2,7 @@ import { createServiceRoleClient } from '@repo/supabase/server'
 
 import type { EffectivePermission } from '@/lib/forgeEffectiveAccess'
 import { fetchAllRows, inChunks } from '@/lib/forgeFetchAll'
-import { selectInChunks } from '@/lib/forgeInChunks'
+import { selectAllPages, selectInChunks } from '@/lib/forgeInChunks'
 import { getTenantScopeAssignments } from '@/lib/forgeScope'
 import type { WarehouseSettings } from '@/lib/forgeWarehouseRules'
 import { isUuid, normalizeWarehouseSettings } from '@/lib/forgeWarehouseRules'
@@ -375,9 +375,13 @@ export type RackStanding = {
   problems: string[]
 }
 
+/** forge_warehouse_rack_standing rows, one per rack, read past the 1,000-row cap (it applies to function results too). */
+export const rackStandingRows = (organizationId: string, rackId?: string | null) =>
+  selectAllPages<any>((from, to) => db().rpc('forge_warehouse_rack_standing', { p_organization_id: organizationId, p_rack_id: rackId || null }).order('rack_id').range(from, to))
+
 /** forge_warehouse_rack_standing by rack id (every rack not removed, or one). */
 export const rackStandingFromDb = async (organizationId: string, rackId?: string | null) => {
-  const { data, error } = await db().rpc('forge_warehouse_rack_standing', { p_organization_id: organizationId, p_rack_id: rackId || null })
+  const { data, error } = await rackStandingRows(organizationId, rackId)
 
   if (error) throw new Error(error.message)
 

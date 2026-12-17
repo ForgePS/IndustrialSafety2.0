@@ -135,7 +135,7 @@ New workflow `deploy-2x.yml`, using GitHub OIDC to a deploy role scoped to the V
 
    Known limits left as they are:
    - deliberate UI caps (the form submissions list shows the newest 500, the SDS document picker 2,000, the form-signing supervisor and workers' comp staff pickers 500);
-   - RPC results are capped at 1,000 rows too, and `trainingGapsFromDb` (the chemical notify cron) could reach that;
+   - RPC results are capped at 1,000 rows too. All 26 set-returning functions were checked: the three that return a row per person, rack or chemical (`forge_chemical_training_gaps`, `forge_warehouse_rack_standing`, `forge_chemical_tier2`) are read page by page on a unique key; the rest return one row or at most 20 (AI knowledge search);
    - a user assigned to several hundred locations would still put them all in one URL;
    - `forge_tenant_role_permissions` is read with no company filter (now paged).
 7. **Health route** — done (see above).

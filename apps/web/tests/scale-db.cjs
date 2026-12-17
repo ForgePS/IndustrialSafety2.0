@@ -4,6 +4,8 @@
  * code the pages use and checks that every row comes back, with no "URI too long" from a long .in() list:
  * - getScopedPersonnel (personnel list), getScopedIncidents (incident list), getTrainingOverview (training),
  *   loadLibraryDocuments (document library);
+ * - database function results, which the row cap applies to as well: trainingGapsFromDb (chemical training gaps),
+ *   rackStandingFromDb (warehouse rack standing, one row per rack) and tier2FromDb (the Tier II report);
  * - getDashboardData: its panels swallow errors and come back null, so each one is checked for a value and a count.
  * Synthetic data only. The organization is deleted at the end (its rows cascade).
  *
@@ -40,6 +42,7 @@ const PEOPLE = 1200
 const INCIDENTS = 1100
 const COURSES = 7
 const DOCUMENTS = 1100
+const RACKS = 1100
 
 register(pathToFileURL(path.join(__dirname, 'support/ts-alias-hooks.mjs')).href)
 
@@ -103,7 +106,7 @@ async function main() {
     const year = today.slice(0, 4)
     const [location] = await request('/rest/v1/locations', { method: 'POST', body: { organization_id: ORG, name: 'Main plant', code: 'MAIN' } })
 
-    console.log(`  seeding ${PEOPLE} people, ${INCIDENTS} incidents, ${PEOPLE * COURSES} assignments, ${DOCUMENTS} documents ...`)
+    console.log(`  seeding ${PEOPLE} people, ${INCIDENTS} incidents, ${PEOPLE * COURSES} assignments, ${DOCUMENTS} documents, ${RACKS} racks ...`)
 
     const people = await insertMany(
       'forge_personnel',
@@ -146,17 +149,56 @@ async function main() {
       people.flatMap(person => courses.map(course => ({ organization_id: ORG, course_id: course.id, personnel_id: person.id, status: 'assigned', due_date: '2020-01-01', assigned_by: ADMIN })))
     )
 
+    // A chemical in use at the plant that needs the first course: every person lacks it, one gap each.
+    const rpc = (name, body) => request('/rest/v1/rpc/' + name, { method: 'POST', body })
+    const chemicalId = await rpc('forge_chemical_save', {
+      p_organization_id: ORG,
+      p_actor_user_id: ADMIN,
+      p_chemical_id: null,
+      p_data: { product_name: 'Scale solvent', required_course_ids: [courses[0].id] },
+      p_components: []
+    })
+
+    await rpc('forge_chemical_add_sds', { p_organization_id: ORG, p_actor_user_id: ADMIN, p_chemical_id: chemicalId, p_data: { revision_date: '2025-01-01', url: 'https://example.com/sds.pdf' } })
+    await rpc('forge_chemical_review', {
+      p_organization_id: ORG,
+      p_actor_user_id: ADMIN,
+      p_chemical_id: chemicalId,
+      p_decision: 'approve',
+      p_note: null,
+      p_conditions: null,
+      p_allowed_location_ids: []
+    })
+    await rpc('forge_chemical_container_save', {
+      p_organization_id: ORG,
+      p_actor_user_id: ADMIN,
+      p_container_id: null,
+      p_data: { chemical_id: chemicalId, location_id: location.id, area: 'Tank farm', size: 1, unit: 'gal' }
+    })
+
+    // Racks go through their save function (direct writes are refused), ten at a time.
+    for (let index = 0; index < RACKS; index += 10) {
+      await Promise.all(
+        Array.from({ length: Math.min(10, RACKS - index) }, (_, i) =>
+          rpc('forge_warehouse_rack_save', { p_organization_id: ORG, p_actor_user_id: ADMIN, p_rack_id: null, p_data: { location_id: location.id, label: `Scale rack ${pad(index + i)}` } })
+        )
+      )
+    }
+
     await insertMany(
       'forge_documents',
       Array.from({ length: DOCUMENTS }, (_, i) => ({ organization_id: ORG, document_number: `SC-${pad(i)}`, name: `Scale document ${pad(i)}`, created_by: ADMIN, updated_by: ADMIN }))
     )
 
-    const [{ getScopedPersonnel }, { getScopedIncidents }, { getTrainingOverview }, { loadLibraryDocuments }, { getDashboardData }] = await Promise.all([
+    const [{ getScopedPersonnel }, { getScopedIncidents }, { getTrainingOverview }, { loadLibraryDocuments }, { getDashboardData }, { trainingGapsFromDb, tier2FromDb }, { rackStandingFromDb }] =
+      await Promise.all([
       lib('forgePersonnel'),
       lib('forgeIncidents'),
       lib('forgeTraining'),
       lib('forgeDocumentLibraryServer'),
-      lib('forgeDashboard')
+      lib('forgeDashboard'),
+      lib('forgeChemicalAccess'),
+      lib('forgeWarehouseAccess')
     ])
     const permission = grants(['x'])[0]
     const scope = { organizationId: ORG, userId: ADMIN, permission }
@@ -186,6 +228,19 @@ async function main() {
     assert(documents.length === DOCUMENTS && new Set(documents.map(row => row.id)).size === DOCUMENTS, `document library returns all ${DOCUMENTS} documents, once each`)
     assert(documents.every((row, i) => i === 0 || documents[i - 1].name <= row.name), 'documents stay in name order across pages')
 
+    const gaps = (await trainingGapsFromDb(ORG)).filter(gap => gap.course_id === courses[0].id)
+
+    assert(gaps.length === PEOPLE && new Set(gaps.map(gap => gap.personnel_id)).size === PEOPLE, `chemical training gaps return all ${PEOPLE} people lacking the course`)
+    assert(gaps.every((gap, i) => i === 0 || gaps[i - 1].person_name <= gap.person_name), 'gaps stay in name order across pages')
+
+    const standing = await rackStandingFromDb(ORG)
+
+    assert(standing.size === RACKS, `warehouse rack standing returns all ${RACKS} racks`)
+
+    const tier2 = await tier2FromDb(ORG, location.id, Number(year))
+
+    assert(tier2.length === 1 && tier2[0].chemical_id === chemicalId, 'the Tier II report reads its function page by page (one chemical on site)')
+
     const dashboard = await getDashboardData({
       organizationId: ORG,
       userId: ADMIN,
@@ -203,7 +258,7 @@ async function main() {
     console.log('All scale checks passed.')
   } finally {
     // One cascading delete of the organization passes the statement timeout at this size: empty the big tables first.
-    for (const table of ['forge_training_assignments', 'forge_training_courses', 'forge_documents', 'forge_incidents', 'forge_personnel', 'locations']) {
+    for (const table of ['forge_training_assignments', 'forge_training_courses', 'forge_documents', 'forge_incidents', 'forge_personnel']) {
       await request(`/rest/v1/${table}?organization_id=eq.${ORG}`, { method: 'DELETE', prefer: 'return=minimal' }).catch(error => console.error('cleanup: ' + error.message))
     }
     await request(`/rest/v1/organizations?id=eq.${ORG}`, { method: 'DELETE', prefer: 'return=minimal' }).catch(error => console.error('cleanup: ' + error.message))
