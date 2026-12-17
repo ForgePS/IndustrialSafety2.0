@@ -30,7 +30,7 @@ RUN npm init -y >/dev/null \
 # Same paths as in the repo, so the scripts' relative requires resolve.
 COPY integration/aurora/00_platform_shim.sql integration/aurora/00_platform_shim.sql
 COPY apps/web/supabase/migrations apps/web/supabase/migrations
-COPY apps/web/src/lib/forgeFormImportRules.ts apps/web/src/lib/forgeFormRules.ts apps/web/src/lib/forgeMedicalRefusalRules.ts apps/web/src/lib/forgeDrugAlcoholConsentRules.ts apps/web/src/lib/forgeReasonableSuspicionRules.ts apps/web/src/lib/
+COPY apps/web/src/lib/forgeFormImportRules.ts apps/web/src/lib/forgeFormRules.ts apps/web/src/lib/forgeMedicalRefusalRules.ts apps/web/src/lib/forgeLotoRules.ts apps/web/src/lib/forgeDrugAlcoholConsentRules.ts apps/web/src/lib/forgeReasonableSuspicionRules.ts apps/web/src/lib/
 COPY scripts/portability/sql.cjs scripts/portability/sql.cjs
 COPY scripts/legacy-migration/migrate-tenant.cjs scripts/legacy-migration/forge1xMap.ts scripts/legacy-migration/evidence-store.cjs scripts/legacy-migration/
 COPY scripts/aurora/connection.cjs scripts/aurora/files.cjs scripts/aurora/migrate-aurora.cjs scripts/aurora/

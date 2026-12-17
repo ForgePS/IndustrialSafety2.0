@@ -5,6 +5,7 @@
 !apps/web/src/lib/forgeFormImportRules.ts
 !apps/web/src/lib/forgeFormRules.ts
 !apps/web/src/lib/forgeMedicalRefusalRules.ts
+!apps/web/src/lib/forgeLotoRules.ts
 !apps/web/src/lib/forgeDrugAlcoholConsentRules.ts
 !apps/web/src/lib/forgeReasonableSuspicionRules.ts
 !scripts/portability/sql.cjs
