@@ -3,7 +3,6 @@
   "version": "2.0.0",
   "basePath": "/v2",
   "schemaVersion": "20270120100000",
-  "schemaVersion": "20270109100000",
   "database": {
     "schema": "forge2",
     "ledger": "forge2.schema_migrations"
