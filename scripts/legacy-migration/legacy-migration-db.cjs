@@ -10,10 +10,12 @@
  * placed by their incident, employee (record or name) or establishment, or by the mapping file's oshaUnplaced. Training
  * (LMS courses, assignments, graded completions, training records with certificates) and photos kept inside corrective
  * actions and form answers (data URLs, 1.0 storage keys, links) are copied too, and so are Equipment (a forklift
- * imported from Firebase, a tag 2.0 already uses, a status 2.0 doesn't have, retired and deleted equipment) and Scan: a
- * location QR with its scan log and issue report, an equipment QR that waits until its (deleted, then restored)
- * equipment is in 2.0, and a LOTO procedure's QR that blocks switching scan until the mapping file's scanUnplaced says
- * where it goes.
+ * imported from Firebase, a tag 2.0 already uses, a status 2.0 doesn't have, retired and deleted equipment), LOTO
+ * procedures (one with 1.0's energy source, isolation point and step rows and photos, on equipment deleted and then
+ * restored; one from the Firebase import that names its equipment without linking it and was sent back for correction;
+ * one with no equipment record at all; a deleted one) and Scan: a location QR with its scan log and issue report, an
+ * equipment QR and a LOTO procedure's QR that wait until the (deleted, then restored) pump and its procedure are in
+ * 2.0, and a training-board QR that blocks switching scan until the mapping file's scanUnplaced says where it goes.
  *
  * It then runs inventory, plan, apply, apply again (nothing new), verify, switch, a change in 1.0 that blocks the
  * switch, and a different 1.0 company refused for the same 2.0 company. A throwaway 2.0 company is used and removed.
@@ -195,6 +197,15 @@ const EQ_LIFT = id()
 const EQ_PRESS = id()
 const EQ_OLD = id()
 const LP_PUMP = id()
+const LP_PRESS = id()
+const LP_MIXER = id()
+const LP_GONE = id()
+const LE_PUMP = id()
+const LI_PUMP = id()
+const LS_SHUT = id()
+const LS_ISO = id()
+const LS_VERIFY = id()
+const QR_TRAIN = id()
 const EV_OPEN = id()
 const EV_IDENTIFY = id()
 const EV_ISSUE = id()
@@ -610,12 +621,61 @@ const seedSource = () => {
        '2025-02-01 12:00+00', '2025-07-15 12:00+00', null),
       (${q(EQ_PRESS)}, ${q(T)}, null, ${q(DEPT_PACK)}, 'Old press', 'AST-000001', 'Press', 'Spare', ${json({ locationDetail: 'Back wall' })}, '2025-03-01 12:00+00', '2025-03-01 12:00+00', null),
       (${q(EQ_OLD)}, ${q(T)}, ${q(SITE_MILL)}, null, 'Old compressor', 'C-1', null, 'RETIRED', '{}'::jsonb, '2024-01-01 12:00+00', '2025-05-01 12:00+00', null);
-    insert into industrial_loto_procedures (id, tenant_id, site_id, title) values (${q(LP_PUMP)}, ${q(T)}, ${q(SITE_YARD)}, 'Pump 3 lockout');
+    -- LOTO: the pump's procedure as 1.0's editor saves it (the form in the payload, and a row in each child table whose
+    -- payload is the editor's step), with an equipment photo and a point photo (a GIF 2.0 doesn't keep beside it). The
+    -- press's came from the Firebase import (payload only, as JSON text) and names its equipment without linking it.
+    -- The mixer's names equipment 1.0 has no record of. One was deleted.
+    insert into industrial_loto_procedures (id, tenant_id, site_id, department_id, equipment_id, title, procedure_number, revision, status, scope, notes, effective_at, approved_at, source_payload, created_at, updated_at, archived_at) values
+      (${q(LP_PUMP)}, ${q(T)}, ${q(SITE_YARD)}, null, ${q(EQ_PUMP)}, 'Pump 3 lockout', 'LOTO-7', '3', 'ACTIVE', 'Seal replacement and PMs', 'Keep the spare seal kit at the pump.', '2025-06-10 12:00+00', '2025-06-09 15:00+00',
+       ${json({
+         equipmentName: 'Pump 3',
+         equipmentTypeName: 'Pump',
+         notes: [
+           { id: 'machine-general', category: 'General', shortName: 'Machine / general', text: 'Ensure machine has come to a complete stop before proceeding.' },
+           { id: 'pump-hot', category: 'Thermal', text: 'The casing can be hot.' },
+           { id: 'pump-hot', category: 'Thermal', text: 'The casing can be hot.' }
+         ],
+         printPurpose: 'Protect the yard crew.',
+         shutdownSequence: [{ step: 'Notify', description: 'Tell the yard crew.' }, { step: '', description: 'Stop the pump at the HMI.' }],
+         restorationChecks: [{ checkKey: 'clearance', label: 'Guards replaced / personnel clear' }],
+         equipmentImages: [{ imageUrl: PNG_URL, fileName: 'pump.png', caption: 'Pump 3 from the east', annotations: [{ id: 'a1', x1: 0.1, y1: 0.1, x2: 0.5, y2: 0.5 }] }],
+         approvedByUserId: U_ADMIN,
+         approvedByName: 'Dana Reyes',
+         reviewDueAt: '2026-06-09T15:00:00Z',
+         attachments: [{ filename: 'pump-manual.pdf', url: 'https://example.com/manual.pdf' }],
+         tags: ['yard']
+       })}, '2025-06-02 12:00+00', '2025-06-10 12:00+00', null),
+      (${q(LP_PRESS)}, ${q(T)}, null, ${q(DEPT_PACK)}, null, 'Press LOTO', null, 'Rev B', 'NEEDS_CORRECTION', null, null, null, null,
+       to_jsonb(${q(JSON.stringify({
+         equipmentName: 'Old press',
+         reviewReturnNotes: 'Add the air valve',
+         reviewReturnHistory: [{ notes: 'Add the air valve', returnedAt: '2025-03-05T12:00:00Z', returnedByUserId: U_ADMIN, returnedByName: 'Dana Reyes' }],
+         steps: [
+           { energySourceName: 'Pneumatic', descriptionCode: 'P-1', energyMagnitude: '90 psi', isolationLocationText: 'Back wall valve', lockoutDeviceName: 'Valve Lock', isolationAction: 'Close valve and lock', verificationMethodName: 'Bleed and gauge reads 0', stepImages: [{ imageUrl: 'https://firebasestorage.example/valve.jpg' }] },
+           { energySourceName: 'Water', descriptionCode: 'W-1' }
+         ]
+       }))}::text), '2025-03-02 12:00+00', '2025-03-06 12:00+00', null),
+      (${q(LP_MIXER)}, ${q(T)}, ${q(SITE_MILL)}, null, null, 'Mixer 2 LOTO', 'MX-2', '1', 'IN_REVIEW', null, null, null, null, ${json({ equipmentName: 'Mixer 2', equipmentTypeName: 'Mixer' })}, '2025-04-01 12:00+00', '2025-04-01 12:00+00', null),
+      (${q(LP_GONE)}, ${q(T)}, ${q(SITE_MILL)}, null, null, 'Old lockout', null, '1', 'DRAFT', null, null, null, null, '{}'::jsonb, '2025-01-01 12:00+00', '2025-01-02 12:00+00', '2025-01-02 12:00+00');
+    insert into industrial_loto_energy_sources (id, tenant_id, procedure_id, energy_type, description, magnitude, sort_order, source_payload) values
+      (${q(LE_PUMP)}, ${q(T)}, ${q(LP_PUMP)}, 'Electrical', 'Motor feed', '480V', 0, '{}'::jsonb);
+    insert into industrial_loto_isolation_points (id, tenant_id, procedure_id, energy_source_id, label, location_description, isolation_method, sort_order, source_payload) values
+      (${q(LI_PUMP)}, ${q(T)}, ${q(LP_PUMP)}, ${q(LE_PUMP)}, 'Lock and Hasp', 'MCC-2 bucket 4', 'Open breaker and lock', 0,
+       ${json({ energySourceName: 'Electrical', descriptionCode: 'E-1', energyMagnitude: '480V', isolationLocationText: 'MCC-2 bucket 4', lockoutDeviceName: 'Lock and Hasp', isolationAction: 'Open breaker and lock', verificationMethodName: 'Try start at the local station', printedProcedureDescription: 'Location: MCC-2 bucket 4 — Device: Lock and Hasp', stepImages: [{ imageUrl: PNG_URL, fileName: 'mcc.png', annotations: [] }, { imageUrl: 'data:image/gif;base64,R0lGODlhAQABAAAAACw=', fileName: 'old.gif' }] })});
+    insert into industrial_loto_steps (id, tenant_id, procedure_id, step_phase, step_number, instruction, isolation_point_id, is_verification) values
+      (${q(LS_SHUT)}, ${q(T)}, ${q(LP_PUMP)}, 'SHUTDOWN', 1, 'Stop the pump at the HMI.', null, false),
+      (${q(LS_ISO)}, ${q(T)}, ${q(LP_PUMP)}, 'ISOLATION', 2, 'Location: MCC-2 bucket 4 — Device: Lock and Hasp', ${q(LI_PUMP)}, false),
+      (${q(LS_VERIFY)}, ${q(T)}, ${q(LP_PUMP)}, 'VERIFICATION', 3, 'Verify zero energy: Try start at the local station', ${q(LI_PUMP)}, true);
+    insert into industrial_loto_records (id, tenant_id, procedure_id, equipment_id, title, status) values
+      (${q(id())}, ${q(T)}, ${q(LP_PUMP)}, ${q(EQ_PUMP)}, 'Seal swap', 'ISSUED'),
+      (${q(id())}, ${q(T)}, ${q(LP_PUMP)}, ${q(EQ_PUMP)}, 'PM', 'CLOSED');
+    insert into industrial_loto_procedure_revisions (id, tenant_id, procedure_id, revision) values (${q(id())}, ${q(T)}, ${q(LP_PUMP)}, '2');
     insert into qr_links (id, tenant_id, site_id, label, status, token_hash, target_type, target_id, display_code, description, access_mode, action_config, created_by_user_id, last_scanned_at, scan_count, metadata, source_system, created_at, updated_at, archived_at) values
       (${q(QR_LOC)}, ${q(T)}, ${q(SITE_MILL)}, 'Packing  floor', 'ACTIVE', ${q(sha256(TOKEN_LOC))}, 'LOCATION', ${q(SITE_MILL)}, 'QR-00A1B2', 'By the north door', 'EMPLOYEE_NUMBER',
        ${json({ returnToService: true, viewLoto: false, dailyInspection: true, inspectionTemplates: { DAILY: id() }, jsaId: id() })}, ${q(U_ADMIN)}, '2025-08-03 12:00+00', 3, ${json({ portalTokenSealed: 'v1:sealed-token' })}, 'FORGE', '2025-07-01 12:00+00', '2025-08-03 12:00+00', null),
       (${q(QR_PUMP)}, ${q(T)}, null, 'Pump 3', 'ACTIVE', ${q(sha256(TOKEN_PUMP))}, 'EQUIPMENT', ${q(EQ_PUMP)}, 'QR-000001', null, 'PUBLIC_ACTION', '{}'::jsonb, null, '2025-08-05 12:00+00', 1, '{}'::jsonb, 'FORGE', '2025-07-01 12:00+00', '2025-08-05 12:00+00', null),
       (${q(QR_LOTO)}, ${q(T)}, null, 'Pump 3 lockout', 'ACTIVE', ${q(sha256('loto-token-' + RUN))}, 'LOTO_PROCEDURE', ${q(LP_PUMP)}, 'QR-00C3D4', null, 'PUBLIC_ACTION', '{}'::jsonb, null, '2025-08-06 12:00+00', 1, '{}'::jsonb, 'FORGE', '2025-07-01 12:00+00', '2025-08-06 12:00+00', null),
+      (${q(QR_TRAIN)}, ${q(T)}, ${q(SITE_YARD)}, 'Training board', 'ACTIVE', ${q(sha256('train-token-' + RUN))}, 'TRAINING', ${q(id())}, 'QR-00T1T2', null, 'EMPLOYEE_NUMBER', '{}'::jsonb, null, null, 0, '{}'::jsonb, 'FORGE', '2025-07-01 12:00+00', '2025-07-01 12:00+00', null),
       (${q(QR_KIT)}, ${q(T)}, ${q(SITE_MILL)}, 'Dock kit', 'INACTIVE', ${q(sha256('kit-token-' + RUN))}, 'SUPPLY_KIT', ${q(KT_1)}, 'QR-00E5F6', null, 'AUTHENTICATED_ONLY', '{}'::jsonb, null, null, 0, '{}'::jsonb, 'FORGE', '2025-07-01 12:00+00', '2025-07-01 12:00+00', null),
       (${q(QR_GONE)}, ${q(T)}, ${q(SITE_MILL)}, 'Old sticker', 'ACTIVE', null, 'LOCATION', ${q(SITE_MILL)}, 'QR-00F7F8', null, 'AUTHENTICATED_ONLY', '{}'::jsonb, null, null, 0, '{}'::jsonb, 'FORGE', '2025-07-01 12:00+00', '2025-07-02 12:00+00', '2025-07-02 12:00+00');
     insert into industrial_qr_link_scan_events (id, tenant_id, qr_link_id, scanned_at, action, result, anonymous, personnel_id, metadata, source_system) values
@@ -654,6 +714,9 @@ const seedTarget = () => {
     insert into public.forge_assets (organization_id, asset_number, name) values (${q(ORG)}, 'AST-000001', 'Yard truck scale');
     insert into public.forge_areas (organization_id, location_id, name)
     select ${q(ORG)}, id, 'Dock' from public.locations where organization_id = ${q(ORG)} and name = 'North Yard';
+    -- A LOTO procedure 2.0 already has, numbered like the pump's 1.0 procedure.
+    insert into public.forge_loto_procedures (organization_id, procedure_number, asset_id, title)
+    select ${q(ORG)}, 'LOTO-7', id, 'Scale lockout' from public.forge_assets where organization_id = ${q(ORG)} and asset_number = 'AST-000001';
     -- A QR code 2.0 already has, numbered like the pump's 1.0 sticker.
     insert into public.forge_qr_codes (organization_id, qr_number, name, target_type, target_id, default_action)
     select ${q(ORG)}, 'QR-000001', 'Yard gate', 'location', id, 'scan_menu' from public.locations where organization_id = ${q(ORG)} and name = 'North Yard';
@@ -686,7 +749,7 @@ const cleanup = () => {
 
   try {
     asSuperuser(`begin; set local session_replication_role = replica;
-      ${['industrial_qr_link_audit_events', 'industrial_qr_link_scan_events', 'qr_link_versions', 'qr_links', 'industrial_scan_qr_codes', 'industrial_loto_procedures', 'industrial_equipment', 'industrial_personnel_disciplinary_actions', 'industrial_training_completions', 'industrial_training_assignment_assignees', 'industrial_training_assignments', 'industrial_training_sources', 'industrial_training_records', 'industrial_supply_audit_log', 'industrial_supply_recall_events', 'industrial_supply_settings', 'industrial_supply_inspections', 'industrial_supply_kit_items', 'industrial_supply_kits', 'industrial_supply_request_events', 'industrial_supply_request_items', 'industrial_supply_requests', 'industrial_supply_count_items', 'industrial_supply_counts', 'industrial_supply_receipts', 'industrial_supply_purchase_order_items', 'industrial_supply_purchase_orders', 'industrial_supply_transfers', 'industrial_supply_transactions', 'industrial_supply_employee_assignments', 'industrial_supply_serials', 'industrial_supply_lots', 'industrial_supply_location_inventory', 'industrial_supply_item_variants', 'industrial_supply_items', 'industrial_supply_vendors', 'industrial_supply_locations', 'industrial_supply_categories', 'industrial_form_submissions', 'industrial_form_definitions', 'industrial_corrective_actions', 'forge_documents', 'industrial_osha_cases', 'industrial_incidents', 'industrial_personnel', 'industrial_positions', 'industrial_employment_types', 'industrial_departments', 'industrial_sites', 'membership_role_assignments', 'roles', 'user_tenant_memberships', 'authentication_identities', 'users', 'persons', 'tenant_settings']
+      ${['industrial_qr_link_audit_events', 'industrial_qr_link_scan_events', 'qr_link_versions', 'qr_links', 'industrial_scan_qr_codes', 'industrial_loto_records', 'industrial_loto_procedure_revisions', 'industrial_loto_steps', 'industrial_loto_isolation_points', 'industrial_loto_energy_sources', 'industrial_loto_procedures', 'industrial_equipment', 'industrial_personnel_disciplinary_actions', 'industrial_training_completions', 'industrial_training_assignment_assignees', 'industrial_training_assignments', 'industrial_training_sources', 'industrial_training_records', 'industrial_supply_audit_log', 'industrial_supply_recall_events', 'industrial_supply_settings', 'industrial_supply_inspections', 'industrial_supply_kit_items', 'industrial_supply_kits', 'industrial_supply_request_events', 'industrial_supply_request_items', 'industrial_supply_requests', 'industrial_supply_count_items', 'industrial_supply_counts', 'industrial_supply_receipts', 'industrial_supply_purchase_order_items', 'industrial_supply_purchase_orders', 'industrial_supply_transfers', 'industrial_supply_transactions', 'industrial_supply_employee_assignments', 'industrial_supply_serials', 'industrial_supply_lots', 'industrial_supply_location_inventory', 'industrial_supply_item_variants', 'industrial_supply_items', 'industrial_supply_vendors', 'industrial_supply_locations', 'industrial_supply_categories', 'industrial_form_submissions', 'industrial_form_definitions', 'industrial_corrective_actions', 'forge_documents', 'industrial_osha_cases', 'industrial_incidents', 'industrial_personnel', 'industrial_positions', 'industrial_employment_types', 'industrial_departments', 'industrial_sites', 'membership_role_assignments', 'roles', 'user_tenant_memberships', 'authentication_identities', 'users', 'persons', 'tenant_settings']
         .map(table => `delete from ${table} where tenant_id in (${q(T)}, ${q(OTHER_T)});`)
         .join('\n')}
       delete from tenants where id in (${q(T)}, ${q(OTHER_T)});
@@ -1195,7 +1258,7 @@ const main = () => {
   )
   assert.equal(one(`select concat_ws('|', asset_number, status, retired_at at time zone 'UTC', retirement_reason) from forge_assets where id = ${q(linkOf('industrial_equipment', EQ_OLD))}`), 'C-1|retired|2025-05-01 12:00:00|Retired in Forge 1.0 (status RETIRED).')
   assert.equal(linkOf('industrial_equipment', EQ_PUMP), '')
-  assert.equal(one(`select next_value from forge_asset_sequences where organization_id = ${q(ORG)}`), '3', "2.0's numbering carries on after AST-000002")
+  assert.equal(one(`select next_value from forge_asset_sequences where organization_id = ${q(ORG)}`), '4', "2.0's numbering carries on after AST-000003 (the asset made for the mixer's LOTO procedure)")
   for (const expected of [
     /"Pump 3" not copied: it was deleted \(archived\) in 1\.0/,
     /"Forklift 7": copied as a forklift\. Add it to 2\.0's Forklifts program/,
@@ -1206,9 +1269,61 @@ const main = () => {
     assert.match(notes, expected)
   }
 
+  // loto: the press's procedure on the press's asset (found by name), sent back for correction in 1.0; the mixer's on an
+  // asset made for it. The pump's waits for its equipment; the deleted one isn't copied.
+  assert.deepEqual(report.counts.loto, { source: 4, copied: 0, toCopy: 2, skipped: 2 })
+  const pressLoto = linkOf('industrial_loto_procedures', LP_PRESS)
+
+  assert.equal(
+    one(`select concat_ws('|', procedure_number, asset_id = ${q(linkOf('industrial_equipment', EQ_PRESS))}, title, status, revision_number, custom_data->>'forge_1x_revision', custom_data->>'source_system') from forge_loto_procedures where id = ${q(pressLoto)}`),
+    'LOTO-000001|t|Press LOTO|draft|1|Rev B|forge_1x',
+    'needs correction is a draft in 2.0; no 1.0 number, so the next LOTO- number'
+  )
+  assert.equal(one(`select concat_ws('|', revision_number, notes, returned_by = ${q(dana)}, returned_at at time zone 'UTC') from forge_loto_review_returns where procedure_id = ${q(pressLoto)}`), '1|Add the air valve|t|2025-03-05 12:00:00')
+  assert.deepEqual(
+    rows(`select concat_ws('|', energy_type, energy_code, source_name, coalesce(magnitude, '-'), isolation_location, coalesce(isolation_device, '-'), coalesce(lockout_device, '-'), verification_method, coalesce(notes, '-')) from forge_loto_energy_sources where procedure_id = ${q(pressLoto)} order by sort_order`),
+    [
+      'pneumatic|P-1|Pneumatic|90 psi|Back wall valve|Close valve and lock|Valve Lock|Bleed and gauge reads 0|-',
+      'other|W-1|Water|-|Not recorded in Forge 1.0|-|-|Not recorded in Forge 1.0|Energy type in 1.0: Water'
+    ],
+    'built from the payload steps, as 1.0 shows them'
+  )
+  assert.deepEqual(
+    rows(`select concat_ws('|', step_type, title, instructions, verification_required) from forge_loto_steps where procedure_id = ${q(pressLoto)} order by sort_order`),
+    [
+      'isolate|Isolate energy: P-1|Isolate Pneumatic (90 psi) at Back wall valve by Close valve and lock using Valve Lock|f',
+      'verify|Verify isolation: P-1|Verify zero energy: Bleed and gauge reads 0|t',
+      'isolate|Isolate energy: W-1|Isolate Water|f'
+    ]
+  )
+  const mixerLoto = linkOf('industrial_loto_procedures', LP_MIXER)
+  const mixerAsset = one(`select asset_id from forge_loto_procedures where id = ${q(mixerLoto)}`)
+
+  assert.equal(one(`select concat_ws('|', procedure_number, status) from forge_loto_procedures where id = ${q(mixerLoto)}`), 'MX-2|review')
+  assert.equal(one(`select concat_ws('|', asset_number, asset_type, name, status, location_id = ${q(mill)}) from forge_assets where id = ${q(mixerAsset)}`), 'AST-000003|equipment|Mixer 2|active|t', 'an asset made from the equipment it names')
+  assert.equal(linkOf('loto_equipment', `${mill}|mixer 2`), mixerAsset)
+  assert.equal(linkOf('industrial_loto_procedures', LP_PUMP), '')
+  assert.equal(linkOf('industrial_loto_procedures', LP_GONE), '')
+  assert.equal(one(`select next_value from forge_loto_sequences where organization_id = ${q(ORG)}`), '8', "2.0's numbering carries on after LOTO-000001, and after its own LOTO-7")
+  for (const expected of [
+    /"Pump 3 lockout" not copied: its equipment "Pump 3" was deleted \(archived\) in 1\.0\. 2\.0 keeps a LOTO procedure on its equipment/,
+    /"Old lockout" not copied: it was deleted \(archived\) in 1\.0/,
+    /"Press LOTO": it named its equipment without linking it in 1\.0; put on "Old press", the 1\.0 equipment with that name/,
+    /"Press LOTO": its 1\.0 revision "Rev B" isn't a number/,
+    /"Press LOTO": 1 of its energy source\(s\) have no record in 1\.0 of where it is isolated/,
+    /"Press LOTO": 1 of its energy source\(s\) have no record in 1\.0 of how zero energy is verified/,
+    /"Press LOTO": photos not copied: 1 links to files outside 1\.0/,
+    /"Mixer 2 LOTO": no equipment record in 1\.0; put on a new 2\.0 asset "Mixer 2" \(AST-000003\)/,
+    /"Mixer 2 LOTO": it has no energy sources in 1\.0/,
+    /2 lockout record\(s\) in 1\.0 aren't copied: 2\.0 has no place for 1\.0's lockout history yet\. 1 are still open/,
+    /1 revision record\(s\) of 1\.0 LOTO procedures/
+  ]) {
+    assert.match(notes, expected)
+  }
+
   // scan: the Packing QR with its scan log and Sam's issue report. The pump's QR waits for its equipment, the LOTO
-  // procedure's for a decision; the retired kit QR and the deleted one are noted.
-  assert.deepEqual(report.counts.scan, { source: 12, copied: 0, toCopy: 5, skipped: 7 }, '5 QRs, 5 scans, 1 status change, 1 issue')
+  // procedure's for the procedure, the training board's for a decision; the retired kit QR and the deleted one are noted.
+  assert.deepEqual(report.counts.scan, { source: 13, copied: 0, toCopy: 5, skipped: 8 }, '6 QRs, 5 scans, 1 status change, 1 issue')
   const packing = linkOf('qr_links', QR_LOC)
   const leakCapa = linkOf('industrial_corrective_actions', CA_QR)
 
@@ -1243,11 +1358,12 @@ const main = () => {
 
   assert.equal(issuePhoto, one(`select storage_path from forge_record_evidence where resource_id = ${q(leakCapa)} and file_name = 'leak.png'`))
   assert.ok(fs.existsSync(path.join(EVIDENCE, 'forge-evidence', ...issuePhoto.split('/'))), 'the photo is in storage')
-  for (const qr of [QR_PUMP, QR_LOTO, QR_KIT, QR_GONE]) assert.equal(linkOf('qr_links', qr), '')
-  assert.deepEqual(report.problems.filter(item => item.needs_decision && item.module === 'scan').map(item => item.source_id).sort(), [QR_PUMP, QR_LOTO].sort(), 'active stickers 2.0 has no place for')
+  for (const qr of [QR_PUMP, QR_LOTO, QR_KIT, QR_GONE, QR_TRAIN]) assert.equal(linkOf('qr_links', qr), '')
+  assert.deepEqual(report.problems.filter(item => item.needs_decision && item.module === 'scan').map(item => item.source_id).sort(), [QR_PUMP, QR_LOTO, QR_TRAIN].sort(), 'active stickers 2.0 has no place for')
   for (const expected of [
     /QR "Pump 3" not copied: its equipment record was deleted \(archived\) in 1\.0\. Its sticker still scans in 1\.0/,
-    /QR "Pump 3 lockout" not copied: 2\.0 opens a LOTO procedure from its equipment's QR code/,
+    /QR "Pump 3 lockout" not copied: its LOTO procedure isn't copied \(see the loto notes\)\. Its sticker still scans in 1\.0/,
+    /QR "Training board" not copied: 2\.0 has no QR code for a training assignment/,
     /QR "Dock kit" not copied: 2\.0's supply QR codes are request stations/,
     /QR "Old sticker" not copied: it was deleted/,
     /QR "Packing floor": Its daily inspection checklist in 1\.0 isn't copied/,
@@ -1260,17 +1376,18 @@ const main = () => {
   ]) {
     assert.match(notes, expected)
   }
-  assert.match(plan, new RegExp(`NEEDS A DECISION before switching scan: 2 active 1\\.0 QR code\\(s\\)[^]*qr_links ${QR_PUMP}`))
+  assert.match(plan, new RegExp(`NEEDS A DECISION before switching scan: 3 active 1\\.0 QR code\\(s\\)[^]*qr_links ${QR_PUMP}`))
 
-  // The pump is restored in 1.0 (as 1.0's restore-archived-equipment script does). The next apply copies it, and then
-  // its QR, its scan and the status change made from it.
+  // The pump is restored in 1.0 (as 1.0's restore-archived-equipment script does). The next apply copies it, then its
+  // LOTO procedure, and then its QR, the procedure's QR, their scans and the status change made from the pump's.
   source(`update industrial_equipment set archived_at = null, status = 'OUT_OF_SERVICE', updated_at = now() where id = ${q(EQ_PUMP)}`)
 
   // apply again: only what's new
   const again = cli(['apply', '--operator', 'Test Operator'])
 
   assert.match(again, /equipment\s+4\s+3\s+1\s+0/, 'the restored pump')
-  assert.match(again, /scan\s+12\s+5\s+3\s+4/, "the pump's QR, its scan and its status change")
+  assert.match(again, /loto\s+4\s+2\s+1\s+1/, "the pump's procedure")
+  assert.match(again, /scan\s+13\s+5\s+5\s+3/, "the pump's QR and its procedure's, their scans and the status change")
   const pump = linkOf('industrial_equipment', EQ_PUMP)
 
   assert.equal(one(`select concat_ws('|', asset_number, status, location_id = ${q(northYard)}, description) from forge_assets where id = ${q(pump)}`), 'P-3|out_of_service|t|Out of service in 1.0: Leaking seal')
@@ -1283,6 +1400,68 @@ const main = () => {
     'active|out_of_service|Leaking seal|qr_scan|t|Sam Ortiz|2025-08-05 12:00:00'
   )
   assert.equal(one(`select next_value from forge_qr_sequences where organization_id = ${q(ORG)}`), '3', "2.0's numbering carries on after QR-000002")
+
+  // The pump's LOTO procedure, from 1.0's child rows: on the pump's asset, approved, with its precautions, print text,
+  // sequences, restoration check, steps and photos. 2.0 already has LOTO-7.
+  const pumpLoto = linkOf('industrial_loto_procedures', LP_PUMP)
+
+  assert.equal(
+    one(`select concat_ws('|', procedure_number, asset_id = ${q(pump)}, status, revision_number, scope_text, description, effective_date, next_review_date, approved_at at time zone 'UTC', approved_by = ${q(dana)}, print_purpose, custom_data->>'forge_1x_approved_by', custom_data->>'forge_1x_attachments') from forge_loto_procedures where id = ${q(pumpLoto)}`),
+    'LOTO-000008|t|approved|3|Seal replacement and PMs|Keep the spare seal kit at the pump.|2025-06-10|2026-06-09|2025-06-09 15:00:00|t|Protect the yard crew.|Dana Reyes|["pump-manual.pdf"]'
+  )
+  assert.deepEqual(JSON.parse(one(`select jsonb_build_array(precautions, shutdown_sequence, restoration_checks) from forge_loto_procedures where id = ${q(pumpLoto)}`)), [
+    [
+      { key: 'machine-general', category: 'General', text: 'Ensure machine has come to a complete stop before proceeding.' },
+      { key: 'pump-hot', category: 'Thermal', text: 'The casing can be hot.' }
+    ],
+    [
+      { step: 'Notify', description: 'Tell the yard crew.' },
+      { step: 'Step 2', description: 'Stop the pump at the HMI.' }
+    ],
+    [{ key: 'clearance', label: 'Guards replaced / personnel clear' }]
+  ])
+  const pumpPoint = linkOf('industrial_loto_isolation_points', LI_PUMP)
+
+  assert.equal(linkOf('industrial_loto_energy_sources', LE_PUMP), pumpPoint, "1.0's energy source and isolation point are one 2.0 energy source")
+  assert.equal(
+    one(`select concat_ws('|', energy_type, energy_code, source_name, magnitude, isolation_location, isolation_device, lockout_device, verification_method, replace(notes, chr(10), ' / ')) from forge_loto_energy_sources where id = ${q(pumpPoint)}`),
+    'electrical|E-1|Electrical|480V|MCC-2 bucket 4|Open breaker and lock|Lock and Hasp|Try start at the local station|Location: MCC-2 bucket 4 — Device: Lock and Hasp / Motor feed'
+  )
+  assert.deepEqual(
+    rows(`select concat_ws('|', step_type, title, verification_required, coalesce(verification_instructions, '-')) from forge_loto_steps where procedure_id = ${q(pumpLoto)} order by sort_order`),
+    ['shutdown|Shut down equipment|f|-', 'isolate|Isolate energy: Lock and Hasp|f|-', 'verify|Verify isolation: Lock and Hasp|t|Verify zero energy: Try start at the local station']
+  )
+  assert.equal(linkOf('industrial_loto_steps', LS_VERIFY), one(`select id from forge_loto_steps where procedure_id = ${q(pumpLoto)} and step_type = 'verify'`))
+  const lotoPhotos = rows(`select concat_ws('|', coalesce((energy_source_id = ${q(pumpPoint)})::text, 'equipment'), file_name, content_type, byte_size, coalesce(caption, '-'), jsonb_array_length(annotations), storage_path) from forge_loto_photos where procedure_id = ${q(pumpLoto)} order by energy_source_id nulls first`)
+
+  assert.equal(lotoPhotos.length, 2, 'the equipment photo and the PNG on the point; the GIF stays behind')
+  assert.match(lotoPhotos[0], new RegExp(`^equipment\\|pump\\.png\\|image/png\\|70\\|Pump 3 from the east\\|1\\|${ORG}/legacy-1x/${LP_PUMP}/equipment-[0-9a-f]{40}\\.png$`))
+  assert.match(lotoPhotos[1], /^true\|mcc\.png\|image\/png\|70\|-\|0\|/)
+  const lotoPhotoFile = path.join(EVIDENCE, 'forge-loto', ...lotoPhotos[0].split('|').pop().split('/'))
+
+  assert.equal(fs.readFileSync(lotoPhotoFile).toString('base64'), PNG, "the photo is in 2.0's forge-loto storage")
+  assert.equal(one(`select next_value from forge_loto_sequences where organization_id = ${q(ORG)}`), '9')
+  const againReport = JSON.parse(fs.readFileSync(fs.readdirSync(OUT).filter(name => name.includes('-apply-') && name.endsWith('.json')).map(name => path.join(OUT, name)).sort().pop(), 'utf8'))
+  const againNotes = againReport.problems.map(item => item.message).join('\n')
+
+  for (const expected of [
+    /"Pump 3 lockout": 2\.0 already has procedure number LOTO-7; this one is LOTO-000008/,
+    /"Pump 3 lockout": photos not copied: 1 image\/gif, where 2\.0 keeps JPG, PNG and WebP/,
+    /"Pump 3 lockout": 1 attachment\(s\) in 1\.0 \(pump-manual\.pdf\) aren't copied/,
+    /1 QR code\(s\) on LOTO procedures are copied onto the procedure's equipment/
+  ]) {
+    assert.match(againNotes, expected)
+  }
+
+  // The procedure's sticker opens the pump's scan menu, where View LOTO shows its approved procedure.
+  const lotoQr = linkOf('qr_links', QR_LOTO)
+
+  assert.equal(
+    one(`select concat_ws('|', qr_number, target_type, target_id = ${q(pump)}, default_action, action_config->>'lotoView', legacy_token_hash = ${q(sha256('loto-token-' + RUN))}) from forge_qr_codes where id = ${q(lotoQr)}`),
+    'QR-00C3D4|asset|t|scan_menu|true|t'
+  )
+  assert.equal(one(`select action from forge_qr_scans where qr_code_id = ${q(lotoQr)}`), 'view_loto')
+  assert.doesNotMatch(againNotes, /QR "Pump 3 lockout": It linked to a LOTO procedure/)
 
   assert.match(again, /supplies\s+41\s+37\s+0\s+4/)
   assert.match(again, /training\s+15\s+11\s+0\s+6/, 'the merged course is not copied again')
@@ -1326,6 +1505,7 @@ const main = () => {
   assert.match(cli(['switch', '--module', 'corrective_actions', '--operator', 'Test Operator']), /moved to 2\.0/)
   assert.match(cli(['switch', '--module', 'forms', '--operator', 'Test Operator']), /moved to 2\.0/)
   assert.match(cli(['switch', '--module', 'training', '--operator', 'Test Operator']), /moved to 2\.0/)
+  assert.match(cli(['switch', '--module', 'loto', '--operator', 'Test Operator']), /moved to 2\.0/)
   // A recordable case with no location blocks switching OSHA until the mapping file says where it goes.
   assert.match(cli(['switch', '--module', 'osha', '--operator', 'Test Operator'], { fail: true }), /osha can't be switched: 1 recordable OSHA case/)
 
@@ -1335,16 +1515,21 @@ const main = () => {
   fs.rmSync(uploadedFile)
   assert.match(cli(['verify', '--operator', 'Test Operator'], { fail: true }), /\[photos\] Photo industrial_corrective_actions:.* isn't in /)
   fs.writeFileSync(uploadedFile, photoCopy)
+  // And a LOTO photo missing from forge-loto.
+  const lotoPhotoCopy = fs.readFileSync(lotoPhotoFile)
+
+  fs.rmSync(lotoPhotoFile)
+  assert.match(cli(['verify', '--operator', 'Test Operator'], { fail: true }), new RegExp(`\\[loto\\] Photo ${LP_PUMP} is recorded in 2\\.0, but ${ORG}/legacy-1x/.* isn't in .*forge-loto`))
+  fs.writeFileSync(lotoPhotoFile, lotoPhotoCopy)
   assert.match(cli(['verify', '--operator', 'Test Operator'], { env: { FORGE_2X_EVIDENCE_STORE: '' } }), /Verified/)
 
   // An active 1.0 sticker 2.0 has no place for blocks switching scan until the company decides. Here: onto its site's
-  // location (the LOTO procedure is at North Yard). The retired kit QR goes on its site too, disabled.
+  // location (the training board is at North Yard). The retired kit QR goes on its site too, disabled.
   assert.match(cli(['switch', '--module', 'scan', '--operator', 'Test Operator'], { fail: true }), /scan can't be switched: 1 active 1\.0 QR code/)
   fs.writeFileSync(mapPath, JSON.stringify({ ...JSON.parse(fs.readFileSync(mapPath, 'utf8')), scanUnplaced: 'location' }, null, 2))
-  assert.match(cli(['apply', '--operator', 'Test Operator']), /scan\s+12\s+8\s+3\s+1/)
-  assert.equal(one(`select concat_ws('|', target_type, target_id = ${q(northYard)}, status, default_action) from forge_qr_codes where id = ${q(linkOf('qr_links', QR_LOTO))}`), 'location|t|active|scan_menu')
+  assert.match(cli(['apply', '--operator', 'Test Operator']), /scan\s+13\s+10\s+2\s+1/)
+  assert.equal(one(`select concat_ws('|', target_type, target_id = ${q(northYard)}, status, default_action) from forge_qr_codes where id = ${q(linkOf('qr_links', QR_TRAIN))}`), 'location|t|active|scan_menu')
   assert.equal(one(`select concat_ws('|', target_id = ${q(mill)}, status) from forge_qr_codes where id = ${q(linkOf('qr_links', QR_KIT))}`), 't|disabled')
-  assert.equal(one(`select action from forge_qr_scans where qr_code_id = ${q(linkOf('qr_links', QR_LOTO))}`), 'view_loto')
   assert.doesNotMatch(cli(['verify', '--operator', 'Test Operator']), /before switching scan/)
   assert.match(cli(['switch', '--module', 'scan', '--operator', 'Test Operator']), /moved to 2\.0/)
 
@@ -1369,7 +1554,7 @@ const main = () => {
 
   assert.match(scanned, /\[scan\] 1 record\(s\) still to copy/)
   assert.doesNotMatch(scanned, /changed in 1\.0/, 'a scan is not a change to the QR')
-  assert.match(cli(['apply', '--operator', 'Test Operator']), /scan\s+13\s+11\s+1\s+1/)
+  assert.match(cli(['apply', '--operator', 'Test Operator']), /scan\s+14\s+12\s+1\s+1/)
   assert.equal(one(`select scan_count || '|' || (last_scanned_at at time zone 'UTC') from forge_qr_codes where id = ${q(packing)}`), '4|2025-09-01 12:00:00')
   assert.match(cli(['verify', '--operator', 'Test Operator']), /Verified/)
 
