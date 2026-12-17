@@ -12,7 +12,7 @@ import { runFleetImport } from '@/lib/forgeFleetImport'
 import { mapCsvHeaders, mapCsvRow, VEHICLE_FIELD_BY_KEY } from '@/lib/forgeFleetImportRules'
 import { companyWideGrant } from '@/lib/forgeImportAccess'
 import type { DuplicateMode, ImportType, MappedImportRow, ValueMaps, ValueMatchField } from '@/lib/forgeImportRules'
-import { changedSince, containerUnit, DOCK_IMPORT_KEYS, DOCK_UPDATE_KEYS, fieldsFor, importMatchKeys, IMPORT_TARGET_TABLE, personNameKeys, ppeKeys, rowValueKey, valueMatchFor, RACK_IMPORT_KEYS, RACK_UPDATE_KEYS, SUPPLY_ITEM_SAVE_KEYS, SUPPLY_ITEM_UPDATE_KEYS, supplyTracking, updatePatch, warehouseRecordProblems } from '@/lib/forgeImportRules'
+import { changedSince, containerUnit, DOCK_IMPORT_KEYS, DOCK_UPDATE_KEYS, fieldsFor, importMatchKeys, IMPORT_TARGET_TABLE, personNameKeys, ppeKeys, rowValueKey, valueMatchFor, RACK_IMPORT_KEYS, RACK_UPDATE_KEYS, SUPPLY_ITEM_SAVE_KEYS, SUPPLY_ITEM_UPDATE_KEYS, supplyTracking, updatePatch, warehouseRecordProblems, withoutNameSuffix } from '@/lib/forgeImportRules'
 import { personnelWriteErrorMessage, validatePersonnelStructure } from '@/lib/forgePersonnelStructure'
 import { companyTimeZone as supplyTimeZone, supplyRpc } from '@/lib/forgeSupplyAccess'
 import { friendly as supplyFriendly, todayIn as supplyTodayIn } from '@/lib/forgeSupplyRules'
@@ -608,7 +608,9 @@ const peopleIndex = (people: Person[]) => {
 
     if (emp) add('emp:' + emp, person)
     const first = norm(person.first_name).replace(/\./g, '')
-    const last = norm(person.last_name).replace(/\./g, '')
+
+    // "Ponder Jr" on file is found as "Ponder", the way personNameKeys reads the supervisor column.
+    const last = withoutNameSuffix(norm(person.last_name).replace(/\./g, ''))
 
     if (first && last) {
       add(`name:${first} ${last}`, person)

@@ -246,3 +246,13 @@ test('an update keeps the employee number as written on file when only its forma
   assert.deepEqual(rules.updatePatch({ employee_number: 'EMP-1002' }, { employee_number: '1003' }), { employee_number: '1003' })
   assert.deepEqual(rules.updatePatch({ employee_number: null }, { employee_number: '1002' }), { employee_number: '1002' })
 })
+
+test('supervisor names drop a suffix wherever it stands', () => {
+  assert.deepEqual(rules.personNameKeys('PONDER,JR,RAYMOND R'), ['raymond ponder', 'raymond r ponder'])
+  assert.deepEqual(rules.personNameKeys('Ponder Jr., Raymond'), ['raymond ponder', 'raymond ponder'])
+  assert.deepEqual(rules.personNameKeys('Smith, John III'), ['john smith', 'john smith'])
+  assert.deepEqual(rules.personNameKeys('Raymond Ponder Sr.'), ['raymond ponder', 'raymond ponder'])
+  assert.deepEqual(rules.personNameKeys('PONDER,JR'), [], 'a suffix is no first name')
+  assert.equal(rules.withoutNameSuffix('ponder jr'), 'ponder')
+  assert.equal(rules.withoutNameSuffix('junior'), 'junior')
+})

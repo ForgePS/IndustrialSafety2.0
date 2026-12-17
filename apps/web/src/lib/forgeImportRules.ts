@@ -454,22 +454,34 @@ export const valueMatchFor = (maps: ValueMaps | null | undefined, field: ValueMa
   return entries[key] || null
 }
 
-/** "Last, First M", "Last,First" or "First Last" → the spellings a person's name can be compared on. */
+const NAME_SUFFIXES = new Set(['jr', 'sr', 'ii', 'iii', 'iv'])
+
+/** A lowercased name with its suffix words dropped: "ponder jr" → "ponder". */
+export const withoutNameSuffix = (name: string) =>
+  name
+    .split(' ')
+    .filter(word => word && !NAME_SUFFIXES.has(word))
+    .join(' ')
+
+/**
+ * "Last, First M", "Last,First", "Last,Jr,First" or "First Last" → the spellings a person's name can be compared
+ * on. A suffix (Jr, Sr, II, III, IV) is dropped wherever it stands.
+ */
 export const personNameKeys = (text: unknown): string[] => {
   const value = valueToken(text).replace(/\./g, '')
 
   if (!value) return []
 
   if (value.includes(',')) {
-    const [last, rest] = value.split(',', 2).map(part => part.trim())
-    const first = (rest || '').split(' ').filter(Boolean)
+    const [last, ...rest] = value.split(',').map(part => withoutNameSuffix(part.trim()))
+    const first = rest.join(' ').split(' ').filter(Boolean)
 
     if (!last || !first.length) return []
 
     return [`${first[0]} ${last}`, `${first.join(' ')} ${last}`]
   }
 
-  const words = value.split(' ').filter(Boolean)
+  const words = withoutNameSuffix(value).split(' ').filter(Boolean)
 
   if (words.length < 2) return []
 
