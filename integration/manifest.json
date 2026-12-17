@@ -4491,6 +4491,22 @@
       "sensitive": false
     },
     {
+      "key": "sanitation.clean",
+      "feature": "grain_sanitation",
+      "group": "Sanitation",
+      "action": "clean",
+      "scopes": [
+        "own",
+        "assigned",
+        "location",
+        "division",
+        "organization"
+      ],
+      "defaultScope": "location",
+      "tenantAssignable": true,
+      "sensitive": false
+    },
+    {
       "key": "sanitation.inspect",
       "feature": "grain_sanitation",
       "group": "Sanitation",
@@ -4521,6 +4537,22 @@
       "defaultScope": "location",
       "tenantAssignable": true,
       "sensitive": true
+    },
+    {
+      "key": "sanitation.verify",
+      "feature": "grain_sanitation",
+      "group": "Sanitation",
+      "action": "verify",
+      "scopes": [
+        "own",
+        "assigned",
+        "location",
+        "division",
+        "organization"
+      ],
+      "defaultScope": "location",
+      "tenantAssignable": true,
+      "sensitive": false
     },
     {
       "key": "sanitation.view",
@@ -6033,6 +6065,7 @@
       "/chemicals/sds/[sdsId]",
       "/chemicals/settings",
       "/closeout/[token]",
+      "/company/logo",
       "/company/settings",
       "/company/settings/forms",
       "/company/settings/logo",
