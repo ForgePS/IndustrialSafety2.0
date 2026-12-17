@@ -1778,7 +1778,7 @@ const buildPlan = ({ source, target, mapping, runId, operator, today }) => {
   for (const row of [...source.trainingCourses].sort(newestFirst)) {
     counts.training.source += 1
     // A 1.0 course with the same name as one already in 2.0 (or copied earlier in this run) is merged into it, and
-    // linked under its own target name: the link index allows one link per 2.0 row, as for merged supply lots.
+    // linked under its own target name: the link index allows one plain link per 2.0 row, and any number of .merged.
     const done =
       existing('industrial_training_sources', row.id, 'forge_training_courses') ||
       existing('industrial_training_sources', row.id, 'forge_training_courses.merged')
