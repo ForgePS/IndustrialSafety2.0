@@ -37,6 +37,8 @@
  * As an ECS one-off task on Aurora, see "Running it on Aurora" in docs/DATA_MIGRATION_1X.md.
  */
 const fs = require('fs')
+const os = require('os')
+const path = require('path')
 const crypto = require('crypto')
 const { execFileSync } = require('child_process')
 
@@ -349,6 +351,11 @@ const loadEquipmentSource = (db, t) => {
 /**
  * LOTO, when this 1.0 has it: procedures and the energy sources, isolation points and steps 1.0 keeps beside them.
  * Lockout records, revision history and the step library are counted: 2.0 has no place for them yet (see the notes).
+ *
+ * 1.0 keeps LOTO photos inline, as data URLs in each row's source_payload, and repeats a procedure's photos on its
+ * child rows: one company's LOTO can run to gigabytes, past what one query returns (Postgres builds a result as one
+ * string, at most 1 GB) or the copy can hold. So procedures are listed without their payload, and a procedure's whole
+ * row and its child rows are read only when the plan copies it (lotoDetail), a few procedures at a time.
  */
 const LOTO_SOURCE = {
   lotoProcedures: 'industrial_loto_procedures',
@@ -359,12 +366,54 @@ const LOTO_SOURCE = {
 
 const LOTO_COUNTED = ['industrial_loto_records', 'industrial_loto_procedure_revisions']
 
+/** Procedures whose whole rows lotoDetail reads together (one query a table per batch). */
+const LOTO_BATCH = Number(process.env.FORGE_COPY_LOTO_BATCH) || 10
+
 const loadLotoSource = (db, t) => {
   const tables = [...Object.values(LOTO_SOURCE), ...LOTO_COUNTED]
   const present = new Set(db.rows(`select t from unnest(array[${tables.map(lit).join(', ')}]) t where to_regclass('public.' || t) is not null`).map(row => row.t))
-  const rows = Object.fromEntries(
-    Object.entries(LOTO_SOURCE).map(([key, table]) => [key, present.has(table) ? db.rows(`select to_jsonb(x) as row from ${table} x where tenant_id = ${t} order by created_at, id`).map(item => item.row) : []])
-  )
+  const rows = {
+    lotoProcedures: present.has(LOTO_SOURCE.lotoProcedures)
+      ? db.rows(`select to_jsonb(x) - 'source_payload' as row from ${LOTO_SOURCE.lotoProcedures} x where tenant_id = ${t} order by created_at, id`).map(item => item.row)
+      : []
+  }
+
+  /**
+   * lotoDetail(ids): a lookup for the procedures `ids`, in the order the plan copies them. get(id) gives the
+   * procedure's whole row and its child rows ({ row, energySources, isolationPoints, steps }), reading it with the next
+   * few of `ids` when it isn't held, and letting go of the batch before.
+   */
+  rows.lotoDetail = ids => {
+    const order = ids.map(String)
+    const position = new Map(order.map((id, index) => [id, index]))
+    let held = new Map()
+
+    const read = at => {
+      const list = order.slice(at, at + LOTO_BATCH).map(lit).join(', ')
+      const whole = table =>
+        present.has(table) ? db.rows(`select to_jsonb(x) as row from ${table} x where tenant_id = ${t} and procedure_id in (${list}) order by created_at, id`).map(item => item.row) : []
+
+      held = new Map(
+        db.rows(`select to_jsonb(x) as row from ${LOTO_SOURCE.lotoProcedures} x where tenant_id = ${t} and id in (${list})`).map(item => [String(item.row.id), { row: item.row, energySources: [], isolationPoints: [], steps: [] }])
+      )
+      for (const [key, table] of [['energySources', LOTO_SOURCE.lotoEnergySources], ['isolationPoints', LOTO_SOURCE.lotoIsolationPoints], ['steps', LOTO_SOURCE.lotoSteps]]) {
+        for (const row of whole(table)) held.get(String(row.procedure_id))?.[key].push(row)
+      }
+    }
+
+    return {
+      get: id => {
+        const key = String(id)
+
+        if (!held.has(key)) {
+          if (!position.has(key)) throw new Error(`LOTO procedure ${key} wasn't listed for reading.`)
+          read(position.get(key))
+        }
+
+        return held.get(key) || null
+      }
+    }
+  }
 
   rows.lotoLockouts = present.has('industrial_loto_records')
     ? db.rows(`select upper(coalesce(status, '')) as status, count(*)::int as n from industrial_loto_records where tenant_id = ${t} and archived_at is null group by 1`)
@@ -1081,6 +1130,18 @@ const buildPlan = ({ source, target, mapping, runId, operator, today }) => {
   // and the photo's bytes; an object in 1.0's storage or a stored document is recorded where 1.0 keeps it, as incident
   // files are. Links are keyed by the 1.0 record and the photo, so a photo added in 1.0 later is copied on its own.
   const uploads = []
+  // LOTO photos can run to gigabytes (see loadLotoSource): their bytes wait in a temporary file until apply uploads them.
+  let photoDir = null
+  const spool = bytes => {
+    photoDir = photoDir || fs.mkdtempSync(path.join(os.tmpdir(), 'forge-copy-photos-'))
+    const file = path.join(photoDir, `${uploads.length}`)
+
+    fs.writeFileSync(file, bytes)
+    return file
+  }
+  // A 1.0 LOTO row as the link keeps it: its inline photos are left out (the copied ones are in forge-loto storage, the
+  // rest stay in 1.0), or one company's links would hold gigabytes.
+  const withoutPhotos = row => (row ? JSON.parse(JSON.stringify(row).replace(/data:([\w.+-]+\/[\w.+-]+);base64,[A-Za-z0-9+/=]{64,}/g, 'data:$1;base64,(photo left out of this snapshot)')) : row)
   const photoSeen = new Set()
   const legacyPaths = new Set(target.legacyPaths)
   const tenantPrefix = `tenants/${source.tenant.id}/`
@@ -3463,18 +3524,9 @@ const buildPlan = ({ source, target, mapping, runId, operator, today }) => {
 
     return at && !Number.isNaN(at.getTime()) ? at.toISOString() : null
   }
-  const lotoChildren = new Map()
-  const lotoChildRows = new Map()
-
-  for (const [key, table] of [['energySources', 'industrial_loto_energy_sources'], ['isolationPoints', 'industrial_loto_isolation_points'], ['steps', 'industrial_loto_steps']]) {
-    for (const row of source[{ energySources: 'lotoEnergySources', isolationPoints: 'lotoIsolationPoints', steps: 'lotoSteps' }[key]]) {
-      const procedureId = String(row.procedure_id)
-
-      if (!lotoChildren.has(procedureId)) lotoChildren.set(procedureId, { energySources: [], isolationPoints: [], steps: [] })
-      lotoChildren.get(procedureId)[key].push(row)
-      lotoChildRows.set(`${table}|${row.id}`, row)
-    }
-  }
+  // The procedures copied now (not copied before, not deleted in 1.0) are read whole, a few at a time, as the loop
+  // reaches them: the list holds them without 1.0's payload (see loadLotoSource).
+  const lotoDetail = source.lotoDetail(source.lotoProcedures.filter(row => !row.archived_at && !existing('industrial_loto_procedures', row.id, 'forge_loto_procedures')).map(row => row.id))
 
   // 1.0 equipment by tag and by name, for procedures that name their equipment without linking it (a match only when
   // exactly one live record has it).
@@ -3494,13 +3546,19 @@ const buildPlan = ({ source, target, mapping, runId, operator, today }) => {
   const equipmentByName = uniqueBy(row => map.nameKey(map.readEquipment(row).name))
   const madeAssets = new Map(target.links.filter(row => row.source_table === 'loto_equipment').map(row => [row.source_id, row.target_id]))
 
-  for (const row of source.lotoProcedures) {
+  for (const listed of source.lotoProcedures) {
     counts.loto.source += 1
-    if (existing('industrial_loto_procedures', row.id, 'forge_loto_procedures')) {
+    if (existing('industrial_loto_procedures', listed.id, 'forge_loto_procedures')) {
       counts.loto.copied += 1
       continue
     }
 
+    // Its whole 1.0 row and child rows (a deleted one isn't copied, so the listed row, without its payload, does).
+    const detail = listed.archived_at ? null : lotoDetail.get(listed.id)
+    const row = detail?.row || listed
+    const children = detail || { energySources: [], isolationPoints: [], steps: [] }
+    const childRow = (table, sourceId) =>
+      ({ industrial_loto_energy_sources: children.energySources, industrial_loto_isolation_points: children.isolationPoints, industrial_loto_steps: children.steps })[table].find(item => String(item.id) === String(sourceId))
     const fields = map.readLotoProcedure(row)
     const label = fields.title
     const state = map.lotoStatus(row)
@@ -3607,7 +3665,7 @@ const buildPlan = ({ source, target, mapping, runId, operator, today }) => {
 
     const status = state.status
     const id = crypto.randomUUID()
-    const content = map.lotoContent(row, lotoChildren.get(String(row.id)) || { energySources: [], isolationPoints: [], steps: [] })
+    const content = map.lotoContent(row, children)
     const approvedAt = instant(fields.approvedAt)
     const userOf = userId => (userId && userTarget.get(userId) ? raw(userTarget.get(userId)) : null)
 
@@ -3691,7 +3749,7 @@ const buildPlan = ({ source, target, mapping, runId, operator, today }) => {
         const extension = map.photoExtension(decoded.contentType)
         const storagePath = `${org}/legacy-1x/${row.id}/${slot}-${hash}.${extension}`
 
-        uploads.push({ bucket: 'forge-loto', path: storagePath, bytes: decoded.bytes, contentType: decoded.contentType })
+        uploads.push({ bucket: 'forge-loto', path: storagePath, file: spool(decoded.bytes), contentType: decoded.contentType })
         sql.push(
           insert('public.forge_loto_photos', {
             organization_id: org,
@@ -3737,7 +3795,7 @@ const buildPlan = ({ source, target, mapping, runId, operator, today }) => {
         })
       )
       for (const what of point.missing) missing.set(what, (missing.get(what) || 0) + 1)
-      for (const [table, sourceId] of point.sourceIds) link(table, lotoChildRows.get(`${table}|${sourceId}`), 'forge_loto_energy_sources', pointId, { untimed: true })
+      for (const [table, sourceId] of point.sourceIds) link(table, withoutPhotos(childRow(table, sourceId)), 'forge_loto_energy_sources', pointId, { untimed: true })
       addPhotos(`point-${index + 1}`, pointId, point.photos)
     })
 
@@ -3759,7 +3817,7 @@ const buildPlan = ({ source, target, mapping, runId, operator, today }) => {
           updated_at: row.updated_at || row.created_at
         })
       )
-      if (step.sourceId) link('industrial_loto_steps', lotoChildRows.get(`industrial_loto_steps|${step.sourceId}`), 'forge_loto_steps', stepId, { untimed: true })
+      if (step.sourceId) link('industrial_loto_steps', withoutPhotos(childRow('industrial_loto_steps', step.sourceId)), 'forge_loto_steps', stepId, { untimed: true })
     })
 
     if (!content.points.length) note('it has no energy sources in 1.0.')
@@ -3776,7 +3834,7 @@ const buildPlan = ({ source, target, mapping, runId, operator, today }) => {
     if (status !== 'draft') sql.push(`update public.forge_loto_procedures set status = ${lit(status)} where id = ${lit(id)};`)
     lotoAsset.set(id, assetId)
     lotoStatusOf.set(id, status)
-    link('industrial_loto_procedures', row, 'forge_loto_procedures', id)
+    link('industrial_loto_procedures', withoutPhotos(row), 'forge_loto_procedures', id)
     counts.loto.toCopy += 1
     lotoAdded += 1
   }
@@ -4261,7 +4319,7 @@ const verify = async ({ source, targetDb, organizationId, plan, acceptChanged, e
 
   const current = new Map()
 
-  for (const [table, rows] of [['industrial_sites', source.sites], ['industrial_departments', source.departments], ['industrial_positions', source.positions], ['industrial_personnel', source.personnel], ['industrial_incidents', source.incidents], ['industrial_osha_cases', source.oshaCases], ['users', source.users], ['forge_documents', source.documents], ['industrial_corrective_actions', source.correctiveActions], ['industrial_form_definitions', source.formDefinitions], ['industrial_form_submissions', source.formSubmissions], ...Object.entries(SUPPLY_SOURCE).map(([key, table]) => [table, source[key]]), ...Object.entries(TRAINING_SOURCE).map(([key, table]) => [table, source[key]]), ...Object.entries(EQUIPMENT_SOURCE).map(([key, table]) => [table, source[key]]), ...Object.entries(LOTO_SOURCE).map(([key, table]) => [table, source[key]]), ...Object.entries(SCAN_SOURCE).map(([key, table]) => [table, source[key]])]) {
+  for (const [table, rows] of [['industrial_sites', source.sites], ['industrial_departments', source.departments], ['industrial_positions', source.positions], ['industrial_personnel', source.personnel], ['industrial_incidents', source.incidents], ['industrial_osha_cases', source.oshaCases], ['users', source.users], ['forge_documents', source.documents], ['industrial_corrective_actions', source.correctiveActions], ['industrial_form_definitions', source.formDefinitions], ['industrial_form_submissions', source.formSubmissions], ...Object.entries(SUPPLY_SOURCE).map(([key, table]) => [table, source[key]]), ...Object.entries(TRAINING_SOURCE).map(([key, table]) => [table, source[key]]), ...Object.entries(EQUIPMENT_SOURCE).map(([key, table]) => [table, source[key]]), [LOTO_SOURCE.lotoProcedures, source.lotoProcedures], ...Object.entries(SCAN_SOURCE).map(([key, table]) => [table, source[key]])]) {
     for (const row of rows) current.set(`${table}|${row.id}`, row.updated_at)
   }
 
@@ -4438,7 +4496,7 @@ const main = async () => {
     // the same objects again and nothing points at a stray one.
     if (plan.uploads.length) {
       if (!evidenceStore) throw new Error(`${plan.uploads.length} photo(s) kept inside 1.0 records need uploading: set --evidence-store or FORGE_2X_EVIDENCE_STORE (see the header). Nothing was copied.`)
-      for (const upload of plan.uploads) await evidenceStore.put(upload.path, upload.bytes, upload.contentType, upload.bucket)
+      for (const upload of plan.uploads) await evidenceStore.put(upload.path, upload.bytes || fs.readFileSync(upload.file), upload.contentType, upload.bucket)
       console.log(`${plan.uploads.length} photo(s) uploaded to ${[...new Set(plan.uploads.map(upload => evidenceStore.describe(upload.bucket)))].join(' and ')}`)
     }
 
