@@ -16,9 +16,17 @@ import {
   sanitationRpc
 } from '@/lib/forgeSanitation'
 import type { Finding } from '@/lib/forgeSanitation'
+import { loadAirRequest, loadSchedule, loadTask, noticeNewTasks } from '@/lib/forgeSanitationCleaning'
 import { queueSanitationNotice, sanitationManagersAt } from '@/lib/forgeSanitationNotify'
 import {
+  AIR_CHECKS,
+  airMissing,
   AREA_TYPES,
+  CHEMICAL_PURPOSES,
+  FREQUENCIES,
+  canCancelTask,
+  canStartTask,
+  VERIFICATION_METHODS,
   CAPA_DUE_DAYS,
   capaSeverity,
   cleanSections,
@@ -628,4 +636,505 @@ export const recordDust = async (values: DustValues): Promise<Result & { exceeds
       : `${saved.measurement_number} recorded.`,
     warning
   }
+}
+
+// ---------------------------------------------------------------------------
+// Port slice 30b: sanitation chemicals
+// ---------------------------------------------------------------------------
+
+export type ChemicalValues = {
+  chemical_id: string
+  purpose: string
+  concentration: string
+  application_method: string
+  contact_time: string
+  food_contact_approved: boolean
+  restricted_area_ids: string[]
+  notes: string
+}
+
+/** Anyone who manages sanitation somewhere keeps the company's sanitation chemical list. */
+export const saveChemical = async (id: string | null, values: ChemicalValues): Promise<Result> => {
+  const who = await sanitationSession()
+
+  if (!who || !who.rights.manage) return { error: NO_RIGHT }
+  if (id && !isUuid(id)) return { error: NOT_FOUND }
+
+  const data = {
+    chemical_id: uuidOrNull(values.chemical_id),
+    purpose: pick(values.purpose, Object.keys(CHEMICAL_PURPOSES), 'cleaner'),
+    concentration: text(values.concentration, 120),
+    application_method: text(values.application_method, 200),
+    contact_time: text(values.contact_time, 120),
+    food_contact_approved: Boolean(values.food_contact_approved),
+    restricted_area_ids: (values.restricted_area_ids || []).filter(isUuid).slice(0, 200),
+    notes: text(values.notes, 2000)
+  }
+
+  if (!id && !data.chemical_id) return { error: 'Choose a chemical from the Chemical Safety list.' }
+  const result = await sanitationRpc('forge_sanitation_chemical_save', { ...actor(who), p_id: id, p_data: data }, 'Unable to save the chemical.')
+
+  if (result.error) return { error: result.error }
+  await audit(who, id ? 'sanitation_chemical.updated' : 'sanitation_chemical.added', 'forge_sanitation_chemicals', result.data as string, data)
+  refresh()
+
+  return { id: result.data as string, message: id ? 'Chemical updated.' : 'Chemical added for sanitation use.' }
+}
+
+export const archiveChemical = async (id: string): Promise<Result> => {
+  const who = await sanitationSession()
+
+  if (!who || !who.rights.manage) return { error: NO_RIGHT }
+  if (!isUuid(id)) return { error: NOT_FOUND }
+  const result = await sanitationRpc('forge_sanitation_chemical_archive', { ...actor(who), p_id: id }, 'Unable to remove the chemical.')
+
+  if (result.error) return { error: result.error }
+  await audit(who, 'sanitation_chemical.archived', 'forge_sanitation_chemicals', id, null)
+  refresh()
+
+  return { message: 'Removed from sanitation use.' }
+}
+
+// ---------------------------------------------------------------------------
+// Port slice 30b: master sanitation schedule
+// ---------------------------------------------------------------------------
+
+export type ScheduleValues = {
+  location_id: string
+  zone_id: string
+  area_id: string
+  asset_id: string
+  loto_procedure_id: string
+  title: string
+  procedure: string
+  frequency: string
+  cleaning_method: string
+  assigned_personnel_id: string
+  estimated_minutes: string
+  requires_shutdown: boolean
+  requires_loto: boolean
+  confined_space: boolean
+  ppe: string
+  tools: string
+  chemical_ids: string[]
+  food_contact: boolean
+  allergen_concern: boolean
+  dust_hazard: boolean
+  verification_required: boolean
+  verification_method: string
+  next_due_at: string
+  status: string
+}
+
+const list = (value: string) =>
+  String(value || '')
+    .split(/[,\n]/)
+    .map(item => item.trim())
+    .filter(Boolean)
+    .slice(0, 30)
+
+export const saveSchedule = async (id: string | null, values: ScheduleValues): Promise<Result> => {
+  const who = await sanitationSession()
+
+  if (!who) return { error: NO_RIGHT }
+  let locationId = uuidOrNull(values.location_id)
+
+  if (id) {
+    const current = isUuid(id) ? await loadSchedule(who.organizationId, id) : null
+
+    if (!current || current.archived_at) return { error: NOT_FOUND }
+    locationId = current.location_id
+  } else if (uuidOrNull(values.area_id)) {
+    const area = await loadArea(who.organizationId, values.area_id)
+
+    if (!area || area.archived_at) return { error: 'That area wasn’t found.' }
+    locationId = area.location_id
+  }
+
+  if (!covers(who.rights.manage, locationId)) return { error: NO_RIGHT }
+  const minutes = String(values.estimated_minutes || '').trim()
+  const nextDue = values.next_due_at ? new Date(values.next_due_at) : null
+
+  if (minutes && !/^\d+$/.test(minutes)) return { error: 'Enter the estimated time as a whole number of minutes.' }
+
+  const data = {
+    location_id: locationId,
+    zone_id: uuidOrNull(values.zone_id),
+    area_id: uuidOrNull(values.area_id),
+    asset_id: uuidOrNull(values.asset_id),
+    loto_procedure_id: uuidOrNull(values.loto_procedure_id),
+    title: text(values.title, 300),
+    procedure: text(values.procedure, 8000),
+    frequency: pick(values.frequency, Object.keys(FREQUENCIES), 'daily'),
+    cleaning_method: text(values.cleaning_method, 200),
+    assigned_personnel_id: uuidOrNull(values.assigned_personnel_id),
+    estimated_minutes: minutes || null,
+    requires_shutdown: Boolean(values.requires_shutdown),
+    requires_loto: Boolean(values.requires_loto),
+    confined_space: Boolean(values.confined_space),
+    ppe: list(values.ppe),
+    tools: list(values.tools),
+    chemical_ids: (values.chemical_ids || []).filter(isUuid).slice(0, 20),
+    food_contact: Boolean(values.food_contact),
+    allergen_concern: Boolean(values.allergen_concern),
+    dust_hazard: Boolean(values.dust_hazard),
+    verification_required: Boolean(values.verification_required),
+    verification_method: pick(values.verification_method, Object.keys(VERIFICATION_METHODS), 'visual'),
+    next_due_at: nextDue && !Number.isNaN(nextDue.getTime()) ? nextDue.toISOString() : null,
+    status: values.status === 'paused' ? 'paused' : 'active'
+  }
+
+  const result = await sanitationRpc('forge_sanitation_schedule_save', { ...actor(who), p_id: id, p_data: data }, 'Unable to save the schedule entry.')
+
+  if (result.error) return { error: result.error }
+  await audit(who, id ? 'sanitation_schedule.updated' : 'sanitation_schedule.created', 'forge_sanitation_schedules', result.data as string, data)
+  refresh()
+
+  return { id: result.data as string, message: id ? 'Schedule entry saved.' : 'Added to the master sanitation schedule.' }
+}
+
+export const archiveSchedule = async (id: string): Promise<Result> => {
+  const who = await sanitationSession()
+  const current = who && isUuid(id) ? await loadSchedule(who.organizationId, id) : null
+
+  if (!who || !current || current.archived_at) return { error: NOT_FOUND }
+  if (!covers(who.rights.manage, current.location_id)) return { error: NO_RIGHT }
+  const result = await sanitationRpc('forge_sanitation_schedule_archive', { ...actor(who), p_id: id }, 'Unable to archive the schedule entry.')
+
+  if (result.error) return { error: result.error }
+  await audit(who, 'sanitation_schedule.archived', 'forge_sanitation_schedules', id, null)
+  refresh()
+
+  return { message: 'Taken off the schedule. Tasks not yet started were cancelled.' }
+}
+
+/** Makes the due cleaning tasks now, at the locations the person manages (the hourly run does the same everywhere). */
+export const generateDueTasks = async (): Promise<Result> => {
+  const who = await sanitationSession()
+
+  if (!who || !who.rights.manage) return { error: NO_RIGHT }
+
+  const result = await sanitationRpc(
+    'forge_sanitation_generate_due',
+    { ...actor(who), p_location_ids: who.rights.manage.locations, p_now: new Date().toISOString() },
+    'Unable to make the due tasks.'
+  )
+
+  if (result.error) return { error: result.error }
+  const tasks = (result.data || []) as Parameters<typeof noticeNewTasks>[0]
+
+  await noticeNewTasks(tasks, who.userId)
+  refresh()
+
+  return { message: tasks.length ? `${tasks.length} cleaning task${tasks.length === 1 ? '' : 's'} made.` : 'Nothing new is due.' }
+}
+
+// ---------------------------------------------------------------------------
+// Port slice 30b: cleaning tasks
+// ---------------------------------------------------------------------------
+
+export type TaskValues = {
+  schedule_id: string
+  location_id: string
+  area_id: string
+  title: string
+  procedure: string
+  due_at: string
+  assigned_personnel_id: string
+  requires_loto: boolean
+  food_contact: boolean
+  verification_required: boolean
+  verification_method: string
+}
+
+/** A one-off task, or one from a schedule entry ahead of its time. */
+export const createTask = async (values: TaskValues): Promise<Result> => {
+  const who = await sanitationSession()
+
+  if (!who) return { error: NO_RIGHT }
+  let locationId = uuidOrNull(values.location_id)
+  const scheduleId = uuidOrNull(values.schedule_id)
+
+  if (scheduleId) {
+    const schedule = await loadSchedule(who.organizationId, scheduleId)
+
+    if (!schedule || schedule.archived_at) return { error: NOT_FOUND }
+    locationId = schedule.location_id
+  } else if (uuidOrNull(values.area_id)) {
+    const area = await loadArea(who.organizationId, values.area_id)
+
+    if (!area || area.archived_at) return { error: 'That area wasn’t found.' }
+    locationId = area.location_id
+  }
+
+  if (!covers(who.rights.manage, locationId)) return { error: NO_RIGHT }
+  const due = values.due_at ? new Date(values.due_at) : null
+
+  const data = {
+    schedule_id: scheduleId,
+    location_id: locationId,
+    area_id: uuidOrNull(values.area_id),
+    title: text(values.title, 300),
+    procedure: text(values.procedure, 8000),
+    due_at: due && !Number.isNaN(due.getTime()) ? due.toISOString() : null,
+    assigned_personnel_id: uuidOrNull(values.assigned_personnel_id),
+    requires_loto: Boolean(values.requires_loto),
+    food_contact: Boolean(values.food_contact),
+    verification_required: values.verification_required !== false,
+    verification_method: pick(values.verification_method, Object.keys(VERIFICATION_METHODS), 'visual')
+  }
+
+  const result = await sanitationRpc('forge_sanitation_task_create', { ...actor(who), p_data: data }, 'Unable to create the task.')
+
+  if (result.error) return { error: result.error }
+  const task = await loadTask(who.organizationId, result.data as string)
+
+  await audit(who, 'sanitation_task.created', 'forge_sanitation_tasks', result.data as string, data)
+  if (task) await noticeNewTasks([{ ...task, organization_id: who.organizationId }], who.userId)
+  refresh()
+
+  return { id: result.data as string, message: `Cleaning task ${task?.task_number || ''} created.` }
+}
+
+const taskFor = async (who: SanitationSession, id: string) => (isUuid(id) ? await loadTask(who.organizationId, id) : null)
+
+export const startCleaning = async (id: string, lotoConfirmed: boolean): Promise<Result> => {
+  const who = await sanitationSession()
+  const task = who ? await taskFor(who, id) : null
+
+  if (!who || !task) return { error: NOT_FOUND }
+  if (!rightsAt(who.rights, task.location_id).clean) return { error: NO_RIGHT }
+  if (!canStartTask(task.status)) return { error: 'This task can’t be started now.' }
+  const result = await sanitationRpc('forge_sanitation_task_start', { ...actor(who), p_task_id: id, p_loto_confirmed: Boolean(lotoConfirmed) }, 'Unable to start the task.')
+
+  if (result.error) return { error: result.error }
+  await audit(who, 'sanitation_task.started', 'forge_sanitation_tasks', id, { loto_confirmed: Boolean(lotoConfirmed) })
+  refresh()
+
+  return { message: task.status === 'reclean_required' ? 'Reclean started.' : 'Cleaning started.' }
+}
+
+export type CompleteValues = {
+  chemicals_used: { id: string; concentration: string }[]
+  before_photos: string[]
+  after_photos: string[]
+  issues_found: string
+  notes: string
+  signature: Signature
+}
+
+export const completeCleaning = async (id: string, values: CompleteValues): Promise<Result> => {
+  const who = await sanitationSession()
+  const task = who ? await taskFor(who, id) : null
+
+  if (!who || !task) return { error: NOT_FOUND }
+  if (!rightsAt(who.rights, task.location_id).clean) return { error: NO_RIGHT }
+  const prefix = `${who.organizationId}/tasks/${task.id}/`
+  const photos = (paths: string[]) => (paths || []).filter(path => typeof path === 'string' && path.startsWith(prefix) && !path.includes('..')).slice(0, 10)
+
+  const data = {
+    chemicals_used: (values.chemicals_used || []).filter(item => isUuid(item?.id)).slice(0, 20).map(item => ({ id: item.id, concentration: text(item.concentration, 120) })),
+    before_photos: photos(values.before_photos),
+    after_photos: photos(values.after_photos),
+    issues_found: text(values.issues_found, 4000),
+    notes: text(values.notes, 4000),
+    signature: values.signature
+  }
+
+  const result = await sanitationRpc('forge_sanitation_task_complete', { ...actor(who), p_task_id: id, p_data: data }, 'Unable to complete the task.')
+
+  if (result.error) return { error: result.error }
+  await audit(who, 'sanitation_task.completed', 'forge_sanitation_tasks', id, { ...data, signature: { kind: values.signature?.kind, name: values.signature?.name } })
+  refresh()
+
+  return { message: result.data === 'closed' ? 'Cleaning done and closed.' : 'Cleaning done. It now waits for verification.' }
+}
+
+export const cancelCleaning = async (id: string, reason: string): Promise<Result> => {
+  const who = await sanitationSession()
+  const task = who ? await taskFor(who, id) : null
+
+  if (!who || !task) return { error: NOT_FOUND }
+  if (!rightsAt(who.rights, task.location_id).manage) return { error: NO_RIGHT }
+  if (!canCancelTask(task.status)) return { error: 'Only a task not yet completed can be cancelled.' }
+  const result = await sanitationRpc('forge_sanitation_task_cancel', { ...actor(who), p_task_id: id, p_reason: text(reason, 500) }, 'Unable to cancel the task.')
+
+  if (result.error) return { error: result.error }
+  await audit(who, 'sanitation_task.cancelled', 'forge_sanitation_tasks', id, { reason: text(reason, 500) })
+  refresh()
+
+  return { message: 'Task cancelled.' }
+}
+
+export const assignCleaning = async (id: string, personnelId: string, dueAt: string): Promise<Result> => {
+  const who = await sanitationSession()
+  const task = who ? await taskFor(who, id) : null
+
+  if (!who || !task) return { error: NOT_FOUND }
+  if (!rightsAt(who.rights, task.location_id).manage) return { error: NO_RIGHT }
+  const due = dueAt ? new Date(dueAt) : null
+
+  const result = await sanitationRpc(
+    'forge_sanitation_task_assign',
+    { ...actor(who), p_task_id: id, p_personnel_id: uuidOrNull(personnelId), p_due_at: due && !Number.isNaN(due.getTime()) ? due.toISOString() : null },
+    'Unable to change the assignment.'
+  )
+
+  if (result.error) return { error: result.error }
+  await audit(who, 'sanitation_task.assigned', 'forge_sanitation_tasks', id, { personnel_id: uuidOrNull(personnelId), due_at: dueAt || null })
+  if (uuidOrNull(personnelId) && personnelId !== task.assigned_personnel_id)
+    await noticeNewTasks([{ ...task, organization_id: who.organizationId, assigned_personnel_id: personnelId }], who.userId)
+  refresh()
+
+  return { message: 'Assignment saved.' }
+}
+
+export type VerifyValues = {
+  method: string
+  result: string
+  atp_rlu: string
+  notes: string
+  photos: string[]
+  signature: Signature
+  finding_severity: string
+}
+
+export const verifyCleaning = async (id: string, values: VerifyValues): Promise<Result> => {
+  const who = await sanitationSession()
+  const task = who ? await taskFor(who, id) : null
+
+  if (!who || !task) return { error: NOT_FOUND }
+  if (!rightsAt(who.rights, task.location_id).verify) return { error: NO_RIGHT }
+  const rlu = String(values.atp_rlu || '').trim()
+
+  if (rlu && !(Number(rlu) >= 0)) return { error: 'Enter the ATP reading as a number of 0 or more.' }
+  const prefix = `${who.organizationId}/tasks/${task.id}/`
+  const severity = values.result === 'fail' && ['critical', 'major', 'minor', 'observation'].includes(values.finding_severity) ? values.finding_severity : null
+
+  const data = {
+    method: pick(values.method, Object.keys(VERIFICATION_METHODS), 'visual'),
+    result: values.result === 'pass' ? 'pass' : values.result === 'fail' ? 'fail' : null,
+    atp_rlu: rlu || null,
+    notes: text(values.notes, 4000),
+    photos: (values.photos || []).filter(path => typeof path === 'string' && path.startsWith(prefix) && !path.includes('..')).slice(0, 10),
+    signature: values.signature,
+    finding: severity ? { severity } : null
+  }
+
+  const result = await sanitationRpc('forge_sanitation_verify', { ...actor(who), p_task_id: id, p_data: data }, 'Unable to record the verification.')
+
+  if (result.error) return { error: result.error }
+  const saved = result.data as { id: string; status: string; finding_id: string | null; finding_number: string | null; completed_by: string | null; task_number: string }
+
+  await audit(who, 'sanitation_task.verified', 'forge_sanitation_tasks', id, { ...data, signature: { kind: values.signature?.kind, name: values.signature?.name } })
+  const warning = saved.finding_id ? await followUpFindings(who, [saved.finding_id], `verification of ${saved.task_number}`) : undefined
+
+  if (saved.status === 'reclean_required' && saved.completed_by && saved.completed_by !== who.userId)
+    await queueSanitationNotice({
+      organizationId: who.organizationId,
+      eventType: 'sanitation.reclean_required',
+      resource: { type: 'sanitation_task', id },
+      notice: { title: `Reclean needed: ${saved.task_number}`, body: `${task.title} failed verification: ${data.notes || ''}`, link: `/sanitation/tasks/${id}` },
+      recipients: [saved.completed_by],
+      actorUserId: who.userId
+    })
+  refresh()
+
+  return {
+    message: saved.status === 'verified' ? 'Verified.' : `Sent back for a reclean${saved.finding_number ? `; finding ${saved.finding_number} recorded` : ''}.`,
+    warning
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Port slice 30b: compressed-air cleaning requests
+// ---------------------------------------------------------------------------
+
+export type AirValues = {
+  location_id: string
+  area_id: string
+  area_description: string
+  reason: string
+  planned_at: string
+} & Record<(typeof AIR_CHECKS)[number]['key'], boolean>
+
+export const requestAir = async (values: AirValues): Promise<Result> => {
+  const who = await sanitationSession()
+
+  if (!who) return { error: NO_RIGHT }
+  let locationId = uuidOrNull(values.location_id)
+
+  if (uuidOrNull(values.area_id)) {
+    const area = await loadArea(who.organizationId, values.area_id)
+
+    if (!area || area.archived_at) return { error: 'That area wasn’t found.' }
+    locationId = area.location_id
+  }
+
+  if (!covers(who.rights.clean, locationId) && !covers(who.rights.manage, locationId)) return { error: NO_RIGHT }
+  const planned = values.planned_at ? new Date(values.planned_at) : null
+
+  const data = {
+    location_id: locationId,
+    area_id: uuidOrNull(values.area_id),
+    area_description: text(values.area_description, 500),
+    reason: text(values.reason, 4000),
+    planned_at: planned && !Number.isNaN(planned.getTime()) ? planned.toISOString() : null,
+    ...Object.fromEntries(AIR_CHECKS.map(check => [check.key, Boolean(values[check.key])]))
+  }
+
+  const result = await sanitationRpc('forge_sanitation_air_request', { ...actor(who), p_data: data }, 'Unable to send the request.')
+
+  if (result.error) return { error: result.error }
+  const saved = result.data as { id: string; request_number: string; location_id: string }
+
+  await audit(who, 'sanitation_air.requested', 'forge_sanitation_air_requests', saved.id, data)
+  await notifyManagers(who, saved.location_id, 'sanitation.air_requested', { type: 'sanitation_air_request', id: saved.id }, {
+    title: `Compressed-air cleaning request ${saved.request_number}`,
+    body: `${data.area_description || 'An area'} needs approval before compressed air is used.`,
+    link: `/sanitation/air/${saved.id}`
+  })
+  refresh()
+
+  return { id: saved.id, message: `Request ${saved.request_number} sent for approval.` }
+}
+
+export type AirMove = 'approve' | 'deny' | 'complete' | 'verify' | 'cancel'
+
+export const moveAir = async (id: string, action: AirMove, values: { note: string } & Partial<AirValues>): Promise<Result> => {
+  const who = await sanitationSession()
+  const request = who && isUuid(id) ? await loadAirRequest(who.organizationId, id) : null
+
+  if (!who || !request) return { error: NOT_FOUND }
+  const rights = rightsAt(who.rights, request.location_id)
+
+  const allowed =
+    action === 'complete' ? rights.clean || rights.manage : action === 'verify' ? rights.verify || rights.manage : action === 'cancel' ? rights.manage || request.requested_by === who.userId : rights.manage
+
+  if (!allowed) return { error: NO_RIGHT }
+  const checks = Object.fromEntries(AIR_CHECKS.map(check => [check.key, Boolean(values[check.key]) || request[check.key]]))
+
+  if (action === 'approve' && airMissing(checks).length) return { error: 'Confirm before approving: ' + airMissing(checks).join('; ') + '.' }
+  const data = { note: text(values.note, 2000), ...checks }
+  const result = await sanitationRpc('forge_sanitation_air_move', { ...actor(who), p_id: id, p_action: action, p_data: data }, 'Unable to update the request.')
+
+  if (result.error) return { error: result.error }
+  await audit(who, 'sanitation_air.' + action, 'forge_sanitation_air_requests', id, data)
+
+  if ((action === 'approve' || action === 'deny') && request.requested_by && request.requested_by !== who.userId)
+    await queueSanitationNotice({
+      organizationId: who.organizationId,
+      eventType: 'sanitation.air_' + (action === 'approve' ? 'approved' : 'denied'),
+      resource: { type: 'sanitation_air_request', id },
+      notice: {
+        title: `Compressed-air request ${request.request_number} ${action === 'approve' ? 'approved' : 'denied'}`,
+        body: action === 'approve' ? 'Keep ignition sources controlled while blowing down.' : `Reason: ${data.note || ''}`,
+        link: `/sanitation/air/${id}`
+      },
+      recipients: [request.requested_by],
+      actorUserId: who.userId
+    })
+  refresh()
+
+  return { message: { approve: 'Approved.', deny: 'Denied.', complete: 'Marked done; the area now needs checking.', verify: 'Area checked.', cancel: 'Cancelled.' }[action] }
 }

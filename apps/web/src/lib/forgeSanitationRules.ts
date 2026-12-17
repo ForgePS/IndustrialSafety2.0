@@ -394,3 +394,127 @@ export const friendly = (error: { message?: string; code?: string } | null | und
 
   return message
 }
+
+// ---------------------------------------------------------------------------
+// Port slice 30b: schedule, cleaning tasks, verifications, chemicals, compressed air
+// ---------------------------------------------------------------------------
+
+export const FREQUENCIES = {
+  hourly: 'Hourly',
+  shift: 'Every shift (8 hours)',
+  daily: 'Daily',
+  weekly: 'Weekly',
+  biweekly: 'Every 2 weeks',
+  monthly: 'Monthly',
+  quarterly: 'Quarterly',
+  semiannual: 'Every 6 months',
+  annual: 'Yearly'
+} as const
+
+export type Frequency = keyof typeof FREQUENCIES
+
+/** The next due time after `from` (same steps as forge_sanitation_advance; months keep the day of the month). */
+export const advance = (from: Date, frequency: string) => {
+  const next = new Date(from.getTime())
+  const hours: Record<string, number> = { hourly: 1, shift: 8, daily: 24, weekly: 168, biweekly: 336 }
+  const months: Record<string, number> = { monthly: 1, quarterly: 3, semiannual: 6, annual: 12 }
+
+  if (hours[frequency]) next.setTime(next.getTime() + hours[frequency] * 3600000)
+  else if (months[frequency]) {
+    const day = next.getUTCDate()
+
+    next.setUTCDate(1)
+    next.setUTCMonth(next.getUTCMonth() + months[frequency])
+    next.setUTCDate(Math.min(day, new Date(Date.UTC(next.getUTCFullYear(), next.getUTCMonth() + 1, 0)).getUTCDate()))
+  } else next.setTime(next.getTime() + 86400000)
+
+  return next
+}
+
+/** The first due time after `now`, stepping on from `due` (missed periods are skipped, not piled up). */
+export const nextAfter = (due: Date, frequency: string, now: Date) => {
+  let next = due
+  let steps = 0
+
+  while (next.getTime() <= now.getTime() && steps < 100000) {
+    next = advance(next, frequency)
+    steps += 1
+  }
+
+  return next
+}
+
+export const VERIFICATION_METHODS = {
+  visual: 'Visual',
+  atp: 'ATP swab (RLU)',
+  swab: 'Micro swab',
+  flashlight: 'Flashlight',
+  white_glove: 'White glove',
+  other: 'Other'
+} as const
+
+export type VerificationMethod = keyof typeof VERIFICATION_METHODS
+
+export const CHEMICAL_PURPOSES = {
+  cleaner: 'Cleaner',
+  sanitizer: 'Sanitizer',
+  disinfectant: 'Disinfectant',
+  degreaser: 'Degreaser',
+  other: 'Other'
+} as const
+
+export type TaskStatus = 'scheduled' | 'in_progress' | 'awaiting_verification' | 'reclean_required' | 'verified' | 'closed' | 'cancelled'
+
+export const TASK_STATUS_LABELS: Record<TaskStatus, string> = {
+  scheduled: 'Scheduled',
+  in_progress: 'In progress',
+  awaiting_verification: 'Awaiting verification',
+  reclean_required: 'Reclean required',
+  verified: 'Verified',
+  closed: 'Closed',
+  cancelled: 'Cancelled'
+}
+
+export const OPEN_TASK_STATUSES: TaskStatus[] = ['scheduled', 'in_progress', 'awaiting_verification', 'reclean_required']
+
+/** Overdue: past due and the cleaning itself isn't done (awaiting verification is done cleaning). */
+export const taskOverdue = (task: { status: string; due_at: string | Date }, now = new Date()) =>
+  ['scheduled', 'in_progress', 'reclean_required'].includes(task.status) && new Date(task.due_at).getTime() < now.getTime()
+
+export const canStartTask = (status: string) => status === 'scheduled' || status === 'reclean_required'
+
+export const canCancelTask = (status: string) => status === 'scheduled' || status === 'in_progress' || status === 'reclean_required'
+
+/** Whether a verifier may verify: independent verification keeps the cleaner from verifying their own work. */
+export const verifierAllowed = ({ independent, completedBy, verifier }: { independent: boolean; completedBy: string | null; verifier: string }) =>
+  !(independent && completedBy && completedBy === verifier)
+
+export type AirStatus = 'requested' | 'approved' | 'denied' | 'completed' | 'verified' | 'cancelled'
+
+export const AIR_STATUS_LABELS: Record<AirStatus, string> = {
+  requested: 'Waiting for approval',
+  approved: 'Approved',
+  denied: 'Denied',
+  completed: 'Done, to check',
+  verified: 'Checked',
+  cancelled: 'Cancelled'
+}
+
+/** The six checks; the first three are required to approve (OSHA 1910.272(j)(3)). */
+export const AIR_CHECKS = [
+  { key: 'equipment_status_confirmed', label: 'Equipment in the area is shut down or its status confirmed', required: true },
+  { key: 'ignition_sources_addressed', label: 'Ignition sources in the area are shut down or controlled', required: true },
+  { key: 'other_ignition_controlled', label: 'Other ignition sources (hot work, open flames, electrical) are controlled', required: true },
+  { key: 'ppe_confirmed', label: 'PPE confirmed (eye, hearing, respiratory)', required: false },
+  { key: 'area_barricaded', label: 'Area barricaded and people kept out', required: false },
+  { key: 'dust_collection_reviewed', label: 'Dust collection reviewed; vacuuming or sweeping considered first', required: false }
+] as const
+
+export type AirCheckKey = (typeof AIR_CHECKS)[number]['key']
+
+/** Required checks not yet confirmed (empty when the request can be approved). */
+export const airMissing = (checks: Partial<Record<AirCheckKey, boolean>>) =>
+  AIR_CHECKS.filter(check => check.required && !checks[check.key]).map(check => check.label)
+
+export const airMoves = (status: string): ('approve' | 'deny' | 'complete' | 'verify' | 'cancel')[] =>
+  status === 'requested' ? ['approve', 'deny', 'cancel'] : status === 'approved' ? ['complete', 'cancel'] : status === 'completed' ? ['verify'] : []

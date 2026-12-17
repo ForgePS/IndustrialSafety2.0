@@ -13,6 +13,7 @@ import {
   SeverityBadge
 } from '@/components/sanitation/SanitationBits'
 import { companyTimeZone, locationNames, sanitationOverview, startOfCompanyDay } from '@/lib/forgeSanitation'
+import { cleaningOverview } from '@/lib/forgeSanitationCleaning'
 import { formatInches } from '@/lib/forgeSanitationRules'
 import { sanitationPage } from '@/lib/forgeSanitationServer'
 
@@ -40,14 +41,16 @@ const Figure = ({ label, value, tone, href }: { label: string; value: string | n
 /**
  * Port slice 30a: Grain Facilities Sanitation overview (1.0's sanitation dashboard): today's inspections, open critical
  * and major findings, dust over the action level in the last 7 days, the 30-day average score, inspections in progress,
- * each area's status and recurring findings, at the locations the person can see.
+ * each area's status and recurring findings, at the locations the person can see. Slice 30b adds cleaning: overdue
+ * tasks, tasks due within a day, tasks awaiting verification or a reclean, and open compressed-air requests.
  */
 const SanitationOverviewPage = async () => {
   const page = await sanitationPage()
   const { organizationId, rights, grant } = page
 
-  const [overview, locations, timeZone] = await Promise.all([
+  const [overview, cleaning, locations, timeZone] = await Promise.all([
     startOfCompanyDay(organizationId).then(start => sanitationOverview(organizationId, grant, start)),
+    cleaningOverview(organizationId, grant),
     locationNames(organizationId),
     companyTimeZone(organizationId)
   ])
@@ -56,7 +59,7 @@ const SanitationOverviewPage = async () => {
 
   return (
     <div className='flex flex-col gap-6'>
-      <SanitationHeader title='Sanitation' description='Grain facility housekeeping and sanitation: inspections, findings and combustible dust.'>
+      <SanitationHeader title='Sanitation' description='Grain facility housekeeping and sanitation: cleaning, inspections, findings and combustible dust.'>
         {rights.inspect ? (
           <>
             <Button asChild>
@@ -71,6 +74,23 @@ const SanitationOverviewPage = async () => {
         ) : null}
       </SanitationHeader>
       <SanitationTabs active='overview' />
+
+      <div className='grid gap-3 sm:grid-cols-2 lg:grid-cols-4' data-cleaning-figures>
+        <Figure label='Overdue cleaning' value={cleaning.overdue.length} tone={cleaning.overdue.length ? 'bad' : 'good'} href='/sanitation/tasks?filter=overdue' />
+        <Figure label='Cleaning due within a day' value={cleaning.dueToday.length} href='/sanitation/tasks?filter=to_do' />
+        <Figure
+          label='Awaiting verification'
+          value={cleaning.awaitingVerification.length + (cleaning.reclean.length ? ` · ${cleaning.reclean.length} to reclean` : '')}
+          tone={cleaning.reclean.length ? 'bad' : undefined}
+          href='/sanitation/tasks?filter=awaiting_verification'
+        />
+        <Figure
+          label='Compressed-air requests open'
+          value={cleaning.pendingAir.length}
+          tone={cleaning.pendingAir.some(row => row.status === 'requested') ? 'bad' : undefined}
+          href='/sanitation/air'
+        />
+      </div>
 
       <div className='grid gap-3 sm:grid-cols-2 lg:grid-cols-4'>
         <Figure label='Inspections today' value={overview.startedToday} href='/sanitation/inspections' />

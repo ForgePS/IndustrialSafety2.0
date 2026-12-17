@@ -182,3 +182,55 @@ test('input helpers', () => {
   assert.equal(rules.friendly({ message: 'Give the area a name.' }, 'x'), 'Give the area a name.')
   assert.equal(rules.friendly({ message: 'duplicate key value violates unique constraint' }, 'Fallback'), 'Fallback')
 })
+
+// Port slice 30b
+
+test('schedule frequencies step like the database', () => {
+  const from = new Date('2026-01-31T14:00:00Z')
+
+  assert.equal(rules.advance(from, 'hourly').toISOString(), '2026-01-31T15:00:00.000Z')
+  assert.equal(rules.advance(from, 'shift').toISOString(), '2026-01-31T22:00:00.000Z')
+  assert.equal(rules.advance(from, 'weekly').toISOString(), '2026-02-07T14:00:00.000Z')
+  assert.equal(rules.advance(from, 'monthly').toISOString(), '2026-02-28T14:00:00.000Z')
+  assert.equal(rules.advance(from, 'quarterly').toISOString(), '2026-04-30T14:00:00.000Z')
+  assert.equal(rules.advance(from, 'annual').toISOString(), '2027-01-31T14:00:00.000Z')
+  assert.equal(rules.advance(from, 'bogus').toISOString(), '2026-02-01T14:00:00.000Z')
+  assert.equal(Object.keys(rules.FREQUENCIES).length, 9)
+})
+
+test('missed periods are skipped, not piled up', () => {
+  const due = new Date('2026-03-01T06:00:00Z')
+  const now = new Date('2026-03-04T07:00:00Z')
+
+  assert.equal(rules.nextAfter(due, 'daily', now).toISOString(), '2026-03-05T06:00:00.000Z')
+  assert.equal(rules.nextAfter(due, 'weekly', now).toISOString(), '2026-03-08T06:00:00.000Z')
+  assert.equal(rules.nextAfter(new Date('2026-03-09T00:00:00Z'), 'daily', now).toISOString(), '2026-03-09T00:00:00.000Z')
+})
+
+test('cleaning task states', () => {
+  const now = new Date('2026-03-04T12:00:00Z')
+
+  assert.equal(rules.taskOverdue({ status: 'scheduled', due_at: '2026-03-04T11:00:00Z' }, now), true)
+  assert.equal(rules.taskOverdue({ status: 'reclean_required', due_at: '2026-03-04T11:00:00Z' }, now), true)
+  assert.equal(rules.taskOverdue({ status: 'awaiting_verification', due_at: '2026-03-01T11:00:00Z' }, now), false)
+  assert.equal(rules.taskOverdue({ status: 'scheduled', due_at: '2026-03-05T11:00:00Z' }, now), false)
+  assert.equal(rules.canStartTask('reclean_required'), true)
+  assert.equal(rules.canStartTask('awaiting_verification'), false)
+  assert.equal(rules.canCancelTask('verified'), false)
+  assert.deepEqual(rules.OPEN_TASK_STATUSES, ['scheduled', 'in_progress', 'awaiting_verification', 'reclean_required'])
+})
+
+test('independent verification', () => {
+  assert.equal(rules.verifierAllowed({ independent: true, completedBy: 'a', verifier: 'a' }), false)
+  assert.equal(rules.verifierAllowed({ independent: true, completedBy: 'a', verifier: 'b' }), true)
+  assert.equal(rules.verifierAllowed({ independent: false, completedBy: 'a', verifier: 'a' }), true)
+})
+
+test('compressed-air approval needs the ignition checks', () => {
+  assert.equal(rules.airMissing({}).length, 3)
+  assert.equal(rules.airMissing({ equipment_status_confirmed: true, ignition_sources_addressed: true }).length, 1)
+  assert.deepEqual(rules.airMissing({ equipment_status_confirmed: true, ignition_sources_addressed: true, other_ignition_controlled: true }), [])
+  assert.deepEqual(rules.airMoves('requested'), ['approve', 'deny', 'cancel'])
+  assert.deepEqual(rules.airMoves('completed'), ['verify'])
+  assert.deepEqual(rules.airMoves('verified'), [])
+})

@@ -1,8 +1,8 @@
 import Link from 'next/link'
 import { Badge } from '@repo/ui/components/ui/badge'
 
-import type { AreaStatus, ComplianceStatus, FindingStatus, Severity } from '@/lib/forgeSanitationRules'
-import { AREA_STATUS_LABELS, COMPLIANCE_LABELS, FINDING_STATUS_LABELS, SEVERITY_LABELS } from '@/lib/forgeSanitationRules'
+import type { AreaStatus, ComplianceStatus, FindingStatus, Severity , AirStatus, TaskStatus } from '@/lib/forgeSanitationRules'
+import { AIR_STATUS_LABELS, AREA_STATUS_LABELS, COMPLIANCE_LABELS, FINDING_STATUS_LABELS, SEVERITY_LABELS, TASK_STATUS_LABELS, taskOverdue } from '@/lib/forgeSanitationRules'
 
 /** Port slice 30a: the Sanitation section's heading, tabs and badges. */
 
@@ -10,11 +10,15 @@ export const field = 'bg-background w-full rounded-md border px-3 py-2 text-sm'
 
 const TABS = [
   { key: 'overview', label: 'Overview', href: '/sanitation' },
+  { key: 'tasks', label: 'Cleaning', href: '/sanitation/tasks' },
   { key: 'inspections', label: 'Inspections', href: '/sanitation/inspections' },
   { key: 'findings', label: 'Findings', href: '/sanitation/findings' },
   { key: 'dust', label: 'Dust', href: '/sanitation/dust' },
+  { key: 'air', label: 'Compressed air', href: '/sanitation/air' },
+  { key: 'schedule', label: 'Schedule', href: '/sanitation/schedule' },
   { key: 'areas', label: 'Zones & areas', href: '/sanitation/areas' },
   { key: 'templates', label: 'Checklists', href: '/sanitation/templates' },
+  { key: 'chemicals', label: 'Chemicals', href: '/sanitation/chemicals' },
   { key: 'settings', label: 'Facility profiles', href: '/sanitation/settings' }
 ]
 
@@ -137,3 +141,36 @@ export const formatDateTime = (value: string | null | undefined, timeZone?: stri
 
 export const formatDate = (value: string | null | undefined, timeZone?: string) =>
   value ? new Date(value).toLocaleDateString('en-US', { dateStyle: 'medium', timeZone }) : ''
+
+// Port slice 30b
+
+const TASK_CLASSES: Record<TaskStatus, string> = {
+  scheduled: 'bg-primary/15 text-primary',
+  in_progress: 'bg-primary/15 text-primary',
+  awaiting_verification: AMBER,
+  reclean_required: RED,
+  verified: GREEN,
+  closed: GREEN,
+  cancelled: MUTED
+}
+
+export const TaskStatusBadge = ({ status, dueAt }: { status: string; dueAt?: string }) => (
+  <span className='inline-flex flex-wrap gap-1'>
+    <Badge size='sm' className={TASK_CLASSES[status as TaskStatus] || MUTED} data-task-status={status}>
+      {TASK_STATUS_LABELS[status as TaskStatus] || status}
+    </Badge>
+    {dueAt && taskOverdue({ status, due_at: dueAt }) ? (
+      <Badge size='sm' className={RED} data-overdue>
+        Overdue
+      </Badge>
+    ) : null}
+  </span>
+)
+
+const AIR_CLASSES: Record<AirStatus, string> = { requested: AMBER, approved: 'bg-primary/15 text-primary', denied: MUTED, completed: AMBER, verified: GREEN, cancelled: MUTED }
+
+export const AirStatusBadge = ({ status }: { status: string }) => (
+  <Badge size='sm' className={AIR_CLASSES[status as AirStatus] || MUTED} data-air-status={status}>
+    {AIR_STATUS_LABELS[status as AirStatus] || status}
+  </Badge>
+)

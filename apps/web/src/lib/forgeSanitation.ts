@@ -23,6 +23,8 @@ export type Grant = { locations: string[] | null }
 export const SANITATION_KEYS = {
   view: 'sanitation.view',
   inspect: 'sanitation.inspect',
+  clean: 'sanitation.clean',
+  verify: 'sanitation.verify',
   manage: 'sanitation.manage'
 } as const
 
@@ -510,6 +512,12 @@ export const photoLocation = async (organizationId: string, path: string) => {
 
   if (parts[1] === 'inspections' && parts[2]) {
     const { data } = await db().from('forge_sanitation_inspections').select('location_id').eq('organization_id', organizationId).eq('id', parts[2]).maybeSingle()
+
+    return (data?.location_id as string) || null
+  }
+
+  if (parts[1] === 'tasks' && parts[2]) {
+    const { data } = await db().from('forge_sanitation_tasks').select('location_id').eq('organization_id', organizationId).eq('id', parts[2]).maybeSingle()
 
     return (data?.location_id as string) || null
   }
