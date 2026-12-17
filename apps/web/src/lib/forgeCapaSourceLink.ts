@@ -60,6 +60,20 @@ export const capaSourceLink = async (organizationId: string, sourceType: string 
     }
   }
 
+  // Port slice 30a: a sanitation finding links to its page.
+  if (sourceType === 'sanitation_finding') {
+    const { data } = await db()
+      .from('forge_sanitation_findings')
+      .select('id, finding_number, title')
+      .eq('organization_id', organizationId)
+      .eq('id', sourceId)
+      .maybeSingle()
+
+    if (!data) return null
+
+    return { href: `/sanitation/findings/${data.id}`, label: `Sanitation finding ${data.finding_number}: ${data.title}` }
+  }
+
   // Port slice 24: rack damage links to its rack, an unsafe dock check to its dock door.
   if (sourceType === 'warehouse_rack_damage') {
     const { data } = await db()
