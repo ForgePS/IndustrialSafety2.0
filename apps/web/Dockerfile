@@ -59,7 +59,9 @@ RUN pnpm --filter forge-industrial-safety-2.0-web build
 
 # Runtime: the standalone server, its static files and public/, run as a non-root user.
 FROM node:${NODE_VERSION}-alpine AS runtime
-RUN apk add --no-cache libc6-compat wget
+# DejaVu fonts for label text in the PNGs sent to printer bridges (@resvg/resvg-js draws text only with a font it can
+# find, and leaves it out silently otherwise; port slice 32b).
+RUN apk add --no-cache libc6-compat wget font-dejavu
 WORKDIR /app
 ENV NODE_ENV=production \
     NEXT_TELEMETRY_DISABLED=1 \

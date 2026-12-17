@@ -4,11 +4,11 @@
 
 It comes to 2.0 in five parts:
 
-- **32a (this part):** media profiles, label templates with draft and published versions, a designer with a live preview, ZPL export, and printing a label from the browser at its real size.
-- **32b:** printers, printer bridges and print jobs. The bridge pairs with a code. 2.0 serves the same bridge protocol as 1.0 (`/api/v1/printer-bridge/v1/...`), so the existing Windows bridge works against 2.0 once it is paired again. The protocol covers pair, heartbeat, printers, jobs, job status and connect info. Also in 32b: PNG rendering for the bridge, the print queue and history (cancel, retry and reprint with a reason), and printer health and test prints.
+- **32a:** media profiles, label templates with draft and published versions, a designer with a live preview, ZPL export, and printing a label from the browser at its real size.
+- **32b:** printers, printer bridges and print jobs, printing to a printer through the Windows Forge Printer Bridge, the print queue, cancel and reprint (below).
 - **32c:** the print dialog in the modules that print labels, with each module's label fields, plus print batches.
 - **32d:** printer groups and routing rules (with failover), print supplies (ribbons and label stock), print analytics, direct Bluetooth printing to Brady printers from the browser, and HTML label templates.
-- **32e:** the 1.0 copy of templates, media profiles, printers and print history. Bridges pair again: 1.0 kept only hashes of their tokens.
+- **32e:** the 1.0 copy of templates, media profiles, printers, bridges and print history. Bridges can stay paired: 1.0 kept each token as its plain SHA-256, as 2.0 does, so the copied hash still matches. Each bridge's server address still has to be changed to 2.0's.
 
 Menu: **System Tools** → Labels & Printing (`/printing`).
 
@@ -17,11 +17,11 @@ Menu: **System Tools** → Labels & Printing (`/printing`).
 | Permission | 1.0 | Allows |
 | --- | --- | --- |
 | `printing.view` | `industrial.printer.view`, `view_logs` | See templates, media, printers, bridges and print jobs. |
-| `printing.print` | `print`, `quick_print`, `reprint`, `cancel` | Print labels, and reprint or cancel their own jobs. |
+| `printing.print` | `print`, `quick_print`, `reprint`, `cancel` | Print labels to printers at their locations, and reprint or cancel their own jobs. |
 | `printing.templates` | `manage_templates`, `manage_media` | Write label templates and media profiles. |
-| `printing.manage` (32b) | `manage`, `manage_defaults`, `manage_bridge`, `pair_bluetooth`, `run_diagnostics` | Printers, bridges, pairing, routing and supplies, and any job. |
+| `printing.manage` | `manage`, `manage_defaults`, `manage_bridge`, `pair_bluetooth`, `run_diagnostics` | Printers, bridges and pairing (routing and supplies in 32d), and every job at their locations. |
 
-Templates and media profiles are company-wide. Printers and bridges (32b) belong to a location, and `printing.manage` is scoped by location.
+Templates and media profiles are company-wide. Printers and bridges belong to a location; `printing.print` and `printing.manage` are scoped by location. A printer or bridge with no location needs a company-wide grant.
 
 ## 32a: templates, media and the renderer
 
@@ -66,3 +66,52 @@ Media profiles are label stock: manufacturer, printer model, part number, size, 
 - `node --experimental-strip-types --test apps/web/tests/port-s32-labels-rules.test.cjs`: placeholders, Code 128, wrapping, both layouts, ZPL and input checks.
 - `node apps/web/tests/port-s32-labels-db.cjs`: template codes, the version rules, media defaults, closed tables and functions, permissions and the menu.
 - `SMOKE_BASE_URL=http://localhost:3000 npx playwright test tests/port-s32-labels.spec.cjs --reporter=line --workers=1` (from `apps/web`): designing, publishing, ZPL, printing, the next draft, media, and access.
+
+## 32b: printers, bridges and print jobs
+
+### The Forge Printer Bridge
+
+The bridge is 1.0's Windows service (`legacy/forge-platform/forge-printer-bridge`). It finds the label printers on its computer, collects jobs, downloads each label as a PNG, checks it, and prints it. 2.0 serves the same API as 1.0, so the same bridge works unchanged:
+
+- **Address.** Paths are under `/api/v1/printer-bridge/v1`. Set the bridge's server address (`ApiBaseUrl`) to 2.0's address, including `/v2` (for example `https://app.example.com/v2`).
+- **Answers.** 1.0's envelope: `{ data, meta: { requestId, correlationId } }`, and errors as `{ error: { code, message } }`.
+- **Pairing.** On the Bridges page, someone with `printing.manage` makes a code such as `FPB-123-456` for a location. The code is shown once and works once, for 10 minutes; only its SHA-256 is kept. The bridge sends it to `POST pair` and gets its access token, kept only as its SHA-256. Wrong codes are limited to 10 per address per 10 minutes.
+- **Calls.** Every other call carries `X-Bridge-Device-Id` and `X-Bridge-Access-Token`; a device id in the path must match the header.
+  - `POST bridges/{deviceId}/heartbeat` every 30 seconds. A bridge counts as online if it was heard from in the last 2 minutes.
+  - `POST bridges/{deviceId}/printers` with the printers it sees. New printers arrive unpublished, at the bridge's location; known ones get their status and health.
+  - `GET bridges/{deviceId}/jobs?limit=` hands out waiting jobs, highest priority and oldest first, at most 25. Each job goes to one poll, even when two arrive at once. Jobs past their 24 hours expire instead. Jobs for unpublished printers wait.
+  - `POST jobs/{jobId}/status` reports progress. Only the job's own bridge can. A repeated success is acknowledged; anything else after a job is finished is refused.
+  - `GET bridges/{deviceId}/connect-info` describes polling. 2.0 has no WebSocket push: the bridge polls.
+- **Labels.** Each job comes with a link to its PNG and the PNG's SHA-256. As with 1.0's signed S3 link, the bridge downloads it without headers. The link opens that one label and works for 15 minutes. A job handed out again keeps its link while it's good.
+
+### Printers
+
+The Printers page lists a location's printers. Someone with `printing.manage` sets each printer's display name, location and loaded media, and publishes it so people can print to it. One printer per location can be the default. A test print (1.0's) works on unpublished printers too: it waits until the printer is published.
+
+### Printing and the queue
+
+- **Printing.** The print page now offers the published printers at the person's locations, default first, next to "This computer's print dialog". The label is rendered once, as a PNG at the label's DPI (@resvg/resvg-js, with the DejaVu fonts in the Docker image), and stored with the job and its SHA-256.
+- **Print jobs.** The Print jobs page lists the person's own jobs, plus every job at the locations where they have `printing.manage`. A job's page shows the label sent, its values, and what happened: queued, sent to the bridge, printing, printed or failed, with who or what did it.
+- **Cancel.** A job that isn't finished can be cancelled; the bridge isn't handed it. If the bridge already had it, the label may still print.
+- **Reprint.** Reprinting sends the same PNG again, to the same printer or another. A printed label needs a reason.
+- **Removing a bridge.** Its token stops working, its printers are removed and its waiting jobs cancelled.
+- **Finished jobs.** Printed, failed, cancelled and expired jobs never change; the database refuses it. Job events are append-only.
+
+### What changed from 1.0
+
+- **Polling only.** 1.0 could also push jobs over a WebSocket. The bridge already falls back to polling, which 2.0 serves.
+- **Labels in the database.** 1.0 kept label PNGs in S3. 2.0 keeps them with the job (a few KB each) and serves them through the bridge's link, so there's no bucket to set up.
+- **Rules in the database.** Claiming, finished jobs and append-only events are enforced by the database.
+
+### Where it lives
+
+- Migration: `apps/web/supabase/migrations/20270121100000_s32b_printers.sql`. It adds the tables, the job rules, `forge_bridge_pair`, `forge_bridge_claim_jobs`, and `printing.manage` with its grants.
+- Bridge API: `apps/web/src/app/api/v1/printer-bridge/v1`. Helpers: `apps/web/src/lib/forgePrinterBridgeApi.ts`.
+- Rules (pure): `apps/web/src/lib/forgePrintingRules.ts`. Data and rendering: `forgePrinting.ts`. Actions: `apps/web/src/app/(back)/printing/printer-actions.ts`.
+- Pages: `/printing/bridges`, `/printing/printers`, `/printing/jobs` and `/printing/jobs/[id]` (with `/label`, the PNG).
+
+### Tests
+
+- `node --experimental-strip-types --test apps/web/tests/port-s32-printers-rules.test.cjs`: pairing codes, status reports, online and available, the printer list, and the claim payload.
+- `node apps/web/tests/port-s32-printers-db.cjs`: pairing, claiming, expiry, finished jobs, append-only events, deletes, closed tables and the permission.
+- `SMOKE_BASE_URL=http://localhost:3000 npx playwright test tests/port-s32-printers.spec.cjs --reporter=line --workers=1` (from `apps/web`): a stand-in bridge pairs, reports printers and prints a label sent from the print page; reprint, cancel, removing a bridge, and access.

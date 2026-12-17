@@ -15,7 +15,7 @@ import { requireTenantPermission } from '@/lib/forgeTenantAuth'
 
 const db = () => createServiceRoleClient() as any
 
-export const PRINTING_KEYS = { view: 'printing.view', print: 'printing.print', templates: 'printing.templates' } as const
+export const PRINTING_KEYS = { view: 'printing.view', print: 'printing.print', templates: 'printing.templates', manage: 'printing.manage' } as const
 
 const has = (access: { effective: { permissionKey: string; allowed: boolean }[] }, key: string) =>
   access.effective.some(item => item.permissionKey === key && item.allowed)
@@ -29,7 +29,8 @@ export const printingPage = async () => {
     userId: context.user.id as string,
     organizationName: context.activeOrganization.name as string,
     canPrint: has(context.access, PRINTING_KEYS.print) || has(context.access, PRINTING_KEYS.templates),
-    canTemplates: has(context.access, PRINTING_KEYS.templates)
+    canTemplates: has(context.access, PRINTING_KEYS.templates),
+    canManage: has(context.access, PRINTING_KEYS.manage)
   }
 }
 
