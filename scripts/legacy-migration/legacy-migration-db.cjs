@@ -155,6 +155,7 @@ const C_UNPLACED = id()
 const C_UNPLACED_RECORDABLE = id()
 const TS_LOTO = id()
 const TS_LOTO_OLD = id()
+const TS_LOTO_OLDEST = id()
 const TA_1 = id()
 const TA_2 = id()
 const TAA_PAT = id()
@@ -539,10 +540,11 @@ const seedSource = () => {
     -- that belongs elsewhere in 1.0), Sam's found by employee number, one never completed and one deleted. Then a
     -- former employee 1.0 knows only from two training records (EMP-0500 and 500, one with a certificate), and three
     -- that stay out: one with no person or employee number, an unknown number never completed, and one deleted. An
-    -- older edition of the LMS course has the same title, so both become one 2.0 course.
+    -- two older editions of the LMS course have the same title, so all three become one 2.0 course.
     insert into industrial_training_sources (id, tenant_id, title, edition, description, status, created_at, updated_at) values
       (${q(TS_LOTO)}, ${q(T)}, 'Lockout basics', '2024', 'LOTO for operators', 'PUBLISHED', '2025-01-01 12:00+00', '2025-01-01 12:00+00'),
-      (${q(TS_LOTO_OLD)}, ${q(T)}, 'Lockout basics', '2023', 'LOTO for operators', 'PUBLISHED', '2024-01-01 12:00+00', '2024-01-01 12:00+00');
+      (${q(TS_LOTO_OLD)}, ${q(T)}, 'Lockout basics', '2023', 'LOTO for operators', 'PUBLISHED', '2024-01-01 12:00+00', '2024-01-01 12:00+00'),
+      (${q(TS_LOTO_OLDEST)}, ${q(T)}, 'Lockout basics', '2022', 'LOTO for operators', 'PUBLISHED', '2023-01-01 12:00+00', '2023-01-01 12:00+00');
     insert into industrial_training_assignments (id, tenant_id, title, source_id, due_at, passing_percent, status, created_at, updated_at) values
       (${q(TA_1)}, ${q(T)}, 'Lockout 2025', ${q(TS_LOTO)}, '2025-02-01 05:59+00', 80, 'ACTIVE', '2025-01-05 12:00+00', '2025-01-05 12:00+00'),
       (${q(TA_2)}, ${q(T)}, 'Lockout refresher', ${q(TS_LOTO)}, null, 80, 'ACTIVE', '2025-06-05 12:00+00', '2025-06-05 12:00+00');
@@ -1061,18 +1063,19 @@ const main = () => {
   assert.equal(one(`select concat_ws('|', resource_type, resource_id = ${q(linkOf('industrial_form_submissions', S_SIGN))}, file_name, storage_bucket) from forge_record_evidence where id = ${q(formPhoto)}`), 'form_submission|t|a.png|forge-evidence', 'the answer holds the evidence id, as 2.0 keeps photo answers')
 
   // training: courses, assignments, completions and certificates
-  assert.deepEqual(report.counts.training, { source: 14, copied: 0, toCopy: 10, skipped: 6 })
+  assert.deepEqual(report.counts.training, { source: 15, copied: 0, toCopy: 11, skipped: 6 })
   assert.deepEqual(report.counts.certificates, { source: 3, copied: 0, toCopy: 2, skipped: 1 })
   assert.deepEqual(report.counts.training_people, { source: 1, copied: 0, toCopy: 1, skipped: 0 }, 'one person for EMP-0500 and 500')
   const loto = linkOf('industrial_training_sources', TS_LOTO)
 
-  // Two 1.0 courses with one title: one 2.0 course, and the second is linked under forge_training_courses.merged,
-  // since the link index allows one link per 2.0 row (an apply on a real company failed on this).
-  assert.equal(linkOf('industrial_training_sources', TS_LOTO_OLD), loto, 'both editions are the same 2.0 course')
+  // Three 1.0 courses with one title: one 2.0 course; the first is linked plainly and the others under
+  // forge_training_courses.merged, which may name one 2.0 row many times (applies on a real company failed on both).
+  assert.equal(linkOf('industrial_training_sources', TS_LOTO_OLD), loto, 'every edition is the same 2.0 course')
+  assert.equal(linkOf('industrial_training_sources', TS_LOTO_OLDEST), loto, 'every edition is the same 2.0 course')
   assert.equal(
     one(`select string_agg(target_table, ',' order by target_table) from forge_legacy_links where organization_id = ${q(ORG)} and source_table = 'industrial_training_sources'`),
-    'forge_training_courses,forge_training_courses.merged',
-    'one link under each name'
+    'forge_training_courses,forge_training_courses.merged,forge_training_courses.merged',
+    'one plain link, and one .merged link for each other edition'
   )
 
   assert.equal(one(`select concat_ws('|', title, description, is_active, custom_data->>'source_system') from forge_training_courses where id = ${q(loto)}`), 'Lockout basics|LOTO for operators\n\nEdition: 2024|t|forge_1x')
@@ -1234,7 +1237,7 @@ const main = () => {
   assert.equal(one(`select next_value from forge_qr_sequences where organization_id = ${q(ORG)}`), '3', "2.0's numbering carries on after QR-000002")
 
   assert.match(again, /supplies\s+36\s+34\s+0\s+2/)
-  assert.match(again, /training\s+14\s+10\s+0\s+6/, 'the merged course is not copied again')
+  assert.match(again, /training\s+15\s+11\s+0\s+6/, 'the merged course is not copied again')
   assert.match(again, /training_people\s+1\s+1\s+0\s+0/, 'the person added for training records is not added twice')
   assert.match(again, /photos\s+6\s+4\s+0\s+2/)
   assert.match(again, /certificates\s+3\s+2\s+0\s+1/)
