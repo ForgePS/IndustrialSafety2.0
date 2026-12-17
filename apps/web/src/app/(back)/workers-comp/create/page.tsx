@@ -5,6 +5,7 @@ import WcCreateForm from './WcCreateForm'
 import { incidentWithinScope } from '@/lib/forgeIncidents'
 import { getPersonnelStructureOptions } from '@/lib/forgePersonnelStructure'
 import { requireTenantPermission } from '@/lib/forgeTenantAuth'
+import { selectAll } from '@/lib/forgeInChunks'
 
 export const metadata: Metadata = { title: 'New Workers\' Comp Case' }
 
@@ -19,13 +20,15 @@ const CreateWcCasePage = async ({ searchParams }: { searchParams: Promise<Record
 
   const [{ data: incidentRows }, structure, { data: locations }] = await Promise.all([
     incidentView
-      ? supabase
+      ? selectAll<any>(
+        supabase
           .from('forge_incidents')
           .select('id, organization_id, incident_number, summary, occurred_at, reported_by_user_id, assigned_to_user_id, reported_by_personnel_id, location_id, division_id')
           .eq('organization_id', organizationId)
           .or('involves_injury.eq.true,incident_type.eq.injury')
           .order('occurred_at', { ascending: false })
-          .limit(200)
+          .order('id')
+      )
       : Promise.resolve({ data: [] }),
     getPersonnelStructureOptions({ organizationId }),
     supabase.from('locations').select('id, name, code').eq('organization_id', organizationId).eq('is_active', true).order('name')

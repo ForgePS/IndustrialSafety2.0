@@ -5,7 +5,8 @@ import { Card, CardContent } from '@repo/ui/components/ui/card'
 
 import { PriorityBadge, RequestStatusBadge, SupplyHeader, SupplyTabs } from '@/components/supplies/SupplyBadges'
 import { companyTimeZone, nameMaps, userNames } from '@/lib/forgeSupplyAccess'
-import { lineLabel, linesForRequests, listRequests, requestCounts } from '@/lib/forgeSupplyRequests'
+import { lineLabel, linesForRequests, listRequests, REQUEST_LIST_LIMIT, requestCounts } from '@/lib/forgeSupplyRequests'
+import ListCapNote from '@/components/common/ListCapNote'
 import type { RequestStatus } from '@/lib/forgeSupplyRules'
 import {
   formatDate,
@@ -82,6 +83,7 @@ const RequestsPage = async ({
         {tab('cancelled', REQUEST_STATUS_LABELS.cancelled)}
         {tab('all', 'All')}
       </div>
+      <ListCapNote count={requests.length} limit={REQUEST_LIST_LIMIT} what='requests' hint='Pick a status to see older ones.' />
       <Card>
         <CardContent className='overflow-x-auto p-0'>
           {requests.length ? (

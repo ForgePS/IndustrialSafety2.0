@@ -5,6 +5,7 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@repo
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@repo/ui/components/ui/table'
 import { createServiceRoleClient } from '@repo/supabase/server'
 import { requireTenantPermission } from '@/lib/forgeTenantAuth'
+import { selectAll } from '@/lib/forgeInChunks'
 
 export const metadata: Metadata = { title: 'Forge AI Usage' }
 
@@ -22,13 +23,16 @@ const ForgeAiUsagePage = async () => {
     { count: conversationsCount },
     { count: knowledgeCount }
   ] = await Promise.all([
-    supabase
-      .from('forge_ai_usage_events')
-      .select('*')
-      .eq('organization_id', organizationId)
-      .gte('created_at', monthStart)
-      .order('created_at', { ascending: false })
-      .limit(1000),
+    // The month's totals add up every event, so every one is read (page by page), newest first.
+    selectAll<any>(
+      supabase
+        .from('forge_ai_usage_events')
+        .select('*')
+        .eq('organization_id', organizationId)
+        .gte('created_at', monthStart)
+        .order('created_at', { ascending: false })
+        .order('id')
+    ),
     supabase
       .from('forge_ai_tool_runs')
       .select('*')

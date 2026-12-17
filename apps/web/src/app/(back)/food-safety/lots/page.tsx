@@ -5,6 +5,7 @@ import { createLot, startTrace } from '@/app/(back)/food-safety/actions'
 import FoodForm from '@/components/food-safety/FoodForm'
 import { Empty, FoodHeader, Pill, RecordLink, Section, Table, Td, fmtDate, fmtTime } from '@/components/food-safety/ui'
 import {
+  FOOD_LIST_LIMIT,
   foodLocations,
   foodPage,
   listLots,
@@ -13,6 +14,7 @@ import {
   listTraces,
   options
 } from '@/lib/forgeFoodSafety'
+import ListCapNote from '@/components/common/ListCapNote'
 import { LOT_STATUSES, LOT_TYPES, lotStatusLabel, lotTypeLabel, supplierStatusLabel } from '@/lib/forgeFoodSafetyRules'
 
 export const metadata: Metadata = { title: 'Lots and traceability' }
@@ -70,6 +72,7 @@ const LotsPage = async ({ searchParams }: { searchParams: Promise<Record<string,
         <button className='rounded-md border px-3 py-2'>Filter</button>
       </form>
       <Section title='Lots' name='lots'>
+        <ListCapNote count={lots.length} limit={FOOD_LIST_LIMIT} what='lots' hint='Filter by status, type or lot number to see older ones.' />
         {lots.length ? (
           <Table
             head={['Lot', 'Type', 'Product / material', 'Supplier', 'Quantity', 'Date', 'Location', 'Status']}

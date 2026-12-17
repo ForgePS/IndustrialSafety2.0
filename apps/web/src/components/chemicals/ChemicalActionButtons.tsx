@@ -10,6 +10,7 @@ import { toast } from '@repo/ui/utils/toast'
 import { addSdsReference, confirmSdsCurrent, countContainer, discontinueChemical, disposeContainer, openExposureCapa, reviewChemical } from '@/app/(back)/chemicals/actions'
 import type { ChemicalSettings, ReviewDecision } from '@/lib/forgeChemicalRules'
 import { reviewProblems, sdsProblems } from '@/lib/forgeChemicalRules'
+import { filterNote, filterOptions } from '@/components/common/optionFilter'
 
 const field = 'bg-background w-full rounded-md border px-3 py-2 text-sm'
 
@@ -325,6 +326,7 @@ export const AddSdsButton = ({
   const [language, setLanguage] = useState('en')
   const [file, setFile] = useState<File | null>(null)
   const [documentId, setDocumentId] = useState('')
+  const [documentQuery, setDocumentQuery] = useState('')
   const [url, setUrl] = useState('')
   const [notes, setNotes] = useState('')
   const [pending, startTransition] = useTransition()
@@ -409,14 +411,31 @@ export const AddSdsButton = ({
             ) : mode === 'document' ? (
               <label className='flex flex-col gap-1 text-sm font-medium'>
                 Document
-                <select name='sdsDocument' value={documentId} onChange={event => setDocumentId(event.target.value)} className={field}>
-                  <option value=''>Choose a document</option>
-                  {documents.map(doc => (
-                    <option key={doc.id} value={doc.id}>
-                      {doc.name}
-                    </option>
-                  ))}
-                </select>
+                <input
+                  type='search'
+                  aria-label='Filter documents'
+                  placeholder='Type a number or name'
+                  value={documentQuery}
+                  onChange={event => setDocumentQuery(event.target.value)}
+                  className={field}
+                />
+                {(() => {
+                  const filtered = filterOptions(documents, documentQuery, documentId)
+
+                  return (
+                    <>
+                      <select name='sdsDocument' value={documentId} onChange={event => setDocumentId(event.target.value)} className={field}>
+                        <option value=''>Choose a document</option>
+                        {filtered.shown.map(doc => (
+                          <option key={doc.id} value={doc.id}>
+                            {doc.name}
+                          </option>
+                        ))}
+                      </select>
+                      {filterNote(filtered) ? <span className='text-textSecondary text-xs font-normal'>{filterNote(filtered)}</span> : null}
+                    </>
+                  )
+                })()}
               </label>
             ) : (
               <label className='flex flex-col gap-1 text-sm font-medium'>

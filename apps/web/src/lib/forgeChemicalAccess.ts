@@ -211,9 +211,8 @@ export const sdsDocumentChoices = async (organizationId: string) => {
       .range(from, to)
   )
 
-  return ((data || []) as any[])
-    .slice(0, 2000)
-    .map(row => ({ id: row.id as string, name: `${row.document_number ? row.document_number + ' ' : ''}${row.name}`.trim() }))
+  // Every document: the picker filters them as you type (a real library holds thousands).
+  return ((data || []) as any[]).map(row => ({ id: row.id as string, name: `${row.document_number ? row.document_number + ' ' : ''}${row.name}`.trim() }))
 }
 
 // ---------------------------------------------------------------------------

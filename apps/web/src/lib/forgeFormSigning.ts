@@ -26,7 +26,7 @@ import {
   revokeSignRequest
 } from '@/lib/forgeFormSignRequests'
 import type { OpenSignRequest, SignRequestRow } from '@/lib/forgeFormSignRequests'
-import { selectAllPages, selectInChunks } from '@/lib/forgeInChunks'
+import { selectAll, selectAllPages, selectInChunks } from '@/lib/forgeInChunks'
 
 /**
  * Port slice 9: signing form fields, in the app and through a sign link. Server only.
@@ -586,14 +586,16 @@ export const listEligibleSigners = async ({
   const [editors, personnelRows, locationUsers] = await Promise.all([
     membersHoldingFormPermission({ organizationId, permissionKey: 'forms.edit', submission }),
     submission.location_id
-      ? supabase
+      ? selectAll<any>(
+        supabase
           .from('forge_personnel')
           .select('id, first_name, last_name, auth_user_id, job_title, employment_status')
           .eq('organization_id', organizationId)
           .eq('location_id', submission.location_id)
           .is('archived_at', null)
           .order('last_name')
-          .limit(500)
+          .order('id')
+      )
           .then((result: any) => (result.data || []) as any[])
       : Promise.resolve([] as any[]),
     submission.location_id

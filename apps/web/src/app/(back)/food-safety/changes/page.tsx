@@ -3,7 +3,8 @@ import Link from 'next/link'
 import { Button } from '@repo/ui/components/ui/button'
 
 import { Empty, FoodHeader, Pill, RecordLink, Section, Table, Td, fmtDate } from '@/components/food-safety/ui'
-import { foodPage, listChanges } from '@/lib/forgeFoodSafety'
+import { FOOD_LIST_LIMIT, foodPage, listChanges } from '@/lib/forgeFoodSafety'
+import ListCapNote from '@/components/common/ListCapNote'
 import { CHANGE_STATUSES, changeStatusLabel, changeTypeLabel, impactLabel } from '@/lib/forgeFoodSafetyRules'
 
 export const metadata: Metadata = { title: 'Change control' }
@@ -53,6 +54,7 @@ const ChangesPage = async ({ searchParams }: { searchParams: Promise<Record<stri
         ))}
       </nav>
       <Section title='Changes' name='changes'>
+        <ListCapNote count={changes.length} limit={FOOD_LIST_LIMIT} what='changes' hint='Filter by status to see older ones.' />
         {changes.length ? (
           <Table head={['Number', 'Title', 'Type', 'Impact', 'Plan', 'Location', 'Target', 'Status']} name='changes'>
             {changes.map((row: any) => (

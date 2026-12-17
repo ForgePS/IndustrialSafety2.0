@@ -2,7 +2,7 @@ import { createServiceRoleClient } from '@repo/supabase/server'
 
 import { writeForgeAudit } from '@/lib/forgeAudit'
 import { fetchAllRows, inChunks } from '@/lib/forgeFetchAll'
-import { selectAllPages } from '@/lib/forgeInChunks'
+import { selectAll, selectAllPages } from '@/lib/forgeInChunks'
 import { tenantPermissionOrNull } from '@/lib/forgeLotoServer'
 import type { Grant } from '@/lib/forgeManufacturingAccess'
 import { companyWide, inScope, MFG_KEYS, mfgRights, NO_ROWS, viewGrant } from '@/lib/forgeManufacturingAccess'
@@ -193,14 +193,16 @@ export const capaSummaries = async (organizationId: string, ids: (string | null 
 
 export type IncidentChoice = { id: string; incident_number: string; summary: string | null; occurred_at: string | null; location_id: string | null; involves_injury: boolean }
 
-/** The company's incidents for linking to a stop: the line's location first, newest first (at most 200). */
+/** The company's incidents for linking to a stop: the line's location first, newest first (every one). */
 export const companyIncidents = async (organizationId: string, locationId: string | null) => {
-  const { data } = await db()
-    .from('forge_incidents')
-    .select('id, incident_number, summary, occurred_at, location_id, involves_injury')
-    .eq('organization_id', organizationId)
-    .order('occurred_at', { ascending: false, nullsFirst: false })
-    .limit(200)
+  const { data } = await selectAll<any>(
+    db()
+      .from('forge_incidents')
+      .select('id, incident_number, summary, occurred_at, location_id, involves_injury')
+      .eq('organization_id', organizationId)
+      .order('occurred_at', { ascending: false, nullsFirst: false })
+      .order('id')
+  )
 
   const rows = (data || []) as IncidentChoice[]
 

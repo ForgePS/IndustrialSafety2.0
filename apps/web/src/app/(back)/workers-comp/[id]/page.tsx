@@ -115,13 +115,15 @@ const WcCasePage = async ({ params }: { params: Promise<{ id: string }> }) => {
           .order('last_name')
           .order('first_name').order('id')),
         incidentView
-          ? supabase
+          ? selectAll<any>(
+            supabase
               .from('forge_incidents')
               .select('id, organization_id, incident_number, summary, occurred_at, reported_by_user_id, assigned_to_user_id, reported_by_personnel_id, location_id, division_id')
               .eq('organization_id', organizationId)
               .or(`involves_injury.eq.true,incident_type.eq.injury${record.incident_id ? `,id.eq.${record.incident_id}` : ''}`)
               .order('occurred_at', { ascending: false })
-              .limit(200)
+              .order('id')
+          )
           : Promise.resolve({ data: [] }),
         supabase.from('locations').select('id, name, code, is_active').eq('organization_id', organizationId).order('name')
       ])

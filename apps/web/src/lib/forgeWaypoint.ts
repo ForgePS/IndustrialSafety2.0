@@ -1,6 +1,6 @@
 import { createServiceRoleClient } from '@repo/supabase/server'
 
-import { byColumns, selectInChunks } from '@/lib/forgeInChunks'
+import { byColumns, selectAll, selectInChunks } from '@/lib/forgeInChunks'
 import { getEffectiveLookup } from '@/lib/forgeLookups'
 import { getScopedLocationIds } from '@/lib/forgeQr'
 import {
@@ -130,7 +130,6 @@ export const listAreas = async ({
     .select(`${AREA_COLUMNS}, locations(name)`)
     .eq('organization_id', organizationId)
     .order('name')
-    .limit(500)
 
   query = archived ? query.not('archived_at', 'is', null) : query.is('archived_at', null)
   if (locationIds) query = query.in('location_id', locationIds)
@@ -143,7 +142,8 @@ export const listAreas = async ({
 
   if (term) query = query.or(`name.ilike.%${term}%,code.ilike.%${term}%`)
 
-  const { data } = await query
+  // Every area (a site can mark out hundreds of rooms and zones), page by page.
+  const { data } = await selectAll<any>(query.order('id'))
 
   return (data || []).map(toArea)
 }
@@ -382,15 +382,17 @@ export const loadAssignableEquipment = async (
   organizationId: string,
   area: Pick<Area, 'id' | 'location_id'>
 ): Promise<{ id: string; label: string }[]> => {
-  const { data } = await db()
-    .from('forge_assets')
-    .select('id, name, asset_number, status, area_id')
-    .eq('organization_id', organizationId)
-    .eq('location_id', area.location_id)
-    .is('area_id', null)
-    .neq('status', 'retired')
-    .order('name')
-    .limit(500)
+  const { data } = await selectAll<any>(
+    db()
+      .from('forge_assets')
+      .select('id, name, asset_number, status, area_id')
+      .eq('organization_id', organizationId)
+      .eq('location_id', area.location_id)
+      .is('area_id', null)
+      .neq('status', 'retired')
+      .order('name')
+      .order('id')
+  )
 
   return (data || []).map((row: any) => ({
     id: row.id as string,

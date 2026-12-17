@@ -45,6 +45,7 @@ import {
   personLabel
 } from '@/lib/forgePermitRules'
 import { requireTenantPermission } from '@/lib/forgeTenantAuth'
+import { selectAll } from '@/lib/forgeInChunks'
 
 export const metadata: Metadata = { title: 'Permit' }
 
@@ -81,10 +82,10 @@ const PermitPage = async ({ params }: { params: Promise<{ type: string; id: stri
     actions.editPeople ? companyPersonnel(organizationId) : Promise.resolve([]),
     actions.editPeople ? companyContractorWorkers(organizationId) : Promise.resolve([]),
     canLink
-      ? db().from('forge_loto_procedures').select('id, procedure_number, title').eq('organization_id', organizationId).is('retired_at', null).order('procedure_number').limit(1000)
+      ? selectAll<any>(db().from('forge_loto_procedures').select('id, procedure_number, title').eq('organization_id', organizationId).is('retired_at', null).order('procedure_number').order('id'))
       : Promise.resolve({ data: [] }),
     canLink
-      ? db().from('forge_documents').select('id, document_number, name').eq('organization_id', organizationId).is('archived_at', null).order('document_number').limit(1000)
+      ? selectAll<any>(db().from('forge_documents').select('id, document_number, name').eq('organization_id', organizationId).is('archived_at', null).order('document_number').order('id'))
       : Promise.resolve({ data: [] }),
     permit.asset_id ? db().from('forge_assets').select('asset_number, name').eq('organization_id', organizationId).eq('id', permit.asset_id).maybeSingle() : Promise.resolve({ data: null }),
     permit.contractor_company_id

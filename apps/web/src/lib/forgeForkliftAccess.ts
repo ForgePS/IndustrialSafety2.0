@@ -2,7 +2,7 @@ import { createServiceRoleClient } from '@repo/supabase/server'
 
 import type { EffectivePermission } from '@/lib/forgeEffectiveAccess'
 import { fetchAllRows, inChunks } from '@/lib/forgeFetchAll'
-import { byColumns, selectAllPages, selectInChunks } from '@/lib/forgeInChunks'
+import { byColumns, selectAll, selectAllPages, selectInChunks } from '@/lib/forgeInChunks'
 import type { CheckItem, ForkliftSettings } from '@/lib/forgeForkliftRules'
 import { isUuid, normalizeSettings } from '@/lib/forgeForkliftRules'
 import { getTenantScopeAssignments } from '@/lib/forgeScope'
@@ -489,14 +489,16 @@ export const loadIncidentLinks = async (organizationId: string, { forkliftId, op
   return (data || []) as any[]
 }
 
-/** Recent incidents to link, newest first. */
+/** Incidents to link, newest first: every one, so an older incident can still be linked. */
 export const recentIncidents = async (organizationId: string) => {
-  const { data } = await db()
-    .from('forge_incidents')
-    .select('id, incident_number, summary, occurred_at, location_id')
-    .eq('organization_id', organizationId)
-    .order('occurred_at', { ascending: false })
-    .limit(200)
+  const { data } = await selectAll<any>(
+    db()
+      .from('forge_incidents')
+      .select('id, incident_number, summary, occurred_at, location_id')
+      .eq('organization_id', organizationId)
+      .order('occurred_at', { ascending: false })
+      .order('id')
+  )
 
   return (data || []) as { id: string; incident_number: string; summary: string; occurred_at: string; location_id: string | null }[]
 }

@@ -6,6 +6,8 @@
  *   loadLibraryDocuments (document library);
  * - database function results, which the row cap applies to as well: trainingGapsFromDb (chemical training gaps),
  *   rackStandingFromDb (warehouse rack standing, one row per rack) and tier2FromDb (the Tier II report);
+ * - pickers that used to stop at a fixed number: sdsDocumentChoices (SDS from a document) and the cranes
+ *   recentIncidents (incidents to link);
  * - getDashboardData: its panels swallow errors and come back null, so each one is checked for a value and a count.
  * Synthetic data only. The organization is deleted at the end (its rows cascade).
  *
@@ -190,7 +192,7 @@ async function main() {
       Array.from({ length: DOCUMENTS }, (_, i) => ({ organization_id: ORG, document_number: `SC-${pad(i)}`, name: `Scale document ${pad(i)}`, created_by: ADMIN, updated_by: ADMIN }))
     )
 
-    const [{ getScopedPersonnel }, { getScopedIncidents }, { getTrainingOverview }, { loadLibraryDocuments }, { getDashboardData }, { trainingGapsFromDb, tier2FromDb }, { rackStandingFromDb }] =
+    const [{ getScopedPersonnel }, { getScopedIncidents }, { getTrainingOverview }, { loadLibraryDocuments }, { getDashboardData }, { trainingGapsFromDb, tier2FromDb, sdsDocumentChoices }, { rackStandingFromDb }, { recentIncidents }] =
       await Promise.all([
       lib('forgePersonnel'),
       lib('forgeIncidents'),
@@ -198,7 +200,8 @@ async function main() {
       lib('forgeDocumentLibraryServer'),
       lib('forgeDashboard'),
       lib('forgeChemicalAccess'),
-      lib('forgeWarehouseAccess')
+      lib('forgeWarehouseAccess'),
+      lib('forgeCraneAccess')
     ])
     const permission = grants(['x'])[0]
     const scope = { organizationId: ORG, userId: ADMIN, permission }
@@ -240,6 +243,14 @@ async function main() {
     const tier2 = await tier2FromDb(ORG, location.id, Number(year))
 
     assert(tier2.length === 1 && tier2[0].chemical_id === chemicalId, 'the Tier II report reads its function page by page (one chemical on site)')
+
+    const sdsChoices = await sdsDocumentChoices(ORG)
+
+    assert(sdsChoices.length === DOCUMENTS && new Set(sdsChoices.map(row => row.id)).size === DOCUMENTS, `the SDS document picker offers all ${DOCUMENTS} documents`)
+
+    const incidentChoices = await recentIncidents(ORG)
+
+    assert(incidentChoices.length === INCIDENTS && new Set(incidentChoices.map(row => row.id)).size === INCIDENTS, `the incident link picker offers all ${INCIDENTS} incidents (was cut at 200)`)
 
     const dashboard = await getDashboardData({
       organizationId: ORG,
