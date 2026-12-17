@@ -5,6 +5,8 @@ import { Button } from '@repo/ui/components/ui/button'
 import { Card, CardContent, CardHeader, CardTitle } from '@repo/ui/components/ui/card'
 
 import { Fact, ResultBadge, SupplyHeader, SupplyTabs, UnitStatusBadge } from '@/components/supplies/SupplyBadges'
+import RecordEvidencePanel from '@/components/workflow/RecordEvidencePanel'
+import { listRecordEvidence } from '@/lib/forgeEvidence'
 import { covers, loadUnit, nameMaps, userNames } from '@/lib/forgeSupplyAccess'
 import { listInspections, loadInspection } from '@/lib/forgeSupplyPurchasing'
 import type { InspectionType, UnitCondition } from '@/lib/forgeSupplyRules'
@@ -15,7 +17,10 @@ import { itemLabel } from '../../purchasingData'
 
 export const metadata: Metadata = { title: 'Inspection' }
 
-/** Port slice 28c: one inspection record (kept as written), with the unit's other inspections. */
+/**
+ * Port slice 28c: one inspection record (kept as written), with the unit's other inspections. Slice 28f adds its photos
+ * (record evidence, as 1.0 kept photos on an inspection), including those copied from 1.0.
+ */
 const InspectionPage = async ({ params }: { params: Promise<{ id: string }> }) => {
   const { id } = await params
   const page = await supplyPage()
@@ -25,11 +30,16 @@ const InspectionPage = async ({ params }: { params: Promise<{ id: string }> }) =
 
   if (!inspection || !covers(page.grant, inspection.location_id)) notFound()
 
-  const [unit, names, history, users] = await Promise.all([
+  const [unit, names, history, users, photos] = await Promise.all([
     loadUnit(page.organizationId, inspection.serial_id),
     nameMaps(page.organizationId),
     listInspections(page.organizationId, page.grant, { serialId: inspection.serial_id, limit: 25 }),
-    userNames([inspection.inspector_user_id || ''])
+    userNames([inspection.inspector_user_id || '']),
+    listRecordEvidence({
+      organizationId: page.organizationId,
+      resourceType: 'supply_inspection',
+      resourceId: inspection.id
+    })
   ])
 
   const inspector = inspection.inspector_personnel_id
@@ -90,6 +100,12 @@ const InspectionPage = async ({ params }: { params: Promise<{ id: string }> }) =
           ) : null}
         </CardContent>
       </Card>
+      <RecordEvidencePanel
+        resourceType='supply_inspection'
+        resourceId={inspection.id}
+        evidence={photos}
+        canUpload={Boolean(canInspect)}
+      />
       {inspection.checklist.length ? (
         <Card>
           <CardHeader>

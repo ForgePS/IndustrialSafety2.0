@@ -29,6 +29,7 @@ export type ForgeResourceType =
   | 'chemical'
   | 'warehouse_rack'
   | 'mfg_line'
+  | 'supply_inspection'
 
 export type ForgeResourceScopeMode =
   | 'ORGANIZATION'
@@ -87,7 +88,8 @@ export const FORGE_RESOURCE_TYPES: ForgeResourceType[] = [
   'machine',
   'chemical',
   'warehouse_rack',
-  'mfg_line'
+  'mfg_line',
+  'supply_inspection'
 ]
 
 const RESOURCE_DESCRIPTORS: Record<ForgeResourceType, ForgeResourceDescriptor> = {
@@ -350,6 +352,17 @@ const RESOURCE_DESCRIPTORS: Record<ForgeResourceType, ForgeResourceDescriptor> =
     numberColumn: 'line_number',
     titleColumn: 'name',
     statusColumn: 'status'
+  },
+
+  // Port slice 28f: a supply unit inspection keeps its photos as record evidence, scoped by the unit's location.
+  supply_inspection: {
+    resourceType: 'supply_inspection',
+    table: 'forge_supply_inspections',
+    featureKey: 'safety_supplies',
+    defaultViewPermission: 'supplies.view',
+    defaultManagePermission: 'supplies.inspect',
+    scopeMode: 'LOCATION',
+    statusColumn: 'result'
   }
 }
 

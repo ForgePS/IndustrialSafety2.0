@@ -1707,7 +1707,6 @@ const INSPECTION_CONDITIONS: Record<string, string> = { NEW: 'new', GOOD: 'good'
 /** A unit inspection. 2.0 records pass or fail; anything but a pass is a fail, and a fail says what was wrong. */
 export const mapSupplyInspection = (row: Row) => {
   const result = /^PASS/.test(text(row.result).toUpperCase()) ? 'pass' : 'fail'
-  const photos = Array.isArray(row.photos_json) ? row.photos_json.length : 0
   const deficiencies = text(row.deficiencies) || (result === 'fail' ? `Recorded as ${text(row.result).toLowerCase() || 'failed'} in 1.0.` : '')
 
   return {
@@ -1718,8 +1717,77 @@ export const mapSupplyInspection = (row: Row) => {
     deficiencies: deficiencies || null,
     corrective_action: text(row.corrective_action) || null,
     next_inspection_on: dayOf(row.next_inspection_date),
-    created_at: isoOf(row.created_at),
-    photos
+    created_at: isoOf(row.created_at)
+  }
+}
+
+/** The photos 1.0 kept on an inspection (photos_json: data URLs, stored documents or storage keys, as elsewhere in 1.0). */
+export const supplyInspectionPhotos = (row: Row): unknown[] => {
+  let value: unknown = row.photos_json
+
+  if (typeof value === 'string') {
+    try {
+      value = JSON.parse(value)
+    } catch {
+      value = null
+    }
+  }
+
+  return Array.isArray(value) ? value.filter(entry => entry !== null && entry !== undefined && entry !== '') : []
+}
+
+// 1.0's supply audit log (industrial_supply_audit_log), by the record it was about, as 2.0's supply activity. An
+// inspection's entry goes on its unit, as 2.0 records inspections there. Requests and transfers aren't included: 2.0
+// keeps a request's history as its events, copied with it, and a transfer is its own record.
+const AUDIT_SUBJECTS: Record<string, string> = {
+  supply_item: 'item',
+  supply_location: 'location',
+  supply_category: 'category',
+  supply_vendor: 'vendor',
+  supply_po: 'purchase_order',
+  supply_count: 'count',
+  ppe_assignment: 'assignment',
+  supply_inspection: 'serial',
+  supply_settings: 'settings',
+  industrial_supply_settings: 'settings'
+}
+
+const AUDIT_ACTIONS: Record<string, [string, string]> = {
+  CREATE: ['created', 'Added'],
+  UPDATE: ['updated', 'Changed'],
+  DELETE: ['archived', 'Archived'],
+  STATUS_CHANGE: ['status', 'Status changed'],
+  APPROVE: ['approved', 'Approved'],
+  INSPECT: ['inspected', 'Inspected'],
+  ADJUST: ['adjusted', 'Stock adjusted'],
+  RECEIVE: ['received', 'Received'],
+  ISSUE: ['issued', 'Issued'],
+  PPE_ISSUE: ['issued', 'PPE issued'],
+  PPE_RETURN: ['returned', 'PPE returned'],
+  FULFILL: ['fulfilled', 'Request fulfilled'],
+  TRANSFER: ['transferred', 'Transferred']
+}
+
+/** The 2.0 activity subject a 1.0 audit entry belongs to, or null when 2.0 keeps that history another way. */
+export const supplyAuditSubject = (row: Row) => AUDIT_SUBJECTS[text(row.resource_type).toLowerCase()] || null
+
+/** A 1.0 audit entry as a 2.0 activity line: what happened, why, and the values 1.0 recorded before and after. */
+export const mapSupplyAudit = (row: Row) => {
+  const type = text(row.action).toUpperCase().replace(/[\s-]+/g, '_')
+  const [action, label] = AUDIT_ACTIONS[type] || [lowerKey(type) || 'updated', type ? type.charAt(0) + type.slice(1).toLowerCase().replace(/_/g, ' ') : 'Changed']
+  const reason = text(row.reason)
+
+  return {
+    action,
+    message: `${label} in Forge 1.0${reason ? `: ${reason}` : ''}`.slice(0, 1000),
+    metadata: {
+      source_system: 'forge_1x',
+      source_action: text(row.action),
+      ...(record(row.previous_value) ? { previous: row.previous_value } : {}),
+      ...(record(row.new_value) ? { new: row.new_value } : {}),
+      ...(reason ? { reason } : {})
+    },
+    created_at: isoOf(row.created_at)
   }
 }
 
