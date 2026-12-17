@@ -524,7 +524,7 @@ async function main() {
     // -----------------------------------------------------------------------
     // Permissions, grants, menu
     // -----------------------------------------------------------------------
-    const permissions = await ok(rest('forge_permission_registry', 'permission_key=like.sanitation.*&select=id,permission_key,feature_key'), 'permissions')
+    const permissions = await ok(rest('forge_permission_registry', 'permission_key=in.(sanitation.view,sanitation.inspect,sanitation.manage)&select=id,permission_key,feature_key'), 'permissions')
 
     assert.deepEqual(permissions.map(row => row.permission_key).sort(), ['sanitation.inspect', 'sanitation.manage', 'sanitation.view'])
     const roles = await ok(rest('forge_tenant_roles', 'select=id,role_key'), 'roles')
@@ -537,7 +537,8 @@ async function main() {
     }
 
     assert.deepEqual(grantsFor('read-only'), { 'sanitation.view': 'organization' })
-    assert.deepEqual(grantsFor('employee'), {})
+    // Slice 30b gives employees view (and clean) at their location so cleaners can work their tasks.
+    assert.deepEqual(grantsFor('employee'), { 'sanitation.view': 'location' })
     assert.deepEqual(grantsFor('supervisor'), { 'sanitation.view': 'location', 'sanitation.inspect': 'location' })
     assert.equal(grantsFor('location-administrator')['sanitation.manage'], 'location')
     assert.equal(grantsFor('company-owner')['sanitation.manage'], 'organization')

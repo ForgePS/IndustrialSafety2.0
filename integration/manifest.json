@@ -2,7 +2,7 @@
   "product": "forge-industrial-safety-2.0",
   "version": "2.0.0",
   "basePath": "/v2",
-  "schemaVersion": "20270105100000",
+  "schemaVersion": "20270109100000",
   "database": {
     "schema": "forge2",
     "ledger": "forge2.schema_migrations"
@@ -4491,6 +4491,22 @@
       "sensitive": false
     },
     {
+      "key": "sanitation.clean",
+      "feature": "grain_sanitation",
+      "group": "Sanitation",
+      "action": "clean",
+      "scopes": [
+        "own",
+        "assigned",
+        "location",
+        "division",
+        "organization"
+      ],
+      "defaultScope": "location",
+      "tenantAssignable": true,
+      "sensitive": false
+    },
+    {
       "key": "sanitation.inspect",
       "feature": "grain_sanitation",
       "group": "Sanitation",
@@ -4521,6 +4537,22 @@
       "defaultScope": "location",
       "tenantAssignable": true,
       "sensitive": true
+    },
+    {
+      "key": "sanitation.verify",
+      "feature": "grain_sanitation",
+      "group": "Sanitation",
+      "action": "verify",
+      "scopes": [
+        "own",
+        "assigned",
+        "location",
+        "division",
+        "organization"
+      ],
+      "defaultScope": "location",
+      "tenantAssignable": true,
+      "sensitive": false
     },
     {
       "key": "sanitation.view",
@@ -6360,9 +6392,18 @@
       "/risk-register/create",
       "/risk-register/matrices",
       "/sanitation",
+      "/sanitation/air",
+      "/sanitation/air/[id]",
+      "/sanitation/air/new",
       "/sanitation/areas",
+      "/sanitation/areas/[id]",
       "/sanitation/areas/[id]/edit",
       "/sanitation/areas/new",
+      "/sanitation/chemicals",
+      "/sanitation/chemicals/[id]/edit",
+      "/sanitation/concerns",
+      "/sanitation/concerns/[id]",
+      "/sanitation/concerns/new",
       "/sanitation/dust",
       "/sanitation/dust/new",
       "/sanitation/dust/photos",
@@ -6371,10 +6412,34 @@
       "/sanitation/findings/new",
       "/sanitation/inspections",
       "/sanitation/inspections/[id]",
+      "/sanitation/inspections/[id]/pdf",
       "/sanitation/inspections/[id]/photos",
       "/sanitation/inspections/new",
+      "/sanitation/pests",
+      "/sanitation/pests/[id]",
+      "/sanitation/pests/[id]/check",
+      "/sanitation/pests/[id]/edit",
+      "/sanitation/pests/check",
+      "/sanitation/pests/new",
       "/sanitation/photo",
+      "/sanitation/reports",
+      "/sanitation/reports/audit",
+      "/sanitation/reports/export/[kind]",
+      "/sanitation/reports/photos",
+      "/sanitation/samples",
+      "/sanitation/samples/[id]",
+      "/sanitation/samples/new",
+      "/sanitation/schedule",
+      "/sanitation/schedule/[id]/edit",
+      "/sanitation/schedule/new",
       "/sanitation/settings",
+      "/sanitation/spills",
+      "/sanitation/spills/[id]",
+      "/sanitation/spills/new",
+      "/sanitation/tasks",
+      "/sanitation/tasks/[id]",
+      "/sanitation/tasks/[id]/photos",
+      "/sanitation/tasks/new",
       "/sanitation/templates",
       "/sanitation/templates/[id]",
       "/sanitation/templates/[id]/edit",
@@ -6557,6 +6622,7 @@
       "/api/osha/log",
       "/api/permits/cron",
       "/api/reporting/cron",
+      "/api/sanitation/cron",
       "/api/supplies/cron",
       "/api/support/[id]/attachments",
       "/api/support/attachments/[attachmentId]",
@@ -6708,6 +6774,13 @@
       "path": "/api/forge-ai/watch/cron",
       "secret": "FORGE_AI_CRON_SECRET",
       "schedule": "cron(15 11 * * ? *)"
+    },
+    {
+      "key": "sanitation",
+      "method": "POST",
+      "path": "/api/sanitation/cron",
+      "secret": "FORGE_CRON_SECRET",
+      "schedule": "cron(7 * * * ? *)"
     }
   ]
 }
