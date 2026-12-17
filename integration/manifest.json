@@ -6033,6 +6033,7 @@
       "/chemicals/sds/[sdsId]",
       "/chemicals/settings",
       "/closeout/[token]",
+      "/company/logo",
       "/company/settings",
       "/company/settings/forms",
       "/company/settings/logo",
