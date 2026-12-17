@@ -535,7 +535,7 @@ test('scan: where a 1.0 QR goes in 2.0, its status and access', () => {
   assert.equal(map.scanPlacement('LOCATION', id).placement.type, 'location')
   assert.deepEqual(map.scanPlacement('machine', id).placement, { type: 'asset', sourceTable: 'industrial_equipment', targetTable: 'forge_assets', waitsFor: 'equipment' })
   assert.equal(map.scanPlacement('VEHICLE', id).placement.targetTable, 'forge_fleet_vehicles')
-  assert.match(map.scanPlacement('LOTO_PROCEDURE', id).reason, /LOTO procedure from its equipment's QR code/)
+  assert.deepEqual(map.scanPlacement('loto procedure', id).placement, { type: 'asset', sourceTable: 'industrial_loto_procedures', targetTable: 'forge_loto_procedures', waitsFor: 'LOTO procedure' })
   assert.match(map.scanPlacement('SUPPLY_KIT', id).reason, /request stations/)
   assert.match(map.scanPlacement('EMERGENCY_SMS_SIGNUP', id).reason, /emergency text sign-up/)
   assert.match(map.scanPlacement('WIDGET', id).reason, /no QR code for a widget/)
@@ -843,4 +843,116 @@ test('disciplinary actions: types, categories, rescinds and write-ups', () => {
   assert.equal(rescinded.rescinded_reason, 'Rescinded in Forge 1.0 (no reason recorded).')
   assert.deepEqual(map.disciplineAttachments(row), [{ documentId: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa', fileName: 'w.pdf', contentType: '' }])
   assert.deepEqual(map.disciplineAttachments({ attachments: 'not json' }), [])
+})
+
+test('LOTO: status, energy types and photos', () => {
+  assert.equal(map.lotoStatus({ status: 'ACTIVE' }).status, 'approved')
+  assert.equal(map.lotoStatus({ status: 'approved' }).status, 'approved', "1.0's legacy APPROVED")
+  assert.equal(map.lotoStatus({ status: 'NEEDS_CORRECTION' }).status, 'draft')
+  assert.equal(map.lotoStatus({ status: 'PENDING_APPROVAL' }).status, 'review')
+  assert.equal(map.lotoStatus({ status: 'CLOSED' }).status, 'retired')
+  assert.equal(map.lotoStatus({ status: 'ACTIVE', archived_at: '2025-01-01' }), null, 'deleted in 1.0')
+  assert.match(map.lotoStatus({ status: 'WEIRD' }).note, /isn't one of 2\.0's; copied as a draft/)
+
+  assert.equal(map.lotoEnergyType('Electrical', ''), 'electrical')
+  assert.equal(map.lotoEnergyType('', 'H-2'), 'hydraulic', 'the tag code decides when there is no name')
+  assert.equal(map.lotoEnergyType('Controlled Gravity', 'CG-1'), 'gravity')
+  assert.equal(map.lotoEnergyType('Stored energy', ''), 'stored_energy')
+  assert.equal(map.lotoEnergyType('Water', 'W-1'), 'other', '2.0 has no water type; the W tag code keeps its badge')
+
+  assert.deepEqual(
+    map.lotoPhotos([{ imageUrl: 'data:image/png;base64,AA', fileName: 'a.png', annotations: [{ x1: 0, y1: 0, x2: 2, y2: 0.5 }, { x1: 0.1, y1: 0.1, x2: 0.1, y2: 0.1 }] }, { fileName: 'empty' }]),
+    [{ url: 'data:image/png;base64,AA', fileName: 'a.png', caption: null, annotations: [{ id: 'a0', x1: 0, y1: 0, x2: 1, y2: 0.5 }] }],
+    'arrows clamped to the photo, zero-length ones dropped, entries with no image skipped'
+  )
+  assert.deepEqual(map.lotoPhotos([], { url: 'https://x/y.jpg', fileName: 'y.jpg' }).map(photo => photo.url), ['https://x/y.jpg'], "older single-photo fields")
+  assert.equal(map.lotoPhotoKind('data:image/png;base64,AA'), 'data')
+  assert.equal(map.lotoPhotoKind('https://firebasestorage.example/x.jpg'), 'link')
+  assert.equal(map.lotoPhotoKind('tenants/t/loto/x.jpg'), 'stored')
+})
+
+test('LOTO: a procedure, its precautions, sequences and equipment', () => {
+  const fields = map.readLotoProcedure({
+    title: '  Pump   3 lockout ',
+    procedure_number: null,
+    revision: 'Rev 4',
+    scope: '[object Object]',
+    source_payload: JSON.stringify({
+      procedureNumber: 'P-9',
+      description: 'Seal swaps',
+      notes: [{ id: 'a', category: 'Thermal', text: 'Hot.' }, { id: 'a', text: 'Hot again.' }, { shortName: 'Fans' }, { text: '' }],
+      shutdownSequence: [{ step: 'Stop', description: '' }, { step: '', description: 'Lock it.' }, {}],
+      restorationChecks: ['Area clear', { checkKey: 'guards', label: 'Guards on' }],
+      equipmentId: 'not-a-uuid',
+      equipmentNumber: 'P-3',
+      equipmentName: 'Pump 3',
+      reviewReturnNotes: 'Fix step 2',
+      equipmentImageUrl: 'data:image/png;base64,AA'
+    })
+  })
+
+  assert.equal(fields.title, 'Pump 3 lockout')
+  assert.equal(fields.number, 'P-9')
+  assert.equal(fields.revisionNumber, 4)
+  assert.equal(fields.scope, 'Seal swaps', 'an object array written as text is not a scope')
+  assert.deepEqual(fields.precautions.precautions, [
+    { key: 'a', category: 'Thermal', text: 'Hot.' },
+    { key: 'custom-fans', category: 'General', text: 'Fans' }
+  ])
+  assert.equal(fields.precautions.given, 3, 'the repeated key is counted, so the report says it was left out')
+  assert.deepEqual(fields.shutdown.sequence, [{ step: 'Stop', description: 'Stop' }, { step: 'Step 2', description: 'Lock it.' }])
+  assert.deepEqual(fields.restorationChecks, [{ key: 'area-clear', label: 'Area clear' }, { key: 'guards', label: 'Guards on' }])
+  assert.deepEqual(fields.equipment, { id: '', tag: 'P-3', name: 'Pump 3', type: '' })
+  assert.deepEqual(fields.returns, [{ notes: 'Fix step 2', at: null, userId: null, name: null }])
+  assert.equal(fields.equipmentPhotos.length, 1)
+  assert.equal(map.readLotoProcedure({ title: '', source_payload: { equipmentName: 'Mixer' } }).title, 'Mixer LOTO', "1.0's title when none was given")
+  assert.equal(map.readLotoProcedure({ title: 'x', revision: 'B' }).revisionNumber, null)
+})
+
+test('LOTO: lockout points and steps, from child rows or from the payload', () => {
+  const procedure = { id: 'p', source_payload: {} }
+  const fromRows = map.lotoContent(procedure, {
+    energySources: [
+      { id: 'e1', energy_type: 'Electrical', magnitude: '480V', description: 'Feed', sort_order: 0 },
+      { id: 'e2', energy_type: 'Pneumatic', sort_order: 1 },
+      { id: 'e3', energy_type: 'Gone', sort_order: 2, archived_at: '2025-01-01' }
+    ],
+    isolationPoints: [{ id: 'i1', energy_source_id: 'e1', label: 'Breaker 4', location_description: 'MCC', isolation_method: 'Open and lock', source_payload: { descriptionCode: 'E-1', lockoutDeviceName: 'Lock' } }],
+    steps: [
+      { id: 's2', step_phase: 'VERIFICATION', step_number: 2, instruction: 'Verify zero energy: Try start', isolation_point_id: 'i1', is_verification: true },
+      { id: 's1', step_phase: 'ISOLATION', step_number: 1, instruction: 'Open breaker 4', isolation_point_id: 'i1', is_verification: false }
+    ]
+  })
+
+  assert.deepEqual(
+    fromRows.points.map(point => [point.energy_type, point.energy_code, point.source_name, point.isolation_location, point.isolation_device, point.lockout_device, point.verification_method, point.sourceIds.map(([, id]) => id).join(',')]),
+    [
+      ['electrical', 'E-1', 'Electrical', 'MCC', 'Open and lock', 'Lock', 'Try start', 'i1,e1'],
+      ['pneumatic', null, 'Pneumatic', 'Not recorded in Forge 1.0', null, null, 'Not recorded in Forge 1.0', 'e2']
+    ],
+    'an energy source no point names is a point of its own; deleted rows are left out'
+  )
+  assert.deepEqual(fromRows.points[1].missing, ['where it is isolated', 'how zero energy is verified'])
+  assert.deepEqual(
+    fromRows.steps.map(step => [step.sourceId, step.step_type, step.title, step.verification_required]),
+    [
+      ['s1', 'isolate', 'Isolate energy: Breaker 4', false],
+      ['s2', 'verify', 'Verify isolation: Breaker 4', true]
+    ]
+  )
+
+  const fromPayload = map.lotoContent({ source_payload: { steps: [{ energySourceName: 'Hydraulic', isolationLocationText: 'Pump room', verificationMethodName: 'Gauge at 0', stepNumber: 2 }, {}, { energySourceName: 'Electrical', printedProcedureDescription: 'Open the disconnect', stepNumber: 1 }] } }, { energySources: [], isolationPoints: [], steps: [] })
+
+  assert.deepEqual(fromPayload.points.map(point => point.energy_type), ['electrical', 'hydraulic'], 'in step order; an empty step is skipped')
+  assert.deepEqual(
+    fromPayload.steps.map(step => `${step.step_type}: ${step.instructions}`),
+    ['isolate: Open the disconnect', 'isolate: Isolate Hydraulic at Pump room', 'verify: Verify zero energy: Gauge at 0']
+  )
+})
+
+test('scan: the LOTO procedure a QR links to', () => {
+  assert.equal(map.scanLotoProcedureId({ viewLoto: true, lotoProcedureId: 'abc' }), 'abc')
+  assert.equal(map.scanLotoProcedureId(null), '')
+  assert.deepEqual(map.mapScanConfig({ lotoProcedureId: 'abc' }).notes, ["It linked to a LOTO procedure in 1.0, which 2.0's scan menu doesn't carry."])
+  assert.deepEqual(map.mapScanConfig({ lotoProcedureId: 'abc' }, { lotoCopied: true }).notes, [], 'copied onto the same asset: its menu opens it')
 })

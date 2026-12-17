@@ -19,12 +19,13 @@
  *   --out <dir>         Where reports, SQL and the draft mapping go. Default: .legacy-migration/ (git-ignored)
  *                       Both may be s3://bucket/prefix/ locations (an ECS task's own disk doesn't outlive it).
  *   --operator <name>   Who is running it, recorded on each run (apply, verify, switch).
- *   --module <name>     For switch: structure, users, personnel, incidents, osha, corrective_actions, forms, supplies, training, equipment or scan.
+ *   --module <name>     For switch: structure, users, personnel, incidents, osha, corrective_actions, forms, supplies, training, equipment, loto, scan or discipline.
  *   --accept-changed yes  For verify: accept records changed in 1.0 since they were copied (after bringing the changes across).
  *   --source-db <name>  Local only: the 1.0 database inside the local Supabase container (e.g. forge1x_source).
  *   --evidence-store <location>  Where apply uploads photos 1.0 kept inside records (FORGE_2X_EVIDENCE_STORE; on Aurora
  *                       2.0's FORGE_S3_BUCKET / FORGE_S3_KEY_PREFIX): s3://bucket/prefix, supabase or a folder
- *                       (evidence-store.cjs). Verify checks the uploads are there when one is set.
+ *                       (evidence-store.cjs). Record photos go to 2.0's forge-evidence storage, LOTO photos to its
+ *                       forge-loto storage. Verify checks the uploads are there when one is set.
  *
  * Connections (scripts/aurora/connection.cjs; both through psql, and 1.0 is only ever read):
  *   1.0  FORGE_1X_DATABASE_URL or FORGE_1X_DATABASE_SECRET_ARN (Secrets Manager); locally, --source-db.
@@ -48,7 +49,7 @@ const map = require('./forge1xMap.ts')
 const formRules = require('../../apps/web/src/lib/forgeFormImportRules.ts')
 const formSchema = require('../../apps/web/src/lib/forgeFormRules.ts')
 
-const MODULES = ['structure', 'users', 'personnel', 'incidents', 'osha', 'corrective_actions', 'forms', 'supplies', 'training', 'equipment', 'scan', 'discipline']
+const MODULES = ['structure', 'users', 'personnel', 'incidents', 'osha', 'corrective_actions', 'forms', 'supplies', 'training', 'equipment', 'loto', 'scan', 'discipline']
 
 /**
  * Counted apart in reports. Files belong to the incidents module when it's switched, photos (kept inside 1.0's
@@ -220,6 +221,8 @@ const loadSource = (db, tenantId) => {
     ...supplies,
     // Equipment, when this 1.0 has it.
     ...loadEquipmentSource(db, t),
+    // LOTO procedures, when this 1.0 has them.
+    ...loadLotoSource(db, t),
     // Scan: QR links, their scan log and audit events, and where what they point at is.
     ...loadScanSource(db, t),
     disciplinaryActions,
@@ -344,6 +347,34 @@ const loadEquipmentSource = (db, t) => {
 }
 
 /**
+ * LOTO, when this 1.0 has it: procedures and the energy sources, isolation points and steps 1.0 keeps beside them.
+ * Lockout records, revision history and the step library are counted: 2.0 has no place for them yet (see the notes).
+ */
+const LOTO_SOURCE = {
+  lotoProcedures: 'industrial_loto_procedures',
+  lotoEnergySources: 'industrial_loto_energy_sources',
+  lotoIsolationPoints: 'industrial_loto_isolation_points',
+  lotoSteps: 'industrial_loto_steps'
+}
+
+const LOTO_COUNTED = ['industrial_loto_records', 'industrial_loto_procedure_revisions']
+
+const loadLotoSource = (db, t) => {
+  const tables = [...Object.values(LOTO_SOURCE), ...LOTO_COUNTED]
+  const present = new Set(db.rows(`select t from unnest(array[${tables.map(lit).join(', ')}]) t where to_regclass('public.' || t) is not null`).map(row => row.t))
+  const rows = Object.fromEntries(
+    Object.entries(LOTO_SOURCE).map(([key, table]) => [key, present.has(table) ? db.rows(`select to_jsonb(x) as row from ${table} x where tenant_id = ${t} order by created_at, id`).map(item => item.row) : []])
+  )
+
+  rows.lotoLockouts = present.has('industrial_loto_records')
+    ? db.rows(`select upper(coalesce(status, '')) as status, count(*)::int as n from industrial_loto_records where tenant_id = ${t} and archived_at is null group by 1`)
+    : []
+  rows.lotoRevisions = present.has('industrial_loto_procedure_revisions') ? Number(db.rows(`select count(*)::int as n from industrial_loto_procedure_revisions where tenant_id = ${t} and archived_at is null`)[0].n) : 0
+
+  return rows
+}
+
+/**
  * Scan, when this 1.0 has it: the QR links (1.0's QR codes, qr_links), their scan log and audit events. The tables in
  * SCAN_COUNTED are reported, not copied: the Firebase import's QR versions and older scan tables, which nothing in 1.0 read.
  */
@@ -461,6 +492,10 @@ const loadTarget = (db, organizationId) => {
     qrSequence: Number(db.rows(`select next_value from forge_qr_sequences where organization_id = ${o}`)[0]?.next_value || 1),
     qrCodes: db.rows(`select id, target_type, target_id from forge_qr_codes where organization_id = ${o} and id in (select target_id from forge_legacy_links where organization_id = ${o} and target_table = 'forge_qr_codes')`),
     assetLocations: db.rows(`select id, location_id from forge_assets where organization_id = ${o} and id in (select target_id from forge_legacy_links where organization_id = ${o} and target_table = 'forge_assets')`),
+    // LOTO: procedure numbers 2.0 uses, its next LOTO- number, and the procedures copied before (for their QR codes).
+    lotoNumbers: db.rows(`select procedure_number from forge_loto_procedures where organization_id = ${o}`).map(row => row.procedure_number),
+    lotoSequence: Number(db.rows(`select next_value from forge_loto_sequences where organization_id = ${o}`)[0]?.next_value || 1),
+    lotoProcedures: db.rows(`select id, asset_id, status from forge_loto_procedures where organization_id = ${o} and id in (select target_id from forge_legacy_links where organization_id = ${o} and target_table = 'forge_loto_procedures')`),
     trainingAssignmentKeys: db.rows(`select course_id, personnel_id, assigned_at from forge_training_assignments where organization_id = ${o}`).map(row => `${row.course_id}|${row.personnel_id}|${Date.parse(row.assigned_at)}`),
     // Where incidents copied before landed, for OSHA cases placed by their incident.
     // Copied incidents still Other with no refusal form: copies made before 1.0's medical refusals had a 2.0 type.
@@ -3402,8 +3437,367 @@ const buildPlan = ({ source, target, mapping, runId, operator, today }) => {
     problem('equipment', 'industrial_equipment_document_links', null, `${source.equipmentDocumentLinks} document link(s) on 1.0 equipment aren't copied: 1.0's documents aren't copied yet. Each copied asset keeps its whole 1.0 record.`)
   }
 
-  // Asset numbers copied from 1.0 (AST-000123) mustn't be handed out again by 2.0.
-  if (assetsAdded) {
+
+  // ---- loto: 1.0's LOTO procedures, on the 2.0 asset of their equipment ----------------------------------------------
+  // After equipment (2.0 keeps a procedure on its equipment's asset) and before scan (a LOTO procedure's QR goes on that
+  // asset). A procedure 1.0 kept without an equipment record gets an asset made from the equipment it names. 2.0 adds
+  // photos only to a draft or a procedure under review, so each is written as a draft, its photos added, then its
+  // status set.
+  const lotoAsset = new Map(target.lotoProcedures.map(row => [row.id, row.asset_id]))
+  const lotoStatusOf = new Map(target.lotoProcedures.map(row => [row.id, row.status]))
+  const usedLotoNumbers = new Set(target.lotoNumbers.map(number => number.toUpperCase()))
+  let lotoNext = target.lotoSequence
+  let lotoAdded = 0
+  let lotoAssetsAdded = 0
+  const nextLotoNumber = () => {
+    let number = null
+
+    do number = `LOTO-${String(lotoNext++).padStart(6, '0')}`
+    while (usedLotoNumbers.has(number))
+    usedLotoNumbers.add(number)
+
+    return number
+  }
+  const instant = value => {
+    const at = value ? new Date(String(value)) : null
+
+    return at && !Number.isNaN(at.getTime()) ? at.toISOString() : null
+  }
+  const lotoChildren = new Map()
+  const lotoChildRows = new Map()
+
+  for (const [key, table] of [['energySources', 'industrial_loto_energy_sources'], ['isolationPoints', 'industrial_loto_isolation_points'], ['steps', 'industrial_loto_steps']]) {
+    for (const row of source[{ energySources: 'lotoEnergySources', isolationPoints: 'lotoIsolationPoints', steps: 'lotoSteps' }[key]]) {
+      const procedureId = String(row.procedure_id)
+
+      if (!lotoChildren.has(procedureId)) lotoChildren.set(procedureId, { energySources: [], isolationPoints: [], steps: [] })
+      lotoChildren.get(procedureId)[key].push(row)
+      lotoChildRows.set(`${table}|${row.id}`, row)
+    }
+  }
+
+  // 1.0 equipment by tag and by name, for procedures that name their equipment without linking it (a match only when
+  // exactly one live record has it).
+  const equipmentById = new Map(source.equipment.map(row => [String(row.id), row]))
+  const uniqueBy = keyOf => {
+    const found = new Map()
+
+    for (const row of source.equipment.filter(item => !item.archived_at)) {
+      const key = keyOf(row)
+
+      if (key) found.set(key, found.has(key) ? null : row)
+    }
+
+    return found
+  }
+  const equipmentByTag = uniqueBy(row => map.nameKey(map.readEquipment(row).tag))
+  const equipmentByName = uniqueBy(row => map.nameKey(map.readEquipment(row).name))
+  const madeAssets = new Map(target.links.filter(row => row.source_table === 'loto_equipment').map(row => [row.source_id, row.target_id]))
+
+  for (const row of source.lotoProcedures) {
+    counts.loto.source += 1
+    if (existing('industrial_loto_procedures', row.id, 'forge_loto_procedures')) {
+      counts.loto.copied += 1
+      continue
+    }
+
+    const fields = map.readLotoProcedure(row)
+    const label = fields.title
+    const state = map.lotoStatus(row)
+
+    if (!state) {
+      problem('loto', 'industrial_loto_procedures', row.id, `"${label}" not copied: it was deleted (archived) in 1.0.`)
+      counts.loto.skipped += 1
+      continue
+    }
+
+    const note = message => problem('loto', 'industrial_loto_procedures', row.id, `"${label}": ${message}`)
+
+    // Its equipment: the record it links to, else the one live 1.0 record with the tag or name it names.
+    let equipment = fields.equipment.id ? equipmentById.get(fields.equipment.id) || null : null
+
+    if (fields.equipment.id && !equipment) note(`its equipment (${fields.equipment.id}) isn't in 1.0 any more.`)
+    if (!equipment) {
+      const byTag = fields.equipment.tag ? equipmentByTag.get(map.nameKey(fields.equipment.tag)) : null
+      const byName = !byTag && fields.equipment.name ? equipmentByName.get(map.nameKey(fields.equipment.name)) : null
+
+      equipment = byTag || byName || null
+      if (equipment) note(`it named its equipment without linking it in 1.0; put on "${map.readEquipment(equipment).name}", the 1.0 equipment with ${byTag ? `tag ${fields.equipment.tag}` : 'that name'}.`)
+    }
+
+    let assetId = null
+
+    if (equipment) {
+      assetId = existing('industrial_equipment', equipment.id, 'forge_assets')
+
+      if (!assetId) {
+        problem(
+          'loto',
+          'industrial_loto_procedures',
+          row.id,
+          `"${label}" not copied: its equipment "${map.readEquipment(equipment).name}" ${equipment.archived_at ? 'was deleted (archived) in 1.0' : "isn't copied to 2.0 (see the equipment notes)"}. 2.0 keeps a LOTO procedure on its equipment: restore the equipment in 1.0, then apply again.`
+        )
+        counts.loto.skipped += 1
+        continue
+      }
+    } else {
+      // No equipment record: an asset made from the equipment it names, one per name at a location.
+      const locationId = siteLocation.get(map.text(row.site_id)) || (fields.siteName ? locationIds.get(map.nameKey(fields.siteName)) : null) || null
+      const name = fields.equipment.name || label.replace(/\s+(LOTO|lockout)$/i, '') || label
+      const key = `${locationId || ''}|${map.nameKey(name)}`
+
+      assetId = madeAssets.get(key) || null
+      if (assetId) note(`no equipment record in 1.0; put on the 2.0 asset made for "${name}".`)
+      else {
+        const tag = map.assetNumberOf(fields.equipment.tag)
+        const number = tag && !usedAssetNumbers.has(tag.toUpperCase()) ? tag : nextAssetNumber()
+        const divisionId = (fields.divisionName && divisionOf(fields.divisionName)) || (row.department_id && departmentDivision.get(row.department_id)) || null
+        const areaId = locationId && fields.areaName ? areaAt.get(`${locationId}|${map.nameKey(fields.areaName)}`) || null : null
+
+        usedAssetNumbers.add(number.toUpperCase())
+        assetId = crypto.randomUUID()
+        sql.push(
+          insert('public.forge_assets', {
+            id: assetId,
+            organization_id: org,
+            asset_number: number,
+            asset_type: map.assetTypeFor(mapping.equipmentTypes, fields.equipment.type),
+            name: name.slice(0, 200),
+            description: [`Made by the copy from Forge 1.0 for the LOTO procedure "${label}", which named this equipment without an equipment record.`, fields.areaName && !areaId ? `Where: ${fields.areaName}` : ''].filter(Boolean).join('\n'),
+            status: 'active',
+            location_id: locationId,
+            division_id: divisionId,
+            area_id: areaId,
+            created_at: row.created_at,
+            updated_at: row.created_at
+          })
+        )
+        if (locationId || divisionId) {
+          sql.push(insert('public.forge_asset_assignments', { organization_id: org, asset_id: assetId, location_id: locationId, division_id: divisionId, assignment_type: locationId ? 'location' : 'division', assigned_at: row.created_at, notes: 'Copied from Forge 1.0.' }))
+        }
+        sql.push(insert('public.forge_asset_activity', { organization_id: org, asset_id: assetId, activity_type: 'created', message: 'Copied from Forge 1.0 (for a LOTO procedure).', metadata: { forge_1x_loto_procedure_id: String(row.id) }, created_at: row.created_at }))
+        madeAssets.set(key, assetId)
+        assetLocation.set(assetId, locationId)
+        link('loto_equipment', { id: key, name, tag: fields.equipment.tag || null, type: fields.equipment.type || null, site_id: row.site_id || null, loto_procedure_id: String(row.id) }, 'forge_assets', assetId, { untimed: true })
+        lotoAssetsAdded += 1
+        note(`no equipment record in 1.0; put on a new 2.0 asset "${name}" (${number})${locationId ? '' : ' with no location'}. Check it, or move the procedure to the right asset.`)
+      }
+    }
+
+    if (state.note) note(state.note)
+
+    let number = fields.number && fields.number.length <= 60 ? fields.number : null
+
+    if (!number || usedLotoNumbers.has(number.toUpperCase())) {
+      const given = number || fields.number
+
+      number = nextLotoNumber()
+      if (given) note(given.length > 60 ? `its 1.0 number is too long for 2.0; this one is ${number}.` : `2.0 already has procedure number ${given}; this one is ${number}.`)
+    } else usedLotoNumbers.add(number.toUpperCase())
+
+    if (!fields.revisionNumber) note(`its 1.0 revision "${fields.revision}" isn't a number; it is revision 1 in 2.0 (1.0's revision is kept on the procedure).`)
+    for (const [what, given, kept] of [
+      ['precautions', fields.precautions.given, fields.precautions.precautions.length],
+      ['shutdown sequence steps', fields.shutdown.given, fields.shutdown.sequence.length],
+      ['restore sequence steps', fields.restore.given, fields.restore.sequence.length],
+      ['restoration checks', fields.restorationGiven, fields.restorationChecks.length]
+    ]) {
+      if (given > kept) note(`${given - kept} of its ${given} ${what} aren't copied (repeated, or past 2.0's limit). Its whole 1.0 record is kept.`)
+    }
+
+    const status = state.status
+    const id = crypto.randomUUID()
+    const content = map.lotoContent(row, lotoChildren.get(String(row.id)) || { energySources: [], isolationPoints: [], steps: [] })
+    const approvedAt = instant(fields.approvedAt)
+    const userOf = userId => (userId && userTarget.get(userId) ? raw(userTarget.get(userId)) : null)
+
+    sql.push(
+      insert('public.forge_loto_procedures', {
+        id,
+        organization_id: org,
+        procedure_number: number,
+        asset_id: assetId,
+        title: label.slice(0, 500),
+        description: fields.notes,
+        scope_text: fields.scope,
+        status: 'draft',
+        revision_number: fields.revisionNumber || 1,
+        effective_date: map.localDate(instant(fields.effectiveAt), timeZone),
+        next_review_date: map.localDate(instant(fields.reviewDue), timeZone),
+        approved_at: status === 'approved' || status === 'retired' ? approvedAt : null,
+        approved_by: status === 'approved' || status === 'retired' ? userOf(fields.approvedByUserId) : null,
+        retired_at: status === 'retired' ? row.updated_at || row.created_at : null,
+        retirement_reason: status === 'retired' ? `${map.text(row.status) || 'Closed'} in Forge 1.0.` : null,
+        precautions: fields.precautions.precautions,
+        print_purpose: fields.printPurpose,
+        print_scope: fields.printScope,
+        print_enforcement: fields.printEnforcement,
+        shutdown_sequence: fields.shutdown.sequence,
+        restore_sequence: fields.restore.sequence,
+        restoration_checks: fields.restorationChecks,
+        custom_data: {
+          source_system: 'forge_1x',
+          source_id: String(row.id),
+          forge_1x_revision: fields.revision,
+          forge_1x_status: map.text(row.status) || null,
+          ...(fields.approvedByName ? { forge_1x_approved_by: fields.approvedByName } : {}),
+          ...(fields.equipment.name ? { forge_1x_equipment: fields.equipment.name } : {}),
+          ...(fields.equipment.type ? { forge_1x_equipment_type: fields.equipment.type } : {}),
+          ...(fields.siteName ? { forge_1x_site: fields.siteName } : {}),
+          ...(fields.areaName ? { forge_1x_area: fields.areaName } : {}),
+          ...(fields.departmentName ? { forge_1x_department: fields.departmentName } : {}),
+          ...(fields.divisionName ? { forge_1x_division: fields.divisionName } : {}),
+          ...(fields.tags.length ? { forge_1x_tags: fields.tags } : {}),
+          ...(fields.attachments.length ? { forge_1x_attachments: fields.attachments } : {})
+        },
+        created_at: row.created_at,
+        updated_at: row.updated_at || row.created_at
+      })
+    )
+
+    // Photos: data URLs are stored in 2.0's forge-loto storage, at a path fixed by the 1.0 procedure, the slot and the
+    // photo, so a failed or repeated apply writes the same object again. Links and 1.0 storage keys stay behind.
+    const photosLeft = new Map()
+    const addPhotos = (slot, energySourceId, entries) => {
+      const seen = new Set()
+      let order = 0
+
+      for (const entry of entries) {
+        const kind = map.lotoPhotoKind(entry.url)
+        const decoded = kind === 'data' ? map.decodePhotoDataUrl(entry.url) : null
+        const why =
+          kind === 'link'
+            ? 'links to files outside 1.0'
+            : kind === 'stored'
+              ? "kept in 1.0's file storage (2.0 keeps LOTO photos apart)"
+              : 'error' in decoded
+                ? `not a usable image (${decoded.error})`
+                : !['image/jpeg', 'image/png', 'image/webp'].includes(decoded.contentType)
+                  ? `${decoded.contentType}, where 2.0 keeps JPG, PNG and WebP`
+                  : order >= 6
+                    ? "past 2.0's 6 photos a slot"
+                    : null
+
+        if (why) {
+          photosLeft.set(why, (photosLeft.get(why) || 0) + 1)
+          continue
+        }
+
+        const hash = crypto.createHash('sha256').update(decoded.bytes).digest('hex').slice(0, 40)
+
+        if (seen.has(hash)) continue
+        seen.add(hash)
+        order += 1
+        const extension = map.photoExtension(decoded.contentType)
+        const storagePath = `${org}/legacy-1x/${row.id}/${slot}-${hash}.${extension}`
+
+        uploads.push({ bucket: 'forge-loto', path: storagePath, bytes: decoded.bytes, contentType: decoded.contentType })
+        sql.push(
+          insert('public.forge_loto_photos', {
+            organization_id: org,
+            procedure_id: id,
+            energy_source_id: energySourceId,
+            storage_path: storagePath,
+            file_name: map.evidenceFileName(entry.fileName || `photo.${extension}`),
+            content_type: decoded.contentType,
+            byte_size: decoded.bytes.length,
+            caption: entry.caption ? entry.caption.slice(0, 500) : null,
+            annotations: entry.annotations,
+            sort_order: order * 10,
+            created_at: row.created_at
+          })
+        )
+      }
+    }
+
+    addPhotos('equipment', null, fields.equipmentPhotos)
+
+    const missing = new Map()
+
+    content.points.forEach((point, index) => {
+      const pointId = crypto.randomUUID()
+
+      sql.push(
+        insert('public.forge_loto_energy_sources', {
+          id: pointId,
+          organization_id: org,
+          procedure_id: id,
+          energy_type: point.energy_type,
+          energy_code: point.energy_code,
+          source_name: point.source_name,
+          magnitude: point.magnitude,
+          isolation_location: point.isolation_location,
+          isolation_device: point.isolation_device,
+          lockout_device: point.lockout_device,
+          verification_method: point.verification_method,
+          notes: point.notes,
+          sort_order: (index + 1) * 10,
+          created_at: row.created_at,
+          updated_at: row.updated_at || row.created_at
+        })
+      )
+      for (const what of point.missing) missing.set(what, (missing.get(what) || 0) + 1)
+      for (const [table, sourceId] of point.sourceIds) link(table, lotoChildRows.get(`${table}|${sourceId}`), 'forge_loto_energy_sources', pointId, { untimed: true })
+      addPhotos(`point-${index + 1}`, pointId, point.photos)
+    })
+
+    content.steps.forEach((step, index) => {
+      const stepId = crypto.randomUUID()
+
+      sql.push(
+        insert('public.forge_loto_steps', {
+          id: stepId,
+          organization_id: org,
+          procedure_id: id,
+          step_type: step.step_type,
+          title: step.title,
+          instructions: step.instructions,
+          verification_required: step.verification_required,
+          verification_instructions: step.verification_instructions,
+          sort_order: (index + 1) * 10,
+          created_at: row.created_at,
+          updated_at: row.updated_at || row.created_at
+        })
+      )
+      if (step.sourceId) link('industrial_loto_steps', lotoChildRows.get(`industrial_loto_steps|${step.sourceId}`), 'forge_loto_steps', stepId, { untimed: true })
+    })
+
+    if (!content.points.length) note('it has no energy sources in 1.0.')
+    for (const [what, n] of missing) note(`${n} of its energy source(s) have no record in 1.0 of ${what}; 2.0 needs one, so they say "Not recorded in Forge 1.0". Fill them in.`)
+    if (!content.steps.length && status === 'approved') note('it has no steps in 1.0. 2.0 issues a lockout only from a procedure with steps: add them in 2.0.')
+    if (photosLeft.size) note(`photos not copied: ${[...photosLeft].map(([why, n]) => `${n} ${why}`).join('; ')}. Its whole 1.0 record is kept.`)
+    if (fields.attachments.length) note(`${fields.attachments.length} attachment(s) in 1.0 (${fields.attachments.join(', ')}) aren't copied: 2.0's LOTO procedures have no attachments. They are listed on the procedure (custom_data).`)
+
+    // Sent back for correction in 1.0: 2.0's history of returns.
+    for (const back of fields.returns) {
+      sql.push(insert('public.forge_loto_review_returns', { organization_id: org, procedure_id: id, revision_number: fields.revisionNumber || 1, notes: back.notes, returned_by: userOf(back.userId), returned_at: instant(back.at) || row.updated_at || row.created_at }))
+    }
+
+    if (status !== 'draft') sql.push(`update public.forge_loto_procedures set status = ${lit(status)} where id = ${lit(id)};`)
+    lotoAsset.set(id, assetId)
+    lotoStatusOf.set(id, status)
+    link('industrial_loto_procedures', row, 'forge_loto_procedures', id)
+    counts.loto.toCopy += 1
+    lotoAdded += 1
+  }
+
+  const lockouts = source.lotoLockouts.reduce((sum, row) => sum + row.n, 0)
+
+  if (lockouts) {
+    const open = source.lotoLockouts.filter(row => ['ISSUED', 'VERIFIED', 'OPEN', 'IN_PROGRESS', 'ACTIVE'].includes(row.status)).reduce((sum, row) => sum + row.n, 0)
+
+    problem('loto', 'industrial_loto_records', null, `${lockouts} lockout record(s) in 1.0 aren't copied: 2.0 has no place for 1.0's lockout history yet${open ? `. ${open} are still open: close them in 1.0 before switching loto` : ''}.`)
+  }
+  if (source.lotoRevisions) problem('loto', 'industrial_loto_procedure_revisions', null, `${source.lotoRevisions} revision record(s) of 1.0 LOTO procedures (from the Firebase import) aren't copied; each copied procedure keeps its whole 1.0 record.`)
+
+  // Numbers copied from 1.0 (LOTO-000123, AST-000123) mustn't be handed out again by 2.0.
+  if (lotoAdded) {
+    sql.push(
+      `insert into public.forge_loto_sequences (organization_id, next_value) select ${lit(org)}, coalesce(max((substring(procedure_number from '^LOTO-(\\d{1,9})$'))::integer), 0) + 1 from public.forge_loto_procedures where organization_id = ${lit(org)}` +
+        ' on conflict (organization_id) do update set next_value = greatest(public.forge_loto_sequences.next_value, excluded.next_value);'
+    )
+  }
+  if (assetsAdded || lotoAssetsAdded) {
     sql.push(
       `insert into public.forge_asset_sequences (organization_id, next_value) select ${lit(org)}, coalesce(max((substring(asset_number from '^AST-(\\d{1,9})$'))::integer), 0) + 1 from public.forge_assets where organization_id = ${lit(org)}` +
         ' on conflict (organization_id) do update set next_value = greatest(public.forge_asset_sequences.next_value, excluded.next_value);'
@@ -3439,6 +3833,8 @@ const buildPlan = ({ source, target, mapping, runId, operator, today }) => {
     return siteLocation.get(qrSites.get(qrId)) || null
   }
 
+  let lotoQrs = 0
+
   for (const row of source.scanQrs) {
     counts.scan.source += 1
     const done = existing('qr_links', row.id, 'forge_qr_codes')
@@ -3470,11 +3866,18 @@ const buildPlan = ({ source, target, mapping, runId, operator, today }) => {
       const targetId = String(row.target_id)
       const copied = placement.type === 'location' ? siteLocation.get(targetId) : existing(placement.sourceTable, targetId, placement.targetTable)
 
-      if (copied) place = { type: placement.type, id: copied }
+      // A LOTO procedure's QR goes on the procedure's equipment, where 2.0's scan menu opens it (View LOTO).
+      const lotoTarget = placement.sourceTable === 'industrial_loto_procedures'
+
+      if (copied && lotoTarget) {
+        if (lotoAsset.get(copied)) place = { type: 'asset', id: lotoAsset.get(copied) }
+        else why = "its LOTO procedure's 2.0 record is gone"
+      } else if (copied) place = { type: placement.type, id: copied }
       else if (placement.type === 'location') why = `its site (${targetId}) isn't in 1.0 any more`
       else if (placement.type === 'form') why = source.formDefinitions.some(form => String(form.id) === targetId) ? "its form wasn't copied (see the forms notes)" : `its form (${targetId}) isn't in 1.0 any more`
       else if (!targetRow) why = `what it points at (${placement.sourceTable} ${targetId}) isn't in 1.0 any more`
       else if (targetRow.archived_at) why = `its ${placement.waitsFor} record was deleted (archived) in 1.0`
+      else if (lotoTarget) why = "its LOTO procedure isn't copied (see the loto notes)"
       else why = `its ${placement.waitsFor} record isn't copied to 2.0 yet`
     } else why = found.reason
 
@@ -3493,7 +3896,14 @@ const buildPlan = ({ source, target, mapping, runId, operator, today }) => {
       continue
     }
 
-    const { config, notes } = map.mapScanConfig(row.action_config, { employeeReturnToService: mapping.scanEmployeeReturnToService === true })
+    // A LOTO procedure the QR opens in 1.0 (its target, or one its settings link): copied onto this QR's asset, 2.0's menu opens it.
+    const lotoLinked = map.scanLotoProcedureId(row.action_config) || (map.scanTargetKey(row.target_type) === 'LOTO_PROCEDURE' ? map.text(row.target_id) : '')
+    const lotoHere = lotoLinked ? existing('industrial_loto_procedures', lotoLinked, 'forge_loto_procedures') : null
+    const lotoCopied = Boolean(lotoHere) && place.type === 'asset' && lotoAsset.get(lotoHere) === place.id
+    const { config, notes } = map.mapScanConfig(row.action_config, { employeeReturnToService: mapping.scanEmployeeReturnToService === true, lotoCopied })
+
+    if (lotoCopied && lotoStatusOf.get(lotoHere) !== 'approved') notes.push(`its LOTO procedure is ${lotoStatusOf.get(lotoHere)} in 2.0. View LOTO shows only approved procedures.`)
+    if (lotoCopied && map.scanTargetKey(row.target_type) === 'LOTO_PROCEDURE') lotoQrs += 1
 
     for (const note of notes) problem('scan', 'qr_links', row.id, `QR "${label}": ${note}`)
     const code = map.scanQrNumber(row.display_code)
@@ -3535,6 +3945,8 @@ const buildPlan = ({ source, target, mapping, runId, operator, today }) => {
     link('qr_links', row, 'forge_qr_codes', id, { untimed: true })
     counts.scan.toCopy += 1
   }
+
+  if (lotoQrs) problem('scan', 'qr_links', null, `${lotoQrs} QR code(s) on LOTO procedures are copied onto the procedure's equipment: the sticker opens the equipment's scan menu, where View LOTO shows its approved procedures.`)
 
   // The scan log. 2.0's entries have no uuid, so each copy carries its 1.0 id (metadata.forge_1x_id), which the link names.
   const issueOutOfService = new Map()
@@ -3784,10 +4196,13 @@ const TARGET_TABLES = {
   forge_qr_codes: 'public.forge_qr_codes',
   forge_asset_status_history: 'public.forge_asset_status_history',
   forge_qr_issue_reports: 'public.forge_qr_issue_reports',
-  forge_personnel_disciplinary_actions: 'public.forge_personnel_disciplinary_actions'
+  forge_personnel_disciplinary_actions: 'public.forge_personnel_disciplinary_actions',
+  forge_loto_procedures: 'public.forge_loto_procedures',
+  forge_loto_energy_sources: 'public.forge_loto_energy_sources',
+  forge_loto_steps: 'public.forge_loto_steps'
 }
 
-const MODULE_OF = { industrial_sites: 'structure', industrial_departments: 'structure', industrial_positions: 'structure', users: 'users', industrial_personnel: 'personnel', industrial_incidents: 'incidents', industrial_osha_cases: 'osha', osha_form300a: 'osha', forge_documents: 'files', industrial_corrective_actions: 'corrective_actions', industrial_form_definitions: 'forms', industrial_form_submissions: 'forms', inline_photos: 'photos', training_course_name: 'training', training_employee_number: 'training_people', industrial_personnel_disciplinary_actions: 'discipline', ...Object.fromEntries(Object.values(SUPPLY_SOURCE).map(table => [table, 'supplies'])), ...Object.fromEntries(Object.values(TRAINING_SOURCE).map(table => [table, 'training'])), ...Object.fromEntries(Object.values(SCAN_SOURCE).map(table => [table, 'scan'])), qr_issue_reports: 'scan', industrial_equipment: 'equipment', industrial_equipment_document_links: 'equipment' }
+const MODULE_OF = { industrial_sites: 'structure', industrial_departments: 'structure', industrial_positions: 'structure', users: 'users', industrial_personnel: 'personnel', industrial_incidents: 'incidents', industrial_osha_cases: 'osha', osha_form300a: 'osha', forge_documents: 'files', industrial_corrective_actions: 'corrective_actions', industrial_form_definitions: 'forms', industrial_form_submissions: 'forms', inline_photos: 'photos', training_course_name: 'training', training_employee_number: 'training_people', industrial_personnel_disciplinary_actions: 'discipline', ...Object.fromEntries(Object.values(SUPPLY_SOURCE).map(table => [table, 'supplies'])), ...Object.fromEntries(Object.values(TRAINING_SOURCE).map(table => [table, 'training'])), ...Object.fromEntries(Object.values(SCAN_SOURCE).map(table => [table, 'scan'])), qr_issue_reports: 'scan', industrial_equipment: 'equipment', industrial_equipment_document_links: 'equipment', ...Object.fromEntries([...Object.values(LOTO_SOURCE), ...LOTO_COUNTED, 'loto_equipment'].map(table => [table, 'loto'])) }
 
 /**
  * Things only the company can decide, which block switching a module until they're decided (problems marked
@@ -3828,19 +4243,25 @@ const verify = async ({ source, targetDb, organizationId, plan, acceptChanged, e
 
   for (const row of missingScans) failures.push({ module: 'scan', message: `${row.source_table} ${row.source_id} was copied, but its 2.0 scan log entry is gone.` })
 
-  // Photos apply uploaded: each must be in 2.0's storage (1.0's own files are where 1.0 keeps them).
-  const uploaded = targetDb.rows(`select l.source_id, e.storage_path from forge_legacy_links l join forge_record_evidence e on e.id = l.target_id where l.organization_id = ${o} and l.source_table = 'inline_photos' and e.storage_bucket = 'forge-evidence'`)
+  // Photos apply uploaded: each must be in 2.0's storage (1.0's own files are where 1.0 keeps them). LOTO photos are
+  // in forge-loto, under legacy-1x/ (the ones the copy made).
+  const uploaded = [
+    ...targetDb.rows(`select 'photos' as module, 'forge-evidence' as bucket, l.source_id, e.storage_path from forge_legacy_links l join forge_record_evidence e on e.id = l.target_id where l.organization_id = ${o} and l.source_table = 'inline_photos' and e.storage_bucket = 'forge-evidence'`),
+    ...targetDb.rows(
+      `select 'loto' as module, 'forge-loto' as bucket, l.source_id, p.storage_path from forge_legacy_links l join forge_loto_photos p on p.procedure_id = l.target_id where l.organization_id = ${o} and l.source_table = 'industrial_loto_procedures' and p.storage_path like ${lit(`${organizationId}/legacy-1x/%`)}`
+    )
+  ]
 
   if (uploaded.length && !evidenceStore) notes.push({ module: 'photos', message: `${uploaded.length} uploaded photo(s) not checked in storage: no evidence store is set (--evidence-store).` })
   else {
     for (const row of uploaded) {
-      if (!(await evidenceStore.exists(row.storage_path))) failures.push({ module: 'photos', message: `Photo ${row.source_id} is recorded in 2.0, but ${row.storage_path} isn't in ${evidenceStore.describe}.` })
+      if (!(await evidenceStore.exists(row.storage_path, row.bucket))) failures.push({ module: row.module, message: `Photo ${row.source_id} is recorded in 2.0, but ${row.storage_path} isn't in ${evidenceStore.describe(row.bucket)}.` })
     }
   }
 
   const current = new Map()
 
-  for (const [table, rows] of [['industrial_sites', source.sites], ['industrial_departments', source.departments], ['industrial_positions', source.positions], ['industrial_personnel', source.personnel], ['industrial_incidents', source.incidents], ['industrial_osha_cases', source.oshaCases], ['users', source.users], ['forge_documents', source.documents], ['industrial_corrective_actions', source.correctiveActions], ['industrial_form_definitions', source.formDefinitions], ['industrial_form_submissions', source.formSubmissions], ...Object.entries(SUPPLY_SOURCE).map(([key, table]) => [table, source[key]]), ...Object.entries(TRAINING_SOURCE).map(([key, table]) => [table, source[key]]), ...Object.entries(EQUIPMENT_SOURCE).map(([key, table]) => [table, source[key]]), ...Object.entries(SCAN_SOURCE).map(([key, table]) => [table, source[key]])]) {
+  for (const [table, rows] of [['industrial_sites', source.sites], ['industrial_departments', source.departments], ['industrial_positions', source.positions], ['industrial_personnel', source.personnel], ['industrial_incidents', source.incidents], ['industrial_osha_cases', source.oshaCases], ['users', source.users], ['forge_documents', source.documents], ['industrial_corrective_actions', source.correctiveActions], ['industrial_form_definitions', source.formDefinitions], ['industrial_form_submissions', source.formSubmissions], ...Object.entries(SUPPLY_SOURCE).map(([key, table]) => [table, source[key]]), ...Object.entries(TRAINING_SOURCE).map(([key, table]) => [table, source[key]]), ...Object.entries(EQUIPMENT_SOURCE).map(([key, table]) => [table, source[key]]), ...Object.entries(LOTO_SOURCE).map(([key, table]) => [table, source[key]]), ...Object.entries(SCAN_SOURCE).map(([key, table]) => [table, source[key]])]) {
     for (const row of rows) current.set(`${table}|${row.id}`, row.updated_at)
   }
 
@@ -3962,7 +4383,7 @@ const main = async () => {
     await files.write(mapPath, JSON.stringify(draft, null, 2) + '\n', 'application/json')
     console.log(`1.0 company: ${source.tenant.display_name} (${source.tenant.id})`)
     console.log(`2.0 company: ${target.organization.name} (${target.organization.id})`)
-    console.log(`sites ${source.sites.length}, departments ${source.departments.length}, positions ${source.positions.length}, people ${source.personnel.length}, users ${source.users.length}, incidents ${source.incidents.length}, OSHA cases ${source.oshaCases.length}, corrective actions ${source.correctiveActions.length}, forms ${source.formDefinitions.length}, form submissions ${source.formSubmissions.length}, supply items ${source.supplyItems.length}, supply transactions ${source.supplyTransactions.length}, training records ${source.trainingRecords.length}, training courses ${source.trainingCourses.length}, training assignments ${source.trainingAssignees.length}, training completions ${source.trainingCompletions.length}, equipment ${source.equipment.length}, QR codes ${source.scanQrs.length}, scan log ${source.scanEvents.length}`)
+    console.log(`sites ${source.sites.length}, departments ${source.departments.length}, positions ${source.positions.length}, people ${source.personnel.length}, users ${source.users.length}, incidents ${source.incidents.length}, OSHA cases ${source.oshaCases.length}, corrective actions ${source.correctiveActions.length}, forms ${source.formDefinitions.length}, form submissions ${source.formSubmissions.length}, supply items ${source.supplyItems.length}, supply transactions ${source.supplyTransactions.length}, training records ${source.trainingRecords.length}, training courses ${source.trainingCourses.length}, training assignments ${source.trainingAssignees.length}, training completions ${source.trainingCompletions.length}, equipment ${source.equipment.length}, LOTO procedures ${source.lotoProcedures.length}, QR codes ${source.scanQrs.length}, scan log ${source.scanEvents.length}`)
     console.log(`Draft mapping written to ${mapPath}. Review the sites, OSHA divisions and roles before running plan.`)
 
     return
@@ -4017,8 +4438,8 @@ const main = async () => {
     // the same objects again and nothing points at a stray one.
     if (plan.uploads.length) {
       if (!evidenceStore) throw new Error(`${plan.uploads.length} photo(s) kept inside 1.0 records need uploading: set --evidence-store or FORGE_2X_EVIDENCE_STORE (see the header). Nothing was copied.`)
-      for (const upload of plan.uploads) await evidenceStore.put(upload.path, upload.bytes, upload.contentType)
-      console.log(`${plan.uploads.length} photo(s) uploaded to ${evidenceStore.describe}`)
+      for (const upload of plan.uploads) await evidenceStore.put(upload.path, upload.bytes, upload.contentType, upload.bucket)
+      console.log(`${plan.uploads.length} photo(s) uploaded to ${[...new Set(plan.uploads.map(upload => evidenceStore.describe(upload.bucket)))].join(' and ')}`)
     }
 
     try {
