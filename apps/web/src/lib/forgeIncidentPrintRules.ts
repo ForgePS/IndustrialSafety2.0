@@ -6,6 +6,49 @@
 
 export const INCIDENT_PRINT_TITLE = 'Incident Report'
 
+/** The forms a printout can carry after the report; the person printing picks which (the `forms` query parameter). */
+export const INCIDENT_PRINT_FORMS = [
+  { key: 'medical-refusal', label: 'Medical refusal' },
+  { key: 'drug-alcohol', label: 'Drug & alcohol consent' }
+] as const
+
+export type IncidentPrintFormKey = (typeof INCIDENT_PRINT_FORMS)[number]['key']
+
+/**
+ * Which recorded forms to print. With no `forms` parameter every recorded form prints; with one, only the forms it
+ * names (comma-separated or repeated; empty prints none). A form the incident doesn't have never prints.
+ */
+export const incidentPrintForms = (
+  requested: string | string[] | undefined | null,
+  recorded: Record<IncidentPrintFormKey, boolean>
+): Record<IncidentPrintFormKey, boolean> => {
+  const chosen =
+    requested === undefined || requested === null
+      ? null
+      : new Set(
+          (Array.isArray(requested) ? requested : [requested])
+            .flatMap(value => value.split(','))
+            .map(value => value.trim())
+            .filter(Boolean)
+        )
+
+  return Object.fromEntries(
+    INCIDENT_PRINT_FORMS.map(({ key }) => [key, recorded[key] && (chosen === null || chosen.has(key))])
+  ) as Record<IncidentPrintFormKey, boolean>
+}
+
+/** The `forms` parameter for a set of choices; every form chosen means no parameter (the default). */
+export const incidentPrintFormsParam = (chosen: Record<IncidentPrintFormKey, boolean>, recorded: Record<IncidentPrintFormKey, boolean>) => {
+  const available = INCIDENT_PRINT_FORMS.filter(({ key }) => recorded[key])
+
+  if (available.every(({ key }) => chosen[key])) return null
+
+  return available
+    .filter(({ key }) => chosen[key])
+    .map(({ key }) => key)
+    .join(',')
+}
+
 /** The forge_incidents columns the printout reads (with the location and division joined). */
 export type IncidentPrintSource = {
   incident_number: string

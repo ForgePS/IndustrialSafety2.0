@@ -8,7 +8,7 @@ import { loadCompanyLogo } from '@/lib/forgeCompanyLogo'
 import { companyLogoDataUrl } from '@/lib/forgeCompanyLogoRules'
 import { DRUG_ALCOHOL_CONSENT_TITLE, drugAlcoholConsentsToPrint, parseDrugAlcoholConsents } from '@/lib/forgeDrugAlcoholConsentRules'
 import { incidentWithinScope } from '@/lib/forgeIncidents'
-import { INCIDENT_PRINT_TITLE, incidentPrintDetailRows, incidentPrintReference } from '@/lib/forgeIncidentPrintRules'
+import { INCIDENT_PRINT_TITLE, incidentPrintDetailRows, incidentPrintForms, incidentPrintReference } from '@/lib/forgeIncidentPrintRules'
 import { getEffectiveLookup } from '@/lib/forgeLookups'
 import { MEDICAL_REFUSAL_TITLE, medicalRefusalDetailRows, medicalRefusalHasContent, parseMedicalRefusal } from '@/lib/forgeMedicalRefusalRules'
 import {
@@ -21,6 +21,7 @@ import { requireTenantPermission } from '@/lib/forgeTenantAuth'
 import PrintRcaButton from '../rca/print/PrintRcaButton'
 import DrugAlcoholConsentSheet from '../../DrugAlcoholConsentSheet'
 import { Heading, Line, Signature } from '../../IncidentPrintParts'
+import IncidentPrintFormChoice from './IncidentPrintFormChoice'
 
 export const metadata: Metadata = { title: INCIDENT_PRINT_TITLE }
 
@@ -47,12 +48,20 @@ const Rows = ({ rows, testId }: { rows: Array<{ label: string; value: string }>;
 
 /**
  * The incident report for printing (1.0 incidents "Download PDF", platform-api industrial/incident-print.ts): the
- * details and narrative, the medical refusal and reasonable suspicion observation when recorded, and every drug &
- * alcohol consent form in full, each on its own page.
+ * details and narrative, the reasonable suspicion observation when recorded, then the medical refusal and every drug &
+ * alcohol consent form in full (each on its own page), as the person printing picks: either form, both or neither
+ * (`?forms=`, see incidentPrintForms).
  */
-const IncidentPrintPage = async ({ params }: { params: Promise<{ id: string }> }) => {
+const IncidentPrintPage = async ({
+  params,
+  searchParams
+}: {
+  params: Promise<{ id: string }>
+  searchParams: Promise<{ forms?: string | string[] }>
+}) => {
   const context = await requireTenantPermission('incidents.view')
   const { id } = await params
+  const { forms } = await searchParams
   const organizationId = context.activeOrganization.id
   const supabase = createServiceRoleClient() as any
 
@@ -101,16 +110,21 @@ const IncidentPrintPage = async ({ params }: { params: Promise<{ id: string }> }
   })
 
   const parsedRefusal = parseMedicalRefusal(incident.medical_refusal)
-  const refusal = medicalRefusalHasContent(parsedRefusal) ? parsedRefusal : null
+  const recordedRefusal = medicalRefusalHasContent(parsedRefusal) ? parsedRefusal : null
   const parsedSuspicion = parseReasonableSuspicion(incident.reasonable_suspicion)
   const suspicion = reasonableSuspicionHasContent(parsedSuspicion) ? parsedSuspicion : null
-  const consents = parseDrugAlcoholConsents(incident.drug_alcohol_consents)
+  const recordedConsents = parseDrugAlcoholConsents(incident.drug_alcohol_consents)
+  const recorded = { 'medical-refusal': Boolean(recordedRefusal), 'drug-alcohol': recordedConsents.length > 0 }
+  const chosen = incidentPrintForms(forms, recorded)
+  const refusal = chosen['medical-refusal'] ? recordedRefusal : null
+  const consents = chosen['drug-alcohol'] ? recordedConsents : []
 
   return (
     <div data-incident-print className='bg-card mx-auto flex w-full max-w-4xl flex-col gap-8 rounded-lg p-6 text-sm' data-testid='incident-print'>
       <style>{PRINT_CSS}</style>
       <div data-print-hide className='flex flex-wrap items-center gap-3'>
         <PrintRcaButton />
+        <IncidentPrintFormChoice recorded={recorded} chosen={chosen} />
         <Link className='text-primary underline' href={`/incidents/${incident.id}`}>
           Back to incident
         </Link>

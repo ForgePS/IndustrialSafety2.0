@@ -48,3 +48,34 @@ test('detail rows use the company labels and fall back to the stored keys', () =
   assert.equal(rows['Review flags'], 'Vehicle, Property Damage')
   assert.equal(rules.incidentReviewFlags(incident({ involves_vehicle: false, property_damage: false })), 'None')
 })
+
+test('the printout carries the forms the person picks, and only forms the incident has', () => {
+  const both = { 'medical-refusal': true, 'drug-alcohol': true }
+
+  assert.deepEqual(rules.incidentPrintForms(undefined, both), both)
+  assert.deepEqual(rules.incidentPrintForms('medical-refusal', both), { 'medical-refusal': true, 'drug-alcohol': false })
+  assert.deepEqual(rules.incidentPrintForms('drug-alcohol', both), { 'medical-refusal': false, 'drug-alcohol': true })
+  assert.deepEqual(rules.incidentPrintForms('drug-alcohol, medical-refusal', both), both)
+  assert.deepEqual(rules.incidentPrintForms(['drug-alcohol', 'medical-refusal'], both), both)
+  assert.deepEqual(rules.incidentPrintForms('', both), { 'medical-refusal': false, 'drug-alcohol': false })
+  assert.deepEqual(rules.incidentPrintForms('nonsense', both), { 'medical-refusal': false, 'drug-alcohol': false })
+  assert.deepEqual(rules.incidentPrintForms('medical-refusal', { 'medical-refusal': false, 'drug-alcohol': true }), {
+    'medical-refusal': false,
+    'drug-alcohol': false
+  })
+})
+
+test('the forms parameter is left off when every recorded form is picked', () => {
+  const both = { 'medical-refusal': true, 'drug-alcohol': true }
+  const consentOnly = { 'medical-refusal': false, 'drug-alcohol': true }
+
+  assert.equal(rules.incidentPrintFormsParam(both, both), null)
+  assert.equal(rules.incidentPrintFormsParam({ 'medical-refusal': true, 'drug-alcohol': false }, both), 'medical-refusal')
+  assert.equal(rules.incidentPrintFormsParam({ 'medical-refusal': false, 'drug-alcohol': false }, both), '')
+  assert.equal(rules.incidentPrintFormsParam({ 'medical-refusal': false, 'drug-alcohol': true }, consentOnly), null)
+  assert.equal(rules.incidentPrintFormsParam({ 'medical-refusal': false, 'drug-alcohol': false }, consentOnly), '')
+
+  for (const chosen of [both, { 'medical-refusal': true, 'drug-alcohol': false }, { 'medical-refusal': false, 'drug-alcohol': false }]) {
+    assert.deepEqual(rules.incidentPrintForms(rules.incidentPrintFormsParam(chosen, both), both), chosen)
+  }
+})
