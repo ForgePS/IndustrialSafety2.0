@@ -393,6 +393,23 @@ export const PERF_SECTIONS: SectionDefinition[] = [
     ]
   },
   {
+    // Port slice 29 (1.0's report section): actions issued in the period by type; people and points counting today.
+    key: 'discipline',
+    label: 'Disciplinary actions',
+    permission: 'personnel.discipline.view',
+    metrics: [
+      m('actions', 'Actions issued', 'count', 'lower'),
+      m('coaching', 'Coaching', 'count'),
+      m('verbal_warning', 'Verbal', 'count'),
+      m('written_warning', 'Written', 'count'),
+      m('final_warning', 'Final', 'count'),
+      m('suspension', 'Suspensions', 'count'),
+      m('termination', 'Terminations', 'count'),
+      m('employees_active', 'Employees with active points', 'count', 'lower'),
+      m('active_points', 'Active points', 'count', 'lower')
+    ]
+  },
+  {
     key: 'jsas',
     label: 'JSAs',
     permission: 'jsa_jha.view',
@@ -541,6 +558,9 @@ export type EmployeeFacts = {
   expiringCerts: number
   openClaims: number
   completedTraining: number
+
+  /** Points of disciplinary actions counting today (slice 29); only when the viewer may see discipline. */
+  disciplinePoints?: number
 }
 
 export const employeeScore = (facts: EmployeeFacts) =>
@@ -553,7 +573,8 @@ export const employeeScore = (facts: EmployeeFacts) =>
           6 * facts.overdueTraining -
           5 * facts.expiredCerts -
           2 * facts.expiringCerts -
-          4 * facts.openClaims +
+          4 * facts.openClaims -
+          (facts.disciplinePoints || 0) +
           Math.min(2 * facts.completedTraining, 10),
         0
       ),
@@ -569,7 +590,8 @@ export const employeeReasons = (facts: EmployeeFacts) =>
     facts.overdueTraining ? plural(facts.overdueTraining, 'overdue training', 'overdue trainings') : '',
     facts.expiredCerts ? plural(facts.expiredCerts, 'expired certification') : '',
     facts.expiringCerts ? plural(facts.expiringCerts, 'certification') + ' expiring' : '',
-    facts.openClaims ? plural(facts.openClaims, "open workers' comp claim") : ''
+    facts.openClaims ? plural(facts.openClaims, "open workers' comp claim") : '',
+    facts.disciplinePoints ? `${facts.disciplinePoints} discipline points` : ''
   ].filter(Boolean)
 
 // ---------------------------------------------------------------------------

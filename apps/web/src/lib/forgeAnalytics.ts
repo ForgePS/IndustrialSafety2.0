@@ -47,6 +47,8 @@ import {
 import { getBodyMapCardData } from '@/lib/forgeBodyMap'
 import type { BodyMapCardData } from '@/lib/forgeBodyMap'
 import { getScopedCorrectiveActions } from '@/lib/forgeCorrectiveActions'
+import { type DisciplineRow, scopedDisciplineRows } from '@/lib/forgeDiscipline'
+import { disciplineImpact } from '@/lib/forgeDisciplineRules'
 import { addDaysIso, lastMonths } from '@/lib/forgeDashboardRules'
 import { getScopedCompanyDrivers, getScopedDotRecords, getScopedDriverFiles } from '@/lib/forgeDot'
 import { dotDueOverdueLabel } from '@/lib/forgeDotRules'
@@ -120,6 +122,9 @@ export type Sources = {
   loto: { approved: number; reviewOverdue: number } | null
   dot: { compliance: number | null; files: number; drivers: number; openRecords: number; overdueRecords: number } | null
   personnel: PersonRow[] | null
+
+  /** Disciplinary actions (slice 29), when the viewer may see discipline. */
+  discipline: DisciplineRow[] | null
   activity: { key: string; label: string; href: string; rows: DatedRow[] }[]
 }
 
@@ -221,6 +226,8 @@ export const loadSources = async ({ organizationId, userId, access, from, to, to
   const personnelScope = scope('personnel.view')
   const formsGrant = grant(access, 'forms.view')
   const jsaGrant = grant(access, 'jsa_jha.view')
+  const disciplineGrant = grant(access, 'personnel.discipline.manage') || grant(access, 'personnel.discipline.view')
+  const disciplineRows = disciplineGrant ? quietly('discipline', () => scopedDisciplineRows({ organizationId, userId, scope: disciplineGrant.scope })) : Promise.resolve(null)
   const years = Array.from({ length: Number(to.slice(0, 4)) - Number(from.slice(0, 4)) + 1 }, (_, index) => Number(from.slice(0, 4)) + index)
 
   const [incidents, observations, inspections, training, actions, osha, claims, forms, jsas, loto, dot, personnel, activity] = await Promise.all([
@@ -421,6 +428,7 @@ export const loadSources = async ({ organizationId, userId, access, from, to, to
     loto,
     dot,
     personnel,
+    discipline: await disciplineRows,
     activity: (activity || []).filter((item): item is NonNullable<typeof item> => Boolean(item))
   }
 }
@@ -457,6 +465,7 @@ export const atLocation = (sources: Sources, locationId: string | null): Sources
     forms: here(sources.forms),
     jsas: here(sources.jsas),
     personnel: here(sources.personnel),
+    discipline: here(sources.discipline),
     activity: sources.activity.map(item => ({ ...item, rows: item.rows.filter(row => row.locationId === locationId) })),
 
     // Company-wide only: LOTO procedures and driver files aren't placed at one location here.
@@ -1165,6 +1174,36 @@ export const buildPerformanceReport = ({
 
         break
 
+      case 'discipline':
+        if (!sources.discipline) break
+
+        {
+          const placed = (sources.discipline || []).filter(chosen)
+          const counting = placed.filter(row => disciplineImpact([{ action_type: row.type, status: row.status, action_date: row.day }], todayIso).activeCount)
+
+          section(
+            per(placed, mine => {
+              const issued = mine.filter(row => inRange(row.day, from, to))
+              const active = counting.filter(row => mine.includes(row))
+              const byType = (type: string) => issued.filter(row => row.type === type).length
+
+              return {
+                actions: issued.length,
+                coaching: byType('coaching'),
+                verbal_warning: byType('verbal_warning'),
+                written_warning: byType('written_warning'),
+                final_warning: byType('final_warning'),
+                suspension: byType('suspension'),
+                termination: byType('termination'),
+                employees_active: new Set(active.map(row => row.personnelId)).size,
+                active_points: disciplineImpact(active.map(row => ({ action_type: row.type, status: row.status, action_date: row.day })), todayIso).deduction
+              }
+            })
+          )
+        }
+
+        break
+
       case 'safety_score':
       case 'employees':
         break
@@ -1187,6 +1226,14 @@ export const buildPerformanceReport = ({
   for (const row of assignments) if (row.due && row.due < todayIso && row.status !== 'completed') (fact(row.personnelId) as EmployeeFacts).overdueTraining += 1
 
   for (const row of completions) if (inRange(row.day, from, to)) (fact(row.personnelId) as EmployeeFacts).completedTraining += 1
+
+  // Discipline counts against a person's score only for viewers who may see it (as in 1.0's report).
+  for (const row of sources.discipline || []) {
+    const points = disciplineImpact([{ action_type: row.type, status: row.status, action_date: row.day }], todayIso).deduction
+    const item = points ? fact(row.personnelId) : null
+
+    if (item) item.disciplinePoints = (item.disciplinePoints || 0) + points
+  }
 
   for (const row of current) {
     const item = fact(row.personnelId) as EmployeeFacts
@@ -1256,7 +1303,7 @@ export const buildPerformanceReport = ({
   if (wanted.includes('employees') && !sources.personnel && !omitted.includes('Employees to support')) omitted.push('Employees to support')
   if (sections.some(section => section.key === 'loto')) notes.push('Lockout / Tagout is a company-wide total.')
   if (sections.some(section => section.key === 'jsas') && groupBy !== 'location') notes.push('JSAs are recorded by location, so they are shown as a total only.')
-  notes.push('Employee scores start at 100: −12 per open incident, −8 per recordable case, −6 per overdue training, −5 per expired and −2 per expiring certification, −4 per open claim, +2 per training completed in the period (at most +10).')
+  notes.push('Employee scores start at 100: −12 per open incident, −8 per recordable case, −6 per overdue training, −5 per expired and −2 per expiring certification, −4 per open claim, +2 per training completed in the period (at most +10)' + (sources.discipline ? ', and the points of disciplinary actions from the last 12 months.' : '.'))
 
   return {
     from,

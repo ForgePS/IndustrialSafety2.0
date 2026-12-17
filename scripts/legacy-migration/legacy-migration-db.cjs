@@ -90,6 +90,12 @@ const D_PDF = id()
 const D_INFECTED = id()
 const D_GONE = id()
 const D_LATER = id()
+const D_WRITEUP = id()
+const D_NO_WRITEUP = id()
+const DA_WRITTEN = id()
+const DA_RESCINDED = id()
+const DA_ODD = id()
+const DA_DEMOTION = id()
 const D_FOREIGN = id()
 const CA_INSPECTION = id()
 const CA_MANUAL = id()
@@ -383,7 +389,8 @@ const seedSource = () => {
         [D_PDF, 'statement.pdf', 'application/pdf', 9120, 'PENDING', U_NEVER],
         [D_INFECTED, 'bad.pdf', 'application/pdf', 777, 'INFECTED', U_ADMIN],
         [D_LATER, 'later.docx', 'application/vnd.openxmlformats-officedocument.wordprocessingml.document', 30000, 'CLEAN', U_ADMIN],
-        [D_FOREIGN, 'payroll.xlsx', 'application/vnd.ms-excel', 5000, 'CLEAN', U_ADMIN, 'RMS_WEB']
+        [D_FOREIGN, 'payroll.xlsx', 'application/vnd.ms-excel', 5000, 'CLEAN', U_ADMIN, 'RMS_WEB'],
+        [D_WRITEUP, 'writeup.pdf', 'application/pdf', 4096, 'CLEAN', U_ADMIN, 'INDUSTRIAL_PERSONNEL_DISCIPLINE']
       ]
         .map(([doc, name, mime, size, scan, user, origin = 'INDUSTRIAL_INCIDENT']) => `(${q(doc)}, ${q(T)}, ${q(name)}, ${q(doc + '-' + name)}, ${q(`tenants/${T}/incidents/${I_APP}/attachments/${doc}-${name}`)}, 'forge-docs-test', ${q(mime)}, ${size}, ${q(scan)}, 'COMPLETE', '2025-07-22 09:00+00', ${q(user)}, ${q(origin)})`)
         .join(',\n      ')};
@@ -539,6 +546,14 @@ const seedSource = () => {
       (${q(id())}, ${q(T)}, null, 'UPDATE', 'supply_settings', null, ${json({ allowNegativeInventory: false })}, ${json({ allowNegativeInventory: true })}, null, '2025-01-02 12:00+00'),
       (${q(id())}, ${q(T)}, ${q(U_ADMIN)}, 'CREATE', 'supply_request', ${q(RQ_1)}, null, null, null, '2025-05-07 14:00+00'),
       (${q(id())}, ${q(T)}, ${q(U_ADMIN)}, 'UPDATE', 'supply_location', ${q(R_NOSITE)}, null, null, null, '2025-01-03 12:00+00');
+    -- Disciplinary actions: Pat's written warning with a signed write-up (and one whose file is gone), a verbal warning
+    -- rescinded in 1.0, Sam's coaching in a category 2.0 doesn't have, and a type 2.0 doesn't have.
+    insert into industrial_personnel_disciplinary_actions (id, tenant_id, personnel_id, action_type, category, action_date, reason, details, issued_by_name, points, counts_until, status, rescinded_at, rescinded_reason, rescinded_by_user_id, attachments, created_by_user_id, created_at, updated_at) values
+      (${q(DA_WRITTEN)}, ${q(T)}, ${q(P_PAT)}, 'WRITTEN_WARNING', 'PPE', '2025-03-10', 'No hearing protection in the mill', 'Second time this month.', 'Dana Supervisor', 10, '2026-03-10', 'ACTIVE', null, null, null,
+       ${json([{ documentId: D_WRITEUP, fileName: 'writeup.pdf', contentType: 'application/pdf' }, { documentId: D_NO_WRITEUP, fileName: 'missing.pdf' }])}, ${q(U_ADMIN)}, '2025-03-10 15:00+00', '2025-03-10 15:00+00'),
+      (${q(DA_RESCINDED)}, ${q(T)}, ${q(P_PAT)}, 'VERBAL_WARNING', 'ATTENDANCE', '2025-02-01', 'Late', null, null, 5, '2026-02-01', 'RESCINDED', '2025-02-03 10:00+00', 'Shift change was not posted', ${q(U_ADMIN)}, '[]', ${q(U_ADMIN)}, '2025-02-01 15:00+00', '2025-02-03 10:00+00'),
+      (${q(DA_ODD)}, ${q(T)}, ${q(P_SAM)}, 'COACHING', 'HOUSEKEEPING', '2024-02-29', 'Left the aisle blocked', null, null, 2, '2025-02-28', 'ACTIVE', null, null, null, '[]', null, '2024-02-29 15:00+00', '2024-02-29 15:00+00'),
+      (${q(DA_DEMOTION)}, ${q(T)}, ${q(P_SAM)}, 'DEMOTION', 'SAFETY', '2025-04-01', 'Imported', null, null, 0, null, 'ACTIVE', null, null, null, '[]', null, '2025-04-01 15:00+00', '2025-04-01 15:00+00');
     insert into industrial_supply_settings (id, tenant_id, allow_negative_inventory, require_adjustment_approval, expiration_warning_days) values
       (${q(id())}, ${q(T)}, true, true, '[90, 30]'::jsonb);
     insert into industrial_supply_recall_events (id, tenant_id, title) values (${q(id())}, ${q(T)}, 'Glove recall');
@@ -671,7 +686,7 @@ const cleanup = () => {
 
   try {
     asSuperuser(`begin; set local session_replication_role = replica;
-      ${['industrial_qr_link_audit_events', 'industrial_qr_link_scan_events', 'qr_link_versions', 'qr_links', 'industrial_scan_qr_codes', 'industrial_loto_procedures', 'industrial_equipment', 'industrial_training_completions', 'industrial_training_assignment_assignees', 'industrial_training_assignments', 'industrial_training_sources', 'industrial_training_records', 'industrial_supply_audit_log', 'industrial_supply_recall_events', 'industrial_supply_settings', 'industrial_supply_inspections', 'industrial_supply_kit_items', 'industrial_supply_kits', 'industrial_supply_request_events', 'industrial_supply_request_items', 'industrial_supply_requests', 'industrial_supply_count_items', 'industrial_supply_counts', 'industrial_supply_receipts', 'industrial_supply_purchase_order_items', 'industrial_supply_purchase_orders', 'industrial_supply_transfers', 'industrial_supply_transactions', 'industrial_supply_employee_assignments', 'industrial_supply_serials', 'industrial_supply_lots', 'industrial_supply_location_inventory', 'industrial_supply_item_variants', 'industrial_supply_items', 'industrial_supply_vendors', 'industrial_supply_locations', 'industrial_supply_categories', 'industrial_form_submissions', 'industrial_form_definitions', 'industrial_corrective_actions', 'forge_documents', 'industrial_osha_cases', 'industrial_incidents', 'industrial_personnel', 'industrial_positions', 'industrial_employment_types', 'industrial_departments', 'industrial_sites', 'membership_role_assignments', 'roles', 'user_tenant_memberships', 'authentication_identities', 'users', 'persons', 'tenant_settings']
+      ${['industrial_qr_link_audit_events', 'industrial_qr_link_scan_events', 'qr_link_versions', 'qr_links', 'industrial_scan_qr_codes', 'industrial_loto_procedures', 'industrial_equipment', 'industrial_personnel_disciplinary_actions', 'industrial_training_completions', 'industrial_training_assignment_assignees', 'industrial_training_assignments', 'industrial_training_sources', 'industrial_training_records', 'industrial_supply_audit_log', 'industrial_supply_recall_events', 'industrial_supply_settings', 'industrial_supply_inspections', 'industrial_supply_kit_items', 'industrial_supply_kits', 'industrial_supply_request_events', 'industrial_supply_request_items', 'industrial_supply_requests', 'industrial_supply_count_items', 'industrial_supply_counts', 'industrial_supply_receipts', 'industrial_supply_purchase_order_items', 'industrial_supply_purchase_orders', 'industrial_supply_transfers', 'industrial_supply_transactions', 'industrial_supply_employee_assignments', 'industrial_supply_serials', 'industrial_supply_lots', 'industrial_supply_location_inventory', 'industrial_supply_item_variants', 'industrial_supply_items', 'industrial_supply_vendors', 'industrial_supply_locations', 'industrial_supply_categories', 'industrial_form_submissions', 'industrial_form_definitions', 'industrial_corrective_actions', 'forge_documents', 'industrial_osha_cases', 'industrial_incidents', 'industrial_personnel', 'industrial_positions', 'industrial_employment_types', 'industrial_departments', 'industrial_sites', 'membership_role_assignments', 'roles', 'user_tenant_memberships', 'authentication_identities', 'users', 'persons', 'tenant_settings']
         .map(table => `delete from ${table} where tenant_id in (${q(T)}, ${q(OTHER_T)});`)
         .join('\n')}
       delete from tenants where id in (${q(T)}, ${q(OTHER_T)});
@@ -891,7 +906,22 @@ const main = () => {
 
   assert.deepEqual(report.counts.users, { source: 3, copied: 0, toCopy: 1, skipped: 2 })
   assert.deepEqual(report.counts.incidents, { source: 4, copied: 0, toCopy: 4, skipped: 1 })
-  assert.deepEqual(report.counts.files, { source: 5, copied: 0, toCopy: 2, skipped: 3 })
+  assert.deepEqual(report.counts.files, { source: 7, copied: 0, toCopy: 3, skipped: 4 })
+
+  // disciplinary actions: on the person's file, points and end date set by 2.0, rescinded ones kept with their reason
+  assert.deepEqual(report.counts.discipline, { source: 4, copied: 0, toCopy: 3, skipped: 1 })
+  for (const expected of [/2\.0 has no "DEMOTION" action/, /category "HOUSEKEEPING" isn't one 2\.0 has; recorded as Other/, /Write-up "missing\.pdf" on disciplinary action .* 1\.0 has no stored file/]) assert.match(notes, expected)
+  const discipline = sourceId =>
+    one(`select concat_ws('|', personnel_id = ${q(linkOf('industrial_personnel', P_PAT))}, action_type, category, action_date, points, counts_until, status, issued_by_name, created_by is not null, rescinded_reason, rescinded_by is not null) from forge_personnel_disciplinary_actions where id = ${q(linkOf('industrial_personnel_disciplinary_actions', sourceId))}`)
+
+  assert.equal(discipline(DA_WRITTEN), 't|written_warning|ppe|2025-03-10|10|2026-03-10|active|Dana Supervisor|t|f')
+  assert.equal(discipline(DA_RESCINDED), 't|verbal_warning|attendance|2025-02-01|5|2026-02-01|rescinded|t|Shift change was not posted|t')
+  assert.equal(discipline(DA_ODD), 'f|coaching|other|2024-02-29|2|2025-02-28|active|f|f', 'Feb 29 counts until Feb 28')
+  assert.equal(
+    one(`select concat_ws('|', file_name, storage_bucket, evidence_type, description, source_system) from forge_record_evidence where resource_type = 'disciplinary_action' and resource_id = ${q(linkOf('industrial_personnel_disciplinary_actions', DA_WRITTEN))}`),
+    'writeup.pdf|forge-1x-documents|document|Write-up from Forge 1.0|forge_1x',
+    'the write-up stays where 1.0 stored it'
+  )
   assert.deepEqual(report.counts.corrective_actions, { source: 4, copied: 0, toCopy: 4, skipped: 1 })
 
   // corrective actions: numbered in the order raised, around the number 2.0 already used
@@ -1262,7 +1292,8 @@ const main = () => {
   assert.equal(one(`select jsonb_array_length(answers->'photos') from forge_form_submissions where id = ${q(linkOf('industrial_form_submissions', S_SIGN))}`), '1', 'the photo answer is not added twice')
 
   assert.match(again, /incidents\s+4\s+4\s+0\s+1/)
-  assert.match(again, /files\s+5\s+2\s+0\s+3/)
+  assert.match(again, /files\s+7\s+3\s+0\s+4/)
+  assert.match(again, /discipline\s+4\s+3\s+0\s+1/)
   assert.match(again, /corrective_actions\s+4\s+4\s+0\s+1/)
   assert.equal(one(`select count(*) from forge_corrective_actions where organization_id = ${q(ORG)}`), '5')
   assert.match(again, /forms\s+8\s+8\s+0\s+2/)
@@ -1364,7 +1395,7 @@ const main = () => {
   // A file attached in 1.0 after the copy: verify fails until it's copied; apply adds just that file.
   source(`update industrial_incidents set source_payload = jsonb_set(source_payload, '{attachments}', source_payload->'attachments' || ${json([{ documentId: D_LATER, fileName: 'later.docx' }])}), updated_at = now() + interval '1 minute' where id = ${q(I_APP)}`)
   assert.match(cli(['verify', '--operator', 'Test Operator', '--accept-changed', 'yes'], { fail: true }), /\[files\] 1 record\(s\) still to copy/)
-  assert.match(cli(['apply', '--operator', 'Test Operator']), /files\s+6\s+2\s+1\s+3/)
+  assert.match(cli(['apply', '--operator', 'Test Operator']), /files\s+8\s+3\s+1\s+4/)
   assert.equal(one(`select evidence_type || '|' || size_bytes from forge_record_evidence where id = ${q(linkOf('forge_documents', D_LATER))}`), 'document|30000')
   assert.match(cli(['verify', '--operator', 'Test Operator', '--accept-changed', 'yes']), /Verified/)
 

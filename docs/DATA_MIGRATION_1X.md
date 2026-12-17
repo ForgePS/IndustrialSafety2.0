@@ -39,7 +39,7 @@ Output goes to `.legacy-migration/` (git-ignored), or `--out <dir>`, which may b
 5. **Apply.** Running it again later copies only what isn't copied yet, so it can be re-run after fixing 1.0 data or the mapping. The counts list files, photos, certificates and training_people on their own lines: files are switched with `incidents`, photos with `corrective_actions` and `forms`, certificates and training_people (people 1.0 knows only from training records) with `training`.
 6. **Spot-check in 2.0.** A few people, incidents, OSHA logs, corrective actions, form submissions, supply rooms and QR codes, side by side with 1.0. Fix anything a note asked you to review.
 7. **Verify.** It must pass before anything is switched.
-8. **Switch** each module (`structure`, `users`, `personnel`, `incidents`, `osha`, `corrective_actions`, `forms`, `supplies`, `training`, `equipment`, `scan`), after checking it with the company. Then point the company's users at 2.0 for that module. For `scan`, that means 1.0 sending its sticker links (`/scan/<token>`) to 2.0's `/v2/scan/<token>`: see [Scan](#what-happens-to-the-data).
+8. **Switch** each module (`structure`, `users`, `personnel`, `incidents`, `osha`, `corrective_actions`, `forms`, `supplies`, `training`, `equipment`, `scan`, `discipline`), after checking it with the company. Then point the company's users at 2.0 for that module. For `scan`, that means 1.0 sending its sticker links (`/scan/<token>`) to 2.0's `/v2/scan/<token>`: see [Scan](#what-happens-to-the-data).
 
 Between apply and switch, the company should stop entering data in 1.0 for those modules. If they don't, verify reports each record changed in 1.0 after it was copied. For most records it goes by 1.0's last-changed time. For users it compares their access and roles, and for Form 300A the details, because those can change without that time moving. **Records are copied once.** Bring the change across in 2.0 by hand, then run `verify --accept-changed yes`.
 
@@ -258,7 +258,13 @@ Each placed case gets a note saying how. What's still unplaced follows the mappi
   Its photos are the ones the corrective action's copy uploaded to `forge-evidence` (see [Photos](#photos-kept-inside-records)), which verify checks are in storage. Photos the CAPA copy couldn't bring across aren't on the report either.
 - **Not copied:** inspections started from a scan (1.0's inspections aren't copied yet), 1.0's QR versions and its older scan tables from the Firebase import (`industrial_scan_*`), which nothing in 1.0 read. Any rows are counted in a note.
 
-**Not copied yet:** the other modules, and their files (inspection photos, discipline documents, messaging attachments). Every copied 1.0 row is kept whole in `forge_legacy_links.snapshot`, so nothing 2.0 has no field for is lost. That table, the runs and the cutover records are readable only by the server.
+**Disciplinary actions** (module `discipline`). Each action on a copied person's file becomes a 2.0 disciplinary action on that person's file, active or rescinded as 1.0 holds it:
+- The type, date, reason, details and "issued by" are kept. 2.0 sets the points and the date the action stops counting (12 months on) from the type and date, as 1.0 did, so an action dated Feb 29 counts until Feb 28.
+- A rescinded action keeps its date and reason, and who rescinded it when that user was copied. When 1.0 recorded no reason, it says so.
+- A category 2.0 doesn't have becomes Other, with a note. A type 2.0 doesn't have, or an action on someone with no 2.0 record, isn't copied, with a note.
+- Signed write-ups stay where 1.0 stored them: each is evidence on the 2.0 action (`forge-1x-documents`), counted with files. Files 1.0 deleted, never finished, flagged, or that aren't discipline write-ups in 1.0 are left out with a note. A write-up added in 1.0 after the copy is copied by the next `apply`.
+
+**Not copied yet:** the other modules, and their files (messaging attachments). Every copied 1.0 row is kept whole in `forge_legacy_links.snapshot`, so nothing 2.0 has no field for is lost. That table, the runs and the cutover records are readable only by the server.
 
 ## Running it on Aurora
 

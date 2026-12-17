@@ -48,7 +48,7 @@ const map = require('./forge1xMap.ts')
 const formRules = require('../../apps/web/src/lib/forgeFormImportRules.ts')
 const formSchema = require('../../apps/web/src/lib/forgeFormRules.ts')
 
-const MODULES = ['structure', 'users', 'personnel', 'incidents', 'osha', 'corrective_actions', 'forms', 'supplies', 'training', 'equipment', 'scan']
+const MODULES = ['structure', 'users', 'personnel', 'incidents', 'osha', 'corrective_actions', 'forms', 'supplies', 'training', 'equipment', 'scan', 'discipline']
 
 /**
  * Counted apart in reports. Files belong to the incidents module when it's switched, photos (kept inside 1.0's
@@ -176,6 +176,9 @@ const loadSource = (db, tenantId) => {
   const training = loadTrainingSource(db, t)
   // Safety Supplies (port slice 28d), when this 1.0 has the module.
   const supplies = loadSupplySource(db, t)
+  // Disciplinary actions on personnel files (port slice 29), when this 1.0 has them.
+  const [hasDiscipline] = db.rows("select to_regclass('public.industrial_personnel_disciplinary_actions') is not null as ok")
+  const disciplinaryActions = hasDiscipline?.ok ? db.rows(`select * from industrial_personnel_disciplinary_actions where tenant_id = ${t} order by action_date, created_at, id`) : []
 
   // Stored files records point at: incident attachments, training certificates, and photos kept as a document or a
   // storage key inside corrective actions, form answers and supply inspections (looked up for their size and state).
@@ -188,7 +191,8 @@ const loadSource = (db, tenantId) => {
     ...new Set([
       ...incidents.flatMap(row => map.incidentFiles(row).files.map(file => file.documentId)),
       ...training.trainingRecords.flatMap(row => map.trainingCertificates(map.unwrapPayload(row.source_payload)).map(file => file.documentId)),
-      ...photos.filter(photo => photo.kind === 'document').map(photo => photo.documentId)
+      ...photos.filter(photo => photo.kind === 'document').map(photo => photo.documentId),
+      ...disciplinaryActions.flatMap(row => map.disciplineAttachments(row).map(file => file.documentId))
     ])
   ]
   const objectKeys = [...new Set(photos.filter(photo => photo.kind === 'object').map(photo => photo.objectKey))]
@@ -218,6 +222,7 @@ const loadSource = (db, tenantId) => {
     ...loadEquipmentSource(db, t),
     // Scan: QR links, their scan log and audit events, and where what they point at is.
     ...loadScanSource(db, t),
+    disciplinaryActions,
     users: db.rows(`
       select u.id, u.primary_email::text as email, coalesce(nullif(p.display_name, ''), u.username, u.primary_email::text) as name,
              u.status as user_status, m.status as membership_status, m.updated_at, ai.provider_subject as subject,
@@ -2069,6 +2074,91 @@ const buildPlan = ({ source, target, mapping, runId, operator, today }) => {
     }
   }
 
+  // ---- disciplinary actions: on the copied person's file, with their write-ups as evidence where 1.0 stored them -----
+  // Copied open or rescinded, as 1.0 holds them; 2.0 sets the points and the date they stop counting from the type and
+  // date, as 1.0 did. A rescinded action keeps its reason.
+  for (const row of source.disciplinaryActions) {
+    counts.discipline.source += 1
+    let actionId = existing('industrial_personnel_disciplinary_actions', row.id, 'forge_personnel_disciplinary_actions')
+
+    if (actionId) counts.discipline.copied += 1
+    else {
+      const personId = personnelIds.get(row.personnel_id)
+      const mapped = map.mapDisciplinaryAction(row)
+
+      if (!personId || !mapped) {
+        problem('discipline', 'industrial_personnel_disciplinary_actions', row.id, !personId ? "Not copied: the person it's on wasn't copied." : `Not copied: 2.0 has no "${map.text(row.action_type)}" action.`)
+        counts.discipline.skipped += 1
+        continue
+      }
+
+      for (const note of mapped.notes) problem('discipline', 'industrial_personnel_disciplinary_actions', row.id, note)
+      actionId = crypto.randomUUID()
+      const created = row.created_by_user_id ? userTarget.get(String(row.created_by_user_id)) : null
+      const rescinder = row.rescinded_by_user_id ? userTarget.get(String(row.rescinded_by_user_id)) : null
+
+      sql.push(
+        insert('public.forge_personnel_disciplinary_actions', {
+          id: actionId,
+          organization_id: org,
+          personnel_id: personId,
+          ...mapped.action,
+          created_by: created ? raw(created) : null,
+          rescinded_by: mapped.action.status === 'rescinded' && rescinder ? raw(rescinder) : null
+        })
+      )
+      link('industrial_personnel_disciplinary_actions', row, 'forge_personnel_disciplinary_actions', actionId)
+      counts.discipline.toCopy += 1
+    }
+
+    // Write-ups: each stored 1.0 document once, as evidence on the action (one added in 1.0 later is copied too).
+    for (const file of map.disciplineAttachments(row)) {
+      counts.files.source += 1
+      if (existing('forge_documents', file.documentId, 'forge_record_evidence')) {
+        counts.files.copied += 1
+        continue
+      }
+
+      const document = documents.get(file.documentId)
+      const why =
+        document && map.text(document.source).toUpperCase() !== 'INDUSTRIAL_PERSONNEL_DISCIPLINE'
+          ? "it isn't a disciplinary write-up in 1.0"
+          : documentProblem(document, map.MAX_FILE_BYTES) || (legacyPaths.has(document.object_key) ? 'that 1.0 file is already recorded on another 2.0 record' : null)
+
+      if (why) {
+        problem('discipline', 'forge_documents', file.documentId, `Write-up "${file.fileName}" on disciplinary action ${row.id} not copied: ${why}.`)
+        counts.files.skipped += 1
+        continue
+      }
+
+      const uploader = document.uploaded_by_user_id ? userTarget.get(String(document.uploaded_by_user_id)) : null
+      const contentType = map.text(document.mime_type) || file.contentType || 'application/octet-stream'
+      const id = crypto.randomUUID()
+
+      sql.push(
+        insert('public.forge_record_evidence', {
+          id,
+          organization_id: org,
+          resource_type: 'disciplinary_action',
+          resource_id: actionId,
+          file_name: map.evidenceFileName(document.original_filename || file.fileName),
+          storage_bucket: LEGACY_DOCUMENTS_BUCKET,
+          storage_path: document.object_key,
+          content_type: contentType,
+          size_bytes: Number(document.file_size_bytes),
+          evidence_type: map.evidenceType(contentType),
+          description: 'Write-up from Forge 1.0',
+          uploaded_by: uploader ? raw(uploader) : null,
+          uploaded_at: document.uploaded_at || document.created_at,
+          source_system: 'forge_1x'
+        })
+      )
+      legacyPaths.add(document.object_key)
+      link('forge_documents', document, 'forge_record_evidence', id)
+      counts.files.toCopy += 1
+    }
+  }
+
   // ---- safety supplies: catalog, supply rooms, vendors, stock, lots, units, PPE assignments, then the history -------
   // Copied as 1.0 holds them now: what is on each shelf (with its levels and cost), the lots and units in it and who
   // holds PPE, then every stock transaction as 2.0's movement history (reports and usage go back as far as 1.0 does).
@@ -3693,10 +3783,11 @@ const TARGET_TABLES = {
   forge_assets: 'public.forge_assets',
   forge_qr_codes: 'public.forge_qr_codes',
   forge_asset_status_history: 'public.forge_asset_status_history',
-  forge_qr_issue_reports: 'public.forge_qr_issue_reports'
+  forge_qr_issue_reports: 'public.forge_qr_issue_reports',
+  forge_personnel_disciplinary_actions: 'public.forge_personnel_disciplinary_actions'
 }
 
-const MODULE_OF = { industrial_sites: 'structure', industrial_departments: 'structure', industrial_positions: 'structure', users: 'users', industrial_personnel: 'personnel', industrial_incidents: 'incidents', industrial_osha_cases: 'osha', osha_form300a: 'osha', forge_documents: 'files', industrial_corrective_actions: 'corrective_actions', industrial_form_definitions: 'forms', industrial_form_submissions: 'forms', inline_photos: 'photos', training_course_name: 'training', training_employee_number: 'training_people', ...Object.fromEntries(Object.values(SUPPLY_SOURCE).map(table => [table, 'supplies'])), ...Object.fromEntries(Object.values(TRAINING_SOURCE).map(table => [table, 'training'])), ...Object.fromEntries(Object.values(SCAN_SOURCE).map(table => [table, 'scan'])), qr_issue_reports: 'scan', industrial_equipment: 'equipment', industrial_equipment_document_links: 'equipment' }
+const MODULE_OF = { industrial_sites: 'structure', industrial_departments: 'structure', industrial_positions: 'structure', users: 'users', industrial_personnel: 'personnel', industrial_incidents: 'incidents', industrial_osha_cases: 'osha', osha_form300a: 'osha', forge_documents: 'files', industrial_corrective_actions: 'corrective_actions', industrial_form_definitions: 'forms', industrial_form_submissions: 'forms', inline_photos: 'photos', training_course_name: 'training', training_employee_number: 'training_people', industrial_personnel_disciplinary_actions: 'discipline', ...Object.fromEntries(Object.values(SUPPLY_SOURCE).map(table => [table, 'supplies'])), ...Object.fromEntries(Object.values(TRAINING_SOURCE).map(table => [table, 'training'])), ...Object.fromEntries(Object.values(SCAN_SOURCE).map(table => [table, 'scan'])), qr_issue_reports: 'scan', industrial_equipment: 'equipment', industrial_equipment_document_links: 'equipment' }
 
 /**
  * Things only the company can decide, which block switching a module until they're decided (problems marked

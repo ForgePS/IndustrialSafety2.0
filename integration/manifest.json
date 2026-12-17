@@ -2,7 +2,7 @@
   "product": "forge-industrial-safety-2.0",
   "version": "2.0.0",
   "basePath": "/v2",
-  "schemaVersion": "20261227100000",
+  "schemaVersion": "20261228100000",
   "database": {
     "schema": "forge2",
     "ledger": "forge2.schema_migrations"
@@ -3723,6 +3723,38 @@
       "sensitive": true
     },
     {
+      "key": "personnel.discipline.manage",
+      "feature": "personnel",
+      "group": "Personnel",
+      "action": "discipline_manage",
+      "scopes": [
+        "own",
+        "assigned",
+        "location",
+        "division",
+        "organization"
+      ],
+      "defaultScope": "organization",
+      "tenantAssignable": true,
+      "sensitive": true
+    },
+    {
+      "key": "personnel.discipline.view",
+      "feature": "personnel",
+      "group": "Personnel",
+      "action": "discipline_view",
+      "scopes": [
+        "own",
+        "assigned",
+        "location",
+        "division",
+        "organization"
+      ],
+      "defaultScope": "organization",
+      "tenantAssignable": true,
+      "sensitive": true
+    },
+    {
       "key": "personnel.edit",
       "feature": "personnel",
       "group": "Personnel",
@@ -6237,6 +6269,8 @@
       "/permits/settings",
       "/personnel",
       "/personnel/[id]",
+      "/personnel/[id]/discipline/[actionId]",
+      "/personnel/[id]/discipline/new",
       "/personnel/create",
       "/personnel/structure",
       "/process-safety",
