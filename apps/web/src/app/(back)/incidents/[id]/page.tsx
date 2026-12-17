@@ -132,9 +132,6 @@ const IncidentDetailPage = async ({ params }: { params: Promise<{ id: string }> 
 
   const isOpenDraft = ['draft','returned'].includes(incident.status)
   const canEdit = isOpenDraft ? Boolean(mayEditByScope) : incident.status === 'submitted' && Boolean(canApprove)
-
-  // Linked equipment keeps the Draft/Returned rule (assetActions.ts).
-  const canEditEquipment = Boolean(mayEditByScope) && isOpenDraft
   const canUploadEvidence = Boolean(mayEditByScope) && Boolean(permissionByKey.get('records.evidence.upload'))
 
   // A link never grants asset access. Apply the asset's current scope before displaying it.
@@ -490,7 +487,7 @@ return asset ? [{
 
       <RecordEvidencePanel resourceType='incident' resourceId={incident.id} evidence={evidence} canUpload={canUploadEvidence} />
 
-      {assetViewPermission ? <IncidentEquipment incidentId={incident.id} equipment={linkedEquipment} canEdit={canEditEquipment} /> : null}
+      {assetViewPermission ? <IncidentEquipment incidentId={incident.id} equipment={linkedEquipment} canEdit={canEdit} /> : null}
 
       <IncidentWorkflowActions
         incidentId={incident.id}
