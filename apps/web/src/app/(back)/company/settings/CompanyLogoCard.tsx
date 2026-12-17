@@ -6,7 +6,7 @@ import { useRouter } from 'next/navigation'
 import { Button } from '@repo/ui/components/ui/button'
 import { toast } from '@repo/ui/utils/toast'
 
-/** Company Settings: the logo printed on records such as the medical refusal acknowledgment. */
+/** Company Settings: the logo shown in the sidebar and printed on records such as the medical refusal acknowledgment. */
 const CompanyLogoCard = ({ logo, canManage }: { logo: string | null; canManage: boolean }) => {
   const router = useRouter()
   const input = useRef<HTMLInputElement>(null)
@@ -38,7 +38,7 @@ const CompanyLogoCard = ({ logo, canManage }: { logo: string | null; canManage: 
       <div>
         <h2 className='text-textPrimary text-lg font-semibold'>Company logo</h2>
         <p className='text-textSecondary text-sm'>
-          Printed at the top of company records, such as the medical refusal acknowledgment and the PDF sent by email. PNG or JPEG, 1 MB or smaller.
+          Shown at the top of the sidebar for everyone in your company, and printed at the top of company records, such as the medical refusal acknowledgment and the PDF sent by email. PNG or JPEG, 1 MB or smaller. A wide logo works best.
         </p>
       </div>
       <div className='flex flex-wrap items-center gap-4'>
