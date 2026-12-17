@@ -24,7 +24,7 @@ export const metadata: Metadata = {
   title: 'Forge Creator 2.0'
 }
 
-const creatorAreas = [
+const creatorAreas: { title: string; description: string; href: string; icon: typeof TbKey; notBuilt?: boolean }[] = [
   {
     title: 'Help Desk Console',
     description: 'Work support queues, manage SLAs, incidents, knowledge and development links across tenants.',
@@ -39,7 +39,7 @@ const creatorAreas = [
   },
   {
     title: 'Plans & Subscriptions',
-    description: 'Plans, contracts, negotiated pricing, renewals and subscription lifecycle.',
+    description: 'Set each company\'s plan; see its current subscription.',
     href: '/admin/creator/subscriptions',
     icon: TbCreditCard
   },
@@ -53,11 +53,12 @@ const creatorAreas = [
     title: 'Permission Registry',
     description: 'Define every assignable action, scope and sensitive permission.',
     href: '/admin/creator/permissions',
+    notBuilt: true,
     icon: TbShieldLock
   },
   {
     title: 'Roles & Access',
-    description: 'Tenant role templates, granular access and individual overrides.',
+    description: 'Each company\'s roles, permissions and individual user overrides.',
     href: '/admin/creator/access',
     icon: TbUsersGroup
   },
@@ -71,24 +72,28 @@ const creatorAreas = [
     title: 'Navigation Builder',
     description: 'Control menus, dropdown menus, ordering, visibility and tenant overrides.',
     href: '/admin/creator/navigation',
+    notBuilt: true,
     icon: TbRoute
   },
   {
     title: 'Configuration Engine',
     description: 'Locked On, Configurable and Locked Off settings with inheritance.',
     href: '/admin/creator/configuration',
+    notBuilt: true,
     icon: TbSettingsAutomation
   },
   {
     title: 'Billing & Usage',
     description: 'Allowances, overages, billing operations and SaaS usage controls.',
     href: '/admin/creator/billing',
+    notBuilt: true,
     icon: TbWallet
   },
   {
     title: 'Audit & Security',
     description: 'Track platform changes, sensitive actions and Creator activity.',
     href: '/admin/creator/audit',
+    notBuilt: true,
     icon: TbKey
   },
   {
@@ -130,9 +135,18 @@ const CreatorDashboard = () => {
                 <CardDescription>{area.description}</CardDescription>
               </CardHeader>
               <CardContent>
-                <Button variant='outline' asChild>
-                  <Link href={area.href}>Open</Link>
-                </Button>
+                {area.notBuilt ? (
+                  <div className='flex items-center gap-3'>
+                    <span className='text-textSecondary rounded-md border px-2 py-1 text-xs font-medium'>Not built yet</span>
+                    <Link className='text-textSecondary text-sm underline' href={area.href}>
+                      What&apos;s here
+                    </Link>
+                  </div>
+                ) : (
+                  <Button variant='outline' asChild>
+                    <Link href={area.href}>Open</Link>
+                  </Button>
+                )}
               </CardContent>
             </Card>
           )
