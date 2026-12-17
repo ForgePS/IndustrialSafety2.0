@@ -238,8 +238,42 @@ test('each consent form prints on its own, and the incident printout carries eve
   await expect(sheets.first()).toContainText(`Stuttgart clinic ${RUN}`)
   await expect(sheets.nth(1).getByTestId('drug-alcohol-print-acknowledgments').locator('li[data-checked="yes"]')).toHaveCount(0)
 
+  // With a medical refusal also recorded, the person printing picks the refusal, the consent forms, or both.
+  await expect(page.getByTestId('incident-print-form-medical-refusal')).toHaveCount(0)
+  await rest(`/rest/v1/forge_incidents?id=eq.${fixture.incident.id}`, {
+    method: 'PATCH',
+    body: { medical_refusal: { patientStatement: `Declined care ${RUN}` } },
+    prefer: 'return=minimal'
+  })
+  await open(page, `/incidents/${fixture.incident.id}/print`)
+
+  const refusalBox = page.getByTestId('incident-print-form-medical-refusal')
+  const consentBox = page.getByTestId('incident-print-form-drug-alcohol')
+
+  await expect(refusalBox).toBeChecked()
+  await expect(consentBox).toBeChecked()
+  await expect(page.getByTestId('incident-print-medical-refusal')).toContainText(`Declined care ${RUN}`)
+  await expect(sheets).toHaveCount(2)
+
+  await consentBox.uncheck()
+  await page.waitForURL(url => url.searchParams.get('forms') === 'medical-refusal')
+  await expect(sheets).toHaveCount(0)
+  await expect(page.getByTestId('incident-print-consent-summary')).toHaveCount(0)
+  await expect(page.getByTestId('incident-print-medical-refusal')).toBeVisible()
+
+  await consentBox.check()
+  await refusalBox.uncheck()
+  await page.waitForURL(url => url.searchParams.get('forms') === 'drug-alcohol')
+  await expect(page.getByTestId('incident-print-medical-refusal')).toHaveCount(0)
+  await expect(sheets).toHaveCount(2)
+
+  await refusalBox.check()
+  await page.waitForURL(url => !url.searchParams.has('forms'))
+  await expect(page.getByTestId('incident-print-medical-refusal')).toBeVisible()
+  await expect(sheets).toHaveCount(2)
+
   // Back in draft, the editor offers Print on each saved form.
-  await rest(`/rest/v1/forge_incidents?id=eq.${fixture.incident.id}`, { method: 'PATCH', body: { status: 'draft' }, prefer: 'return=minimal' })
+  await rest(`/rest/v1/forge_incidents?id=eq.${fixture.incident.id}`, { method: 'PATCH', body: { status: 'draft', medical_refusal: null }, prefer: 'return=minimal' })
   await open(page, '/incidents/' + fixture.incident.id)
 
   const editorLinks = page.getByTestId('drug-alcohol-section').getByTestId('drug-alcohol-consent-print-link')
