@@ -81,7 +81,9 @@ const AreasPage = async () => {
                         <ul className='flex flex-col gap-1 pl-4'>
                           {group.areas.map(area => (
                             <li key={area.id} className='flex flex-wrap items-center gap-2' data-area={area.name}>
-                              <span className='font-medium'>{area.name}</span>
+                              <Link href={'/sanitation/areas/' + area.id} className='font-medium hover:underline'>
+                                {area.name}
+                              </Link>
                               <span className='text-textSecondary'>{AREA_TYPES[area.area_type as AreaType] || area.area_type}</span>
                               {area.building ? <span className='text-textSecondary'>· {area.building}</span> : null}
                               {area.is_priority ? <span className='text-destructive'>· priority housekeeping</span> : null}

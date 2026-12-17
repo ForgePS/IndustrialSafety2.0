@@ -1,10 +1,11 @@
 # Port slice 30: Grain Facilities Sanitation
 
-1.0's sanitation program (`industrial_sanitation_*`, `/sanitation`) ran housekeeping and sanitation at grain elevators, mills and feed plants: facility profiles, zones and areas, checklists, inspections, findings, combustible dust measurements, a master cleaning schedule, verifications, pest control, environmental samples, spills, concern reports, sanitation chemicals and compressed-air requests. It is coming to 2.0 in three parts:
+1.0's sanitation program (`industrial_sanitation_*`, `/sanitation`) ran housekeeping and sanitation at grain elevators, mills and feed plants: facility profiles, zones and areas, checklists, inspections, findings, combustible dust measurements, a master cleaning schedule, verifications, pest control, environmental samples, spills, concern reports, sanitation chemicals and compressed-air requests. It is coming to 2.0 in four parts:
 
 - **30a:** facility profiles, zones and areas, checklists (19 built-in), inspections with scoring, pre-operational release or hold, photos and signatures, findings with corrective actions, and dust measurements.
 - **30b:** the master sanitation schedule, cleaning tasks, verifications, sanitation chemicals and compressed-air requests (see [Cleaning](#cleaning-30b)).
-- **30c:** spills, concern reports, pest devices and findings, environmental samples, QR codes, reports, exports, the audit package and emailed PDFs.
+- **30c:** spills, concern reports, pest devices and checks, environmental samples, an area page, and QR stickers for areas and pest devices (see [Field reports](#field-reports-30c)).
+- **30d:** CSV exports, the audit package and emailed inspection PDFs.
 
 Menu: **Compliance Programs** → Sanitation (`/sanitation`).
 
@@ -70,21 +71,39 @@ Sanitation has its own tables rather than 2.0's general Inspections module. That
 
 **Compressed-air cleaning requests** (CAIR-YYYY-000001). In grain handling, compressed air may be used to blow dust down only when ignition sources in the area are shut down or controlled (29 CFR 1910.272(j)(3)). A request names the area and why, with six checks: equipment status, ignition sources, other ignition sources, PPE, barricading and dust collection. Managers are told. A manager approves only with the first three confirmed (they can confirm them when approving), or denies with a reason; the requester is told. Then it is marked done and the area checked afterwards. Requests waiting for approval or approved can be cancelled.
 
+## Field reports (30c)
+
+**Spills** (SPL-YYYY-000001). What spilled, about how much, where exactly, the equipment involved, the cause, the hazards (slip or fall, combustible dust, possible product contamination, could attract pests), the effect on production and photos. Managers at the location are told. 1.0 let anyone allowed to clean set any status; 2.0 moves a spill forward only: reported, clean-up in progress, cleaned (straight from reported is allowed), verified, closed. Starting and finishing the clean-up needs `sanitation.clean`; verifying and closing need `sanitation.verify`. A spill can record one finding (any severity; critical and major get a corrective action). A closed spill can't change.
+
+**Concern reports** (CON-YYYY-000001), in 1.0's 13 kinds: dust, grain spill, pests, chemical, trash, equipment, water or leaks, drains, food contamination, foreign material, employee practices (GMP), grounds and other. 1.0 only recorded them. In 2.0 managers are told, and someone with `sanitation.inspect` marks a concern in review, resolves it or dismisses it (each with a note), or records it as a finding. The reporter is told how it ended and can always open their own concern.
+
+**Pest devices** (PD-0001 unless a number is given; unique per company): trap, bait station, insect light trap, glue board, monitor or other; the target pest; placement, vendor, how often it is checked (daily to quarterly) and the next check. Managers add, edit and remove them.
+
+**Pest checks** on a device, or pest activity seen anywhere: activity (none, low, moderate, high), kind of pest, species, number seen, droppings, nesting, entry point, product exposure, service done and photos. A device check moves its next check on by its frequency past now (1.0 never moved it). Activity becomes a finding, which 1.0 never did: product exposure is critical, high activity or nesting major, moderate activity minor. Checks are kept as recorded.
+
+**Environmental samples** (EM-YYYY-000001): ATP, micro swab, air, water, product or other, with the sample point, test, laboratory and lot. The result is entered once: passed, failed (opening a finding, critical in a food-contact zone and major elsewhere unless the person picks another severity; managers are told) or cancelled with a reason.
+
+Findings made from spills, concerns, pest checks and samples record where they came from, and share their photos.
+
+**Area page** (`/sanitation/areas/<id>`): what can be done there (inspect, measure dust, report a spill or concern, record pest activity or a sample), its recent inspections, open findings, spills, concerns and pest devices, and its QR codes.
+
+**QR stickers.** Sanitation areas and pest devices are targets in the shared QR module (`sanitation_area`, `pest_device`), made from the area or device page, and signed-in only. Scanning an area sticker offers inspect, measure dust, report a spill, report a concern and the area page; a pest device sticker offers the device's check and its history. Each action shows only to people with the right for it, and the page it opens checks again. They appear in QR Management with the rest. (1.0's location stickers also offered "Complete cleaning"; in 2.0 cleaning tasks are worked from the Cleaning list.)
+
 ## Overview
 
-Overdue cleaning, cleaning due within a day, tasks awaiting verification or a reclean, and open compressed-air requests (30b). Today's inspections, passed and failed; inspections in progress; open critical and major findings; dust over the action level in the last 7 days; the 30-day average score against the 30 days before; each area's status (critical, major, needs attention or good) with its open findings and last score; recently completed inspections; and recurring findings.
+Open spills, open concerns, pest devices due a check, and samples awaiting results or failed in the last 30 days (30c). Overdue cleaning, cleaning due within a day, tasks awaiting verification or a reclean, and open compressed-air requests (30b). Today's inspections, passed and failed; inspections in progress; open critical and major findings; dust over the action level in the last 7 days; the 30-day average score against the 30 days before; each area's status (critical, major, needs attention or good) with its open findings and last score; recently completed inspections; and recurring findings.
 
 ## Access
 
 | Permission | Lets people | Default roles |
 |---|---|---|
-| `sanitation.view` | See inspections, findings, dust measurements, areas, checklists and profiles | Read-only (company-wide), supervisor, location administrator, company administrator, owner |
-| `sanitation.inspect` | Start, answer, complete and discard inspections; record findings and dust; start, close and reopen findings | Supervisor, location administrator, company administrator, owner |
-| `sanitation.clean` (30b) | Start and finish cleaning tasks, request compressed air and mark it done | Employee, supervisor, location administrator, company administrator, owner |
-| `sanitation.verify` (30b) | Verify cleaning and check areas after compressed-air cleaning | Supervisor, location administrator, company administrator, owner |
-| `sanitation.manage` (sensitive) | Facility profiles, zones and areas; the master schedule, one-off tasks, reassigning and cancelling, sanitation chemicals and approving compressed air. At company-wide scope, also checklists. | Location administrator, company administrator, owner |
+| `sanitation.view` | See inspections, findings, dust measurements, cleaning, spills, concerns, pest devices, samples, areas, checklists and profiles | Read-only (company-wide), supervisor, location administrator, company administrator, owner |
+| `sanitation.inspect` | Start, answer, complete and discard inspections; record findings and dust; start, close and reopen findings; pest checks and samples; review concerns and record findings from spills (30c) | Supervisor, location administrator, company administrator, owner |
+| `sanitation.clean` (30b) | Start and finish cleaning tasks, request compressed air and mark it done; clean up spills (30c) | Employee, supervisor, location administrator, company administrator, owner |
+| `sanitation.verify` (30b) | Verify cleaning and check areas after compressed-air cleaning; verify and close spills (30c) | Supervisor, location administrator, company administrator, owner |
+| `sanitation.manage` (sensitive) | Facility profiles, zones and areas; the master schedule, one-off tasks, reassigning and cancelling, sanitation chemicals, approving compressed air, pest devices and QR stickers (30c). At company-wide scope, also checklists. | Location administrator, company administrator, owner |
 
-Role templates: read-only, supervisor, safety manager and company administrator; 30b adds standard user (view and clean). The employee role also gets view and clean at its locations, so cleaners can work their tasks.
+Role templates: read-only, supervisor, safety manager and company administrator; 30b adds standard user (view and clean). The employee role also gets view and clean at its locations, so cleaners can work their tasks. Anyone with a right beyond viewing at a location can report a spill or a concern there.
 
 ## Files
 
@@ -99,13 +118,15 @@ Role templates: read-only, supervisor, safety manager and company administrator;
 - **Pages and components:** `src/app/(back)/sanitation/` (overview, inspections, findings, dust, zones and areas, checklists, facility profiles, photo routes and actions) and `src/components/sanitation/`.
 - **30b database:** `20261230100000_s30b_sanitation_cleaning.sql`: sanitation chemicals, schedules, cleaning tasks, verifications and compressed-air requests; the workflow functions for each; the guards extended to them (verifications kept as recorded, verified, closed and cancelled tasks and finished requests can't change, linked chemicals, equipment, LOTO procedures and people must be the company's); and the `sanitation.clean` and `sanitation.verify` permissions and grants.
 - **30b server and pages:** `src/lib/forgeSanitationCleaning.ts` (loaders, choices, overview figures and the hourly run), `src/lib/forgeSanitationSchedulePage.ts`, `src/app/api/sanitation/cron/route.ts`, the `tasks`, `schedule`, `chemicals` and `air` pages, the task photo route, and `src/components/sanitation/CleaningForms.tsx`. The cron job is listed in `scripts/forge-cron-jobs.json`.
+- **30c database:** `20261231100000_s30c_sanitation_field.sql`: spills, concerns, pest devices, pest checks and environmental samples; their workflow functions; where a finding came from; the guards extended to them (closed spills and dealt-with concerns can't change, pest checks and sample results kept as recorded, linked devices and areas must be at the same location); and the `sanitation_area` and `pest_device` QR targets.
+- **30c server and pages:** `src/lib/forgeSanitationField.ts` (loaders, overview figures, QR codes), the `spills`, `concerns`, `pests`, `samples` and `areas/[id]` pages, the report photo route, and `src/components/sanitation/ReportForms.tsx`. The scan menu changes are in `forgeScanRules.ts`, `forgeScanContext.ts`, `forgeQr.ts`, `forgeQrDestination.ts`, `ScanMenu.tsx`, `ScanPageShell.tsx` and `(back)/qr/actions.ts`.
 - **Elsewhere:** corrective actions link back to their sanitation finding (`forgeCapaSourceLink.ts`), and the storage driver knows the new bucket.
 
 ## Tests
 
 Run from `apps/web`:
 
-- **Rules:** `node --experimental-strip-types --test tests/port-s30-sanitation-rules.test.cjs` (19 tests, 5 of them for 30b: frequency steps, skipped periods, task states, independent verification and compressed-air checks).
+- **Rules:** `node --experimental-strip-types --test tests/port-s30-sanitation-rules.test.cjs` (23 tests; 5 for 30b: frequency steps, skipped periods, task states, independent verification and compressed-air checks; 4 for 30c: spill and concern moves, pest severities and due devices, failed samples).
 - **Database:** `node --experimental-strip-types tests/port-s30-sanitation-db.cjs` (14 groups). Covers:
   - The built-in checklists, facility profiles, zones and areas.
   - Checklist checks and versions, the inspection lifecycle, and the database's score matching the page's.
@@ -125,3 +146,5 @@ Run from `apps/web`:
   - One-off tasks, cancelling, archiving; compressed-air checks, denial and the done-then-checked order.
   - The guards, no direct access, and the permissions and grants.
 - **30b browser:** `SMOKE_BASE_URL=http://localhost:3000 npx playwright test tests/port-s30b-sanitation.spec.cjs --reporter=line --workers=1` (6 tests). Covers a sanitation chemical, a due schedule entry made into one task, lockout before starting, a signed finish, a failed verification with a finding and corrective action then a passed reclean with an ATP reading, a compressed-air request approved only after the ignition checks, and an employee who sees cleaning but can't change the schedule (and the hourly run refusing a call without its secret).
+- **30c database:** `node --experimental-strip-types tests/port-s30c-sanitation-db.cjs` (5 groups). Covers spills (forward-only moves, one finding with its source and photos), concerns (notes to resolve or dismiss, made a finding, then done), pest devices and checks (numbering, next check, severities, kept as recorded), samples (result once, failure severities, cancel with a reason), and the guards and no direct access.
+- **30c browser:** `SMOKE_BASE_URL=http://localhost:3000 npx playwright test tests/port-s30c-sanitation.spec.cjs --reporter=line --workers=1` (6 tests). Covers an employee reporting and cleaning a spill from the area page and a manager verifying, recording a finding and closing it; a concern made into a finding; a pest device whose QR scan opens its check and high activity opening a finding; an area QR offering the area actions; a failed swab in a food-contact zone; and the overview figures.

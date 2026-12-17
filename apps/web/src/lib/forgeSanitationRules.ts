@@ -518,3 +518,95 @@ export const airMissing = (checks: Partial<Record<AirCheckKey, boolean>>) =>
 
 export const airMoves = (status: string): ('approve' | 'deny' | 'complete' | 'verify' | 'cancel')[] =>
   status === 'requested' ? ['approve', 'deny', 'cancel'] : status === 'approved' ? ['complete', 'cancel'] : status === 'completed' ? ['verify'] : []
+
+// ---------------------------------------------------------------------------
+// Port slice 30c: spills, concern reports, pest devices and checks, environmental samples
+// ---------------------------------------------------------------------------
+
+export type SpillStatus = 'reported' | 'cleanup_in_progress' | 'cleaned' | 'verified' | 'closed'
+
+export const SPILL_STATUS_LABELS: Record<SpillStatus, string> = {
+  reported: 'Reported',
+  cleanup_in_progress: 'Clean-up in progress',
+  cleaned: 'Cleaned',
+  verified: 'Verified',
+  closed: 'Closed'
+}
+
+export type SpillMove = 'start' | 'cleaned' | 'verify' | 'close'
+
+/** Forward-only moves (same as forge_sanitation_spill_move); clean-up moves need clean, verify and close need verify. */
+export const spillMoves = (status: string): SpillMove[] =>
+  status === 'reported' ? ['start', 'cleaned'] : status === 'cleanup_in_progress' ? ['cleaned'] : status === 'cleaned' ? ['verify'] : status === 'verified' ? ['close'] : []
+
+export const spillMoveRight = (move: SpillMove): 'clean' | 'verify' => (move === 'verify' || move === 'close' ? 'verify' : 'clean')
+
+export const SPILL_HAZARDS = [
+  { key: 'slip_fall_hazard', label: 'Slip or fall hazard' },
+  { key: 'dust_hazard', label: 'Combustible dust hazard' },
+  { key: 'contamination_concern', label: 'Possible product contamination' },
+  { key: 'pest_concern', label: 'Could attract pests' }
+] as const
+
+export const CONCERN_TYPES = {
+  dust: 'Dust',
+  grain_spill: 'Grain spill',
+  pest: 'Pests',
+  chemical: 'Chemical',
+  trash: 'Trash',
+  equipment: 'Equipment',
+  water: 'Water or leaks',
+  drain: 'Drains',
+  food_contamination: 'Food contamination',
+  foreign_material: 'Foreign material',
+  employee_gmp: 'Employee practices (GMP)',
+  grounds: 'Grounds',
+  other: 'Other'
+} as const
+
+export type ConcernStatus = 'open' | 'in_review' | 'resolved' | 'dismissed' | 'converted'
+
+export const CONCERN_STATUS_LABELS: Record<ConcernStatus, string> = {
+  open: 'Open',
+  in_review: 'In review',
+  resolved: 'Resolved',
+  dismissed: 'Dismissed',
+  converted: 'Made a finding'
+}
+
+export const concernMoves = (status: string): ('review' | 'resolve' | 'dismiss' | 'convert')[] =>
+  status === 'open' ? ['review', 'resolve', 'dismiss', 'convert'] : status === 'in_review' ? ['resolve', 'dismiss', 'convert'] : []
+
+export const DEVICE_TYPES = {
+  trap: 'Trap',
+  bait_station: 'Bait station',
+  light_trap: 'Insect light trap',
+  glue_board: 'Glue board',
+  monitor: 'Monitor',
+  other: 'Other'
+} as const
+
+export const TARGET_PESTS = { rodent: 'Rodents', insect: 'Insects', bird: 'Birds', other: 'Other' } as const
+
+export const PEST_FREQUENCIES = { daily: 'Daily', weekly: 'Weekly', biweekly: 'Every 2 weeks', monthly: 'Monthly', quarterly: 'Quarterly' } as const
+
+export const ACTIVITY_LEVELS = { none: 'None', low: 'Low', moderate: 'Moderate', high: 'High' } as const
+
+export type ActivityLevel = keyof typeof ACTIVITY_LEVELS
+
+/** The finding a pest check opens (same as forge_sanitation_pest_severity), or null. */
+export const pestSeverity = ({ activity, nesting, productExposure }: { activity: string; nesting?: boolean; productExposure?: boolean }): Severity | null =>
+  productExposure ? 'critical' : activity === 'high' || nesting ? 'major' : activity === 'moderate' ? 'minor' : null
+
+/** A device's check is due (active, not archived, next check passed). */
+export const deviceDue = (device: { status: string; next_check_at: string | null }, now = new Date()) =>
+  device.status === 'active' && Boolean(device.next_check_at) && new Date(device.next_check_at as string).getTime() <= now.getTime()
+
+export const SAMPLE_TYPES = { atp: 'ATP', swab: 'Micro swab', air: 'Air', water: 'Water', product: 'Product', other: 'Other' } as const
+
+export type SampleStatus = 'pending' | 'passed' | 'failed' | 'cancelled'
+
+export const SAMPLE_STATUS_LABELS: Record<SampleStatus, string> = { pending: 'Awaiting result', passed: 'Passed', failed: 'Failed', cancelled: 'Cancelled' }
+
+/** The default finding severity for a failed sample: critical in a food-contact zone, major otherwise. */
+export const sampleFailSeverity = (foodContactZone: boolean): Severity => (foodContactZone ? 'critical' : 'major')

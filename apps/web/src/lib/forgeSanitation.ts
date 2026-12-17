@@ -534,6 +534,15 @@ export const photoLocation = async (organizationId: string, path: string) => {
     return (data?.location_id as string) || null
   }
 
+  // Port slice 30c: field report photos (uploaded before the report is saved); findings made from a report share them.
+  if (parts[1] === 'reports') {
+    for (const table of ['forge_sanitation_spills', 'forge_sanitation_concerns', 'forge_sanitation_pest_checks', 'forge_sanitation_samples', 'forge_sanitation_findings']) {
+      const { data } = await db().from(table).select('location_id').eq('organization_id', organizationId).contains('photos', [path]).limit(1).maybeSingle()
+
+      if (data?.location_id) return data.location_id as string
+    }
+  }
+
   return null
 }
 

@@ -234,3 +234,42 @@ test('compressed-air approval needs the ignition checks', () => {
   assert.deepEqual(rules.airMoves('completed'), ['verify'])
   assert.deepEqual(rules.airMoves('verified'), [])
 })
+
+// Port slice 30c
+
+test('spills move forward only, verify and close need verify', () => {
+  assert.deepEqual(rules.spillMoves('reported'), ['start', 'cleaned'])
+  assert.deepEqual(rules.spillMoves('cleanup_in_progress'), ['cleaned'])
+  assert.deepEqual(rules.spillMoves('cleaned'), ['verify'])
+  assert.deepEqual(rules.spillMoves('verified'), ['close'])
+  assert.deepEqual(rules.spillMoves('closed'), [])
+  assert.equal(rules.spillMoveRight('cleaned'), 'clean')
+  assert.equal(rules.spillMoveRight('close'), 'verify')
+})
+
+test('concerns: 13 types, moves until dealt with', () => {
+  assert.equal(Object.keys(rules.CONCERN_TYPES).length, 13)
+  assert.deepEqual(rules.concernMoves('open'), ['review', 'resolve', 'dismiss', 'convert'])
+  assert.deepEqual(rules.concernMoves('in_review'), ['resolve', 'dismiss', 'convert'])
+  assert.deepEqual(rules.concernMoves('converted'), [])
+})
+
+test('pest activity severity and device due', () => {
+  assert.equal(rules.pestSeverity({ activity: 'low', productExposure: true }), 'critical')
+  assert.equal(rules.pestSeverity({ activity: 'high' }), 'major')
+  assert.equal(rules.pestSeverity({ activity: 'low', nesting: true }), 'major')
+  assert.equal(rules.pestSeverity({ activity: 'moderate' }), 'minor')
+  assert.equal(rules.pestSeverity({ activity: 'low' }), null)
+  assert.equal(rules.pestSeverity({ activity: 'none' }), null)
+  const now = new Date('2026-03-04T12:00:00Z')
+
+  assert.equal(rules.deviceDue({ status: 'active', next_check_at: '2026-03-04T11:00:00Z' }, now), true)
+  assert.equal(rules.deviceDue({ status: 'inactive', next_check_at: '2026-03-04T11:00:00Z' }, now), false)
+  assert.equal(rules.deviceDue({ status: 'active', next_check_at: null }, now), false)
+})
+
+test('failed samples', () => {
+  assert.equal(rules.sampleFailSeverity(true), 'critical')
+  assert.equal(rules.sampleFailSeverity(false), 'major')
+  assert.equal(Object.keys(rules.SAMPLE_TYPES).length, 6)
+})

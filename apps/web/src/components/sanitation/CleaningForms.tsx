@@ -33,7 +33,7 @@ type ChemicalChoice = Choice & { food_contact_approved: boolean; concentration: 
 
 const label = 'flex flex-col gap-1 text-sm font-medium'
 
-const Check = ({ checked, onChange, children, name }: { checked: boolean; onChange: (value: boolean) => void; children: React.ReactNode; name?: string }) => (
+export const Check = ({ checked, onChange, children, name }: { checked: boolean; onChange: (value: boolean) => void; children: React.ReactNode; name?: string }) => (
   <label className='flex items-center gap-2 text-sm'>
     <input type='checkbox' name={name} checked={checked} onChange={event => onChange(event.target.checked)} />
     {children}
@@ -41,7 +41,7 @@ const Check = ({ checked, onChange, children, name }: { checked: boolean; onChan
 )
 
 /** A local datetime-local value for an ISO instant (in the browser's time zone). */
-const localInput = (iso: string | null | undefined) => {
+export const localInput = (iso: string | null | undefined) => {
   if (!iso) return ''
   const date = new Date(iso)
 
@@ -50,7 +50,7 @@ const localInput = (iso: string | null | undefined) => {
   return new Date(date.getTime() - date.getTimezoneOffset() * 60000).toISOString().slice(0, 16)
 }
 
-const toIso = (local: string) => (local ? new Date(local).toISOString() : '')
+export const toIso = (local: string) => (local ? new Date(local).toISOString() : '')
 
 /** Typed name or drawn signature, as the inspection runner takes it. */
 const SignatureBlock = ({ who, defaultName, onChange }: { who: string; defaultName: string; onChange: (signature: Signature | null) => void }) => {
@@ -96,7 +96,7 @@ const SignatureBlock = ({ who, defaultName, onChange }: { who: string; defaultNa
   )
 }
 
-const PhotoPicker = ({ url, photos, onChange, label: text, name }: { url: string; photos: string[]; onChange: (photos: string[]) => void; label: string; name: string }) => {
+export const PhotoPicker = ({ url, photos, onChange, label: text, name }: { url: string; photos: string[]; onChange: (photos: string[]) => void; label: string; name: string }) => {
   const [uploading, setUploading] = useState(false)
 
   return (

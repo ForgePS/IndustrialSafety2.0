@@ -58,7 +58,14 @@ const ICONS: Record<ScanActionId, IconType> = {
   mfg_startup_check: TbClipboardCheck,
   mfg_safety_stop: TbAlertTriangle,
   supply_request: TbPackage,
-  supply_request_status: TbHistory
+  supply_request_status: TbHistory,
+  sanitation_inspect: TbClipboardCheck,
+  sanitation_dust: TbClipboardList,
+  sanitation_spill: TbAlertTriangle,
+  sanitation_concern: TbAlertTriangle,
+  sanitation_area_record: TbExternalLink,
+  sanitation_pest_check: TbClipboardCheck,
+  sanitation_pest_record: TbHistory
 }
 
 /** ?next= key for actions that live on their own scan page. */

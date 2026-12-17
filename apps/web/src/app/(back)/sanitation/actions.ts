@@ -1,6 +1,7 @@
 'use server'
 
 import { revalidatePath } from 'next/cache'
+import { createServiceRoleClient } from '@repo/supabase/server'
 
 import { writeForgeAudit } from '@/lib/forgeAudit'
 import { createCapaForSource } from '@/lib/forgeCapaCreate'
@@ -17,12 +18,17 @@ import {
 } from '@/lib/forgeSanitation'
 import type { Finding } from '@/lib/forgeSanitation'
 import { loadAirRequest, loadSchedule, loadTask, noticeNewTasks } from '@/lib/forgeSanitationCleaning'
+import { loadConcern, loadPestDevice, loadSample, loadSpill } from '@/lib/forgeSanitationField'
 import { queueSanitationNotice, sanitationManagersAt } from '@/lib/forgeSanitationNotify'
 import {
   AIR_CHECKS,
   airMissing,
   AREA_TYPES,
   CHEMICAL_PURPOSES,
+  CONCERN_TYPES,
+  concernMoves,
+  spillMoveRight,
+  spillMoves,
   FREQUENCIES,
   canCancelTask,
   canStartTask,
@@ -39,7 +45,7 @@ import {
   text,
   uuidOrNull
 } from '@/lib/forgeSanitationRules'
-import type { FindingStatus, Severity } from '@/lib/forgeSanitationRules'
+import type { FindingStatus, Severity, SpillMove } from '@/lib/forgeSanitationRules'
 import { sanitationSession } from '@/lib/forgeSanitationServer'
 import type { SanitationSession } from '@/lib/forgeSanitationServer'
 
@@ -1137,4 +1143,518 @@ export const moveAir = async (id: string, action: AirMove, values: { note: strin
   refresh()
 
   return { message: { approve: 'Approved.', deny: 'Denied.', complete: 'Marked done; the area now needs checking.', verify: 'Area checked.', cancel: 'Cancelled.' }[action] }
+}
+
+// ---------------------------------------------------------------------------
+// Port slice 30c: spills, concern reports, pest devices and checks, environmental samples
+// ---------------------------------------------------------------------------
+
+/** Anyone with a sanitation right beyond viewing at the location can report a spill or a concern. */
+const canReport = (who: SanitationSession, locationId: string | null) =>
+  covers(who.rights.inspect, locationId) || covers(who.rights.clean, locationId) || covers(who.rights.verify, locationId) || covers(who.rights.manage, locationId)
+
+const ownPhotos = (who: SanitationSession, photos: unknown) =>
+  (Array.isArray(photos) ? photos : []).filter(path => typeof path === 'string' && path.startsWith(`${who.organizationId}/reports/${who.userId}/`)).slice(0, 10) as string[]
+
+/** The location for a report: the area's, when one is chosen. Returns an error message instead when the area is gone. */
+const placeOf = async (who: SanitationSession, locationId: string, areaId: string) => {
+  if (uuidOrNull(areaId)) {
+    const area = await loadArea(who.organizationId, areaId)
+
+    if (!area || area.archived_at) return { error: 'That area wasn’t found.' }
+
+    return { locationId: area.location_id as string, areaId: area.id as string }
+  }
+
+  return { locationId: uuidOrNull(locationId), areaId: null }
+}
+
+const isoOrNull = (value: string | null | undefined) => {
+  const date = value ? new Date(value) : null
+
+  return date && !Number.isNaN(date.getTime()) ? date.toISOString() : null
+}
+
+export type SpillValues = {
+  location_id: string
+  area_id: string
+  asset_id: string
+  exact_location: string
+  product: string
+  estimated_quantity: string
+  cause: string
+  slip_fall_hazard: boolean
+  dust_hazard: boolean
+  contamination_concern: boolean
+  pest_concern: boolean
+  production_impact: string
+  photos: string[]
+}
+
+export const reportSpill = async (values: SpillValues): Promise<Result> => {
+  const who = await sanitationSession()
+
+  if (!who) return { error: NO_RIGHT }
+  const place = await placeOf(who, values.location_id, values.area_id)
+
+  if ('error' in place) return { error: place.error }
+  if (!canReport(who, place.locationId)) return { error: "You can't report a spill at that location." }
+
+  const data = {
+    location_id: place.locationId,
+    area_id: place.areaId,
+    asset_id: uuidOrNull(values.asset_id),
+    exact_location: text(values.exact_location, 500),
+    product: text(values.product, 300),
+    estimated_quantity: text(values.estimated_quantity, 120),
+    cause: text(values.cause, 4000),
+    slip_fall_hazard: Boolean(values.slip_fall_hazard),
+    dust_hazard: Boolean(values.dust_hazard),
+    contamination_concern: Boolean(values.contamination_concern),
+    pest_concern: Boolean(values.pest_concern),
+    production_impact: text(values.production_impact, 4000),
+    photos: ownPhotos(who, values.photos)
+  }
+
+  const result = await sanitationRpc('forge_sanitation_spill_report', { ...actor(who), p_data: data }, 'Unable to report the spill.')
+
+  if (result.error) return { error: result.error }
+  const saved = result.data as { id: string; spill_number: string; location_id: string }
+
+  await audit(who, 'sanitation_spill.reported', 'forge_sanitation_spills', saved.id, data)
+  const hazards = [data.dust_hazard && 'combustible dust', data.contamination_concern && 'possible product contamination', data.slip_fall_hazard && 'slip hazard'].filter(Boolean)
+
+  await notifyManagers(who, saved.location_id, 'sanitation.spill_reported', { type: 'sanitation_spill', id: saved.id }, {
+    title: `Spill ${saved.spill_number}: ${data.product}`,
+    body: `${data.estimated_quantity ? data.estimated_quantity + ' ' : ''}reported${data.exact_location ? ' at ' + data.exact_location : ''}.${hazards.length ? ' Hazards: ' + hazards.join(', ') + '.' : ''}`,
+    link: `/sanitation/spills/${saved.id}`
+  })
+  refresh()
+
+  return { id: saved.id, message: `Spill ${saved.spill_number} reported.` }
+}
+
+export const moveSpill = async (id: string, move: SpillMove, note: string): Promise<Result> => {
+  const who = await sanitationSession()
+  const spill = who && isUuid(id) ? await loadSpill(who.organizationId, id) : null
+
+  if (!who || !spill) return { error: NOT_FOUND }
+  if (!spillMoves(spill.status).includes(move)) return { error: 'That step isn’t available for this spill.' }
+  const right = spillMoveRight(move)
+  const rights = rightsAt(who.rights, spill.location_id)
+
+  if (!(right === 'clean' ? rights.clean || rights.verify || rights.manage : rights.verify || rights.manage)) return { error: NO_RIGHT }
+  const result = await sanitationRpc('forge_sanitation_spill_move', { ...actor(who), p_id: id, p_action: move, p_note: text(note, 2000) }, 'Unable to update the spill.')
+
+  if (result.error) return { error: result.error }
+  await audit(who, 'sanitation_spill.' + move, 'forge_sanitation_spills', id, { note: text(note, 2000) })
+  refresh()
+
+  return { message: { start: 'Clean-up started.', cleaned: 'Marked cleaned; it now needs verifying.', verify: 'Clean-up verified.', close: 'Spill closed.' }[move] }
+}
+
+export const spillFinding = async (id: string, severity: string): Promise<Result> => {
+  const who = await sanitationSession()
+  const spill = who && isUuid(id) ? await loadSpill(who.organizationId, id) : null
+
+  if (!who || !spill) return { error: NOT_FOUND }
+  if (!rightsAt(who.rights, spill.location_id).inspect) return { error: NO_RIGHT }
+  const level = pick(severity, Object.keys(SEVERITY_LABELS), 'major')
+  const result = await sanitationRpc('forge_sanitation_spill_finding', { ...actor(who), p_id: id, p_severity: level }, 'Unable to record the finding.')
+
+  if (result.error) return { error: result.error }
+  const saved = result.data as { id: string; finding_number: string }
+
+  await audit(who, 'sanitation_spill.finding', 'forge_sanitation_spills', id, { finding_id: saved.id, severity: level })
+  const warning = await followUpFindings(who, [saved.id], `spill ${spill.spill_number}`)
+
+  refresh()
+
+  return { id: saved.id, message: `Finding ${saved.finding_number} recorded.`, warning }
+}
+
+export type ConcernValues = { location_id: string; area_id: string; concern_type: string; description: string; photos: string[] }
+
+export const reportConcern = async (values: ConcernValues): Promise<Result> => {
+  const who = await sanitationSession()
+
+  if (!who) return { error: NO_RIGHT }
+  const place = await placeOf(who, values.location_id, values.area_id)
+
+  if ('error' in place) return { error: place.error }
+  if (!canReport(who, place.locationId)) return { error: "You can't report a concern at that location." }
+
+  const data = {
+    location_id: place.locationId,
+    area_id: place.areaId,
+    concern_type: pick(values.concern_type, Object.keys(CONCERN_TYPES), 'other'),
+    description: text(values.description, 4000),
+    photos: ownPhotos(who, values.photos)
+  }
+
+  const result = await sanitationRpc('forge_sanitation_concern_report', { ...actor(who), p_data: data }, 'Unable to report the concern.')
+
+  if (result.error) return { error: result.error }
+  const saved = result.data as { id: string; concern_number: string; location_id: string }
+
+  await audit(who, 'sanitation_concern.reported', 'forge_sanitation_concerns', saved.id, data)
+  await notifyManagers(who, saved.location_id, 'sanitation.concern_reported', { type: 'sanitation_concern', id: saved.id }, {
+    title: `Sanitation concern ${saved.concern_number}: ${CONCERN_TYPES[data.concern_type as keyof typeof CONCERN_TYPES]}`,
+    body: (data.description || '').slice(0, 300),
+    link: `/sanitation/concerns/${saved.id}`
+  })
+  refresh()
+
+  return { id: saved.id, message: `Concern ${saved.concern_number} reported. Thank you.` }
+}
+
+export const moveConcern = async (id: string, action: 'review' | 'resolve' | 'dismiss' | 'convert', note: string, severity: string): Promise<Result> => {
+  const who = await sanitationSession()
+  const concern = who && isUuid(id) ? await loadConcern(who.organizationId, id) : null
+
+  if (!who || !concern) return { error: NOT_FOUND }
+  if (!rightsAt(who.rights, concern.location_id).inspect) return { error: NO_RIGHT }
+  if (!concernMoves(concern.status).includes(action)) return { error: 'This concern has already been dealt with.' }
+  const level = action === 'convert' ? pick(severity, Object.keys(SEVERITY_LABELS), 'minor') : null
+
+  const result = await sanitationRpc(
+    'forge_sanitation_concern_move',
+    { ...actor(who), p_id: id, p_action: action, p_note: text(note, 2000), p_severity: level },
+    'Unable to update the concern.'
+  )
+
+  if (result.error) return { error: result.error }
+  await audit(who, 'sanitation_concern.' + action, 'forge_sanitation_concerns', id, { note: text(note, 2000), severity: level })
+  let warning: string | undefined
+  const saved = result.data as { id?: string; finding_number?: string }
+
+  if (action === 'convert' && saved?.id) warning = await followUpFindings(who, [saved.id], `concern ${concern.concern_number}`)
+
+  if (action !== 'review' && concern.reported_by && concern.reported_by !== who.userId)
+    await queueSanitationNotice({
+      organizationId: who.organizationId,
+      eventType: 'sanitation.concern_closed',
+      resource: { type: 'sanitation_concern', id },
+      notice: {
+        title: `Your sanitation concern ${concern.concern_number} was ${action === 'convert' ? 'recorded as a finding' : action === 'resolve' ? 'resolved' : 'reviewed and dismissed'}`,
+        body: text(note, 2000) || '',
+        link: `/sanitation/concerns/${id}`
+      },
+      recipients: [concern.reported_by],
+      actorUserId: who.userId
+    })
+  refresh()
+
+  return {
+    id: saved?.id,
+    message: { review: 'Marked in review.', resolve: 'Resolved.', dismiss: 'Dismissed.', convert: `Finding ${saved?.finding_number || ''} recorded.` }[action],
+    warning
+  }
+}
+
+export type PestDeviceValues = {
+  location_id: string
+  zone_id: string
+  area_id: string
+  device_number: string
+  device_type: string
+  target_pest: string
+  placement: string
+  vendor: string
+  service_frequency: string
+  next_check_at: string
+  status: string
+  notes: string
+}
+
+export const savePestDevice = async (id: string | null, values: PestDeviceValues): Promise<Result> => {
+  const who = await sanitationSession()
+
+  if (!who) return { error: NO_RIGHT }
+  let locationId: string | null
+
+  if (id) {
+    const device = isUuid(id) ? await loadPestDevice(who.organizationId, id) : null
+
+    if (!device || device.archived_at) return { error: NOT_FOUND }
+    locationId = device.location_id
+  } else {
+    const place = await placeOf(who, values.location_id, values.area_id)
+
+    if ('error' in place) return { error: place.error }
+    locationId = place.locationId
+  }
+
+  if (!covers(who.rights.manage, locationId)) return { error: NO_RIGHT }
+
+  const data = {
+    location_id: locationId,
+    zone_id: uuidOrNull(values.zone_id),
+    area_id: uuidOrNull(values.area_id),
+    device_number: text(values.device_number, 40),
+    device_type: values.device_type,
+    target_pest: values.target_pest,
+    placement: text(values.placement, 300),
+    vendor: text(values.vendor, 200),
+    service_frequency: values.service_frequency,
+    next_check_at: isoOrNull(values.next_check_at),
+    status: values.status === 'inactive' ? 'inactive' : 'active',
+    notes: text(values.notes, 2000)
+  }
+
+  const result = await sanitationRpc('forge_sanitation_pest_device_save', { ...actor(who), p_id: id, p_data: data }, 'Unable to save the device.')
+
+  if (result.error) return { error: result.error }
+  const savedId = result.data as string
+
+  await audit(who, id ? 'sanitation_pest_device.updated' : 'sanitation_pest_device.created', 'forge_sanitation_pest_devices', savedId, data)
+  refresh()
+
+  return { id: savedId, message: id ? 'Device saved.' : 'Device added.' }
+}
+
+export const archivePestDevice = async (id: string): Promise<Result> => {
+  const who = await sanitationSession()
+  const device = who && isUuid(id) ? await loadPestDevice(who.organizationId, id) : null
+
+  if (!who || !device) return { error: NOT_FOUND }
+  if (!covers(who.rights.manage, device.location_id)) return { error: NO_RIGHT }
+  const result = await sanitationRpc('forge_sanitation_pest_device_archive', { ...actor(who), p_id: id }, 'Unable to remove the device.')
+
+  if (result.error) return { error: result.error }
+  await audit(who, 'sanitation_pest_device.archived', 'forge_sanitation_pest_devices', id, null)
+  refresh()
+
+  return { message: `Device ${device.device_number} removed.` }
+}
+
+export type PestCheckValues = {
+  device_id: string
+  location_id: string
+  area_id: string
+  activity_level: string
+  pest_category: string
+  species: string
+  number_observed: string
+  evidence: string
+  droppings: boolean
+  nesting: boolean
+  entry_point: string
+  product_exposure: boolean
+  service_performed: string
+  observed_at: string
+  photos: string[]
+}
+
+export const recordPestCheck = async (values: PestCheckValues): Promise<Result> => {
+  const who = await sanitationSession()
+
+  if (!who) return { error: NO_RIGHT }
+  let locationId: string | null
+  let areaId: string | null = null
+  const deviceId = uuidOrNull(values.device_id)
+
+  if (deviceId) {
+    const device = await loadPestDevice(who.organizationId, deviceId)
+
+    if (!device || device.archived_at) return { error: 'That pest device wasn’t found.' }
+    locationId = device.location_id
+  } else {
+    const place = await placeOf(who, values.location_id, values.area_id)
+
+    if ('error' in place) return { error: place.error }
+    locationId = place.locationId
+    areaId = place.areaId
+  }
+
+  if (!covers(who.rights.inspect, locationId)) return { error: "You can't record pest checks at that location." }
+  const count = String(values.number_observed ?? '').trim()
+
+  if (count !== '' && (!/^\d+$/.test(count) || Number(count) > 100000)) return { error: 'Enter the number seen as a whole number.' }
+
+  const data = {
+    device_id: deviceId,
+    location_id: locationId,
+    area_id: areaId,
+    activity_level: values.activity_level,
+    pest_category: values.activity_level === 'none' ? null : values.pest_category || null,
+    species: text(values.species, 120),
+    number_observed: count === '' ? null : Number(count),
+    evidence: text(values.evidence, 4000),
+    droppings: Boolean(values.droppings),
+    nesting: Boolean(values.nesting),
+    entry_point: text(values.entry_point, 300),
+    product_exposure: Boolean(values.product_exposure),
+    service_performed: text(values.service_performed, 2000),
+    observed_at: isoOrNull(values.observed_at),
+    photos: ownPhotos(who, values.photos)
+  }
+
+  const result = await sanitationRpc('forge_sanitation_pest_check', { ...actor(who), p_data: data }, 'Unable to record the check.')
+
+  if (result.error) return { error: result.error }
+  const saved = result.data as { id: string; finding_id: string | null; finding_number: string | null; severity: string | null }
+
+  await audit(who, 'sanitation_pest_check.recorded', 'forge_sanitation_pest_checks', saved.id, { ...data, finding_id: saved.finding_id })
+  const warning = saved.finding_id ? await followUpFindings(who, [saved.finding_id], 'pest check') : undefined
+
+  refresh()
+
+  return {
+    id: saved.id,
+    message: saved.finding_number
+      ? `Check recorded. ${SEVERITY_LABELS[saved.severity as Severity]} finding ${saved.finding_number} was opened.`
+      : 'Check recorded.',
+    warning
+  }
+}
+
+export type SampleValues = {
+  location_id: string
+  zone_id: string
+  area_id: string
+  sample_point: string
+  sample_type: string
+  test_name: string
+  laboratory: string
+  lot_batch: string
+  collected_at: string
+  notes: string
+}
+
+export const collectSample = async (values: SampleValues): Promise<Result> => {
+  const who = await sanitationSession()
+
+  if (!who) return { error: NO_RIGHT }
+  const place = await placeOf(who, values.location_id, values.area_id)
+
+  if ('error' in place) return { error: place.error }
+  if (!covers(who.rights.inspect, place.locationId)) return { error: "You can't record samples at that location." }
+
+  const data = {
+    location_id: place.locationId,
+    zone_id: uuidOrNull(values.zone_id),
+    area_id: place.areaId,
+    sample_point: text(values.sample_point, 300),
+    sample_type: values.sample_type,
+    test_name: text(values.test_name, 200),
+    laboratory: text(values.laboratory, 200),
+    lot_batch: text(values.lot_batch, 120),
+    collected_at: isoOrNull(values.collected_at),
+    notes: text(values.notes, 2000)
+  }
+
+  const result = await sanitationRpc('forge_sanitation_sample_collect', { ...actor(who), p_data: data }, 'Unable to record the sample.')
+
+  if (result.error) return { error: result.error }
+  const saved = result.data as { id: string; sample_number: string }
+
+  await audit(who, 'sanitation_sample.collected', 'forge_sanitation_samples', saved.id, data)
+  refresh()
+
+  return { id: saved.id, message: `Sample ${saved.sample_number} recorded. Enter the result when it comes back.` }
+}
+
+export type SampleResultValues = { outcome: string; result: string; result_units: string; detection_limit: string; notes: string; severity: string; photos: string[] }
+
+export const recordSampleResult = async (id: string, values: SampleResultValues): Promise<Result> => {
+  const who = await sanitationSession()
+  const sample = who && isUuid(id) ? await loadSample(who.organizationId, id) : null
+
+  if (!who || !sample) return { error: NOT_FOUND }
+  if (!rightsAt(who.rights, sample.location_id).inspect) return { error: NO_RIGHT }
+
+  const data = {
+    outcome: values.outcome,
+    result: text(values.result, 200),
+    result_units: text(values.result_units, 64),
+    detection_limit: text(values.detection_limit, 64),
+    notes: text(values.notes, 2000),
+    severity: values.outcome === 'failed' && values.severity ? pick(values.severity, Object.keys(SEVERITY_LABELS), 'major') : null,
+    photos: ownPhotos(who, values.photos)
+  }
+
+  const result = await sanitationRpc('forge_sanitation_sample_result', { ...actor(who), p_id: id, p_data: data }, 'Unable to record the result.')
+
+  if (result.error) return { error: result.error }
+  const saved = result.data as { status: string; finding_id: string | null; finding_number: string | null; severity: string | null }
+
+  await audit(who, 'sanitation_sample.' + saved.status, 'forge_sanitation_samples', id, { ...data, finding_id: saved.finding_id })
+  const warning = saved.finding_id ? await followUpFindings(who, [saved.finding_id], `sample ${sample.sample_number}`) : undefined
+
+  // Critical findings already notify managers through followUpFindings.
+  if (saved.status === 'failed' && saved.severity !== 'critical')
+    await notifyManagers(who, sample.location_id, 'sanitation.sample_failed', { type: 'sanitation_sample', id }, {
+      title: `Environmental sample failed: ${sample.sample_number}`,
+      body: `${sample.sample_point}: ${data.result}${data.result_units ? ' ' + data.result_units : ''}. Finding ${saved.finding_number} was opened.`,
+      link: `/sanitation/samples/${id}`
+    })
+  refresh()
+
+  return {
+    message:
+      saved.status === 'failed'
+        ? `Failed. ${SEVERITY_LABELS[saved.severity as Severity]} finding ${saved.finding_number} was opened.`
+        : saved.status === 'passed'
+          ? 'Passed.'
+          : 'Sample cancelled.',
+    warning
+  }
+}
+
+/**
+ * A QR sticker for a sanitation area or pest device (port slice 30c). Scanning opens the scan menu, whose sanitation
+ * actions need a sign-in, so the code is signed-in only. Made by whoever manages sanitation at the location.
+ */
+export const createSanitationQr = async (targetType: 'sanitation_area' | 'pest_device', targetId: string): Promise<Result> => {
+  const who = await sanitationSession()
+
+  if (!who || !isUuid(targetId) || (targetType !== 'sanitation_area' && targetType !== 'pest_device')) return { error: NO_RIGHT }
+
+  const target =
+    targetType === 'sanitation_area'
+      ? await loadArea(who.organizationId, targetId).then(area => (area && !area.archived_at ? { location_id: area.location_id as string, name: area.name as string } : null))
+      : await loadPestDevice(who.organizationId, targetId).then(device =>
+          device && !device.archived_at ? { location_id: device.location_id, name: `Pest device ${device.device_number}` } : null
+        )
+
+  if (!target) return { error: NOT_FOUND }
+  if (!covers(who.rights.manage, target.location_id)) return { error: NO_RIGHT }
+  const supabase = createServiceRoleClient() as any
+  const { data: qrNumber, error: numberError } = await supabase.rpc('next_forge_qr_number', { p_organization_id: who.organizationId })
+
+  if (numberError || !qrNumber) return { error: 'The QR code could not be numbered.' }
+
+  const { data: qr, error } = await supabase
+    .from('forge_qr_codes')
+    .insert({
+      organization_id: who.organizationId,
+      qr_number: qrNumber,
+      name: `Sanitation: ${target.name}`.slice(0, 200),
+      status: 'active',
+      target_type: targetType,
+      target_id: targetId,
+      default_action: 'scan_menu',
+      access_mode: 'signed_in',
+      action_config: { reportIssue: false, markOutOfService: false, returnToService: false, history: false, lotoView: false },
+      created_by: who.userId,
+      updated_by: who.userId
+    })
+    .select('id, qr_number')
+    .single()
+
+  if (error || !qr) return { error: 'The QR code could not be made.' }
+  await supabase.from('forge_creator_audit_log').insert({
+    actor_user_id: who.userId,
+    organization_id: who.organizationId,
+    action: 'qr.created',
+    entity_type: 'managed_qr_code',
+    entity_id: qr.id,
+    before_value: null,
+    after_value: { target_type: targetType, target_id: targetId, access_mode: 'signed_in' }
+  })
+  refresh()
+  revalidatePath('/qr')
+
+  return { id: qr.id, message: `QR code ${qr.qr_number} made.` }
 }
