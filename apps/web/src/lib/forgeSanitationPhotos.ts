@@ -5,7 +5,7 @@ import { NextResponse } from 'next/server'
 import { ISSUE_PHOTO_MAX_BYTES, sniffImageType } from '@/lib/forgeScanIssues'
 import { SANITATION_BUCKET } from '@/lib/forgeSanitation'
 import { FORM_OVERHEAD_BYTES, readFormCapped } from '@/lib/forgeUploadBody'
-import { storage } from '@/lib/platform/storage'
+import { storage, type StorageBucket } from '@/lib/platform/storage'
 
 /**
  * Port slice 30a: inspection and dust photos. Server actions are capped at 1 MB, so a photo is uploaded first to
@@ -38,9 +38,9 @@ export const storeSanitationPhoto = async (folder: string, request: Request) => 
   return NextResponse.json({ path, type, size: bytes.byteLength })
 }
 
-/** A short-lived link to one photo, after the caller checked the person may see its record. */
-export const sanitationPhotoRedirect = async (path: string) => {
-  const signed = await storage().createSignedUrl(SANITATION_BUCKET, path, 300)
+/** A short-lived link to one photo, after the caller checked the person may see its record (1.0 photos: their bucket). */
+export const sanitationPhotoRedirect = async (path: string, bucket: StorageBucket = SANITATION_BUCKET) => {
+  const signed = await storage().createSignedUrl(bucket, path, 300)
 
   if (!signed.url) return photoFail('Photo not found.', 404)
 

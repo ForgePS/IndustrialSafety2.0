@@ -49,7 +49,7 @@ const map = require('./forge1xMap.ts')
 const formRules = require('../../apps/web/src/lib/forgeFormImportRules.ts')
 const formSchema = require('../../apps/web/src/lib/forgeFormRules.ts')
 
-const MODULES = ['structure', 'users', 'personnel', 'incidents', 'osha', 'corrective_actions', 'forms', 'supplies', 'training', 'equipment', 'loto', 'scan', 'discipline']
+const MODULES = ['structure', 'users', 'personnel', 'incidents', 'osha', 'corrective_actions', 'forms', 'supplies', 'training', 'equipment', 'loto', 'scan', 'discipline', 'sanitation']
 
 /**
  * Counted apart in reports. Files belong to the incidents module when it's switched, photos (kept inside 1.0's
@@ -60,6 +60,8 @@ const COUNTED = [...MODULES, 'files', 'photos', 'certificates', 'training_people
 
 /** 1.0's document storage, which 2.0 keeps: files are recorded in 2.0 where 1.0 stored them (see storage.ts). */
 const LEGACY_DOCUMENTS_BUCKET = 'forge-1x-documents'
+/** The kinds 2.0 numbers sanitation records with (forge_sanitation_next_number); its counters move past copied numbers. */
+const SANITATION_NUMBER_KINDS = ['SAN', 'FND', 'DUST', 'CLN', 'CAIR', 'SPL', 'CON', 'EM']
 const DB_CONTAINER = process.env.FORGE_DB_CONTAINER || 'supabase_db_forge-industrial-safety-2-0'
 // The keys 1.0 reads a form's subject person from (platform-api industrial/form-subject.ts).
 const SUBJECT_PERSONNEL_ID_KEYS = ['personnelId', 'personnel_id', 'employeeId', 'employee_id', 'workerId', 'worker_id']
@@ -180,13 +182,16 @@ const loadSource = (db, tenantId) => {
   // Disciplinary actions on personnel files (port slice 29), when this 1.0 has them.
   const [hasDiscipline] = db.rows("select to_regclass('public.industrial_personnel_disciplinary_actions') is not null as ok")
   const disciplinaryActions = hasDiscipline?.ok ? db.rows(`select * from industrial_personnel_disciplinary_actions where tenant_id = ${t} order by action_date, created_at, id`) : []
+  // Sanitation (port slice 30), when this 1.0 has it.
+  const sanitation = loadSanitationSource(db, t)
 
   // Stored files records point at: incident attachments, training certificates, and photos kept as a document or a
   // storage key inside corrective actions, form answers and supply inspections (looked up for their size and state).
   const photos = [
     ...correctiveActions.flatMap(row => map.capaPhotoLists(map.unwrapPayload(row.source_payload)).flatMap(list => list.values)),
     ...formSubmissions.flatMap(photoCandidates),
-    ...supplies.supplyInspections.flatMap(map.supplyInspectionPhotos)
+    ...supplies.supplyInspections.flatMap(map.supplyInspectionPhotos),
+    ...sanitationPhotoValues(sanitation)
   ].map(map.readInlinePhoto)
   const documentIds = [
     ...new Set([
@@ -226,6 +231,7 @@ const loadSource = (db, tenantId) => {
     // Scan: QR links, their scan log and audit events, and where what they point at is.
     ...loadScanSource(db, t),
     disciplinaryActions,
+    ...sanitation,
     users: db.rows(`
       select u.id, u.primary_email::text as email, coalesce(nullif(p.display_name, ''), u.username, u.primary_email::text) as name,
              u.status as user_status, m.status as membership_status, m.updated_at, ai.provider_subject as subject,
@@ -330,6 +336,55 @@ const loadSupplySource = (db, t) => {
 
   return rows
 }
+
+/**
+ * Sanitation (port slice 30), when this 1.0 has it: every industrial_sanitation_* table but its number counters and
+ * screen settings, and 1.0's built-in checklists (no company), which inspections may have used.
+ */
+const SANITATION_SOURCE = {
+  sanProfiles: 'industrial_sanitation_facility_profiles',
+  sanZones: 'industrial_sanitation_zones',
+  sanAreas: 'industrial_sanitation_locations',
+  sanTemplates: 'industrial_sanitation_templates',
+  sanInspections: 'industrial_sanitation_inspections',
+  sanDust: 'industrial_sanitation_dust_measurements',
+  sanFindings: 'industrial_sanitation_findings',
+  sanChemicals: 'industrial_sanitation_chemicals',
+  sanSchedules: 'industrial_sanitation_master_schedule',
+  sanTasks: 'industrial_sanitation_cleaning_tasks',
+  sanVerifications: 'industrial_sanitation_verifications',
+  sanSpills: 'industrial_sanitation_spills',
+  sanPestDevices: 'industrial_sanitation_pest_devices',
+  sanPestChecks: 'industrial_sanitation_pest_findings',
+  sanSamples: 'industrial_sanitation_environmental_samples',
+  sanAir: 'industrial_sanitation_compressed_air_requests',
+  sanConcerns: 'industrial_sanitation_concern_reports'
+}
+
+const SANITATION_ORDER = { industrial_sanitation_dust_measurements: 'coalesce(measured_at, created_at), created_at, id' }
+
+const loadSanitationSource = (db, t) => {
+  const tables = Object.values(SANITATION_SOURCE)
+  const present = new Set(db.rows(`select t from unnest(array[${tables.map(lit).join(', ')}]) t where to_regclass('public.' || t) is not null`).map(row => row.t))
+  const rows = Object.fromEntries(
+    Object.entries(SANITATION_SOURCE).map(([key, table]) => [
+      key,
+      present.has(table) ? db.rows(`select to_jsonb(x) as row from ${table} x where tenant_id = ${t} order by ${SANITATION_ORDER[table] || 'created_at, id'}`).map(item => item.row) : []
+    ])
+  )
+
+  rows.sanBuiltinTemplates = present.has('industrial_sanitation_templates') ? db.rows('select to_jsonb(x) as row from industrial_sanitation_templates x where tenant_id is null order by created_at, id').map(item => item.row) : []
+
+  return rows
+}
+
+/** Every photo a 1.0 sanitation record keeps (answers, findings, dust, cleaning, spills, pests, samples, concerns). */
+const sanitationPhotoValues = source => [
+  ...source.sanInspections.flatMap(row => Object.values(map.sanitationResponses(row.responses_json, [], new Map()).photos).flat()),
+  ...[...source.sanFindings, ...source.sanDust, ...source.sanVerifications, ...source.sanSpills, ...source.sanPestChecks, ...source.sanConcerns].flatMap(row => map.jsonList(row.photos_json)),
+  ...source.sanTasks.flatMap(row => [...map.jsonList(row.before_photos_json), ...map.jsonList(row.after_photos_json)]),
+  ...source.sanSamples.flatMap(row => map.jsonList(row.attachments_json))
+]
 
 /**
  * Equipment, when this 1.0 has it: 1.0's equipment records (industrial_equipment). Its links to documents are counted:
@@ -496,6 +551,30 @@ const loadTarget = (db, organizationId) => {
     lotoNumbers: db.rows(`select procedure_number from forge_loto_procedures where organization_id = ${o}`).map(row => row.procedure_number),
     lotoSequence: Number(db.rows(`select next_value from forge_loto_sequences where organization_id = ${o}`)[0]?.next_value || 1),
     lotoProcedures: db.rows(`select id, asset_id, status from forge_loto_procedures where organization_id = ${o} and id in (select target_id from forge_legacy_links where organization_id = ${o} and target_table = 'forge_loto_procedures')`),
+    // Sanitation: where copied records are (by id), the numbers 2.0 used (as <kind>:<number>), profiles, zone and
+    // checklist codes, sanitation chemicals and the chemical inventory 1.0's chemicals are matched to.
+    sanPlaces: db.rows(
+      ['areas', 'zones', 'inspections', 'dust', 'findings', 'schedules', 'tasks', 'pest_devices'].map(table => `select id, location_id from forge_sanitation_${table} where organization_id = ${o}`).join(' union all ')
+    ),
+    sanNumbers: db.rows(
+      [
+        ['insp', 'inspections', 'inspection_number'],
+        ['fnd', 'findings', 'finding_number'],
+        ['dust', 'dust', 'measurement_number'],
+        ['task', 'tasks', 'task_number'],
+        ['spill', 'spills', 'spill_number'],
+        ['sample', 'samples', 'sample_number'],
+        ['air', 'air_requests', 'request_number'],
+        ['device', 'pest_devices', 'device_number']
+      ]
+        .map(([kind, table, column]) => `select '${kind}:' || lower(${column}) as key from forge_sanitation_${table} where organization_id = ${o}${table === 'pest_devices' ? ' and archived_at is null' : ''}`)
+        .join(' union all ')
+    ),
+    sanProfiles: db.rows(`select location_id, dust_threshold_in from forge_sanitation_profiles where organization_id = ${o}`),
+    sanZones: db.rows(`select id, location_id, code from forge_sanitation_zones where organization_id = ${o} and archived_at is null and code is not null`),
+    sanTemplates: db.rows(`select id, organization_id, code, archived_at from forge_sanitation_templates where organization_id = ${o} or organization_id is null`),
+    sanChemicals: db.rows(`select id, chemical_id from forge_sanitation_chemicals where organization_id = ${o} and archived_at is null`),
+    chemicals: db.rows(`select id, product_name, manufacturer from forge_chemicals where organization_id = ${o}`),
     trainingAssignmentKeys: db.rows(`select course_id, personnel_id, assigned_at from forge_training_assignments where organization_id = ${o}`).map(row => `${row.course_id}|${row.personnel_id}|${Date.parse(row.assigned_at)}`),
     // Where incidents copied before landed, for OSHA cases placed by their incident.
     // Copied incidents still Other with no refusal form: copies made before 1.0's medical refusals had a 2.0 type.
@@ -4120,6 +4199,707 @@ const buildPlan = ({ source, target, mapping, runId, operator, today }) => {
     )
   }
 
+  // ---- sanitation (port slice 30): set-up, checklists, inspections, findings, dust, cleaning, field reports ----------
+  // 1.0's sites are 2.0's locations and 1.0's sanitation "locations" its areas. Every record needs a 2.0 location: its
+  // area's, else its site's (or its schedule's, device's or task's). Records are copied as 1.0 holds them, closed ones
+  // too, with 1.0's numbers (a number 2.0 already used gets -1X-<id>). Photos are recorded as evidence on the record,
+  // where 1.0 stored them (or uploaded, for data URLs), and the record lists them as 1x:<evidence id>, which 2.0's
+  // sanitation photo link opens for anyone who may see the record.
+  {
+    const S = name => `industrial_sanitation_${name}`
+    const anything = Object.keys(SANITATION_SOURCE).some(key => source[key].length)
+    const where = new Map(target.sanPlaces.map(row => [row.id, row.location_id]))
+    const taken = new Set(target.sanNumbers.map(row => row.key))
+    const newNumbers = []
+    const userName = new Map(source.users.map(row => [String(row.id), map.text(row.name)]))
+    const personName = new Map(source.personnel.map(row => [String(row.id), map.text(row.display_name) || [row.first_name, row.last_name].filter(Boolean).join(' ')]))
+    const who = id => (id ? userTarget.get(String(id)) : null)
+    const actor = id => (who(id) ? raw(who(id)) : null)
+    const ids = {}
+
+    if (anything) sql.push("select set_config('forge.sanitation_workflow', 'on', true);")
+
+    // 2.0 id (and location) of a copied 1.0 sanitation row, from this run or an earlier one.
+    const copiedId = (name, id, targetTable) => (id ? ids[name]?.get(String(id)) || existing(S(name), String(id), targetTable) : null)
+    const locationOf = id => (id ? where.get(id) || null : null)
+
+    // The photos each kind of 1.0 record keeps, and the kind of 2.0 record they are evidence on.
+    const PHOTOS = {
+      inspections: row => [['sanitation_inspection', Object.values(map.sanitationResponses(row.responses_json, [], new Map()).photos).flat()]],
+      dust_measurements: row => [['sanitation_dust', map.jsonList(row.photos_json)]],
+      findings: row => [['sanitation_finding', map.jsonList(row.photos_json)]],
+      cleaning_tasks: row => [['sanitation_task', [...map.jsonList(row.before_photos_json), ...map.jsonList(row.after_photos_json)]]],
+      verifications: row => [['sanitation_task', map.jsonList(row.photos_json)]],
+      spills: row => [['sanitation_spill', map.jsonList(row.photos_json)]],
+      pest_findings: row => [['sanitation_pest_check', map.jsonList(row.photos_json)]],
+      environmental_samples: row => [['sanitation_sample', map.jsonList(row.attachments_json)]],
+      concern_reports: row => [['sanitation_concern', map.jsonList(row.photos_json)]]
+    }
+
+    /**
+     * One 1.0 row: counted, and its 2.0 id when it was copied before. A copied record's photos are counted again (and
+     * one 1.0 couldn't give before, now readable, is added to its evidence).
+     */
+    const before = (name, row, targetTable) => {
+      counts.sanitation.source += 1
+      const done = existing(S(name), row.id, targetTable)
+
+      if (done) {
+        counts.sanitation.copied += 1
+        if (!ids[name]) ids[name] = new Map()
+        ids[name].set(String(row.id), done)
+        const resourceId = name === 'verifications' ? copiedId('cleaning_tasks', row.cleaning_task_id, 'forge_sanitation_tasks') : done
+
+        for (const [resourceType, values] of PHOTOS[name]?.(row) || []) if (resourceId && values.length) copyPhotos({ module: 'sanitation', resourceType, resourceId, sourceTable: S(name), row, values, label: 'Photo from Forge 1.0' })
+      }
+
+      return done
+    }
+
+    const skip = (name, row, message) => {
+      problem('sanitation', S(name), row.id, `Not copied: ${message}.`)
+      counts.sanitation.skipped += 1
+    }
+
+    const added = (name, row, targetTable, id, location) => {
+      if (!ids[name]) ids[name] = new Map()
+      ids[name].set(String(row.id), id)
+      where.set(id, location)
+      link(S(name), row, targetTable, id)
+      counts.sanitation.toCopy += 1
+    }
+
+    // 2.0 checks numbers per kind; `taken` holds them as <kind>:<number>.
+    const free = kind => ({ has: number => taken.has(`${kind}:${number}`) })
+    const sanNumber = (kind, name, row, value, fallback) => {
+      const result = map.sanitationNumber(value, row.id, free(kind), fallback)
+
+      taken.add(`${kind}:${result.number.toLowerCase()}`)
+      newNumbers.push(result.number)
+      if (result.changed) problem('sanitation', S(name), row.id, `Its number ${map.text(value)} is already used in 2.0; it is ${result.number} there.`)
+
+      return result.number
+    }
+
+    /** Where a 1.0 record goes: its area's location, else its site's. */
+    const place = row => {
+      const area = copiedId('locations', row.location_id, 'forge_sanitation_areas')
+      const areaLocation = locationOf(area)
+
+      if (areaLocation) return { location: areaLocation, area }
+
+      return { location: (row.site_id && siteLocation.get(row.site_id)) || null, area: null }
+    }
+
+    /** A zone or record id kept only when it is at the same location (2.0 checks this). */
+    const sameLocation = (id, location) => (id && locationOf(id) === location ? id : null)
+
+    /** The record's photos as evidence; returns 1x:<evidence id> for each, up to `max`. */
+    const photosOf = (name, row, values, resourceType, resourceId, label, max) => {
+      const evidence = copyPhotos({ module: 'sanitation', resourceType, resourceId, sourceTable: S(name), row, values, label })
+
+      if (evidence.length > max) problem('sanitation', S(name), row.id, `It has ${evidence.length} photos; 2.0 shows the first ${max} on the record (all are kept as its evidence).`)
+
+      return evidence.slice(0, max).map(id => `1x:${id}`)
+    }
+
+    const textArray = list => raw(list.length ? `array[${list.map(lit).join(', ')}]::text[]` : "'{}'::text[]")
+    const uuidArray = list => raw(list.length ? `array[${list.map(lit).join(', ')}]::uuid[]` : "'{}'::uuid[]")
+
+    // Profiles: one per location. 2.0's own profile for a location is kept.
+    const profiled = new Map(target.sanProfiles.map(row => [row.location_id, Number(row.dust_threshold_in)]))
+
+    for (const row of source.sanProfiles) {
+      if (before('facility_profiles', row, 'forge_sanitation_profiles')) continue
+      const location = row.site_id && siteLocation.get(row.site_id)
+
+      if (!location) skip('facility_profiles', row, "its site isn't in 2.0")
+      else if (profiled.has(location)) skip('facility_profiles', row, '2.0 already has a sanitation profile for that location; it is kept')
+      else {
+        const mapped = map.mapSanitationProfile(row)
+
+        for (const note of mapped.notes) problem('sanitation', S('facility_profiles'), row.id, note)
+        sql.push(
+          insert('public.forge_sanitation_profiles', {
+            location_id: location,
+            organization_id: org,
+            ...mapped.profile,
+            facility_types: textArray(mapped.profile.facility_types),
+            frameworks: textArray(mapped.profile.frameworks),
+            updated_by: actor(row.updated_by_user_id || row.created_by_user_id)
+          })
+        )
+        profiled.set(location, mapped.profile.dust_threshold_in)
+        link(S('facility_profiles'), row, 'forge_sanitation_profiles', location)
+        counts.sanitation.toCopy += 1
+      }
+    }
+
+    // Zones: at their site's location; a zone 1.0 kept for the whole company goes where its areas are.
+    const zoneCodes = new Set(target.sanZones.map(row => `${row.location_id}|${map.text(row.code).toLowerCase()}`))
+    const zoneByCode = new Map(target.sanZones.map(row => [`${row.location_id}|${map.text(row.code).toLowerCase()}`, row.id]))
+
+    for (const row of source.sanZones) {
+      if (before('zones', row, 'forge_sanitation_zones')) continue
+      const fromAreas = [...new Set(source.sanAreas.filter(area => area.zone_id === row.id && area.site_id).map(area => siteLocation.get(area.site_id)).filter(Boolean))]
+      const location = (row.site_id && siteLocation.get(row.site_id)) || (fromAreas.length === 1 ? fromAreas[0] : target.locations.length === 1 && !fromAreas.length ? target.locations[0].id : null)
+
+      if (!location) {
+        skip('zones', row, row.site_id ? "its site isn't in 2.0" : fromAreas.length ? 'it has no site in 1.0 and its areas are at several 2.0 locations; add it in 2.0 at each' : "it has no site in 1.0 and no areas that say where it is")
+        continue
+      }
+
+      const zone = map.mapSanitationZone(row)
+      const key = `${location}|${map.text(zone.code).toLowerCase()}`
+
+      if (zone.code && !zone.archived_at && zoneCodes.has(key)) {
+        if (zoneByCode.has(key)) {
+          problem('sanitation', S('zones'), row.id, `2.0 already has zone ${zone.code} at that location; the 1.0 zone is matched to it.`)
+          added('zones', row, 'forge_sanitation_zones', zoneByCode.get(key), location)
+          continue
+        }
+
+        zone.code = null
+      }
+
+      const id = crypto.randomUUID()
+
+      sql.push(insert('public.forge_sanitation_zones', { id, organization_id: org, location_id: location, ...zone }))
+      if (zone.code && !zone.archived_at) zoneCodes.add(key)
+      added('zones', row, 'forge_sanitation_zones', id, location)
+    }
+
+    // Areas (1.0's sanitation locations): rooms, lines, bins.
+    for (const row of source.sanAreas) {
+      if (before('locations', row, 'forge_sanitation_areas')) continue
+      const zone = copiedId('zones', row.zone_id, 'forge_sanitation_zones')
+      const location = (row.site_id && siteLocation.get(row.site_id)) || locationOf(zone)
+
+      if (!location) {
+        skip('locations', row, row.site_id ? "its site isn't in 2.0" : 'it has no site or zone that says where it is')
+        continue
+      }
+
+      if (zone && !sameLocation(zone, location)) problem('sanitation', S('locations'), row.id, "Its zone is at another 2.0 location; it is copied without a zone.")
+      const id = crypto.randomUUID()
+
+      sql.push(insert('public.forge_sanitation_areas', { id, organization_id: org, location_id: location, zone_id: sameLocation(zone, location), ...map.mapSanitationArea(row), created_by: actor(row.created_by_user_id) }))
+      added('locations', row, 'forge_sanitation_areas', id, location)
+    }
+
+    // Checklists: the company's own are copied; 1.0's built-in ones are 2.0's built-ins of the same code.
+    const builtinByCode = new Map(target.sanTemplates.filter(row => !row.organization_id).map(row => [map.text(row.code).toLowerCase(), row.id]))
+    const templateCodes = new Set(target.sanTemplates.filter(row => row.organization_id && !row.archived_at && row.code).map(row => map.text(row.code).toLowerCase()))
+    const templateRows = new Map([...source.sanBuiltinTemplates, ...source.sanTemplates].map(row => [String(row.id), row]))
+
+    for (const row of source.sanTemplates) {
+      if (before('templates', row, 'forge_sanitation_templates')) continue
+      const mapped = map.mapSanitationTemplate(row)
+
+      if (!mapped) {
+        skip('templates', row, 'its checklist has no questions')
+        continue
+      }
+
+      const template = mapped.template
+      const code = map.text(template.code).toLowerCase()
+
+      if (code && !template.archived_at && templateCodes.has(code)) {
+        problem('sanitation', S('templates'), row.id, `2.0 already has a checklist with code ${template.code}; it is copied without a code.`)
+        template.code = null
+      } else if (code && !template.archived_at) templateCodes.add(code)
+
+      const id = crypto.randomUUID()
+
+      sql.push(insert('public.forge_sanitation_templates', { id, organization_id: org, ...template, sections: raw(`${lit(JSON.stringify(template.sections))}::jsonb`), created_by: actor(row.created_by_user_id) }))
+      added('templates', row, 'forge_sanitation_templates', id, null)
+    }
+
+    const templateFor = row => {
+      const source1x = templateRows.get(String(row.template_id))
+
+      if (!source1x) return { id: null, source: null }
+
+      return { id: source1x.tenant_id ? copiedId('templates', source1x.id, 'forge_sanitation_templates') : builtinByCode.get(map.text(source1x.code).toLowerCase()) || null, source: source1x }
+    }
+
+    // Inspections, with their answers, photos and signature.
+    for (const row of source.sanInspections) {
+      if (before('inspections', row, 'forge_sanitation_inspections')) continue
+      const { location: placeLocation, area } = place(row)
+      const zone = copiedId('zones', row.zone_id, 'forge_sanitation_zones')
+      const location = placeLocation || locationOf(zone)
+
+      if (!location) {
+        skip('inspections', row, "its area and site aren't in 2.0")
+        continue
+      }
+
+      const template = templateFor(row)
+      const checklist = map.sanitationSections(template.source?.template_json ?? [])
+      const answers = map.sanitationResponses(row.responses_json, checklist.sections, checklist.ids)
+      const category = template.source ? map.sanitationTemplateCategory(template.source.category) : 'general'
+      const fields = map.mapSanitationInspection(row, answers.sections, answers.responses, category === 'preop')
+      const id = crypto.randomUUID()
+      const signer = userName.get(String(row.inspector_user_id)) || personName.get(String(row.inspector_personnel_id)) || ''
+
+      if (row.template_id && !template.id) problem('sanitation', S('inspections'), row.id, "Its checklist isn't in 2.0; the inspection keeps the questions it was done with.")
+      if (!answers.sections.length) {
+        skip('inspections', row, 'it has no checklist and no answers')
+        continue
+      }
+
+      for (const [question, values] of Object.entries(answers.photos)) {
+        const photos = photosOf('inspections', row, values, 'sanitation_inspection', id, 'Inspection photo from Forge 1.0', 10)
+
+        if (photos.length) answers.responses[question].photos = photos
+      }
+
+      sql.push(
+        insert('public.forge_sanitation_inspections', {
+          id,
+          organization_id: org,
+          inspection_number: sanNumber('insp', 'inspections', row, row.inspection_number, 'SAN'),
+          location_id: location,
+          area_id: area,
+          zone_id: sameLocation(zone || copiedId('zones', source.sanAreas.find(item => item.id === row.location_id)?.zone_id, 'forge_sanitation_zones'), location),
+          template_id: template.id,
+          template_name: (map.text(template.source?.name) || fields.title).slice(0, 200),
+          template_version: Math.max(1, Number(row.template_version) || Number(template.source?.version_number) || 1),
+          category,
+          sections: raw(`${lit(JSON.stringify(answers.sections))}::jsonb`),
+          is_preop: category === 'preop',
+          ...fields,
+          responses: raw(`${lit(JSON.stringify(answers.responses))}::jsonb`),
+          inspector_user_id: actor(row.inspector_user_id),
+          signature: fields.status === 'completed' ? raw(`${lit(JSON.stringify({ ...map.sanitationSignature(row.signatures_json, signer, fields.completed_at), user_id: null }))}::jsonb`) : null
+        })
+      )
+      added('inspections', row, 'forge_sanitation_inspections', id, location)
+    }
+
+    // Dust measurements (oldest first, so a re-measurement finds the one it re-measures).
+    for (const row of source.sanDust) {
+      if (before('dust_measurements', row, 'forge_sanitation_dust')) continue
+      const inspection = copiedId('inspections', row.inspection_id, 'forge_sanitation_inspections')
+      const fromPlace = place(row)
+      const location = fromPlace.location || locationOf(inspection)
+
+      if (!location) {
+        skip('dust_measurements', row, "its area, inspection and site aren't in 2.0")
+        continue
+      }
+
+      const mapped = map.mapSanitationDust(row, profiled.get(location) || 0.125)
+
+      if (mapped.error) {
+        skip('dust_measurements', row, mapped.error)
+        continue
+      }
+
+      for (const note of mapped.notes) problem('sanitation', S('dust_measurements'), row.id, note)
+      const id = crypto.randomUUID()
+
+      sql.push(
+        insert('public.forge_sanitation_dust', {
+          id,
+          organization_id: org,
+          measurement_number: sanNumber('dust', 'dust_measurements', row, row.measurement_number, 'DUST'),
+          location_id: location,
+          area_id: fromPlace.area,
+          inspection_id: sameLocation(inspection, location),
+          ...mapped.dust,
+          photos: textArray(photosOf('dust_measurements', row, map.jsonList(row.photos_json), 'sanitation_dust', id, 'Dust photo from Forge 1.0', 10)),
+          remeasurement_of_id: copiedId('dust_measurements', row.remeasurement_of_id, 'forge_sanitation_dust')
+        })
+      )
+      added('dust_measurements', row, 'forge_sanitation_dust', id, location)
+    }
+
+    // Findings, with their corrective action and the dust measurement that raised them.
+    for (const row of source.sanFindings) {
+      if (before('findings', row, 'forge_sanitation_findings')) continue
+      const inspection = copiedId('inspections', row.inspection_id, 'forge_sanitation_inspections')
+      const zone = copiedId('zones', row.zone_id, 'forge_sanitation_zones')
+      const fromPlace = place(row)
+      const location = fromPlace.location || locationOf(inspection) || locationOf(zone)
+
+      if (!location) {
+        skip('findings', row, "its area, inspection and site aren't in 2.0")
+        continue
+      }
+
+      const dustRow = source.sanDust.find(item => item.finding_id === row.id)
+      const dust = dustRow ? sameLocation(copiedId('dust_measurements', dustRow.id, 'forge_sanitation_dust'), location) : null
+      const capa = row.corrective_action_id ? capaIds.get(row.corrective_action_id) || null : null
+      const fields = map.mapSanitationFinding(row)
+      const id = crypto.randomUUID()
+
+      if (row.corrective_action_id && !capa) problem('sanitation', S('findings'), row.id, "Its corrective action isn't in 2.0; the finding is copied without it.")
+      sql.push(
+        insert('public.forge_sanitation_findings', {
+          id,
+          organization_id: org,
+          finding_number: sanNumber('fnd', 'findings', row, row.finding_number, 'FND'),
+          location_id: location,
+          area_id: fromPlace.area,
+          zone_id: sameLocation(zone, location),
+          inspection_id: sameLocation(inspection, location),
+          dust_id: dust,
+          ...fields,
+          regulation_refs: textArray(fields.regulation_refs),
+          photos: textArray(photosOf('findings', row, map.jsonList(row.photos_json), 'sanitation_finding', id, 'Finding photo from Forge 1.0', 20)),
+          capa_id: capa,
+          reported_by: actor(row.reported_by_user_id)
+        })
+      )
+      // The measurement points back at the finding it raised (2.0 lets only that change on a measurement).
+      if (dust) sql.push(`update public.forge_sanitation_dust set finding_id = ${lit(id)} where id = ${lit(dust)} and finding_id is null;`)
+      added('findings', row, 'forge_sanitation_findings', id, location)
+    }
+
+    // Approved chemicals: each must be in the company's 2.0 chemical inventory (by product name) first.
+    const sanChemicalFor = new Map(target.sanChemicals.map(row => [row.chemical_id, row.id]))
+
+    for (const row of source.sanChemicals) {
+      if (before('chemicals', row, 'forge_sanitation_chemicals')) continue
+      const chemical = map.matchSanitationChemical(row, target.chemicals)
+
+      if (!chemical) {
+        skip('chemicals', row, `"${map.text(row.name)}" isn't one product in 2.0's chemical inventory; add it there (with its SDS), then copy again`)
+        continue
+      }
+
+      const fields = map.mapSanitationChemical(row)
+
+      if (sanChemicalFor.has(chemical) && !fields.archived_at) {
+        problem('sanitation', S('chemicals'), row.id, `2.0 already approves "${map.text(row.name)}" for sanitation; the 1.0 entry is matched to it.`)
+        added('chemicals', row, 'forge_sanitation_chemicals', sanChemicalFor.get(chemical), null)
+        continue
+      }
+
+      const restricted = map.jsonList(row.restricted_areas).map(value => copiedId('locations', map.text(value), 'forge_sanitation_areas')).filter(Boolean)
+      const id = crypto.randomUUID()
+
+      sql.push(insert('public.forge_sanitation_chemicals', { id, organization_id: org, chemical_id: chemical, ...fields, restricted_area_ids: uuidArray(restricted), created_by: actor(row.created_by_user_id) }))
+      if (!fields.archived_at) sanChemicalFor.set(chemical, id)
+      added('chemicals', row, 'forge_sanitation_chemicals', id, null)
+    }
+
+    const chemicalByName = new Map(source.sanChemicals.map(row => [map.text(row.name).toLowerCase(), row.id]))
+    const chemicalIds = value =>
+      [
+        ...new Set(
+          map
+            .jsonList(value)
+            .map(item => {
+              const key = typeof item === 'string' ? item : map.text(map.record(item)?.id || map.record(item)?.chemicalId || map.record(item)?.name)
+
+              return copiedId('chemicals', UUID.test(key) ? key : chemicalByName.get(key.toLowerCase()), 'forge_sanitation_chemicals')
+            })
+            .filter(Boolean)
+        )
+      ].slice(0, 20)
+
+    const asset = id => (id ? existing('industrial_equipment', id, 'forge_assets') : null)
+
+    // The master sanitation schedule.
+    for (const row of source.sanSchedules) {
+      if (before('master_schedule', row, 'forge_sanitation_schedules')) continue
+      const zone = copiedId('zones', row.zone_id, 'forge_sanitation_zones')
+      const fromPlace = place(row)
+      const location = fromPlace.location || locationOf(zone)
+
+      if (!location) {
+        skip('master_schedule', row, "its area, zone and site aren't in 2.0")
+        continue
+      }
+
+      const mapped = map.mapSanitationSchedule(row)
+      const id = crypto.randomUUID()
+
+      for (const note of mapped.notes) problem('sanitation', S('master_schedule'), row.id, note)
+      if (row.equipment_id && !asset(row.equipment_id)) problem('sanitation', S('master_schedule'), row.id, "Its equipment isn't in 2.0; the schedule is copied without it.")
+      sql.push(
+        insert('public.forge_sanitation_schedules', {
+          id,
+          organization_id: org,
+          location_id: location,
+          zone_id: sameLocation(zone, location),
+          area_id: fromPlace.area,
+          asset_id: asset(row.equipment_id),
+          ...mapped.schedule,
+          ppe: textArray(mapped.schedule.ppe),
+          tools: textArray(mapped.schedule.tools),
+          chemical_ids: uuidArray(chemicalIds(row.chemicals_required)),
+          assigned_personnel_id: (row.assigned_personnel_id && personnelIds.get(row.assigned_personnel_id)) || null,
+          created_by: actor(row.created_by_user_id)
+        })
+      )
+      added('master_schedule', row, 'forge_sanitation_schedules', id, location)
+    }
+
+    // Cleaning tasks, with their before and after photos and the cleaner's signature.
+    const scheduleRows = new Map(source.sanSchedules.map(row => [row.id, row]))
+
+    for (const row of source.sanTasks) {
+      if (before('cleaning_tasks', row, 'forge_sanitation_tasks')) continue
+      const plan = scheduleRows.get(row.master_schedule_id) || {}
+      const schedule = copiedId('master_schedule', row.master_schedule_id, 'forge_sanitation_schedules')
+      const fromPlace = place({ ...plan, ...Object.fromEntries(Object.entries(row).filter(([, value]) => value != null)) })
+      const location = locationOf(schedule) || fromPlace.location
+
+      if (!location) {
+        skip('cleaning_tasks', row, "its schedule, area and site aren't in 2.0")
+        continue
+      }
+
+      const cleaner = userName.get(String(row.assigned_user_id)) || personName.get(String(row.assigned_personnel_id)) || ''
+      const fields = map.mapSanitationTask(row, cleaner)
+      const id = crypto.randomUUID()
+      const mapped = plan.id ? map.mapSanitationSchedule(plan).schedule : null
+
+      sql.push(
+        insert('public.forge_sanitation_tasks', {
+          id,
+          organization_id: org,
+          task_number: sanNumber('task', 'cleaning_tasks', row, row.task_number, 'CLN'),
+          schedule_id: schedule,
+          location_id: location,
+          zone_id: sameLocation(copiedId('zones', row.zone_id || plan.zone_id, 'forge_sanitation_zones'), location),
+          area_id: sameLocation(fromPlace.area, location),
+          asset_id: asset(row.equipment_id || plan.equipment_id),
+          procedure: mapped?.procedure || null,
+          food_contact: mapped?.food_contact || false,
+          verification_method: mapped?.verification_method || 'visual',
+          ...fields,
+          chemicals_used: raw(`${lit(JSON.stringify(fields.chemicals_used))}::jsonb`),
+          signature: fields.signature ? raw(`${lit(JSON.stringify({ ...fields.signature, user_id: null }))}::jsonb`) : null,
+          assigned_personnel_id: (row.assigned_personnel_id && personnelIds.get(row.assigned_personnel_id)) || null,
+          started_by: fields.started_at ? actor(row.assigned_user_id) : null,
+          completed_by: fields.completed_at ? actor(row.assigned_user_id) : null,
+          before_photos: textArray(photosOf('cleaning_tasks', row, map.jsonList(row.before_photos_json), 'sanitation_task', id, 'Before photo from Forge 1.0', 10)),
+          after_photos: textArray(photosOf('cleaning_tasks', row, map.jsonList(row.after_photos_json), 'sanitation_task', id, 'After photo from Forge 1.0', 10))
+        })
+      )
+      added('cleaning_tasks', row, 'forge_sanitation_tasks', id, location)
+    }
+
+    // Verifications of cleaning (2.0 verifies cleaning tasks; one 1.0 made on an inspection or finding isn't copied).
+    for (const row of source.sanVerifications) {
+      if (before('verifications', row, 'forge_sanitation_verifications')) continue
+      const task = copiedId('cleaning_tasks', row.cleaning_task_id, 'forge_sanitation_tasks')
+
+      if (!task) {
+        skip('verifications', row, row.cleaning_task_id ? "its cleaning task isn't in 2.0" : "it isn't on a cleaning task (2.0 verifies cleaning tasks; inspections and findings keep their own record)")
+        continue
+      }
+
+      const verifier = userName.get(String(row.verified_by_user_id)) || personName.get(String(row.verified_by_personnel_id)) || ''
+      const mapped = map.mapSanitationVerification(row, verifier)
+      const location = locationOf(task)
+      const id = crypto.randomUUID()
+
+      for (const note of mapped.notes) problem('sanitation', S('verifications'), row.id, note)
+      sql.push(
+        insert('public.forge_sanitation_verifications', {
+          id,
+          organization_id: org,
+          task_id: task,
+          location_id: location,
+          ...mapped.verification,
+          signature: raw(`${lit(JSON.stringify({ ...mapped.verification.signature, user_id: null }))}::jsonb`),
+          photos: textArray(photosOf('verifications', row, map.jsonList(row.photos_json), 'sanitation_task', task, 'Verification photo from Forge 1.0', 10)),
+          finding_id: copiedId('findings', row.finding_id, 'forge_sanitation_findings'),
+          verified_by: actor(row.verified_by_user_id)
+        })
+      )
+      added('verifications', row, 'forge_sanitation_verifications', id, location)
+    }
+
+    // Spills.
+    for (const row of source.sanSpills) {
+      if (before('spills', row, 'forge_sanitation_spills')) continue
+      const fromPlace = place(row)
+
+      if (!fromPlace.location) {
+        skip('spills', row, "its area and site aren't in 2.0")
+        continue
+      }
+
+      const fields = map.mapSanitationSpill(row)
+      const id = crypto.randomUUID()
+      const reporter = actor(row.reported_by_user_id)
+
+      if (row.corrective_action_id) problem('sanitation', S('spills'), row.id, '1.0 linked a corrective action to it; 2.0 links corrective actions to findings, so that link is not copied.')
+      sql.push(
+        insert('public.forge_sanitation_spills', {
+          id,
+          organization_id: org,
+          spill_number: sanNumber('spill', 'spills', row, row.spill_number, 'SPL'),
+          location_id: fromPlace.location,
+          area_id: fromPlace.area,
+          ...fields,
+          photos: textArray(photosOf('spills', row, map.jsonList(row.photos_json), 'sanitation_spill', id, 'Spill photo from Forge 1.0', 10)),
+          reported_by: reporter
+        })
+      )
+      added('spills', row, 'forge_sanitation_spills', id, fromPlace.location)
+    }
+
+    // Pest devices, then their checks (1.0's pest findings).
+    for (const row of source.sanPestDevices) {
+      if (before('pest_devices', row, 'forge_sanitation_pest_devices')) continue
+      const zone = copiedId('zones', row.zone_id, 'forge_sanitation_zones')
+      const fromPlace = place(row)
+      const location = fromPlace.location || locationOf(zone)
+
+      if (!location) {
+        skip('pest_devices', row, "its area, zone and site aren't in 2.0")
+        continue
+      }
+
+      const fields = map.mapSanitationPestDevice(row)
+      const id = crypto.randomUUID()
+
+      if (!fields.device_number) {
+        skip('pest_devices', row, 'it has no device number')
+        continue
+      }
+
+      fields.device_number = sanNumber('device', 'pest_devices', row, fields.device_number, 'PD').slice(0, 40)
+      sql.push(insert('public.forge_sanitation_pest_devices', { id, organization_id: org, location_id: location, zone_id: sameLocation(zone, location), area_id: fromPlace.area, ...fields, created_by: actor(row.created_by_user_id) }))
+      added('pest_devices', row, 'forge_sanitation_pest_devices', id, location)
+    }
+
+    for (const row of source.sanPestChecks) {
+      if (before('pest_findings', row, 'forge_sanitation_pest_checks')) continue
+      const device = copiedId('pest_devices', row.device_id, 'forge_sanitation_pest_devices')
+      const fromPlace = place(row)
+      const location = locationOf(device) || fromPlace.location
+
+      if (!location) {
+        skip('pest_findings', row, "its device, area and site aren't in 2.0")
+        continue
+      }
+
+      const id = crypto.randomUUID()
+
+      sql.push(
+        insert('public.forge_sanitation_pest_checks', {
+          id,
+          organization_id: org,
+          device_id: device,
+          location_id: location,
+          area_id: sameLocation(fromPlace.area, location),
+          ...map.mapSanitationPestCheck(row),
+          photos: textArray(photosOf('pest_findings', row, map.jsonList(row.photos_json), 'sanitation_pest_check', id, 'Pest photo from Forge 1.0', 10)),
+          recorded_by: actor(row.reported_by_user_id)
+        })
+      )
+      added('pest_findings', row, 'forge_sanitation_pest_checks', id, location)
+    }
+
+    // Environmental samples.
+    for (const row of source.sanSamples) {
+      if (before('environmental_samples', row, 'forge_sanitation_samples')) continue
+      const zone = copiedId('zones', row.zone_id, 'forge_sanitation_zones')
+      const fromPlace = place(row)
+      const location = fromPlace.location || locationOf(zone)
+
+      if (!location) {
+        skip('environmental_samples', row, "its area, zone and site aren't in 2.0")
+        continue
+      }
+
+      const fields = map.mapSanitationSample(row)
+      const id = crypto.randomUUID()
+
+      sql.push(
+        insert('public.forge_sanitation_samples', {
+          id,
+          organization_id: org,
+          sample_number: sanNumber('sample', 'environmental_samples', row, row.sample_number, 'EM'),
+          location_id: location,
+          zone_id: sameLocation(zone, location),
+          area_id: fromPlace.area,
+          ...fields,
+          collected_by: actor(row.collected_by_user_id),
+          result_by: fields.result_at ? actor(row.collected_by_user_id) : null,
+          photos: textArray(photosOf('environmental_samples', row, map.jsonList(row.attachments_json), 'sanitation_sample', id, 'Sample attachment from Forge 1.0', 10))
+        })
+      )
+      added('environmental_samples', row, 'forge_sanitation_samples', id, location)
+    }
+
+    // Compressed-air cleaning requests.
+    for (const row of source.sanAir) {
+      if (before('compressed_air_requests', row, 'forge_sanitation_air_requests')) continue
+      const fromPlace = place(row)
+      const mapped = map.mapSanitationAirRequest(row)
+
+      if (!fromPlace.location || mapped.error) {
+        skip('compressed_air_requests', row, mapped.error || "its area and site aren't in 2.0")
+        continue
+      }
+
+      const id = crypto.randomUUID()
+
+      sql.push(
+        insert('public.forge_sanitation_air_requests', {
+          id,
+          organization_id: org,
+          request_number: sanNumber('air', 'compressed_air_requests', row, row.request_number, 'CAIR'),
+          location_id: fromPlace.location,
+          area_id: fromPlace.area,
+          ...mapped.request,
+          requested_by: actor(row.requested_by_user_id),
+          decided_by: mapped.request.decided_at ? actor(row.approved_by_user_id) : null
+        })
+      )
+      added('compressed_air_requests', row, 'forge_sanitation_air_requests', id, fromPlace.location)
+    }
+
+    // Concern reports (1.0 didn't number them: 2.0 numbers them as it does its own).
+    for (const row of source.sanConcerns) {
+      if (before('concern_reports', row, 'forge_sanitation_concerns')) continue
+      const fromPlace = place(row)
+
+      if (!fromPlace.location) {
+        skip('concern_reports', row, "its area and site aren't in 2.0")
+        continue
+      }
+
+      const finding = sameLocation(copiedId('findings', row.finding_id, 'forge_sanitation_findings'), fromPlace.location)
+      const fields = map.mapSanitationConcern(row, !!finding)
+      const id = crypto.randomUUID()
+
+      sql.push(
+        insert('public.forge_sanitation_concerns', {
+          id,
+          organization_id: org,
+          concern_number: raw(`public.forge_sanitation_next_number(${lit(org)}, 'CON')`),
+          location_id: fromPlace.location,
+          area_id: fromPlace.area,
+          ...fields,
+          photos: textArray(photosOf('concern_reports', row, map.jsonList(row.photos_json), 'sanitation_concern', id, 'Concern photo from Forge 1.0', 10)),
+          reported_by: actor(row.reported_by_user_id),
+          finding_id: finding
+        })
+      )
+      added('concern_reports', row, 'forge_sanitation_concerns', id, fromPlace.location)
+    }
+
+    // 2.0 numbers each kind per year (SAN-2025-000123): its counters move past the numbers copied.
+    for (const counter of map.sanitationCounters(newNumbers).filter(item => SANITATION_NUMBER_KINDS.includes(item.kind))) {
+      sql.push(
+        `insert into public.forge_sanitation_counters (organization_id, kind, year, last_value) values (${lit(org)}, ${lit(counter.kind)}, ${counter.year}, ${counter.last})` +
+          ' on conflict (organization_id, kind, year) do update set last_value = greatest(public.forge_sanitation_counters.last_value, excluded.last_value);'
+      )
+    }
+
+  }
+
   // ---- links, then the run's result -----------------------------------------------------------------------------
   for (const row of newLinks) {
     sql.push(
@@ -4199,10 +4979,13 @@ const TARGET_TABLES = {
   forge_personnel_disciplinary_actions: 'public.forge_personnel_disciplinary_actions',
   forge_loto_procedures: 'public.forge_loto_procedures',
   forge_loto_energy_sources: 'public.forge_loto_energy_sources',
-  forge_loto_steps: 'public.forge_loto_steps'
+  forge_loto_steps: 'public.forge_loto_steps',
+  // A sanitation profile is the location's (it has no id of its own).
+  forge_sanitation_profiles: ['public.forge_sanitation_profiles', 'location_id'],
+  ...Object.fromEntries(['zones', 'areas', 'templates', 'inspections', 'dust', 'findings', 'chemicals', 'schedules', 'tasks', 'verifications', 'spills', 'pest_devices', 'pest_checks', 'samples', 'air_requests', 'concerns'].map(table => [`forge_sanitation_${table}`, `public.forge_sanitation_${table}`]))
 }
 
-const MODULE_OF = { industrial_sites: 'structure', industrial_departments: 'structure', industrial_positions: 'structure', users: 'users', industrial_personnel: 'personnel', industrial_incidents: 'incidents', industrial_osha_cases: 'osha', osha_form300a: 'osha', forge_documents: 'files', industrial_corrective_actions: 'corrective_actions', industrial_form_definitions: 'forms', industrial_form_submissions: 'forms', inline_photos: 'photos', training_course_name: 'training', training_employee_number: 'training_people', industrial_personnel_disciplinary_actions: 'discipline', ...Object.fromEntries(Object.values(SUPPLY_SOURCE).map(table => [table, 'supplies'])), ...Object.fromEntries(Object.values(TRAINING_SOURCE).map(table => [table, 'training'])), ...Object.fromEntries(Object.values(SCAN_SOURCE).map(table => [table, 'scan'])), qr_issue_reports: 'scan', industrial_equipment: 'equipment', industrial_equipment_document_links: 'equipment', ...Object.fromEntries([...Object.values(LOTO_SOURCE), ...LOTO_COUNTED, 'loto_equipment'].map(table => [table, 'loto'])) }
+const MODULE_OF = { industrial_sites: 'structure', industrial_departments: 'structure', industrial_positions: 'structure', users: 'users', industrial_personnel: 'personnel', industrial_incidents: 'incidents', industrial_osha_cases: 'osha', osha_form300a: 'osha', forge_documents: 'files', industrial_corrective_actions: 'corrective_actions', industrial_form_definitions: 'forms', industrial_form_submissions: 'forms', inline_photos: 'photos', training_course_name: 'training', training_employee_number: 'training_people', industrial_personnel_disciplinary_actions: 'discipline', ...Object.fromEntries(Object.values(SUPPLY_SOURCE).map(table => [table, 'supplies'])), ...Object.fromEntries(Object.values(TRAINING_SOURCE).map(table => [table, 'training'])), ...Object.fromEntries(Object.values(SCAN_SOURCE).map(table => [table, 'scan'])), qr_issue_reports: 'scan', industrial_equipment: 'equipment', industrial_equipment_document_links: 'equipment', ...Object.fromEntries([...Object.values(LOTO_SOURCE), ...LOTO_COUNTED, 'loto_equipment'].map(table => [table, 'loto'])), ...Object.fromEntries(Object.values(SANITATION_SOURCE).map(table => [table, 'sanitation'])) }
 
 /**
  * Things only the company can decide, which block switching a module until they're decided (problems marked
@@ -4230,8 +5013,9 @@ const verify = async ({ source, targetDb, organizationId, plan, acceptChanged, e
 
   for (const [module, count] of Object.entries(plan.counts)) if (count.toCopy) failures.push({ module, message: `${count.toCopy} record(s) still to copy.` })
 
-  for (const [table, qualified] of Object.entries(TARGET_TABLES)) {
-    const missing = targetDb.rows(`select l.source_table, l.source_id from forge_legacy_links l where l.organization_id = ${o} and l.target_table = ${lit(table)} and not exists (select 1 from ${qualified} t where t.id = l.target_id)`)
+  for (const [table, target] of Object.entries(TARGET_TABLES)) {
+    const [qualified, key] = Array.isArray(target) ? target : [target, 'id']
+    const missing = targetDb.rows(`select l.source_table, l.source_id from forge_legacy_links l where l.organization_id = ${o} and l.target_table = ${lit(table)} and not exists (select 1 from ${qualified} t where t.${key} = l.target_id)`)
 
     for (const row of missing) failures.push({ module: table === 'forge_training_completion_files' ? 'certificates' : MODULE_OF[row.source_table], message: `${row.source_table} ${row.source_id} was copied, but its 2.0 record is gone.` })
   }
@@ -4261,7 +5045,7 @@ const verify = async ({ source, targetDb, organizationId, plan, acceptChanged, e
 
   const current = new Map()
 
-  for (const [table, rows] of [['industrial_sites', source.sites], ['industrial_departments', source.departments], ['industrial_positions', source.positions], ['industrial_personnel', source.personnel], ['industrial_incidents', source.incidents], ['industrial_osha_cases', source.oshaCases], ['users', source.users], ['forge_documents', source.documents], ['industrial_corrective_actions', source.correctiveActions], ['industrial_form_definitions', source.formDefinitions], ['industrial_form_submissions', source.formSubmissions], ...Object.entries(SUPPLY_SOURCE).map(([key, table]) => [table, source[key]]), ...Object.entries(TRAINING_SOURCE).map(([key, table]) => [table, source[key]]), ...Object.entries(EQUIPMENT_SOURCE).map(([key, table]) => [table, source[key]]), ...Object.entries(LOTO_SOURCE).map(([key, table]) => [table, source[key]]), ...Object.entries(SCAN_SOURCE).map(([key, table]) => [table, source[key]])]) {
+  for (const [table, rows] of [['industrial_sites', source.sites], ['industrial_departments', source.departments], ['industrial_positions', source.positions], ['industrial_personnel', source.personnel], ['industrial_incidents', source.incidents], ['industrial_osha_cases', source.oshaCases], ['users', source.users], ['forge_documents', source.documents], ['industrial_corrective_actions', source.correctiveActions], ['industrial_form_definitions', source.formDefinitions], ['industrial_form_submissions', source.formSubmissions], ...Object.entries(SUPPLY_SOURCE).map(([key, table]) => [table, source[key]]), ...Object.entries(TRAINING_SOURCE).map(([key, table]) => [table, source[key]]), ...Object.entries(EQUIPMENT_SOURCE).map(([key, table]) => [table, source[key]]), ...Object.entries(LOTO_SOURCE).map(([key, table]) => [table, source[key]]), ...Object.entries(SCAN_SOURCE).map(([key, table]) => [table, source[key]]), ...Object.entries(SANITATION_SOURCE).map(([key, table]) => [table, source[key]])]) {
     for (const row of rows) current.set(`${table}|${row.id}`, row.updated_at)
   }
 

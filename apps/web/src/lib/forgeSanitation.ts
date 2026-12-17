@@ -505,7 +505,53 @@ export const activityFor = async (subjectId: string, limit = 100) => {
 }
 
 /** The location of a stored photo's record, if the path is one of the company's sanitation photos. */
+// Port slice 30 (1.0 copy): photos copied from 1.0 are record evidence on the sanitation record (where 1.0 stored them),
+// listed on the record as 1x:<evidence id>. Each is opened for someone who may see the record the evidence is on.
+const LEGACY_PHOTO_TABLES: Record<string, string> = {
+  sanitation_inspection: 'forge_sanitation_inspections',
+  sanitation_finding: 'forge_sanitation_findings',
+  sanitation_dust: 'forge_sanitation_dust',
+  sanitation_task: 'forge_sanitation_tasks',
+  sanitation_spill: 'forge_sanitation_spills',
+  sanitation_pest_check: 'forge_sanitation_pest_checks',
+  sanitation_sample: 'forge_sanitation_samples',
+  sanitation_concern: 'forge_sanitation_concerns'
+}
+
+const LEGACY_PHOTO = /^1x:([0-9a-f-]{36})$/
+
+/** A photo copied from 1.0: where it is stored, the record it is on and that record's location; null if none. */
+export const legacyPhoto = async (organizationId: string, path: string) => {
+  const id = LEGACY_PHOTO.exec(path)?.[1]
+
+  if (!id) return null
+
+  const { data } = await db()
+    .from('forge_record_evidence')
+    .select('resource_type, resource_id, storage_bucket, storage_path')
+    .eq('organization_id', organizationId)
+    .eq('id', id)
+    .is('archived_at', null)
+    .maybeSingle()
+
+  const table = data ? LEGACY_PHOTO_TABLES[data.resource_type as string] : null
+
+  if (!data || !table) return null
+  const { data: owner } = await db().from(table).select('location_id').eq('organization_id', organizationId).eq('id', data.resource_id).maybeSingle()
+
+  if (!owner?.location_id) return null
+
+  return {
+    locationId: owner.location_id as string,
+    resourceType: data.resource_type as string,
+    resourceId: data.resource_id as string,
+    bucket: data.storage_bucket as 'forge-evidence' | 'forge-1x-documents',
+    path: data.storage_path as string
+  }
+}
+
 export const photoLocation = async (organizationId: string, path: string) => {
+  if (path.startsWith('1x:')) return (await legacyPhoto(organizationId, path))?.locationId || null
   const parts = path.split('/')
 
   if (parts[0] !== organizationId || path.includes('..')) return null

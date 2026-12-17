@@ -31,6 +31,17 @@ import {
   type ReasonableSuspicion
 } from '../../apps/web/src/lib/forgeReasonableSuspicionRules.ts'
 import { normalizeLotoArrows, normalizePrecautions, normalizeRestorationChecks, normalizeSequence, lotoEnergyLetter } from '../../apps/web/src/lib/forgeLotoRules.ts'
+import {
+  COMPLIANCE_FRAMEWORKS,
+  FACILITY_TYPES,
+  TEMPLATE_CATEGORIES,
+  cleanSections,
+  questionId,
+  scoreInspection,
+  toInches,
+  type Responses,
+  type Section
+} from '../../apps/web/src/lib/forgeSanitationRules.ts'
 
 export type Row = Record<string, unknown>
 
@@ -2842,3 +2853,801 @@ export const readLotoProcedure = (row: Row) => {
   }
 }
 
+// Sanitation (port slice 30)
+// ---------------------------------------------------------------------------
+//
+// 1.0 kept sanitation in industrial_sanitation_* (legacy/forge-platform/packages/database/src/schema/industrial-sanitation.ts),
+// with statuses in capitals. 1.0's "locations" are 2.0's areas and 1.0's sites are 2.0's locations. The readers below
+// turn one 1.0 row into 2.0's columns; where it goes (location, area, links) is decided by the copy (migrate-tenant.cjs).
+
+const word = (value: unknown) => text(value).toUpperCase().replace(/[\s/-]+/g, '_')
+const clip = (value: unknown, max: number) => text(value).slice(0, max) || null
+const yes = (value: unknown) => asBool(value) === true
+
+/** A 1.0 jsonb list (or one kept as a JSON string), as an array. */
+export const jsonList = (value: unknown): unknown[] => {
+  let current = value
+
+  if (typeof current === 'string') {
+    try {
+      current = JSON.parse(current)
+    } catch {
+      return []
+    }
+  }
+
+  return Array.isArray(current) ? current : []
+}
+
+const jsonObject = (value: unknown): Row => {
+  let current = value
+
+  if (typeof current === 'string') {
+    try {
+      current = JSON.parse(current)
+    } catch {
+      return {}
+    }
+  }
+
+  return record(current) || {}
+}
+
+/** Text items of a 1.0 list (strings, or objects with a name or label), trimmed, without repeats. */
+export const textList = (value: unknown, max = 30, length = 200) =>
+  [
+    ...new Set(
+      jsonList(value)
+        .map(item => (typeof item === 'string' ? text(item) : firstText(record(item) || {}, ['name', 'label', 'value', 'title'])))
+        .filter(Boolean)
+        .map(item => item.slice(0, length))
+    )
+  ].slice(0, max)
+
+const archivedAt = (row: Row) =>
+  isoOf(row.archived_at) || (['INACTIVE', 'ARCHIVED', 'RETIRED', 'DELETED'].includes(word(row.status)) ? isoOf(row.updated_at || row.created_at) : null)
+
+const sanPick = <T extends string>(value: unknown, allowed: readonly T[], aliases: Record<string, T>, fallback: T): T => {
+  const key = word(value)
+  const lower = key.toLowerCase() as T
+
+  if (aliases[key]) return aliases[key]
+
+  return allowed.includes(lower) ? lower : fallback
+}
+
+const canonical = (value: string, list: readonly string[]) => list.find(item => item.toLowerCase() === value.toLowerCase()) || value
+
+/** A site's sanitation profile. */
+export const mapSanitationProfile = (row: Row) => {
+  const notes: string[] = []
+  let threshold = Number(row.dust_action_threshold_inches)
+
+  if (!(threshold > 0 && threshold <= 12)) {
+    if (row.dust_action_threshold_inches != null) notes.push(`Its dust action level (${text(row.dust_action_threshold_inches)} in) isn't one 2.0 accepts; 1/8 inch is used.`)
+    threshold = 0.125
+  }
+
+  return {
+    profile: {
+      facility_types: textList(row.facility_types).map(item => canonical(item, FACILITY_TYPES)),
+      frameworks: textList(row.compliance_frameworks).map(item => canonical(item, COMPLIANCE_FRAMEWORKS)),
+      dust_threshold_in: threshold,
+      dust_unit: ['MM', 'MILLIMETERS', 'MILLIMETRES'].includes(word(row.dust_measurement_unit)) ? 'mm' : 'in',
+      independent_verification: row.independent_verification_required == null ? true : yes(row.independent_verification_required),
+      created_at: isoOf(row.created_at),
+      updated_at: isoOf(row.updated_at || row.created_at)
+    },
+    notes
+  }
+}
+
+export const mapSanitationZone = (row: Row) => ({
+  code: clip(row.code, 30),
+  name: clip(row.name, 200) || clip(row.code, 200) || 'Zone',
+  description: clip(row.description, 2000),
+  sort_order: asInt(row.sort_order) ?? 0,
+  is_food_contact: yes(row.is_food_contact),
+  archived_at: archivedAt(row),
+  created_at: isoOf(row.created_at),
+  updated_at: isoOf(row.updated_at || row.created_at)
+})
+
+const AREA_TYPES = ['area', 'room', 'line', 'equipment', 'bin_silo', 'pit_tunnel', 'gallery', 'dock', 'warehouse', 'exterior', 'other'] as const
+const AREA_ALIASES: Record<string, (typeof AREA_TYPES)[number]> = {
+  BIN: 'bin_silo',
+  SILO: 'bin_silo',
+  TANK: 'bin_silo',
+  PIT: 'pit_tunnel',
+  TUNNEL: 'pit_tunnel',
+  BOOT_PIT: 'pit_tunnel',
+  LOADOUT: 'dock',
+  LOADING_DOCK: 'dock',
+  OUTSIDE: 'exterior',
+  GROUNDS: 'exterior',
+  PRODUCTION_LINE: 'line',
+  MACHINE: 'equipment'
+}
+
+/** A 1.0 sanitation location (a room, line or bin) as a 2.0 area. */
+export const mapSanitationArea = (row: Row) => {
+  const metadata = jsonObject(row.metadata)
+
+  return {
+    name: clip(row.name, 200) || clip(row.area, 200) || 'Area',
+    area_type: sanPick(row.location_type, AREA_TYPES, AREA_ALIASES, 'area'),
+    building: clip(row.building, 200),
+    floor_area: clip(row.area, 200),
+    is_priority: yes(row.is_priority_housekeeping),
+    priority_reason: clip(row.priority_reason, 300),
+    notes: clip(metadata.notes, 2000),
+    archived_at: archivedAt(row),
+    created_at: isoOf(row.created_at),
+    updated_at: isoOf(row.updated_at || row.created_at)
+  }
+}
+
+/** 1.0 checklist sections as 2.0's: risk levels in lower case, question ids 2.0 accepts (1.0's id → 2.0's in `ids`). */
+export const sanitationSections = (raw: unknown) => {
+  const source = jsonObject(raw)
+  const list = typeof raw === 'string' || Array.isArray(raw) ? jsonList(raw) : []
+  const sectionList = list.length ? list : jsonList(source.sections)
+  const ids = new Map<string, string>()
+  const taken: string[] = []
+
+  const sections = cleanSections(
+    sectionList.map((section, index) => {
+      const item = record(section) || {}
+
+      return {
+        ...item,
+        id: text(item.id) || `section-${index + 1}`,
+        title: (text(item.title) || `Section ${index + 1}`).slice(0, 200),
+        questions: jsonList(item.questions).map(question => {
+          const q = record(question) || {}
+          const sourceId = text(q.id)
+          const label = (text(q.label) || text(q.question) || sourceId || 'Question').slice(0, 300)
+          const candidate = sourceId.toLowerCase()
+          const id = /^[a-z0-9][a-z0-9_-]{0,79}$/.test(candidate) && !taken.includes(candidate) ? candidate : questionId(sourceId || label, taken)
+
+          taken.push(id)
+          if (sourceId) ids.set(sourceId, id)
+
+          return {
+            ...q,
+            id,
+            label,
+            riskLevel: text(q.riskLevel ?? q.risk_level).toLowerCase(),
+            description: text(q.description).slice(0, 2000),
+            regulationRef: text(q.regulationRef ?? q.regulation_ref).slice(0, 200)
+          }
+        })
+      }
+    })
+  ).filter(section => section.questions.length)
+
+  return { sections, ids, description: clip(source.description, 2000) }
+}
+
+const TEMPLATE_CATEGORY_KEYS = Object.keys(TEMPLATE_CATEGORIES) as (keyof typeof TEMPLATE_CATEGORIES)[]
+const TEMPLATE_ALIASES: Record<string, keyof typeof TEMPLATE_CATEGORIES> = {
+  PRE_OP: 'preop',
+  PREOPERATIONAL: 'preop',
+  PRE_OPERATIONAL: 'preop',
+  HOUSEKEEPING: 'dust',
+  DUST_HOUSEKEEPING: 'dust',
+  PEST_CONTROL: 'pest',
+  SANITATION: 'general',
+  MSS: 'verification'
+}
+
+export const sanitationTemplateCategory = (value: unknown) => sanPick(value, TEMPLATE_CATEGORY_KEYS, TEMPLATE_ALIASES, 'custom')
+
+/** A company checklist. Null when it has no questions 2.0 can keep. */
+export const mapSanitationTemplate = (row: Row) => {
+  const { sections, ids, description } = sanitationSections(row.template_json)
+
+  if (!sections.length) return null
+
+  return {
+    template: {
+      code: clip(row.code, 40),
+      name: clip(row.name, 200) || clip(row.code, 200) || 'Checklist',
+      category: sanitationTemplateCategory(row.category),
+      description: description || clip(row.description, 2000),
+      sections,
+      version: Math.max(1, asInt(row.version_number) ?? 1),
+      archived_at: archivedAt(row),
+      created_at: isoOf(row.created_at),
+      updated_at: isoOf(row.updated_at || row.created_at)
+    },
+    ids
+  }
+}
+
+const PASS_WORDS = ['PASS', 'PASSED', 'YES', 'OK', 'ACCEPTABLE', 'SATISFACTORY', 'COMPLIANT', 'TRUE']
+const FAIL_WORDS = ['FAIL', 'FAILED', 'NO', 'MINOR', 'MAJOR', 'CRITICAL', 'UNACCEPTABLE', 'UNSATISFACTORY', 'NON_COMPLIANT', 'FALSE']
+const NA_WORDS = ['NA', 'N_A', 'NOT_APPLICABLE']
+
+/** One 1.0 answer as 2.0's: pass, fail, N/A or unanswered (1.0 kept the result under result, answer or status). */
+export const sanitationAnswer = (entry: unknown) => {
+  const item = record(entry) || { result: entry }
+  const result = word(item.result ?? item.answer ?? item.status)
+
+  if (PASS_WORDS.includes(result)) return 'pass'
+  if (FAIL_WORDS.includes(result)) return 'fail'
+  if (NA_WORDS.includes(result)) return 'na'
+
+  return ''
+}
+
+/**
+ * A 1.0 inspection's answers against its checklist: answers keyed by 2.0's question ids, with notes. Answers to
+ * questions the checklist doesn't have (a changed 1.0 checklist) are kept in an extra section. The photos are returned
+ * apart, by question, for the copy to store; it fills in `responses[question].photos`.
+ */
+export const sanitationResponses = (raw: unknown, sections: Section[], ids: Map<string, string>) => {
+  const answers = jsonObject(raw)
+  const known = new Set(sections.flatMap(section => section.questions.map(question => question.id)))
+  const taken = [...known]
+  const extra: Section = { id: 'forge-1x-other', title: 'Other answers from Forge 1.0', questions: [] }
+  const responses: Responses = {}
+  const photos: Record<string, unknown[]> = {}
+
+  for (const [key, value] of Object.entries(answers)) {
+    const item = record(value) || { result: value }
+    let id = ids.get(key) || (known.has(key) ? key : '')
+
+    if (!id) {
+      id = questionId(key, taken)
+      taken.push(id)
+      const severity = text(item.severity).toLowerCase()
+
+      extra.questions.push({ id, label: (text(item.label) || key).slice(0, 300), riskLevel: severity === 'critical' || severity === 'major' ? severity : 'minor' })
+    }
+
+    const notes = [text(item.notes) || text(item.comments), text(item.photoNote)].filter(Boolean).join('\n').slice(0, 2000)
+
+    responses[id] = { answer: sanitationAnswer(item), notes }
+    const list = [...jsonList(item.photos), ...(text(item.photoDataUrl) ? [item.photoDataUrl] : [])]
+
+    if (list.length) photos[id] = list
+  }
+
+  return { sections: extra.questions.length ? [...sections, extra] : sections, responses, photos }
+}
+
+/**
+ * 2.0's signature ({ kind, name, value, signed_at }) from 1.0's: a drawn image (data URL) or a typed name. Without one,
+ * a typed signature in the signer's name records that it was signed off in 1.0.
+ */
+export const sanitationSignature = (raw: unknown, fallbackName: string, at: unknown) => {
+  const list = Array.isArray(raw) || typeof raw === 'string' ? jsonList(raw) : [raw]
+  const item = record(list.find(entry => record(entry)) ?? raw) || {}
+  const image = [item.dataUrl, item.signatureDataUrl, item.image, item.signature, item.value].map(text).find(value => /^data:image\//i.test(value)) || ''
+  const name = (firstText(item, ['name', 'signerName', 'signedBy', 'typedName', 'printedName']) || fallbackName || 'Signed in Forge 1.0').slice(0, 200)
+
+  return { kind: image ? 'drawn' : 'typed', name, value: image || null, signed_at: isoOf(item.signedAt ?? item.signed_at ?? at) }
+}
+
+const COMPLIANCE = ['pass', 'fail', 'critical_fail', 'released', 'production_hold'] as const
+const SAN_SEVERITIES = ['critical', 'major', 'minor', 'observation'] as const
+const INSPECTION_DONE = ['COMPLETED', 'COMPLETE', 'SUBMITTED', 'CLOSED', 'APPROVED', 'SIGNED']
+const INSPECTION_VOID = ['CANCELLED', 'CANCELED', 'DISCARDED', 'VOID', 'VOIDED', 'DELETED']
+
+/** A 1.0 inspection's status, scores and dates as 2.0's (score and compliance worked out when 1.0 has none). */
+export const mapSanitationInspection = (row: Row, sections: Section[], responses: Responses, preop: boolean) => {
+  const status = word(row.status)
+  const scored = scoreInspection(sections, responses, preop)
+  const done = INSPECTION_DONE.includes(status) || (!!row.completed_at && !INSPECTION_VOID.includes(status))
+  const discarded = !done && (INSPECTION_VOID.includes(status) || !!row.archived_at)
+  const score = Number(row.score_percent)
+  const compliance = text(row.compliance_status).toLowerCase()
+  const severity = text(row.severity_max).toLowerCase()
+
+  return {
+    status: done ? 'completed' : discarded ? 'discarded' : 'in_progress',
+    compliance_status: done ? ((COMPLIANCE as readonly string[]).includes(compliance) ? compliance : scored.complianceStatus) : null,
+    score_percent: done ? (row.score_percent != null && row.score_percent !== '' && Number.isFinite(score) ? Math.max(0, Math.min(100, score)) : scored.score) : null,
+    severity_max: (SAN_SEVERITIES as readonly string[]).includes(severity) ? severity : scored.severityMax || null,
+    failed_count: scored.failed.length,
+    started_at: isoOf(row.started_at || row.created_at),
+    completed_at: done ? isoOf(row.completed_at || row.updated_at || row.created_at) : null,
+    discarded_at: discarded ? isoOf(row.archived_at || row.updated_at || row.created_at) : null,
+    discard_reason: discarded ? `${INSPECTION_VOID.includes(status) ? 'Cancelled' : 'Archived'} in Forge 1.0.` : null,
+    title: clip(row.title, 300) || 'Sanitation inspection',
+    shift: clip(row.shift, 60),
+    product_line: clip(row.product_line, 200),
+    production_order: clip(row.production_order, 120),
+    notes: clip(row.notes, 4000),
+    created_at: isoOf(row.created_at),
+    updated_at: isoOf(row.updated_at || row.created_at)
+  }
+}
+
+const FINDING_DONE = ['CLOSED', 'RESOLVED', 'VERIFIED', 'COMPLETED', 'COMPLETE', 'CORRECTED']
+
+export const mapSanitationFinding = (row: Row) => {
+  const status = word(row.status)
+  const closed = FINDING_DONE.includes(status) || !!row.closed_at
+  const count = Math.max(1, asInt(row.recurrence_count) ?? 1)
+
+  return {
+    question_key: clip(row.question_key, 80),
+    category: (text(row.category).toLowerCase().replace(/[\s-]+/g, '_') || 'general').slice(0, 40),
+    title: clip(row.title, 300) || clip(row.subcategory, 300) || clip(row.category, 300) || 'Finding',
+    description: clip(row.description, 4000),
+    severity: sanPick(row.severity, SAN_SEVERITIES, { HIGH: 'major', MEDIUM: 'minor', LOW: 'observation' }, 'minor'),
+    status: closed ? 'closed' : ['IN_PROGRESS', 'ASSIGNED', 'ACKNOWLEDGED'].includes(status) ? 'in_progress' : 'open',
+    regulation_refs: textList(row.regulation_refs, 20, 200),
+    recurrence_count: count,
+    is_recurring: count >= 2,
+    stop_work: yes(row.stop_work),
+    product_hold: yes(row.product_hold),
+    close_note: closed ? 'Closed in Forge 1.0.' : null,
+    closed_at: closed ? isoOf(row.closed_at || row.updated_at || row.created_at) : null,
+    created_at: isoOf(row.created_at),
+    updated_at: isoOf(row.updated_at || row.created_at)
+  }
+}
+
+/** A dust measurement, or why 2.0 can't hold it. "Over the action level" is worked out as 2.0 does. */
+export const mapSanitationDust = (row: Row, profileThreshold: number) => {
+  const unit = ['MM', 'MILLIMETERS', 'MILLIMETRES'].includes(word(row.unit)) ? 'mm' : 'in'
+  const raw = row.dust_depth ?? row.dust_depth_inches
+  const depth = raw == null || raw === '' ? NaN : Number(raw)
+
+  if (!(Number.isFinite(depth) && depth >= 0 && depth <= 1000)) return { error: `its depth (${text(raw) || 'none'}) isn't one 2.0 can record` }
+  const depthIn = toInches(depth, unit)
+  const threshold = Number(row.action_threshold_inches) > 0 && Number(row.action_threshold_inches) <= 12 ? Number(row.action_threshold_inches) : profileThreshold
+  const priority = yes(row.is_priority_area)
+  const exceeds = priority && depthIn > threshold
+  const notes =
+    row.exceeds_action_level != null && yes(row.exceeds_action_level) !== exceeds
+      ? [`1.0 marked it ${yes(row.exceeds_action_level) ? 'over' : 'within'} the action level; 2.0 records it as ${exceeds ? 'over' : 'within'} (${depthIn} in against ${threshold} in${priority ? '' : ', not a priority area'}).`]
+      : []
+
+  return {
+    dust: {
+      surface: clip(row.surface, 200),
+      measurement_point: clip(row.measurement_point, 300),
+      depth,
+      unit,
+      depth_in: depthIn,
+      method: clip(row.measurement_method, 120),
+      is_priority: priority,
+      threshold_in: threshold,
+      exceeds,
+      measured_at: isoOf(row.measured_at || row.created_at),
+      comments: clip(row.comments, 2000),
+      created_at: isoOf(row.created_at)
+    },
+    notes
+  }
+}
+
+const FREQUENCIES = ['hourly', 'shift', 'daily', 'weekly', 'biweekly', 'monthly', 'quarterly', 'semiannual', 'annual'] as const
+const FREQUENCY_ALIASES: Record<string, (typeof FREQUENCIES)[number]> = {
+  PER_SHIFT: 'shift',
+  EVERY_SHIFT: 'shift',
+  BI_WEEKLY: 'biweekly',
+  FORTNIGHTLY: 'biweekly',
+  SEMI_ANNUAL: 'semiannual',
+  SEMIANNUALLY: 'semiannual',
+  ANNUALLY: 'annual',
+  YEARLY: 'annual'
+}
+const METHODS = ['visual', 'atp', 'swab', 'flashlight', 'white_glove', 'other'] as const
+const METHOD_ALIASES: Record<string, (typeof METHODS)[number]> = {
+  VISUAL_INSPECTION: 'visual',
+  ATP_SWAB: 'atp',
+  ATP_TEST: 'atp',
+  MICRO_SWAB: 'swab',
+  FLASHLIGHT_CHECK: 'flashlight',
+  WHITE_GLOVE_TEST: 'white_glove'
+}
+
+/** A master sanitation schedule entry. A frequency 2.0 doesn't have is scheduled monthly, with a note. */
+export const mapSanitationSchedule = (row: Row) => {
+  const frequency = sanPick(row.frequency, FREQUENCIES, FREQUENCY_ALIASES, '' as (typeof FREQUENCIES)[number])
+  const notes: string[] = []
+  const minutes = asInt(row.estimated_duration_minutes)
+
+  if (!frequency) notes.push(`Its frequency "${text(row.frequency_custom) || text(row.frequency)}" isn't one 2.0 has; it is scheduled monthly. Set the right frequency in 2.0.`)
+
+  return {
+    schedule: {
+      title: clip(row.title, 300) || clip(row.cleaning_task, 300) || 'Cleaning task',
+      procedure: clip([text(row.cleaning_task) !== text(row.title) ? text(row.cleaning_task) : '', text(row.cleaning_procedure)].filter(Boolean).join('\n\n'), 8000),
+      frequency: frequency || 'monthly',
+      cleaning_method: clip(row.cleaning_method, 200),
+      estimated_minutes: minutes && minutes >= 1 && minutes <= 10080 ? minutes : null,
+      requires_shutdown: yes(row.required_shutdown),
+      requires_loto: yes(row.loto_required),
+      confined_space: yes(row.confined_space_required),
+      ppe: textList(row.ppe_required),
+      tools: textList(row.tools_required),
+      food_contact: yes(row.food_contact_surface),
+      allergen_concern: yes(row.allergen_concern),
+      dust_hazard: yes(row.dust_hazard),
+      verification_required: row.verification_required == null ? true : yes(row.verification_required),
+      verification_method: sanPick(row.verification_method, METHODS, METHOD_ALIASES, 'visual'),
+      // No next due date in 1.0: due now, as 2.0 starts a new schedule.
+      ...(row.next_due_at ? { next_due_at: isoOf(row.next_due_at) } : {}),
+      last_completed_at: isoOf(row.last_completed_at),
+      status: !row.status || word(row.status) === 'ACTIVE' ? 'active' : 'paused',
+      revision: Math.max(1, asInt(row.revision_number) ?? 1),
+      archived_at: archivedAt(row),
+      created_at: isoOf(row.created_at),
+      updated_at: isoOf(row.updated_at || row.created_at)
+    },
+    notes
+  }
+}
+
+const TASK_STATUS: Record<string, string> = {
+  SCHEDULED: 'scheduled',
+  PENDING: 'scheduled',
+  OPEN: 'scheduled',
+  ASSIGNED: 'scheduled',
+  OVERDUE: 'scheduled',
+  IN_PROGRESS: 'in_progress',
+  STARTED: 'in_progress',
+  COMPLETED: 'awaiting_verification',
+  COMPLETE: 'awaiting_verification',
+  AWAITING_VERIFICATION: 'awaiting_verification',
+  PENDING_VERIFICATION: 'awaiting_verification',
+  RECLEAN_REQUIRED: 'reclean_required',
+  RECLEAN: 'reclean_required',
+  FAILED: 'reclean_required',
+  VERIFIED: 'verified',
+  CLOSED: 'closed',
+  CANCELLED: 'cancelled',
+  CANCELED: 'cancelled',
+  SKIPPED: 'cancelled',
+  MISSED: 'cancelled'
+}
+
+/** A cleaning task. A task done in 1.0 keeps the cleaner's signature (or a typed one in their name). */
+export const mapSanitationTask = (row: Row, cleanerName: string) => {
+  let status = TASK_STATUS[word(row.status)] || 'scheduled'
+  const needsCheck = row.verification_required == null ? true : yes(row.verification_required)
+
+  if (status === 'awaiting_verification' && !needsCheck) status = 'closed'
+  const done = ['awaiting_verification', 'verified', 'closed'].includes(status)
+  const completedAt = isoOf(row.completed_at) || (done ? isoOf(row.updated_at || row.created_at) : null)
+
+  return {
+    title: clip(row.title, 300) || 'Cleaning task',
+    due_at: isoOf(row.due_at || row.created_at),
+    status,
+    requires_loto: yes(row.loto_required),
+    verification_required: needsCheck,
+    started_at: isoOf(row.started_at) || (status !== 'scheduled' && status !== 'cancelled' ? completedAt : null),
+    completed_at: completedAt,
+    chemicals_used: jsonList(row.chemicals_used).slice(0, 20),
+    issues_found: clip(row.issues_found, 4000),
+    notes: clip(row.notes, 4000),
+    signature: completedAt ? sanitationSignature(row.cleaner_signature_json, cleanerName, completedAt) : null,
+    cancel_reason: status === 'cancelled' ? `${word(row.status) === 'MISSED' ? 'Missed' : word(row.status) === 'SKIPPED' ? 'Skipped' : 'Cancelled'} in Forge 1.0.` : null,
+    created_at: isoOf(row.created_at),
+    updated_at: isoOf(row.updated_at || row.created_at)
+  }
+}
+
+/** A cleaning verification (pass, or fail = reclean). ATP keeps its reading (RLU) when 1.0 recorded one. */
+export const mapSanitationVerification = (row: Row, verifierName: string) => {
+  const data = jsonObject(row.result_data)
+  const reading = data.rlu ?? data.atpRlu ?? data.atp_rlu ?? data.reading
+  const rlu = reading == null || reading === '' ? NaN : Number(reading)
+  let method: string = sanPick(row.method, METHODS, METHOD_ALIASES, 'other')
+  const result = ['PASS', 'PASSED', 'ACCEPTABLE'].includes(word(row.result)) ? 'pass' : 'fail'
+  const notes: string[] = []
+
+  if (method === 'atp' && !(Number.isFinite(rlu) && rlu >= 0)) {
+    method = 'other'
+    notes.push('1.0 recorded no ATP reading for it; its method is recorded as Other.')
+  }
+
+  return {
+    verification: {
+      method,
+      result,
+      atp_rlu: method === 'atp' ? rlu : null,
+      notes: clip(row.notes, 4000) || (result === 'fail' ? 'Reclean required (recorded in Forge 1.0 without notes).' : null),
+      signature: sanitationSignature(row.signature_json, verifierName, row.verified_at || row.created_at),
+      verified_at: isoOf(row.verified_at || row.created_at)
+    },
+    notes
+  }
+}
+
+const SPILL_STEPS = ['reported', 'cleanup_in_progress', 'cleaned', 'verified', 'closed']
+const SPILL_STATUS: Record<string, string> = {
+  REPORTED: 'reported',
+  OPEN: 'reported',
+  NEW: 'reported',
+  CLEANUP_IN_PROGRESS: 'cleanup_in_progress',
+  IN_PROGRESS: 'cleanup_in_progress',
+  CLEANING: 'cleanup_in_progress',
+  CLEANED: 'cleaned',
+  CLEANED_UP: 'cleaned',
+  VERIFIED: 'verified',
+  CLOSED: 'closed',
+  RESOLVED: 'closed'
+}
+
+export const mapSanitationSpill = (row: Row) => {
+  const status = SPILL_STATUS[word(row.status)] || (row.verified_at ? 'verified' : row.cleaned_at ? 'cleaned' : 'reported')
+  const place = [text(row.building), text(row.area), text(row.exact_location)].filter(Boolean).join(' - ')
+  const impact = [text(row.production_impact), text(row.equipment_involved) ? `Equipment involved: ${text(row.equipment_involved)}` : ''].filter(Boolean).join('\n')
+  const reached = (step: string) => SPILL_STEPS.indexOf(status) >= SPILL_STEPS.indexOf(step)
+
+  return {
+    exact_location: clip(place, 500),
+    product: clip(row.product, 300) || 'Not recorded in Forge 1.0',
+    estimated_quantity: clip(row.estimated_quantity, 120),
+    cause: clip(row.cause, 4000),
+    slip_fall_hazard: yes(row.slip_fall_hazard),
+    dust_hazard: yes(row.dust_hazard),
+    contamination_concern: yes(row.contamination_concern),
+    pest_concern: yes(row.pest_concern),
+    production_impact: clip(impact, 4000),
+    status,
+    reported_at: isoOf(row.reported_at || row.created_at),
+    cleanup_started_at: reached('cleanup_in_progress') ? isoOf(row.reported_at || row.created_at) : null,
+    cleaned_at: reached('cleaned') ? isoOf(row.cleaned_at || row.updated_at || row.reported_at || row.created_at) : null,
+    verified_at: reached('verified') ? isoOf(row.verified_at || row.updated_at || row.reported_at || row.created_at) : null,
+    closed_at: status === 'closed' ? isoOf(row.updated_at || row.verified_at || row.reported_at || row.created_at) : null,
+    close_note: status === 'closed' ? clip(row.notes, 2000) || 'Closed in Forge 1.0.' : null,
+    cleanup_note: status !== 'closed' ? clip(row.notes, 2000) : null,
+    created_at: isoOf(row.created_at),
+    updated_at: isoOf(row.updated_at || row.created_at)
+  }
+}
+
+const DEVICE_TYPES = ['trap', 'bait_station', 'light_trap', 'glue_board', 'monitor', 'other'] as const
+const PESTS = ['rodent', 'insect', 'bird', 'other'] as const
+const PEST_ALIASES: Record<string, (typeof PESTS)[number]> = {
+  RODENTS: 'rodent',
+  MOUSE: 'rodent',
+  MICE: 'rodent',
+  RAT: 'rodent',
+  RATS: 'rodent',
+  INSECTS: 'insect',
+  STORED_PRODUCT_INSECT: 'insect',
+  FLY: 'insect',
+  FLIES: 'insect',
+  BEETLE: 'insect',
+  MOTH: 'insect',
+  BIRDS: 'bird'
+}
+const SERVICE = ['daily', 'weekly', 'biweekly', 'monthly', 'quarterly'] as const
+
+export const mapSanitationPestDevice = (row: Row) => ({
+  device_number: clip(row.device_number, 40),
+  device_type: sanPick(
+    row.device_type,
+    DEVICE_TYPES,
+    { BAIT: 'bait_station', BAIT_BOX: 'bait_station', SNAP_TRAP: 'trap', MULTI_CATCH: 'trap', MULTI_CATCH_TRAP: 'trap', ILT: 'light_trap', INSECT_LIGHT_TRAP: 'light_trap', PHEROMONE_TRAP: 'monitor', GLUE: 'glue_board' },
+    'other'
+  ),
+  target_pest: sanPick(row.pest_type, PESTS, PEST_ALIASES, 'rodent'),
+  placement: clip([text(row.building), text(row.area)].filter(Boolean).join(' - '), 300),
+  vendor: clip(row.vendor, 200),
+  service_frequency: sanPick(row.service_frequency, SERVICE, { BI_WEEKLY: 'biweekly', FORTNIGHTLY: 'biweekly' }, 'monthly'),
+  last_checked_at: isoOf(row.last_inspected_at),
+  next_check_at: isoOf(row.next_inspection_at),
+  status: !row.status || word(row.status) === 'ACTIVE' ? 'active' : 'inactive',
+  archived_at: isoOf(row.archived_at),
+  created_at: isoOf(row.created_at),
+  updated_at: isoOf(row.updated_at || row.created_at)
+})
+
+/** A device check or pest sighting (1.0's pest findings). Activity "none" with no pest is a clean check. */
+export const mapSanitationPestCheck = (row: Row) => {
+  const level = sanPick(row.activity_level, ['none', 'low', 'moderate', 'high'] as const, { MEDIUM: 'moderate', HEAVY: 'high', SEVERE: 'high', LIGHT: 'low', NO_ACTIVITY: 'none' }, '' as 'none')
+  const category = text(row.pest_category) ? sanPick(row.pest_category, PESTS, PEST_ALIASES, 'other') : null
+  const count = asInt(row.number_observed)
+  const activity = level || (category || (count && count > 0) ? 'low' : 'none')
+
+  return {
+    activity_level: activity,
+    pest_category: activity === 'none' ? category : category || 'other',
+    species: clip(row.pest_species, 120),
+    number_observed: count != null && count >= 0 && count <= 100000 ? count : null,
+    evidence: clip(row.evidence, 4000),
+    droppings: yes(row.droppings),
+    nesting: yes(row.nesting),
+    entry_point: clip(row.entry_point, 300),
+    product_exposure: yes(row.product_exposure),
+    observed_at: isoOf(row.observed_at || row.created_at),
+    created_at: isoOf(row.created_at)
+  }
+}
+
+const SAMPLE_TYPES = ['atp', 'swab', 'air', 'water', 'product', 'other'] as const
+
+export const mapSanitationSample = (row: Row) => {
+  const verdict = word(row.pass_fail)
+  const status =
+    verdict === 'PASS' || verdict === 'PASSED'
+      ? 'passed'
+      : verdict === 'FAIL' || verdict === 'FAILED'
+        ? 'failed'
+        : ['CANCELLED', 'CANCELED', 'VOID'].includes(word(row.status))
+          ? 'cancelled'
+          : 'pending'
+  const decided = status === 'passed' || status === 'failed'
+
+  return {
+    sample_point: clip(row.sample_point, 300) || 'Not recorded in Forge 1.0',
+    sample_type: sanPick(
+      row.sample_type,
+      SAMPLE_TYPES,
+      { ATP_SWAB: 'atp', ENVIRONMENTAL_SWAB: 'swab', LISTERIA: 'swab', SALMONELLA: 'swab', MICRO: 'swab', AIR_SAMPLE: 'air', WATER_SAMPLE: 'water', FINISHED_PRODUCT: 'product' },
+      'other'
+    ),
+    test_name: clip(row.test_name, 200),
+    laboratory: clip(row.laboratory, 200),
+    lot_batch: clip(row.lot_batch, 120),
+    collected_at: isoOf(row.collected_at || row.created_at),
+    status,
+    result: clip(row.result, 200) || (decided ? (status === 'passed' ? 'Pass' : 'Fail') : null),
+    result_units: clip(row.result_units, 64),
+    detection_limit: clip(row.detection_limit, 64),
+    result_at: decided ? isoOf(row.updated_at || row.collected_at || row.created_at) : null,
+    created_at: isoOf(row.created_at),
+    updated_at: isoOf(row.updated_at || row.created_at)
+  }
+}
+
+const AIR_STATUS: Record<string, string> = {
+  REQUESTED: 'requested',
+  PENDING: 'requested',
+  PENDING_APPROVAL: 'requested',
+  SUBMITTED: 'requested',
+  APPROVED: 'approved',
+  DENIED: 'denied',
+  REJECTED: 'denied',
+  COMPLETED: 'completed',
+  COMPLETE: 'completed',
+  VERIFIED: 'verified',
+  CLOSED: 'verified',
+  CANCELLED: 'cancelled',
+  CANCELED: 'cancelled'
+}
+
+/** A compressed-air cleaning request, or why it isn't copied: 1.0 approved it without the ignition checks 2.0 requires. */
+export const mapSanitationAirRequest = (row: Row) => {
+  const status = AIR_STATUS[word(row.status)] || 'requested'
+  const checks = {
+    equipment_status_confirmed: yes(row.equipment_status_confirmed),
+    ignition_sources_addressed: yes(row.ignition_sources_addressed),
+    other_ignition_controlled: yes(row.other_ignition_controlled),
+    ppe_confirmed: yes(row.ppe_confirmed),
+    area_barricaded: yes(row.area_barricaded),
+    dust_collection_reviewed: yes(row.dust_collection_reviewed)
+  }
+
+  if (['approved', 'completed', 'verified'].includes(status) && !(checks.equipment_status_confirmed && checks.ignition_sources_addressed && checks.other_ignition_controlled))
+    return { error: `1.0 has it ${status} without the equipment and ignition checks 2.0 requires before compressed air is used` }
+
+  return {
+    request: {
+      area_description: clip(row.area_identified, 500) || 'Not recorded in Forge 1.0',
+      reason: clip(row.cleaning_reason, 4000),
+      ...checks,
+      status,
+      decided_at: status === 'requested' || status === 'cancelled' ? null : isoOf(row.approved_at || row.updated_at || row.created_at),
+      decision_note: status === 'denied' ? clip(row.denial_reason, 2000) || 'Denied in Forge 1.0.' : null,
+      completed_at: status === 'completed' || status === 'verified' ? isoOf(row.completed_at || row.updated_at || row.created_at) : null,
+      completion_note: clip(row.notes, 2000),
+      verified_at: status === 'verified' ? isoOf(row.verified_at || row.updated_at || row.created_at) : null,
+      created_at: isoOf(row.created_at),
+      updated_at: isoOf(row.updated_at || row.created_at)
+    }
+  }
+}
+
+const CONCERN_TYPES = ['dust', 'grain_spill', 'pest', 'chemical', 'trash', 'equipment', 'water', 'drain', 'food_contamination', 'foreign_material', 'employee_gmp', 'grounds', 'other'] as const
+
+/** A concern report. One 1.0 turned into a finding is "converted" when that finding is copied too. */
+export const mapSanitationConcern = (row: Row, findingCopied: boolean) => {
+  const raw = word(row.status)
+  const status = findingCopied
+    ? 'converted'
+    : ['RESOLVED', 'CLOSED', 'COMPLETED', 'CONVERTED'].includes(raw)
+      ? 'resolved'
+      : ['DISMISSED', 'REJECTED', 'INVALID'].includes(raw)
+        ? 'dismissed'
+        : ['IN_REVIEW', 'REVIEWING', 'ACKNOWLEDGED', 'ROUTED', 'ASSIGNED', 'IN_PROGRESS'].includes(raw)
+          ? 'in_review'
+          : 'open'
+  const closed = status === 'resolved' || status === 'dismissed' || status === 'converted'
+
+  return {
+    concern_type: sanPick(
+      row.concern_type,
+      CONCERN_TYPES,
+      { SPILL: 'grain_spill', SPILLED_GRAIN: 'grain_spill', PESTS: 'pest', RODENT: 'pest', INSECT: 'pest', GARBAGE: 'trash', WASTE: 'trash', LEAK: 'water', STANDING_WATER: 'water', CONTAMINATION: 'food_contamination', GMP: 'employee_gmp' },
+      'other'
+    ),
+    description: clip(row.description, 4000) || `${text(row.concern_type) || 'Concern'} (no description in Forge 1.0)`,
+    status,
+    reported_at: isoOf(row.reported_at || row.created_at),
+    resolution_note: status === 'resolved' || status === 'dismissed' ? `${status === 'dismissed' ? 'Dismissed' : 'Resolved'} in Forge 1.0.` : null,
+    resolved_at: closed ? isoOf(row.updated_at || row.created_at) : null,
+    created_at: isoOf(row.created_at),
+    updated_at: isoOf(row.updated_at || row.created_at)
+  }
+}
+
+/** What a 1.0 sanitation chemical is approved for, from its free-text intended use. */
+export const sanitationChemicalPurpose = (value: unknown) => {
+  const use = text(value).toLowerCase()
+
+  if (/saniti[sz]/.test(use)) return 'sanitizer'
+  if (/disinfect/.test(use)) return 'disinfectant'
+  if (/degreas/.test(use)) return 'degreaser'
+  if (/clean|deterg|soap/.test(use)) return 'cleaner'
+
+  return 'other'
+}
+
+export const mapSanitationChemical = (row: Row) => ({
+  purpose: sanitationChemicalPurpose(row.intended_use),
+  concentration: clip(row.concentration, 120),
+  application_method: clip(row.application_method, 200),
+  contact_time: clip(row.contact_time, 120),
+  food_contact_approved: yes(row.food_contact_approved),
+  notes: clip(
+    [
+      text(row.intended_use) ? `Intended use: ${text(row.intended_use)}` : '',
+      textList(row.approved_areas).length ? `Approved areas: ${textList(row.approved_areas).join(', ')}` : '',
+      textList(row.ppe_required).length ? `PPE: ${textList(row.ppe_required).join(', ')}` : ''
+    ]
+      .filter(Boolean)
+      .join('\n'),
+    2000
+  ),
+  archived_at: archivedAt(row),
+  created_at: isoOf(row.created_at),
+  updated_at: isoOf(row.updated_at || row.created_at)
+})
+
+const plainName = (value: unknown) => text(value).toLowerCase().replace(/\s+/g, ' ')
+
+/** The 2.0 chemical a 1.0 sanitation chemical is: the one product with its name (and maker, when both record one). */
+export const matchSanitationChemical = (row: Row, catalog: Row[]) => {
+  const name = plainName(row.name)
+  const maker = plainName(row.manufacturer)
+  const found = catalog.filter(item => plainName(item.product_name) === name && (!maker || !plainName(item.manufacturer) || plainName(item.manufacturer) === maker))
+
+  return name && found.length === 1 ? String(found[0].id) : null
+}
+
+/** A 1.0 sanitation number, kept when 2.0 hasn't used it; otherwise the same with -1X-<id> (unique per 1.0 row). */
+export const sanitationNumber = (value: unknown, sourceId: unknown, taken: Set<string>, fallback: string) => {
+  const kept = text(value).slice(0, 40)
+
+  if (kept && !taken.has(kept.toLowerCase())) return { number: kept, changed: false }
+
+  return { number: `${kept || fallback}-1X-${text(sourceId).replace(/-/g, '').slice(0, 6).toUpperCase()}`, changed: !!kept }
+}
+
+/** 2.0's counters (kind, year, last value) at or past the copied numbers, so 2.0 doesn't hand one out again. */
+export const sanitationCounters = (numbers: string[]) => {
+  const high = new Map<string, number>()
+
+  for (const value of numbers) {
+    const match = /^([A-Z]+)-(\d{4})-(\d{1,9})$/.exec(text(value))
+
+    if (!match) continue
+    const key = `${match[1]}|${match[2]}`
+
+    high.set(key, Math.max(high.get(key) || 0, Number(match[3])))
+  }
+
+  return [...high].map(([key, last]) => ({ kind: key.split('|')[0], year: Number(key.split('|')[1]), last }))
+}

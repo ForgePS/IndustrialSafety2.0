@@ -1,6 +1,6 @@
 import { loadCompanyLogo } from '@/lib/forgeCompanyLogo'
 import type { Inspection } from '@/lib/forgeSanitation'
-import { companyTimeZone, listDust, listFindings, loadArea, locationNames, SANITATION_BUCKET, userNameMap } from '@/lib/forgeSanitation'
+import { companyTimeZone, legacyPhoto, listDust, listFindings, loadArea, locationNames, SANITATION_BUCKET, userNameMap } from '@/lib/forgeSanitation'
 import type { PdfPhoto } from '@/lib/forgeSanitationPdf'
 import { renderSanitationInspectionPdf } from '@/lib/forgeSanitationPdf'
 import { inspectionPdfFileName, reportDateTime } from '@/lib/forgeSanitationReportRules'
@@ -50,7 +50,11 @@ export const inspectionPdf = async ({ organizationId, organizationName, inspecti
 
   await Promise.all(
     paths.map(async path => {
-      const { bytes } = await storage().download(SANITATION_BUCKET, path)
+      // A photo copied from 1.0 is read where it is stored, and only when it is this inspection's own.
+      const legacy = path.startsWith('1x:') ? await legacyPhoto(organizationId, path) : null
+
+      if (path.startsWith('1x:') && !(legacy?.resourceType === 'sanitation_inspection' && legacy.resourceId === inspection.id)) return
+      const { bytes } = legacy ? await storage().download(legacy.bucket, legacy.path) : await storage().download(SANITATION_BUCKET, path)
       const type = bytes ? photoType(bytes) : null
 
       if (bytes && type) photos.set(path, { bytes, type })
