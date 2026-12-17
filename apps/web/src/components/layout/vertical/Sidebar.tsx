@@ -204,6 +204,7 @@ const AppSidebar = ({
   forgePlatformRole,
   tenantNavigation = [],
   activeOrganizationName,
+  companyLogoSrc = null,
   helpdeskConsole = false
 }: {
   roles?: string[]
@@ -211,6 +212,7 @@ const AppSidebar = ({
   forgePlatformRole?: string | null
   tenantNavigation?: TenantNavigationItem[]
   activeOrganizationName?: string | null
+  companyLogoSrc?: string | null
   helpdeskConsole?: boolean
 }) => {
   const { isImpersonating } = useAuthContext()
@@ -225,12 +227,12 @@ const AppSidebar = ({
     >
       <SidebarHeader>
         <div
-          className={cn('bs-[2.0625rem] mli-3 flex items-center justify-start overflow-hidden transition-[margin]', {
+          className={cn('min-bs-[2.0625rem] mli-3 flex items-center justify-start overflow-hidden transition-[margin]', {
             'mis-2 mie-0': state === 'collapsed'
           })}
         >
-          <Link href='/dashboard'>
-            <Logo />
+          <Link href='/dashboard' className={cn({ 'is-full': companyLogoSrc && (isMobile || state !== 'collapsed') })}>
+            <Logo companyLogoSrc={companyLogoSrc} companyName={activeOrganizationName} />
           </Link>
         </div>
       </SidebarHeader>

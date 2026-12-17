@@ -9,6 +9,7 @@ import type { Metadata } from 'next'
 // Third-party Imports
 import { SidebarProvider } from '@repo/ui/components/ui/sidebar'
 import VerticalLayout from '@repo/ui/layouts/VerticalLayout'
+
 import { currentUser } from '@/lib/platform/identity'
 
 // Component Imports
@@ -21,6 +22,7 @@ import appConfig from '@configs/appConfig'
 // Lib Imports
 import { getForgePlatformRole } from '@/lib/forgeCreatorAuth'
 import { getTenantContext } from '@/lib/forgeTenantContext'
+import { companyLogoPathFor } from '@/lib/forgeCompanyLogo'
 import { getEffectiveTenantAccess } from '@/lib/forgeEffectiveAccess'
 import { getEffectiveExperience } from '@/lib/forgeExperience'
 import { getHelpdeskStaffAccess } from '@/lib/forgeHelpdeskAccess'
@@ -51,6 +53,10 @@ const AdminLayout = async ({ children }: { children: ReactNode }) => {
   const forgePlatformRole = await getForgePlatformRole(user.id)
   const tenantContext = await getTenantContext()
   const helpdeskStaff = forgePlatformRole ? await getHelpdeskStaffAccess() : null
+
+  // The sidebar shows the company's logo. Its stored file name changes on every upload, so it doubles as a cache key.
+  const companyLogoPath = tenantContext.activeOrganization ? await companyLogoPathFor(tenantContext.activeOrganization.id) : null
+  const companyLogoSrc = companyLogoPath ? `/company/logo?v=${encodeURIComponent(companyLogoPath.split('/').pop() || '')}` : null
 
   const tenantNavigation =
     tenantContext.user && tenantContext.activeOrganization
@@ -88,6 +94,7 @@ const AdminLayout = async ({ children }: { children: ReactNode }) => {
             forgePlatformRole={forgePlatformRole}
             tenantNavigation={tenantNavigation.filter(item => item.routeLive)}
             activeOrganizationName={tenantContext.activeOrganization?.name || null}
+            companyLogoSrc={companyLogoSrc}
             helpdeskConsole={Boolean(helpdeskStaff?.has('helpdesk.support.view'))}
           />
         }
