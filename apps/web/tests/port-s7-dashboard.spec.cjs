@@ -110,6 +110,8 @@ test('the dashboard shows every block, attention counts, my overdue task and the
   expect(await blocks.evaluateAll(nodes => nodes.map(node => node.getAttribute('data-dashboard-block')))).toEqual([
     'attention',
     'tasks-due',
+    'calendar',
+    'reminders',
     'safety-index',
     'task-scheduler',
     'incident-trend',
@@ -334,7 +336,8 @@ test('customize: hide, resize, move and unpin, saved per user, then reset', asyn
   await expect(panel).toBeVisible()
   await panel.getByLabel('Show Incident Trend').uncheck()
   await panel.getByLabel('My Workspace size').selectOption('wide')
-  await panel.getByRole('button', { name: 'Move Safety Index up' }).click()
+  // Past My Reminders and Upcoming Events (slice 31b) to above Tasks Due.
+  for (let step = 0; step < 3; step += 1) await panel.getByRole('button', { name: 'Move Safety Index up' }).click()
 
   const firstModule = panel.locator('label:has(input[type="checkbox"])').filter({ hasNot: page.locator('[aria-label^="Show "]') }).first()
   const moduleName = (await firstModule.innerText()).trim()

@@ -539,3 +539,119 @@ export const textOn = (color: string) => {
 
   return luminance > 0.179 ? '#000000' : '#ffffff'
 }
+
+// ---------------------------------------------------------------------------
+// Reminders (31b)
+// ---------------------------------------------------------------------------
+
+/** Minutes before an event, as the event form and the event page offer them (1.0 took any number up to a year). */
+export const REMINDER_OFFSETS = [0, 5, 15, 30, 60, 120, 1440, 2880, 10080] as const
+export const DEFAULT_REMINDER_OFFSET = 15
+export const MAX_REMINDER_OFFSETS = 10
+export const MAX_OFFSET_MINUTES = 525600
+export const MAX_REMINDER_TITLE = 200
+export const MAX_RECIPIENTS = 50
+
+export const CHANNELS = { in_app: 'In the app', email: 'Email', both: 'In the app and by email' } as const
+export type Channel = keyof typeof CHANNELS
+export const isChannel = (value: unknown): value is Channel => typeof value === 'string' && Object.hasOwn(CHANNELS, value)
+
+export const REMINDER_STATUSES = { pending: 'Pending', sent: 'Sent', cancelled: 'Cancelled' } as const
+
+/** "15 minutes before", "1 hour before", "2 days before", "At the start". */
+export const offsetText = (minutes: number) => {
+  if (minutes === 0) return 'At the start'
+  const unit = (count: number, name: string) => `${count} ${name}${count === 1 ? '' : 's'} before`
+
+  if (minutes % 10080 === 0) return unit(minutes / 10080, 'week')
+  if (minutes % 1440 === 0) return unit(minutes / 1440, 'day')
+  if (minutes % 60 === 0) return unit(minutes / 60, 'hour')
+
+  return unit(minutes, 'minute')
+}
+
+/** The minutes chosen on the event form: whole numbers from 0 to a year, each once, at most ten. */
+export const reminderOffsets = (value: unknown): { data: number[]; error: null } | { data: null; error: string } => {
+  const list = Array.isArray(value) ? value : []
+  const minutes = [...new Set(list.map(item => Number(item)))]
+
+  if (minutes.some(item => !Number.isInteger(item) || item < 0 || item > MAX_OFFSET_MINUTES)) return { data: null, error: 'A reminder is from 0 minutes to a year before.' }
+  if (minutes.length > MAX_REMINDER_OFFSETS) return { data: null, error: `An event can have up to ${MAX_REMINDER_OFFSETS} reminders for you.` }
+
+  return { data: minutes.sort((a, b) => a - b), error: null }
+}
+
+/**
+ * The next reminder before an event: the first time the event starts after `after` (a reminder isn't sent for a time
+ * that has started), and when to remind for it. Null when the event won't happen again.
+ */
+export const nextReminder = (event: EventTiming, offsetMinutes: number, after: Date, timeZone: string) => {
+  const horizon = new Date(after.getTime() + 400 * DAY_MS)
+  const next = occurrences(event, after, horizon, timeZone, 40).find(item => new Date(item.starts_at) > after)
+
+  if (!next) return null
+
+  return { occurrence_at: next.starts_at, next_at: new Date(new Date(next.starts_at).getTime() - offsetMinutes * 60000).toISOString() }
+}
+
+/**
+ * Whether a due reminder before an event is still worth sending: until that time of the event has ended (an hour after it starts when it has no length). One missed
+ * while nothing ran is sent late rather than not at all, but not after the event is over.
+ */
+export const stillUseful = (occurrence: { starts_at: string; ends_at: string }, now: Date) => {
+  const end = occurrence.ends_at === occurrence.starts_at ? new Date(occurrence.starts_at).getTime() + 3600000 : new Date(occurrence.ends_at).getTime()
+
+  return end > now.getTime()
+}
+
+export type ReminderValues = { title: string; date: string; time: string; channel: string; event_id: string; task_id: string; recipient_user_ids: string[] }
+
+export type ReminderData = { title: string | null; next_at: string; channel: Channel; event_id: string | null; task_id: string | null; recipient_user_ids: string[] }
+
+/** Checks a reminder at a set time (the Reminders page). Its time is in the company's time zone and must be ahead. */
+export const reminderData = (values: Partial<ReminderValues>, timeZone: string, now: Date): { data: ReminderData; error: null } | { data: null; error: string } => {
+  const fail = (error: string) => ({ data: null, error })
+  const title = text(values.title, MAX_REMINDER_TITLE + 1)
+
+  if (title && title.length > MAX_REMINDER_TITLE) return fail(`A reminder's title can be up to ${MAX_REMINDER_TITLE} characters.`)
+  const eventId = uuidOrNull(values.event_id)
+  const taskId = uuidOrNull(values.task_id)
+
+  if (!title && !eventId && !taskId) return fail('Give the reminder a title, or choose what it is about.')
+  const day = parseDay(values.date)
+
+  if (!day) return fail('Choose the day to be reminded.')
+  const time = /^(\d{2}):(\d{2})$/.exec(String(values.time || ''))
+
+  if (!time || Number(time[1]) > 23 || Number(time[2]) > 59) return fail('Choose the time to be reminded.')
+  const at = zonedInstant(day.year, day.month, day.day, Number(time[1]), Number(time[2]), timeZone)
+
+  if (at.getTime() <= now.getTime()) return fail('Choose a time that is still ahead.')
+  if (!isChannel(values.channel)) return fail('Choose how to be reminded.')
+  const people = [...new Set((values.recipient_user_ids || []).map(uuidOrNull).filter((id): id is string => Boolean(id)))]
+
+  if (!people.length) return fail('Choose who to remind.')
+  if (people.length > MAX_RECIPIENTS) return fail(`A reminder can go to up to ${MAX_RECIPIENTS} people.`)
+
+  return { data: { title, next_at: at.toISOString(), channel: values.channel, event_id: eventId, task_id: taskId, recipient_user_ids: people }, error: null }
+}
+
+/** The notice: "Reminder: Safety huddle" and "Starts in 15 minutes: Monday, April 5, 9:00 AM – 10:00 AM". */
+export const reminderNotice = (
+  reminder: { kind: string; offset_minutes: number | null; title: string | null },
+  about: { event?: { title: string; all_day: boolean; occurrence: { starts_at: string; ends_at: string } } | null; task?: { title: string; task_number: string; due_at: string | null } | null },
+  timeZone: string
+) => {
+  const name = reminder.title || about.event?.title || about.task?.title || 'Reminder'
+  const lines: string[] = []
+
+  if (about.event) {
+    const lead = reminder.kind === 'before' && reminder.offset_minutes !== null ? (reminder.offset_minutes === 0 ? 'Starting now' : `Starts in ${offsetText(reminder.offset_minutes).replace(' before', '')}`) : 'Event'
+
+    lines.push(`${lead}: ${about.event.title}, ${whenText(about.event.occurrence, about.event.all_day, timeZone)}`)
+  }
+
+  if (about.task) lines.push(`Task ${about.task.task_number}: ${about.task.title}${about.task.due_at ? `, due ${whenText({ starts_at: about.task.due_at, ends_at: about.task.due_at }, false, timeZone)}` : ''}`)
+
+  return { title: `Reminder: ${name}`.slice(0, 200), body: (lines.join('\n') || name).slice(0, 2000) }
+}

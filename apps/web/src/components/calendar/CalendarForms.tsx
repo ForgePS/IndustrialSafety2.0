@@ -8,7 +8,7 @@ import { toast } from '@repo/ui/utils/toast'
 
 import { archiveCategory, cancelEvent, createTaskForEvent, saveCategory, saveEvent } from '@/app/(back)/calendar/actions'
 import type { CategoryValues, EventValues } from '@/lib/forgeCalendarRules'
-import { MAX_DESCRIPTION, MAX_REPEAT_COUNT, MAX_TITLE, REPEATS } from '@/lib/forgeCalendarRules'
+import { DEFAULT_REMINDER_OFFSET, MAX_DESCRIPTION, MAX_REPEAT_COUNT, MAX_TITLE, offsetText, REMINDER_OFFSETS, REPEATS } from '@/lib/forgeCalendarRules'
 
 /** Port slice 31a: the calendar's forms and buttons. The server checks everything again. */
 
@@ -35,6 +35,9 @@ export const EventForm = ({
   const router = useRouter()
   const [pending, startTransition] = useTransition()
   const [values, setValues] = useState(initial)
+
+  // A new event reminds the person adding it, 15 minutes before by default (as in 1.0).
+  const [reminders, setReminders] = useState<number[]>(id ? [] : [DEFAULT_REMINDER_OFFSET])
   const set = (key: keyof EventValues) => (event: { target: { value: string } }) => setValues(current => ({ ...current, [key]: event.target.value }))
 
   return (
@@ -44,7 +47,7 @@ export const EventForm = ({
       onSubmit={event => {
         event.preventDefault()
         startTransition(async () => {
-          const result = await saveEvent(id, values)
+          const result = await saveEvent(id, values, reminders)
 
           if (result.error) return void toast('error', result.error)
           toast('success', result.message || 'Saved.')
@@ -135,6 +138,25 @@ export const EventForm = ({
         Description
         <textarea name='description' value={values.description} onChange={set('description')} className={field} rows={4} maxLength={MAX_DESCRIPTION} />
       </label>
+      {id ? null : (
+        <fieldset className='flex flex-col gap-2' data-reminder-choices>
+          <legend className='mb-1 text-sm font-medium'>Remind me (in the app; change it later on the event’s page)</legend>
+          <div className='flex flex-wrap gap-x-4 gap-y-2'>
+            {REMINDER_OFFSETS.map(minutes => (
+              <label key={minutes} className='flex items-center gap-2 text-sm'>
+                <input
+                  type='checkbox'
+                  name='reminder'
+                  value={minutes}
+                  checked={reminders.includes(minutes)}
+                  onChange={event => setReminders(current => (event.target.checked ? [...current, minutes] : current.filter(item => item !== minutes)))}
+                />
+                {offsetText(minutes)}
+              </label>
+            ))}
+          </div>
+        </fieldset>
+      )}
       <div className='flex gap-2'>
         <Button type='submit' disabled={pending}>
           {id ? 'Save event' : 'Add event'}

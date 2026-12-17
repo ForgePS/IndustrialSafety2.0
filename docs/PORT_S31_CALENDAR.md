@@ -6,7 +6,7 @@
 - **31b:** reminders before events, the Reminders page, and the dashboard's calendar and reminders blocks.
 - **31c:** copying 1.0's categories, events and reminders into 2.0.
 
-Menu: **System Tools** → Calendar (`/calendar`).
+Menu: **System Tools** → Calendar (`/calendar`) and Reminders (`/reminders`).
 
 ## What changed from 1.0
 
@@ -20,6 +20,11 @@ Menu: **System Tools** → Calendar (`/calendar`).
 - **Archiving a category** leaves its events without one, as in 1.0, and they keep showing.
 - **The task made for an event** goes through 2.0's Tasks (its form, rights and numbering): due when the event starts, at its location, with the event as its source. The person needs **Create tasks**.
 - **Tasks due on the calendar** follow the person's Tasks right (their own, their locations or the company's), not just tasks with a due date.
+- **Reminders come before every time a repeating event happens** (31b). 1.0 worked out one time, before the first, so a weekly meeting was reminded once.
+- **Reminders move with their event.** Changing an event's time moves the reminders before it; 1.0 left them at the old time. Cancelling the event cancels them, as in 1.0.
+- **Reminders are sent every five minutes** by the platform scheduler. 1.0 sent due reminders only when someone opened the reminders. One missed while nothing ran is still sent until the event is over, but not after.
+- **Reminding other people takes Manage calendar**, and they must be in the company. Anyone with the calendar reminds themselves. A reminder is sent only to people who can still see its event.
+- **A reminder can stand on its own** with a title, as well as about an event or a task.
 
 ## Using it
 
@@ -29,6 +34,15 @@ Menu: **System Tools** → Calendar (`/calendar`).
 - **An event's page** opened from the calendar shows that time; it also shows when the series started, how it repeats, its category, location, task and who added it.
 - **Cancel event** cancels every time it happens.
 - **Categories** (`/calendar/categories`): name, color and order; names are unique among a company's active categories.
+
+## Reminders (31b)
+
+- **Adding an event** reminds the person adding it, in the app, 15 minutes before by default (as in 1.0). They can choose other times or none: at the start, 5, 15 or 30 minutes, 1 or 2 hours, 1 or 2 days, or 1 week before.
+- **On an event's page**, "Your reminders" lists the person's reminders for it, and **Remind me** adds one: when, and in the app, by email or both. The same reminder twice is refused.
+- **The Reminders page** (`/reminders`) lists the reminders the person set and the ones that remind them (pending, sent, cancelled or all), and sets a reminder at a set time: a title, a task they can see, or both, a day and time in the company's time zone, and how. Calendar managers can choose who to remind.
+- **Cancel** is for the person who set a reminder; anyone else it reminds can **Stop reminding me**.
+- **The notice** is "Reminder: <title>", with when the event starts ("Starts in 15 minutes: Toolbox talk, March 1, 2027, 9:00 AM – 9:30 AM") or the task, and a link to that time of the event, the task or the Reminders page. Email goes through 2.0's notification email.
+- **The dashboard** has two new blocks: **Upcoming Events** (the calendar's next seven days) and **My Reminders** (the next five reminding you). They can be hidden, moved and resized like the others.
 
 ## Files
 
@@ -40,21 +54,30 @@ Menu: **System Tools** → Calendar (`/calendar`).
 - **Rules:** `src/lib/forgeCalendarRules.ts`: company time zone conversion, form checks, occurrences of repeating events, view ranges and titles, wording and category checks.
 - **Server:** `src/lib/forgeCalendar.ts` (rights by location, the company time zone, loaders, events and tasks in a range).
 - **Pages and components:** `src/app/(back)/calendar/` (the calendar, new, event, edit, categories and actions) and `src/components/calendar/`.
+- **31b database:** `20270111100000_s31b_calendar_reminders.sql`: `forge_calendar_reminders` (before an event or at a set time, about an event, a task or on its own; in the app, email or both; up to 50 people), guards (the event and task must be the company's, a reminder stays with what it is about, sent and cancelled ones are kept as they were), cancelling an event's pending reminders with it, RLS with no direct access, and the live Reminders menu entry.
+- **31b rules and server:** the reminder section of `forgeCalendarRules.ts` (minutes, the next reminder before an event, when a late one is still sent, the form check and the notice) and `src/lib/forgeCalendarReminders.ts` (lists, adding and moving reminders, the sweep, the dashboard blocks).
+- **31b pages:** `src/app/(back)/reminders/`, the reminders section of the event page, `src/components/calendar/ReminderForms.tsx`, the Upcoming Events and My Reminders blocks in `src/components/dashboard/DashboardBlocks.tsx`, and `src/app/api/calendar/cron/route.ts`, listed in `scripts/forge-cron-jobs.json` (every five minutes).
 
 ## Tests
 
 Run from `apps/web`:
 
-- **Rules:** `node --experimental-strip-types --test tests/port-s31-calendar-rules.test.cjs` (8 tests). Covers daylight saving in America/Chicago, the form checks, a weekly event across the change, monthly on the 31st, until, count and the cap, all-day events over several days, view ranges and titles, repeat wording and categories.
-- **Database:** `node tests/port-s31-calendar-db.cjs` (6 groups). Covers the starting categories, names and colors, event checks, the company guards, archiving a category, and no direct access, permissions, grants and the menu.
+- **Rules:** `node --experimental-strip-types --test tests/port-s31-calendar-rules.test.cjs` (12 tests). Covers daylight saving in America/Chicago, the form checks, a weekly event across the change, monthly on the 31st, until, count and the cap, all-day events over several days, view ranges and titles, repeat wording and categories; for 31b, reminder minutes, reminders before each time a weekly event happens, late reminders, and reminders at a set time with their notice.
+- **Database:** `node tests/port-s31-calendar-db.cjs` (10 groups). Covers the starting categories, names and colors, event checks, the company guards, archiving a category, and no direct access, permissions, grants and the menu; for 31b, what a reminder needs, the guards, cancelling with the event, and the Reminders menu.
 - **Browser:** `SMOKE_BASE_URL=http://localhost:3000 npx playwright test tests/port-s31-calendar.spec.cjs --reporter=line --workers=1` (4 tests). Covers:
   - A category and a weekly event at 7:30 that shows three times in the month, agenda and week views, filtered by category, and opens at the time chosen.
   - An event that ends before it starts is refused.
   - Changing it to all day, a task for it (due when it starts, at its location) and cancelling it.
   - An employee sees the calendar and events but cannot add, change or manage categories.
+- **Browser, 31b:** `SMOKE_BASE_URL=http://localhost:3000 npx playwright test tests/port-s31b-calendar-reminders.spec.cjs --reporter=line --workers=1` (4 tests; the sweep test needs `FORGE_CRON_SECRET` in `.env.local`). Covers:
+  - A new event's reminders, Remind me (and a repeat refused), cancelling one, and moving the event moving them.
+  - A reminder at a set time on the Reminders page, with the choice of people for an administrator.
+  - The sweep: refused without the secret, in-app notices with the event's time and link, a weekly reminder moved on, a set-time one sent, nothing sent twice; and both dashboard blocks.
+  - An employee reminds only themselves; cancelling the event cancels its reminders.
+- The dashboard spec (`tests/port-s7-dashboard.spec.cjs`) expects the two new blocks after Tasks Due.
 
 ## Not yet
 
-- Reminders, the Reminders page and the dashboard blocks (31b).
-- Copying 1.0's calendar (31c).
+- Copying 1.0's calendar and reminders (31c).
+- Reminders before a task's due date set from the task's own page (a reminder about a task is set on the Reminders page).
 - Changing or cancelling one time of a repeating event (1.0 couldn't either).

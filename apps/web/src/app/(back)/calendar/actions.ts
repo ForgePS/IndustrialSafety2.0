@@ -8,7 +8,8 @@ import { writeForgeAudit } from '@/lib/forgeAudit'
 import { calendarSession, canManage, companyWide, loadEvent } from '@/lib/forgeCalendar'
 import type { CalendarSession } from '@/lib/forgeCalendar'
 import type { CategoryValues, EventValues } from '@/lib/forgeCalendarRules'
-import { categoryData, eventData, isUuid } from '@/lib/forgeCalendarRules'
+import { categoryData, eventData, isUuid, reminderOffsets } from '@/lib/forgeCalendarRules'
+import { addEventReminders, retimeEventReminders } from '@/lib/forgeCalendarReminders'
 
 /**
  * Port slice 31a: calendar actions. Each finds the signed-in person's rights again and checks them against the event's
@@ -36,7 +37,11 @@ const friendly = (error: { message?: string; code?: string } | null, fallback: s
   return fallback
 }
 
-export const saveEvent = async (id: string | null, values: EventValues): Promise<Result> => {
+/**
+ * Adds or changes an event. A new event gets reminders for the person adding it at the minutes chosen (1.0 added one
+ * 15 minutes before unless told otherwise); changing an event's times moves the reminders before it (31b).
+ */
+export const saveEvent = async (id: string | null, values: EventValues, reminderMinutes: number[] = []): Promise<Result> => {
   const who = await calendarSession()
 
   if (!who || !who.rights.manage) return { error: NO_RIGHT }
@@ -44,6 +49,9 @@ export const saveEvent = async (id: string | null, values: EventValues): Promise
   const checked = eventData(values, who.timeZone)
 
   if (checked.error) return { error: checked.error }
+  const offsets = reminderOffsets(id ? [] : reminderMinutes)
+
+  if (offsets.error) return { error: offsets.error }
   const data = checked.data!
 
   if (!canManage(who.rights, data.location_id)) {
@@ -63,6 +71,7 @@ export const saveEvent = async (id: string | null, values: EventValues): Promise
       .is('archived_at', null)
 
     if (error) return { error: friendly(error, 'Unable to save the event.') }
+    await retimeEventReminders({ organizationId: who.organizationId, event: { ...data, id }, timeZone: who.timeZone, userId: who.userId })
     await audit(who, 'calendar_event.updated', 'forge_calendar_events', id, data)
     refresh()
 
@@ -76,10 +85,12 @@ export const saveEvent = async (id: string | null, values: EventValues): Promise
     .single()
 
   if (error || !row) return { error: friendly(error, 'Unable to add the event.') }
-  await audit(who, 'calendar_event.added', 'forge_calendar_events', row.id, data)
+  const reminders = await addEventReminders({ organizationId: who.organizationId, event: { ...data, id: row.id }, offsets: offsets.data!, channel: 'in_app', userId: who.userId, timeZone: who.timeZone })
+
+  await audit(who, 'calendar_event.added', 'forge_calendar_events', row.id, { ...data, reminder_minutes: offsets.data })
   refresh()
 
-  return { id: row.id, message: 'Event added.' }
+  return { id: row.id, message: reminders.error ? 'Event added, but its reminders could not be set.' : 'Event added.' }
 }
 
 /** Cancels an event, every occurrence of it (1.0 archived the event the same way). */

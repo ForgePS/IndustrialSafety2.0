@@ -103,7 +103,8 @@ export const calendarSession = async () => {
     userId,
     rights: await calendarRights(organizationId, userId, context.access),
     timeZone: await companyTimeZone(organizationId),
-    canCreateTask: Boolean(grantOf(context.access, 'tasks.create'))
+    canCreateTask: Boolean(grantOf(context.access, 'tasks.create')),
+    tasksPermission: tasksView(context.access)
   }
 }
 

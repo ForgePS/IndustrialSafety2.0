@@ -154,3 +154,107 @@ test('repeat wording, categories and readable text on a color', () => {
   assert.equal(rules.textOn('#ffab00'), '#000000')
   assert.equal(rules.textOn('#233446'), '#ffffff')
 })
+
+// ---------------------------------------------------------------------------
+// 31b: reminders
+// ---------------------------------------------------------------------------
+
+test('reminder offsets: wording and the event form', () => {
+  assert.deepEqual(rules.REMINDER_OFFSETS.map(rules.offsetText), [
+    'At the start',
+    '5 minutes before',
+    '15 minutes before',
+    '30 minutes before',
+    '1 hour before',
+    '2 hours before',
+    '1 day before',
+    '2 days before',
+    '1 week before'
+  ])
+  assert.equal(rules.offsetText(90), '90 minutes before')
+  assert.deepEqual(rules.reminderOffsets([60, '15', 15, 0]).data, [0, 15, 60])
+  assert.deepEqual(rules.reminderOffsets(undefined).data, [])
+  assert.match(rules.reminderOffsets([-1]).error, /0 minutes to a year/)
+  assert.match(rules.reminderOffsets([1.5]).error, /0 minutes to a year/)
+  assert.match(rules.reminderOffsets([525601]).error, /0 minutes to a year/)
+  assert.match(rules.reminderOffsets([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11]).error, /up to 10/)
+})
+
+test('a reminder before a weekly meeting comes before every time, through daylight saving', () => {
+  const weekly = make({ start_date: '2027-03-01', repeat: 'weekly', repeat_count: '4' }).data
+  const at = iso => rules.dayOf(iso, TZ) + ' ' + rules.clockTime(iso, TZ)
+  let after = new Date('2027-02-20T00:00:00Z')
+  const seen = []
+
+  for (let step = 0; step < 6; step += 1) {
+    const next = rules.nextReminder(weekly, 15, after, TZ)
+
+    if (!next) break
+    seen.push(at(next.next_at) + ' for ' + at(next.occurrence_at))
+    after = new Date(next.occurrence_at)
+  }
+
+  assert.deepEqual(seen, [
+    '2027-03-01 8:45 AM for 2027-03-01 9:00 AM',
+    '2027-03-08 8:45 AM for 2027-03-08 9:00 AM',
+    '2027-03-15 8:45 AM for 2027-03-15 9:00 AM',
+    '2027-03-22 8:45 AM for 2027-03-22 9:00 AM'
+  ])
+
+  // Part-way through, the next one is for the next time not yet started; a one-off event over is null.
+  assert.equal(at(rules.nextReminder(weekly, 1440, new Date('2027-03-08T15:30:00Z'), TZ).occurrence_at), '2027-03-15 9:00 AM')
+  const once = make({}).data
+
+  assert.equal(rules.nextReminder(once, 15, new Date('2027-03-01T15:00:00Z'), TZ), null)
+  assert.equal(at(rules.nextReminder(once, 60, new Date('2027-02-01T00:00:00Z'), TZ).next_at), '2027-03-01 8:00 AM')
+
+  // An all-day event is reminded before its local midnight.
+  const allDay = make({ all_day: true, start_date: '2027-03-10', end_date: '2027-03-10' }).data
+
+  assert.equal(at(rules.nextReminder(allDay, 1440, new Date('2027-03-01T00:00:00Z'), TZ).next_at), '2027-03-09 12:00 AM')
+})
+
+test('a late reminder is sent until the event is over', () => {
+  const occurrence = { starts_at: '2027-03-01T15:00:00.000Z', ends_at: '2027-03-01T16:00:00.000Z' }
+
+  assert.equal(rules.stillUseful(occurrence, new Date('2027-03-01T15:59:00Z')), true)
+  assert.equal(rules.stillUseful(occurrence, new Date('2027-03-01T16:00:00Z')), false)
+  const instant = { starts_at: '2027-03-01T15:00:00.000Z', ends_at: '2027-03-01T15:00:00.000Z' }
+
+  assert.equal(rules.stillUseful(instant, new Date('2027-03-01T15:30:00Z')), true)
+  assert.equal(rules.stillUseful(instant, new Date('2027-03-01T16:01:00Z')), false)
+})
+
+test('a reminder at a set time: checks, company time and the notice', () => {
+  const now = new Date('2027-03-01T12:00:00Z')
+  const me = '20000000-0000-4000-8000-000000000001'
+  const good = { title: 'Renew the permit', date: '2027-03-14', time: '08:30', channel: 'both', event_id: '', task_id: '', recipient_user_ids: [me, me.toUpperCase()] }
+  const made = rules.reminderData(good, TZ, now)
+
+  assert.equal(made.error, null)
+  assert.equal(made.data.next_at, '2027-03-14T13:30:00.000Z', 'daylight time had started (UTC-5)')
+  assert.deepEqual(made.data.recipient_user_ids, [me])
+  assert.match(rules.reminderData({ ...good, title: '' }, TZ, now).error, /title, or choose/)
+  assert.equal(rules.reminderData({ ...good, title: '', task_id: me }, TZ, now).error, null, 'about a task, no title needed')
+  assert.match(rules.reminderData({ ...good, title: 'x'.repeat(201) }, TZ, now).error, /up to 200/)
+  assert.match(rules.reminderData({ ...good, date: '2027-02-30' }, TZ, now).error, /day/)
+  assert.match(rules.reminderData({ ...good, time: '24:00' }, TZ, now).error, /time to be reminded/)
+  assert.match(rules.reminderData({ ...good, date: '2027-03-01', time: '05:00' }, TZ, now).error, /still ahead/)
+  assert.match(rules.reminderData({ ...good, channel: 'text' }, TZ, now).error, /how to be reminded/)
+  assert.match(rules.reminderData({ ...good, recipient_user_ids: ['nope'] }, TZ, now).error, /who to remind/)
+
+  const notice = rules.reminderNotice(
+    { kind: 'before', offset_minutes: 15, title: null },
+    { event: { title: 'Safety huddle', all_day: false, occurrence: { starts_at: '2027-03-01T15:00:00.000Z', ends_at: '2027-03-01T15:30:00.000Z' } } },
+    TZ
+  )
+
+  assert.equal(notice.title, 'Reminder: Safety huddle')
+  assert.equal(notice.body, 'Starts in 15 minutes: Safety huddle, March 1, 2027, 9:00 AM – 9:30 AM')
+  assert.equal(rules.reminderNotice({ kind: 'before', offset_minutes: 0, title: null }, { event: { title: 'Drill', all_day: true, occurrence: { starts_at: '2027-03-02T06:00:00.000Z', ends_at: '2027-03-03T06:00:00.000Z' } } }, TZ).body, 'Starting now: Drill, March 2, 2027, all day')
+  assert.equal(
+    rules.reminderNotice({ kind: 'at', offset_minutes: null, title: 'Call the vendor' }, { task: { title: 'Fix the dock', task_number: 'TASK-000001', due_at: null } }, TZ).body,
+    'Task TASK-000001: Fix the dock'
+  )
+  assert.equal(rules.reminderNotice({ kind: 'at', offset_minutes: null, title: 'Call the vendor' }, {}, TZ).body, 'Call the vendor')
+})

@@ -129,6 +129,70 @@ group('no direct access, permissions, roles and the menu', () => {
   assert.equal(sql(`select concat_ws('|', route, settings->>'route_live', settings->>'required_permission') from public.forge_experience_elements where element_key = 'nav.calendar'`), '/calendar|true|calendar.view')
 })
 
+// ---------------------------------------------------------------------------
+// 31b: reminders
+// ---------------------------------------------------------------------------
+
+const ME = '20000000-0000-4000-8000-000000000001'
+const EVENT_ID = '31000000-0000-4000-8000-0000000000e1'
+const withEvent = `insert into public.forge_calendar_events (id, organization_id, title, starts_at, ends_at) values ('${EVENT_ID}', ${q(ORG)}, 'DB-S31 meeting', '2027-03-01T15:00:00Z', '2027-03-01T16:00:00Z')`
+
+const reminder = (columns = {}) => {
+  const row = { organization_id: ORG, kind: 'at', title: 'DB-S31 reminder', next_at: '2027-03-01T14:45:00Z', recipient_user_ids: `{${ME}}`, ...columns }
+  const keys = Object.keys(row)
+
+  return `insert into public.forge_calendar_reminders (${keys.join(', ')}) values (${keys.map(key => (row[key] === null ? 'null' : typeof row[key] === 'number' ? String(row[key]) : q(row[key]))).join(', ')}) returning id`
+}
+
+group('31b: what a reminder needs', () => {
+  assert.match(sql(reminder()), /^[0-9a-f-]{36}$/, 'at a set time, on its own')
+  assert.match(sql(`${withEvent}; ${reminder({ kind: 'before', event_id: EVENT_ID, offset_minutes: 15, title: null, occurrence_at: '2027-03-01T15:00:00Z' })}`), /^[0-9a-f-]{36}$/)
+  fails(reminder({ kind: 'before', offset_minutes: 15 }), /forge_calendar_reminders_kind/, 'before needs an event')
+  fails(`${withEvent}; ${reminder({ kind: 'before', event_id: EVENT_ID })}`, /forge_calendar_reminders_kind/, 'before needs its minutes')
+  fails(reminder({ title: null }), /forge_calendar_reminders_kind/, 'at a set time needs a title, an event or a task')
+  fails(reminder({ offset_minutes: 15 }), /forge_calendar_reminders_kind/, 'no minutes at a set time')
+  fails(`${withEvent}; ${reminder({ kind: 'before', event_id: EVENT_ID, offset_minutes: 525601 })}`, /check constraint/)
+  fails(reminder({ next_at: null }), /forge_calendar_reminders_pending/, 'a pending reminder has a next time')
+  fails(reminder({ recipient_user_ids: '{}' }), /check constraint/, 'someone to remind')
+  fails(reminder({ channel: 'text' }), /check constraint/)
+})
+
+group('31b: the company guard and what can change', () => {
+  const theirs = `insert into public.forge_calendar_events (id, organization_id, title, starts_at, ends_at) values ('31000000-0000-4000-8000-0000000000e2', ${q(OTHER_ORG)}, 'DB-S31 theirs', '2027-03-01T15:00:00Z', '2027-03-01T16:00:00Z')`
+
+  fails(`${theirs}; ${reminder({ event_id: '31000000-0000-4000-8000-0000000000e2' })}`, /event is not one of this company's/)
+  const otherTask = sql(`select id from public.forge_tasks where organization_id <> ${q(ORG)} limit 1`)
+
+  if (otherTask) fails(reminder({ task_id: otherTask }), /task is not one of this company's/)
+  fails(reminder({ status: 'sent' }), /new reminder is pending/)
+  assert.match(sql(`select set_config('forge.calendar_workflow', 'on', true); ${reminder({ status: 'sent' })}`), /^[0-9a-f-]{36}$/, 'the 1.0 copy brings sent ones in')
+  fails(`${withEvent}; ${reminder()}; update public.forge_calendar_reminders set event_id = '${EVENT_ID}' where title = 'DB-S31 reminder'`, /stays with its company and what it is about/)
+  fails(`${reminder()}; update public.forge_calendar_reminders set status = 'sent' where title = 'DB-S31 reminder'; update public.forge_calendar_reminders set status = 'pending' where title = 'DB-S31 reminder'`, /can't be sent again/)
+  fails(
+    `${reminder()}; update public.forge_calendar_reminders set status = 'cancelled', next_at = null, cancelled_at = now() where title = 'DB-S31 reminder'; update public.forge_calendar_reminders set title = 'x' where title = 'DB-S31 reminder'`,
+    /cancelled reminder can't be changed/
+  )
+  fails(`${reminder()}; update public.forge_calendar_reminders set status = 'cancelled', next_at = null where title = 'DB-S31 reminder'`, /forge_calendar_reminders_cancelled/, 'cancelled has a time')
+})
+
+group('31b: cancelling an event cancels its pending reminders, not the sent ones', () => {
+  assert.equal(
+    sql(`${withEvent};
+      ${reminder({ kind: 'before', event_id: EVENT_ID, offset_minutes: 15, title: 'DB-S31 a' })};
+      select set_config('forge.calendar_workflow', 'on', true);
+      ${reminder({ event_id: EVENT_ID, title: 'DB-S31 b', status: 'sent' })};
+      update public.forge_calendar_events set archived_at = now() where id = '${EVENT_ID}';
+      select string_agg(title || ':' || status || ':' || (next_at is null), ',' order by title) from public.forge_calendar_reminders where event_id = '${EVENT_ID}'`),
+    'DB-S31 a:cancelled:true,DB-S31 b:sent:false'
+  )
+})
+
+group('31b: no direct access, and the Reminders menu', () => {
+  assert.equal(sql(`select relrowsecurity from pg_class where oid = 'public.forge_calendar_reminders'::regclass`), 't')
+  for (const role of ['anon', 'authenticated']) assert.equal(sql(`select has_table_privilege('${role}', 'public.forge_calendar_reminders', 'select, insert, update, delete')`), 'f')
+  assert.equal(sql(`select concat_ws('|', route, settings->>'route_live', settings->>'required_permission') from public.forge_experience_elements where element_key = 'nav.reminders'`), '/reminders|true|calendar.view')
+})
+
 let failed = 0
 
 for (const [name, run] of groups) {

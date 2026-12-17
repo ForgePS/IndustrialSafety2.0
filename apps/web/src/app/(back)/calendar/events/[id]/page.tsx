@@ -5,8 +5,10 @@ import { Button } from '@repo/ui/components/ui/button'
 
 import { CalendarHeader } from '@/components/calendar/CalendarBits'
 import { EventButtons } from '@/components/calendar/CalendarForms'
+import { CancelReminderButton, EventReminderForm } from '@/components/calendar/ReminderForms'
 import { calendarPage, canManage, linkedTask, listCategories, loadEvent, locationNames, userNames } from '@/lib/forgeCalendar'
-import { dayOf, isUuid, occurrences, repeatText, whenText } from '@/lib/forgeCalendarRules'
+import { eventRemindersFor } from '@/lib/forgeCalendarReminders'
+import { CHANNELS, clockTime, dayOf, isUuid, longDay, occurrences, offsetText, repeatText, whenText } from '@/lib/forgeCalendarRules'
 
 export const metadata: Metadata = { title: 'Event' }
 
@@ -28,11 +30,12 @@ const EventPage = async ({ params, searchParams }: { params: Promise<{ id: strin
   // The occurrence asked for, when the event really happens then.
   const occurrence = (on && occurrences(event, on, new Date(on.getTime() + 1), page.timeZone, 1).find(item => item.starts_at === on.toISOString())) || { starts_at: event.starts_at, ends_at: event.ends_at }
 
-  const [categories, names, people, task] = await Promise.all([
+  const [categories, names, people, task, reminders] = await Promise.all([
     listCategories(page.organizationId),
     locationNames(page.organizationId),
     userNames([event.created_by]),
-    linkedTask(page.organizationId, page.userId, page.tasksPermission, event.task_id)
+    linkedTask(page.organizationId, page.userId, page.tasksPermission, event.task_id),
+    eventRemindersFor({ organizationId: page.organizationId, userId: page.userId, eventId: event.id })
   ])
 
   const category = categories.find(item => item.id === event.category_id)
@@ -83,6 +86,28 @@ const EventPage = async ({ params, searchParams }: { params: Promise<{ id: strin
       </dl>
       {event.description ? <p className='max-w-3xl whitespace-pre-wrap text-sm'>{event.description}</p> : null}
       {manage ? <EventButtons id={event.id} canTask={!event.task_id && page.canCreateTask} /> : null}
+      <section className='flex max-w-3xl flex-col gap-3 border-t pt-4' data-event-reminders>
+        <h2 className='text-lg font-semibold'>Your reminders</h2>
+        {reminders.length ? (
+          <ul className='divide-y rounded-md border'>
+            {reminders.map(item => (
+              <li key={item.id} className='flex flex-wrap items-center justify-between gap-3 px-3 py-2 text-sm' data-reminder={item.kind === 'before' ? offsetText(item.offset_minutes ?? 0) : 'at'}>
+                <span>
+                  <span className='font-medium'>{item.kind === 'before' ? offsetText(item.offset_minutes ?? 0) : 'At a set time'}</span>
+                  <span className='text-textSecondary'>
+                    {' '}
+                    · {CHANNELS[item.channel]} · next {item.next_at ? `${longDay(dayOf(item.next_at, page.timeZone))}, ${clockTime(item.next_at, page.timeZone)}` : '—'}
+                  </span>
+                </span>
+                <CancelReminderButton id={item.id} mine={item.created_by === page.userId} />
+              </li>
+            ))}
+          </ul>
+        ) : (
+          <p className='text-textSecondary text-sm'>No reminders for you about this event.</p>
+        )}
+        <EventReminderForm eventId={event.id} />
+      </section>
     </div>
   )
 }
