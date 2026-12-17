@@ -955,6 +955,7 @@ test('scan: the LOTO procedure a QR links to', () => {
   assert.equal(map.scanLotoProcedureId(null), '')
   assert.deepEqual(map.mapScanConfig({ lotoProcedureId: 'abc' }).notes, ["It linked to a LOTO procedure in 1.0, which 2.0's scan menu doesn't carry."])
   assert.deepEqual(map.mapScanConfig({ lotoProcedureId: 'abc' }, { lotoCopied: true }).notes, [], 'copied onto the same asset: its menu opens it')
+})
 
 test('sanitation checklists: 1.0 sections become 2.0 sections, answers keyed to them, with extras kept', () => {
   const template = { description: 'Daily', sections: [{ id: 'hk', title: 'Housekeeping', questions: [{ id: 'HK Dust', label: 'Dust', riskLevel: 'CRITICAL', autoFail: true }, { id: 'hk-floor', label: 'Floor', riskLevel: 'MAJOR' }] }] }

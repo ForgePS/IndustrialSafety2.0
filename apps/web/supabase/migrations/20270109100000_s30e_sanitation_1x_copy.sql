@@ -7,10 +7,30 @@
 --     the evidence is on (forgeSanitation.ts photoLocation). So that a copied record still open in 2.0 (an inspection in
 --     progress, a cleaning task) can be saved with them, the two photo checks accept 1x:<uuid> as well as uploads.
 
-alter table public.forge_legacy_module_cutover drop constraint if exists forge_legacy_module_cutover_module_check;
-alter table public.forge_legacy_module_cutover
-  add constraint forge_legacy_module_cutover_module_check
-  check (module in ('structure', 'users', 'personnel', 'incidents', 'osha', 'corrective_actions', 'forms', 'supplies', 'training', 'equipment', 'scan', 'discipline', 'sanitation'));
+-- Added to the modules the check already allows (as 20270105100000_legacy_loto_migration does), so a module another
+-- migration added isn't dropped.
+do $$
+declare
+  v_table regclass := to_regclass('forge_legacy_module_cutover');
+  v_modules text[];
+begin
+  select array(
+    select distinct module
+    from (
+      -- Each quoted value in the check: 'scan' in an `in (...)` list, or '{scan,loto}' in an `any (...)` array.
+      select unnest(string_to_array(btrim(q[1], '{}'), ',')) as module
+      from pg_constraint c, regexp_matches(pg_get_constraintdef(c.oid), '''([^'']*)''', 'g') q
+      where c.conrelid = v_table and c.conname = 'forge_legacy_module_cutover_module_check'
+      union all
+      select unnest(array['structure', 'users', 'personnel', 'incidents', 'osha', 'corrective_actions', 'forms', 'supplies', 'training', 'equipment', 'scan', 'discipline', 'sanitation'])
+    ) m
+    order by module
+  ) into v_modules;
+
+  execute format('alter table %s drop constraint if exists forge_legacy_module_cutover_module_check', v_table);
+  execute format('alter table %s add constraint forge_legacy_module_cutover_module_check check (module = any (%L::text[]))', v_table, v_modules);
+end;
+$$;
 
 create or replace function public.forge_sanitation_clean_responses(p_inspection public.forge_sanitation_inspections, p_responses jsonb)
 returns jsonb

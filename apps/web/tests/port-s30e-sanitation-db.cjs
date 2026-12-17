@@ -38,8 +38,10 @@ const paths = photos => `array_to_string(public.forge_sanitation_photo_paths(${q
 
 function main() {
   // 1. Sanitation is a module the copy can switch.
-  assert.match(sql(`select pg_get_constraintdef(oid) from pg_constraint where conname = 'forge_legacy_module_cutover_module_check'`), /'sanitation'/)
-  assert.match(sql(`select pg_get_constraintdef(oid) from pg_constraint where conname = 'forge_legacy_module_cutover_module_check'`), /'discipline'/, 'the modules before it are kept')
+  const modules = sql(`select pg_get_constraintdef(oid) from pg_constraint where conname = 'forge_legacy_module_cutover_module_check'`)
+
+  assert.match(modules, /\bsanitation\b/)
+  for (const kept of ['discipline', 'loto', 'scan']) assert.match(modules, new RegExp(`\\b${kept}\\b`), `${kept}, added before it, is kept`)
 
   // 2. Inspection answers: uploads under the inspection and 1.0 photos, nothing else.
   const upload = `${ORG}/inspections/${INSPECTION}/q1/a.jpg`
