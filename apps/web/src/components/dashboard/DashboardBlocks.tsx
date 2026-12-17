@@ -5,6 +5,7 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@repo
 import { cn } from '@repo/ui/lib/utils'
 
 import IncidentTrendChart from '@/components/dashboard/IncidentTrendChart'
+import InjuryHistoryChart from '@/components/dashboard/InjuryHistoryChart'
 import type { DashboardData, QuickAction } from '@/lib/forgeDashboard'
 import type { AttentionItem, AttentionTone } from '@/lib/forgeDashboardRules'
 import type { EffectiveExperienceElement } from '@/lib/forgeExperience'
@@ -197,13 +198,29 @@ export const IncidentTrendBlock = ({
   )
 }
 
-export const InjuryHistoryBlock = ({ rows, hasOsha }: { rows: NonNullable<DashboardData['injuryHistory']>; hasOsha: boolean }) => (
+export const InjuryHistoryBlock = ({
+  rows,
+  months,
+  hasOsha,
+  todayIso
+}: {
+  rows: NonNullable<DashboardData['injuryHistory']>
+  months: DashboardData['injuryHistoryMonths']
+  hasOsha: boolean
+  todayIso: string
+}) => (
   <Card className='h-full' data-testid='dashboard-injury-history'>
     <CardHeader>
-      <CardTitle>Injury History</CardTitle>
-      <CardDescription>By year{hasOsha ? ', with OSHA recordables and DART cases' : ''}.</CardDescription>
+      {months ? (
+        <InjuryHistoryChart years={months} todayIso={todayIso} hasOsha={hasOsha} />
+      ) : (
+        <CardTitle>Injury History</CardTitle>
+      )}
     </CardHeader>
     <CardContent className='overflow-x-auto'>
+      <p className='text-textSecondary mb-1 text-xs font-medium' data-testid='injury-history-by-year'>
+        By year{hasOsha ? ', with OSHA recordables and DART cases' : ''}
+      </p>
       <table className='w-full text-sm'>
         <thead>
           <tr className='text-textSecondary text-left text-xs'>

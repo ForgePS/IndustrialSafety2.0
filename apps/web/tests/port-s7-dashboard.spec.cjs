@@ -53,7 +53,7 @@ const open = async (page, url) => {
 }
 
 const layoutFilter = `organization_id=eq.${ORG}&user_id=eq.${ADMIN}`
-const fixture = { savedLayout: null, taskId: null }
+const fixture = { savedLayout: null, taskId: null, incidentId: null }
 
 test.beforeAll(async () => {
   fixture.savedLayout = (await rest(`/rest/v1/forge_dashboard_layouts?${layoutFilter}&select=layout`))[0] || null
@@ -67,10 +67,32 @@ test.beforeAll(async () => {
   })
 
   fixture.taskId = task.id
+
+  // One injury this month, so the Injury History graph always has a current-year line with data.
+  const [location] = await rest(`/rest/v1/locations?organization_id=eq.${ORG}&is_active=eq.true&select=id&order=name&limit=1`)
+  const [incident] = await rest('/rest/v1/forge_incidents', {
+    method: 'POST',
+    body: {
+      organization_id: ORG,
+      incident_number: `INC-S7-${RUN}`,
+      status: 'submitted',
+      incident_type: 'injury',
+      involves_injury: true,
+      severity: 'minor',
+      location_id: location.id,
+      occurred_at: new Date(Date.now() - 3_600_000).toISOString(),
+      reported_by_user_id: ADMIN,
+      summary: `S7 injury history ${RUN}`,
+      created_by: ADMIN
+    }
+  })
+
+  fixture.incidentId = incident.id
 })
 
 test.afterAll(async () => {
   if (fixture.taskId) await rest(`/rest/v1/forge_tasks?id=eq.${fixture.taskId}`, { method: 'DELETE' }).catch(() => {})
+  if (fixture.incidentId) await rest(`/rest/v1/forge_incidents?id=eq.${fixture.incidentId}`, { method: 'DELETE' }).catch(() => {})
   await rest(`/rest/v1/forge_dashboard_layouts?${layoutFilter}`, { method: 'DELETE' }).catch(() => {})
 
   if (fixture.savedLayout) {
@@ -129,6 +151,71 @@ test('the dashboard shows every block, attention counts, my overdue task and the
   // An attention card opens its module.
   await page.locator('[data-attention="tasks-mine"]').click()
   await page.waitForURL(/\/tasks$/)
+})
+
+test('injury history graph: one line per year, legend totals, series and range toggles', async ({ page }) => {
+  await login(page, 'admin@forge2.local')
+  await open(page, '/dashboard')
+
+  const card = page.getByTestId('dashboard-injury-history')
+  const chart = card.getByTestId('injury-history-chart')
+  const legend = chart.getByTestId('injury-history-legend')
+  const year = new Date().getFullYear()
+
+  await expect(chart).toBeVisible({ timeout: 60000 })
+  await expect(chart.getByText('Injuries by month, one line per year')).toBeVisible()
+  await expect(chart.getByRole('link', { name: 'View OSHA log →' })).toHaveAttribute('href', '/osha/log')
+
+  // The by-year table stays under the graph.
+  await expect(card.getByTestId('injury-history-by-year')).toBeVisible()
+  await expect(card.locator('[data-history-year]').first()).toBeVisible()
+
+  // 3 years by default: this year (YTD, navy, ends in a dot), last year and the one before.
+  await expect(chart).toHaveAttribute('data-range', '3')
+  await expect(chart.locator('[data-history-line]')).toHaveCount(3)
+  await expect(chart.locator('[data-history-line][data-history-tier="current"]')).toHaveAttribute('data-history-line', String(year))
+  await expect(chart.locator('[data-history-last]')).toHaveCount(1)
+  await expect(legend.locator('li')).toHaveCount(3)
+  await expect(legend.locator('li').first()).toHaveText(new RegExp(`^${year} YTD\\s*\\(\\d+\\)$`))
+
+  // Legend totals are real data: they match the by-year table's injury counts, and include the seeded injury.
+  for (const shown of [year, year - 1, year - 2]) {
+    const injuries = (await card.locator(`[data-history-year="${shown}"] td`).nth(1).innerText()).trim()
+
+    await expect(legend.locator(`[data-history-legend="${shown}"]`)).toContainText(`(${injuries})`)
+  }
+
+  const injuriesYtd = Number((await legend.locator(`[data-history-legend="${year}"]`).innerText()).match(/\((\d+)\)/)[1])
+
+  expect(injuriesYtd).toBeGreaterThanOrEqual(1)
+
+  // Range toggle.
+  await chart.getByRole('button', { name: '5 yrs' }).click()
+  await expect(chart).toHaveAttribute('data-range', '5')
+  await expect(chart.locator('[data-history-line]')).toHaveCount(5)
+  await expect(legend.locator('li')).toHaveCount(5)
+  await chart.getByRole('button', { name: '10 yrs' }).click()
+  await expect(chart.locator('[data-history-line]')).toHaveCount(10)
+  await expect(legend.locator('li').last()).toHaveAttribute('data-history-legend', String(year - 9))
+  await chart.getByRole('button', { name: '3 yrs' }).click()
+  await expect(chart.locator('[data-history-line]')).toHaveCount(3)
+
+  // Series toggle: lost-time cases come from OSHA days-away cases.
+  await chart.getByRole('button', { name: 'Lost-time cases' }).click()
+  await expect(chart).toHaveAttribute('data-series', 'lostTimeCases')
+  await expect(chart.getByText('Lost-time cases by month, one line per year')).toBeVisible()
+  await expect(chart.getByRole('button', { name: 'Lost-time cases' })).toHaveAttribute('aria-pressed', 'true')
+  await expect(legend.locator('li')).toHaveCount(3)
+  await chart.getByRole('button', { name: 'Injuries', exact: true }).click()
+  await expect(legend.locator(`[data-history-legend="${year}"]`)).toContainText(`(${injuriesYtd})`)
+
+  // Hovering a month shows every year's value.
+  const svg = chart.locator('svg[role="img"]')
+  const box = await svg.boundingBox()
+
+  await page.mouse.move(box.x + box.width * 0.5, box.y + box.height * 0.5)
+  await expect(chart.getByTestId('injury-history-tooltip')).toBeVisible()
+  await expect(chart.getByTestId('injury-history-tooltip')).toContainText(String(year - 1))
 })
 
 test('customize: hide, resize, move and unpin, saved per user, then reset', async ({ page }) => {
