@@ -10,6 +10,7 @@ import { getScopedTasks } from '@/lib/forgeTasks'
 import { listObservations } from '@/lib/forgeObservations'
 import { listRisks } from '@/lib/forgeRiskRegister'
 import { getScopedForgeAiRiskAssessments } from '@/lib/forgeAiRisk'
+import { selectAll } from '@/lib/forgeInChunks'
 
 type AccessContext = {
   organizationId: string
@@ -34,13 +35,15 @@ export const getScopedForgeAiWatchAlerts = async ({
 }: AccessContext) => {
   const supabase = createServiceRoleClient() as any
 
-  const { data: alerts, error } = await supabase
-    .from('forge_ai_watch_alerts')
-    .select('*, forge_ai_watch_rules(name_override, forge_ai_watch_rule_templates(name, category, required_permission_key))')
-    .eq('organization_id', organizationId)
-    .neq('status', 'dismissed')
-    .order('last_detected_at', { ascending: false })
-    .limit(1000)
+  const { data: alerts, error } = await selectAll<any>(
+    supabase
+      .from('forge_ai_watch_alerts')
+      .select('*, forge_ai_watch_rules(name_override, forge_ai_watch_rule_templates(name, category, required_permission_key))')
+      .eq('organization_id', organizationId)
+      .neq('status', 'dismissed')
+      .order('last_detected_at', { ascending: false })
+      .order('id')
+  )
 
   if (error) throw new Error('Unable to load Forge AI Watch alerts: ' + error.message)
 

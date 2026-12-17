@@ -126,12 +126,15 @@ export const saveImportSettings = async (organizationId: string, userId: string,
   return error ? { error: /check constraint/.test(error.message) ? 'Some values are out of range.' : error.message } : {}
 }
 
+/** The imports list shows the newest this many; the page says so when it is full. */
+export const IMPORT_LIST_LIMIT = 500
+
 export const listImportJobs = async (organizationId: string, { type, status }: { type?: string; status?: string } = {}) => {
   let query = db().from('forge_import_jobs').select(JOB_COLUMNS).eq('organization_id', organizationId)
 
   if (type && (IMPORT_TYPES as readonly string[]).includes(type)) query = query.eq('import_type', type)
   if (status) query = query.eq('status', status)
-  const { data, error } = await query.order('created_at', { ascending: false }).limit(500)
+  const { data, error } = await query.order('created_at', { ascending: false }).limit(IMPORT_LIST_LIMIT)
 
   if (error) throw new Error('Unable to load imports: ' + error.message)
 

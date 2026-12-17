@@ -13,6 +13,7 @@ import {
 } from '../../../ExecutionActions'
 import { getJsaTrainingWarnings, jsaWithinScope, loadExecution } from '@/lib/forgeJsa'
 import { requireTenantPermission } from '@/lib/forgeTenantAuth'
+import { selectAll } from '@/lib/forgeInChunks'
 
 export const metadata: Metadata = { title: 'JSA Execution' }
 
@@ -68,13 +69,16 @@ const JsaExecutionPage = async ({
     .every((item: any) => Boolean(item.acknowledged_at || item.acknowledgment_id))
 
   const supabase = createServiceRoleClient() as any
-  const { data: personnelRows } = await supabase
-    .from('forge_personnel')
-    .select('id, first_name, last_name, employee_number')
-    .eq('organization_id', organizationId)
-    .is('archived_at', null)
-    .order('last_name', { ascending: true })
-    .limit(200)
+
+  const { data: personnelRows } = await selectAll<any>(
+    supabase
+      .from('forge_personnel')
+      .select('id, first_name, last_name, employee_number')
+      .eq('organization_id', organizationId)
+      .is('archived_at', null)
+      .order('last_name', { ascending: true })
+      .order('id')
+  )
 
   // Execution timeline from the authoritative JSA activity log (stop-work reasons persist here even
   // after the execution is resumed and the current stop fields are cleared).

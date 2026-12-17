@@ -131,10 +131,17 @@ New workflow `deploy-2x.yml`, using GitHub OIDC to a deploy role scoped to the V
    - A user's role permissions past 1,000 rows were dropped.
    - Machine status lost its latest change.
 
-   [tests/scale-db.cjs](../apps/web/tests/scale-db.cjs) seeds a company with 1,200 people, 1,100 incidents, 8,400 training assignments and 1,100 documents. It then calls the real server functions behind the personnel list, incident list, training, document library and dashboard, and checks that every row comes back. [tests/forge-in-chunks.test.cjs](../apps/web/tests/forge-in-chunks.test.cjs) covers the helpers.
+   [tests/scale-db.cjs](../apps/web/tests/scale-db.cjs) seeds a company with 1,200 people, 1,100 incidents, 8,400 training assignments and 1,100 documents. It then calls the real server functions behind the personnel list, incident list, training, document library and dashboard, and checks that every row comes back, including the SDS document and incident link pickers. [tests/forge-in-chunks.test.cjs](../apps/web/tests/forge-in-chunks.test.cjs) covers the helpers.
+
+   The fixed caps in the UI (`.limit(N)`) were swept as well:
+   - Pickers and lookups now read every row: the form-signing supervisors, the workers' comp staff and injury-incident pickers, the JSA crew picker, the incident link pickers (cranes, forklifts, manufacturing stops), the permit link picker (procedures and documents), the SDS document picker, the food safety asset and procedure pickers, Waypoint areas and their assignable equipment, the fleet import's vehicle and driver lookups (`.limit(20000)` had returned 1,000), the AI usage month totals and the AI Watch alert lists.
+   - The SDS and permit link pickers, which can hold thousands of documents, got a filter box. It shows the first 200 matches and keeps the current choice ([optionFilter.ts](../apps/web/src/components/common/optionFilter.ts)).
+   - Registers that show "the newest N" with filters (form submissions 500, food safety lots, deviations and changes 500, supply requests 200, imports 500) keep their limit, but say so when a list is full ([ListCapNote.tsx](../apps/web/src/components/common/ListCapNote.tsx)).
+   - Activity feeds, one record's children, one user's own items and search results keep their limits.
 
    Known limits left as they are:
-   - deliberate UI caps (the form submissions list shows the newest 500, the SDS document picker 2,000, the form-signing supervisor and workers' comp staff pickers 500);
+   - the "newest N" registers above, and fleet maintenance (the 1,000 due soonest);
+   - the manufacturing machine and warehouse forklift pickers stop at 2,000 (paged, per location);
    - RPC results are capped at 1,000 rows too. All 26 set-returning functions were checked: the three that return a row per person, rack or chemical (`forge_chemical_training_gaps`, `forge_warehouse_rack_standing`, `forge_chemical_tier2`) are read page by page on a unique key; the rest return one row or at most 20 (AI knowledge search);
    - a user assigned to several hundred locations would still put them all in one URL;
    - `forge_tenant_role_permissions` is read with no company filter (now paged).

@@ -4,7 +4,7 @@ import { createCapaForSource } from '@/lib/forgeCapaCreate'
 import { loadMembers, userNames } from '@/lib/forgeDocumentLibraryServer'
 import { getEffectiveTenantAccess, type EffectivePermission } from '@/lib/forgeEffectiveAccess'
 import { fetchAllRows, inChunks } from '@/lib/forgeFetchAll'
-import { chunk as sliceIds, selectAllPages, selectInChunks } from '@/lib/forgeInChunks'
+import { chunk as sliceIds, selectAll, selectAllPages, selectInChunks } from '@/lib/forgeInChunks'
 import {
   DEFAULT_SETTINGS,
   monitoringDue,
@@ -638,7 +638,7 @@ export const listDeviations = async (organizationId: string, rights: FoodRights,
   if (status === 'active') query = query.in('status', ['open', 'corrected'])
   else if (status) query = query.eq('status', status)
 
-  const { data } = await query.order('detected_at', { ascending: false }).limit(500)
+  const { data } = await query.order('detected_at', { ascending: false }).limit(FOOD_LIST_LIMIT)
 
   return data || []
 }
@@ -700,6 +700,9 @@ export const openDeviationCountForLot = async (lotId: string) => {
 // Lots and traceability
 // ---------------------------------------------------------------------------
 
+/** Lots, deviations and changes lists show the newest this many; their pages say so when a list is full. */
+export const FOOD_LIST_LIMIT = 500
+
 const LOT_COLUMNS = '*, forge_food_products(name, code, allergens), forge_food_suppliers(name, status), locations(name)'
 
 export const listLots = async (
@@ -717,7 +720,7 @@ export const listLots = async (
   if (type) query = query.eq('lot_type', type)
   if (search) query = query.ilike('lot_number', '%' + search.replace(/[%_]/g, '') + '%')
 
-  const { data } = await query.order('produced_on', { ascending: false }).order('lot_number').limit(500)
+  const { data } = await query.order('produced_on', { ascending: false }).order('lot_number').limit(FOOD_LIST_LIMIT)
 
   return data || []
 }
@@ -976,20 +979,24 @@ export const loadProgram = async (organizationId: string, rights: FoodRights, id
 
 export const assetOptions = async (organizationId: string, locationId: string) => {
   const [{ data: assets }, { data: procedures }] = await Promise.all([
-    db()
-      .from('forge_assets')
-      .select('id, asset_number, name')
-      .eq('organization_id', organizationId)
-      .eq('location_id', locationId)
-      .neq('status', 'retired')
-      .order('asset_number')
-      .limit(500),
-    db()
-      .from('forge_loto_procedures')
-      .select('id, procedure_number, title')
-      .eq('organization_id', organizationId)
-      .order('procedure_number')
-      .limit(500)
+    selectAll<any>(
+      db()
+        .from('forge_assets')
+        .select('id, asset_number, name')
+        .eq('organization_id', organizationId)
+        .eq('location_id', locationId)
+        .neq('status', 'retired')
+        .order('asset_number')
+        .order('id')
+    ),
+    selectAll<any>(
+      db()
+        .from('forge_loto_procedures')
+        .select('id, procedure_number, title')
+        .eq('organization_id', organizationId)
+        .order('procedure_number')
+        .order('id')
+    )
   ])
 
   return {
@@ -1021,7 +1028,7 @@ export const listChanges = async (organizationId: string, rights: FoodRights, st
   if (status === 'active') query = query.in('status', ['draft', 'submitted', 'approved', 'implemented'])
   else if (status) query = query.eq('status', status)
 
-  const { data } = await query.order('created_at', { ascending: false }).limit(300)
+  const { data } = await query.order('created_at', { ascending: false }).limit(FOOD_LIST_LIMIT)
 
   return data || []
 }

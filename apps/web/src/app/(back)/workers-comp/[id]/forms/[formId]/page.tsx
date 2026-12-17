@@ -9,6 +9,7 @@ import { requireTenantPermission } from '@/lib/forgeTenantAuth'
 import { getWcCaseForm, loadWcCaseForViewer, wcFormAccess, wcFormSignedDate } from '@/lib/forgeWcForms'
 import { WC_FORM_DEFINITIONS } from '@/lib/forgeWcFormsRules'
 import type { WcFormKey } from '@/lib/forgeWcFormsRules'
+import { selectAll } from '@/lib/forgeInChunks'
 
 export const metadata: Metadata = { title: 'Workers\' Comp Form' }
 
@@ -54,14 +55,16 @@ const WcFormPage = async ({ params }: { params: Promise<{ id: string; formId: st
       .order('created_at', { ascending: false })
       .limit(100),
     canManage && form.status === 'signed'
-      ? supabase
+      ? selectAll<any>(
+        supabase
           .from('forge_personnel')
           .select('id, first_name, last_name, email')
           .eq('organization_id', organizationId)
           .not('email', 'is', null)
           .neq('employment_status', 'terminated')
           .order('last_name')
-          .limit(500)
+          .order('id')
+      )
       : Promise.resolve({ data: [] })
   ])
 

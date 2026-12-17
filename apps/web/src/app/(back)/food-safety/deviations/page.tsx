@@ -4,7 +4,8 @@ import Link from 'next/link'
 import { createDeviation } from '@/app/(back)/food-safety/actions'
 import FoodForm from '@/components/food-safety/FoodForm'
 import { Empty, FoodHeader, Pill, RecordLink, Section, Table, Td, fmtTime } from '@/components/food-safety/ui'
-import { foodPage, listDeviations, listLots, listPlans, options } from '@/lib/forgeFoodSafety'
+import { FOOD_LIST_LIMIT, foodPage, listDeviations, listLots, listPlans, options } from '@/lib/forgeFoodSafety'
+import ListCapNote from '@/components/common/ListCapNote'
 import { DEVIATION_STATUSES, deviationStatusLabel, dispositionLabel } from '@/lib/forgeFoodSafetyRules'
 
 export const metadata: Metadata = { title: 'Food safety deviations' }
@@ -54,6 +55,7 @@ const DeviationsPage = async ({ searchParams }: { searchParams: Promise<Record<s
         ))}
       </nav>
       <Section title='Deviations' name='deviations'>
+        <ListCapNote count={deviations.length} limit={FOOD_LIST_LIMIT} what='deviations' hint='Filter by status to see older ones.' />
         {deviations.length ? (
           <Table
             head={['Number', 'Found', 'Plan / control', 'Location', 'What happened', 'Disposition', 'Status']}

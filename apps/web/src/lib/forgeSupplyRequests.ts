@@ -216,10 +216,13 @@ export const listRequests = async (organizationId: string, grant: Grant | null, 
 
   const { data } = await inScope(query, grant)
     .order('submitted_at', { ascending: false })
-    .limit(filter.limit || 200)
+    .limit(filter.limit || REQUEST_LIST_LIMIT)
 
   return (data || []) as SupplyRequest[]
 }
+
+/** The requests list shows the newest this many; the page says so when it is full. */
+export const REQUEST_LIST_LIMIT = 200
 
 /** A person's own requests (any location: it is their own). */
 export const listPersonRequests = async (organizationId: string, personnelId: string, limit = 100) => {

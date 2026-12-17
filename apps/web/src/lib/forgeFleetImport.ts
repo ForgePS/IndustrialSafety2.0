@@ -6,6 +6,7 @@ import { employeeNumberKey } from '@/lib/forgeFormRules'
 import { cleanVehicleInput, mapCsvHeaders, mapCsvRow, parseCsv, rowMatchKey, vehicleMatchKeys } from '@/lib/forgeFleetImportRules'
 import { normalizeVin } from '@/lib/forgeFleetRules'
 import { ensureCompanyDriver, vehicleDbMessage, type FleetContext } from '@/lib/forgeFleetVehicles'
+import { selectAll } from '@/lib/forgeInChunks'
 
 /**
  * Port slice 11: CSV vehicle import (1.0 industrial.fleet.v1 template or our inventory export). Server only;
@@ -62,16 +63,18 @@ export const runFleetImport = async ({ context, text, dryRun }: { context: Fleet
   const supabase = db()
 
   const [vehiclesResult, locationsResult, divisionsResult, personnelResult, inScope] = await Promise.all([
-    supabase.from('forge_fleet_vehicles').select('*').eq('organization_id', organizationId).is('archived_at', null).limit(20000),
+    selectAll<any>(supabase.from('forge_fleet_vehicles').select('*').eq('organization_id', organizationId).is('archived_at', null).order('id')),
     supabase.from('locations').select('id, name, code, division_id').eq('organization_id', organizationId),
     supabase.from('divisions').select('id, name, code').eq('organization_id', organizationId),
-    supabase
-      .from('forge_personnel')
-      .select('id, first_name, last_name, preferred_name, employee_number, is_company_driver')
-      .eq('organization_id', organizationId)
-      .is('archived_at', null)
-      .eq('employment_status', 'active')
-      .limit(20000),
+    selectAll<any>(
+      supabase
+        .from('forge_personnel')
+        .select('id, first_name, last_name, preferred_name, employee_number, is_company_driver')
+        .eq('organization_id', organizationId)
+        .is('archived_at', null)
+        .eq('employment_status', 'active')
+        .order('id')
+    ),
     scopedVehicleIds({ organizationId, userId, scope })
   ])
 

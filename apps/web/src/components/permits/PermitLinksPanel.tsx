@@ -8,6 +8,7 @@ import { Button } from '@repo/ui/components/ui/button'
 import { toast } from '@repo/ui/utils/toast'
 
 import { addPermitLink, removePermitLink } from '@/app/(back)/permits/actions'
+import { filterNote, filterOptions } from '@/components/common/optionFilter'
 
 type Option = { id: string; name: string }
 
@@ -30,6 +31,7 @@ const PermitLinksPanel = ({
   const router = useRouter()
   const [pending, startTransition] = useTransition()
   const [choice, setChoice] = useState('')
+  const [query, setQuery] = useState('')
 
   const run = (work: () => Promise<{ error?: string; message?: string }>, after?: () => void) =>
     startTransition(async () => {
@@ -42,8 +44,26 @@ const PermitLinksPanel = ({
     })
 
   const linked = new Set(links.map(link => `${link.kind}:${link.targetId}`))
-  const procedureOptions = procedures.filter(item => !linked.has('loto:' + item.id))
-  const documentOptions = documents.filter(item => !linked.has('document:' + item.id))
+
+  // A company can have thousands of documents: the filter box narrows both lists.
+  const procedureFilter = filterOptions(
+    procedures.filter(item => !linked.has('loto:' + item.id)),
+    query,
+    choice.startsWith('loto:') ? choice.slice(5) : null
+  )
+
+  const documentFilter = filterOptions(
+    documents.filter(item => !linked.has('document:' + item.id)),
+    query,
+    choice.startsWith('document:') ? choice.slice(9) : null
+  )
+
+  const procedureOptions = procedureFilter.shown
+  const documentOptions = documentFilter.shown
+
+  const note = [filterNote(procedureFilter) && `Procedures: ${filterNote(procedureFilter)}`, filterNote(documentFilter) && `Documents: ${filterNote(documentFilter)}`]
+    .filter(Boolean)
+    .join(' ')
 
   return (
     <div className='flex flex-col gap-3' data-permit-links>
@@ -77,6 +97,14 @@ const PermitLinksPanel = ({
             run(() => addPermitLink(permitId, kind, id), () => setChoice(''))
           }}
         >
+          <input
+            type='search'
+            aria-label='Filter procedures and documents'
+            placeholder='Type a number or name'
+            value={query}
+            onChange={event => setQuery(event.target.value)}
+            className='bg-background max-w-xs rounded-md border px-3 py-2 text-sm'
+          />
           <select aria-label='Procedure or document' required value={choice} onChange={event => setChoice(event.target.value)} className='bg-background max-w-md rounded-md border px-3 py-2 text-sm'>
             <option value=''>Pick a lockout procedure or document</option>
             {procedureOptions.length ? (
@@ -101,6 +129,7 @@ const PermitLinksPanel = ({
           <Button type='submit' size='sm' disabled={pending || !choice}>
             {pending ? 'Linking...' : 'Link'}
           </Button>
+          {note ? <p className='text-textSecondary w-full text-xs'>{note}</p> : null}
         </form>
       ) : null}
     </div>

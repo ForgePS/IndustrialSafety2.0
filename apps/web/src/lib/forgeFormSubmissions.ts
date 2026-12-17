@@ -147,6 +147,9 @@ const DATE = /^\d{4}-\d{2}-\d{2}$/
 const STATUSES = ['draft', 'pending_signature', 'submitted', 'archived']
 
 /** Submissions this user can see, newest first, with the filters applied. Archived ones only when asked for. */
+/** The submissions list shows the newest this many; the page says so when it is full. */
+export const FORM_SUBMISSION_LIST_LIMIT = 500
+
 export const listFormSubmissions = async ({
   organizationId,
   userId,
@@ -180,7 +183,7 @@ export const listFormSubmissions = async ({
 
   if (scopeFilter) query = query.or(scopeFilter)
 
-  const { data, error } = await query.order('updated_at', { ascending: false }).limit(500)
+  const { data, error } = await query.order('updated_at', { ascending: false }).limit(FORM_SUBMISSION_LIST_LIMIT)
 
   if (error) throw new Error(error.message)
 

@@ -11,7 +11,8 @@ import { createServiceRoleClient } from '@repo/supabase/server'
 import type { FormSubmissionStatus } from '@/lib/forgeFormRules'
 import { FORM_SUBMISSION_STATUS_LABELS } from '@/lib/forgeFormRules'
 import type { FormSubmissionListItem } from '@/lib/forgeFormSubmissions'
-import { listFormSubmissions } from '@/lib/forgeFormSubmissions'
+import { FORM_SUBMISSION_LIST_LIMIT, listFormSubmissions } from '@/lib/forgeFormSubmissions'
+import ListCapNote from '@/components/common/ListCapNote'
 import { requireTenantPermission } from '@/lib/forgeTenantAuth'
 
 export const metadata: Metadata = { title: 'Form Submissions' }
@@ -183,6 +184,8 @@ const FormSubmissionsPage = async ({ searchParams }: { searchParams: Promise<Rec
           </form>
         </CardContent>
       </Card>
+
+      <ListCapNote count={rows.length} limit={FORM_SUBMISSION_LIST_LIMIT} what='submissions' hint='Filter by form, status, location or dates to see older ones.' />
 
       {!rows.length ? (
         <Card>

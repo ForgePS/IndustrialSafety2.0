@@ -16,7 +16,7 @@ import type { AlertInput, AssessmentInput, RecommendationCandidate, Verification
 import { EVIDENCE_PERMISSIONS, evidenceVisibility, riskScopeVisibility } from '@/lib/forgeAiRisk'
 import { getScopedForgeAiWatchAlerts } from '@/lib/forgeAiWatchAccess'
 import type { EffectivePermission } from '@/lib/forgeEffectiveAccess'
-import { byColumns, selectAllPages, selectInChunks } from '@/lib/forgeInChunks'
+import { byColumns, selectAll, selectAllPages, selectInChunks } from '@/lib/forgeInChunks'
 import { getTenantScopeAssignments } from '@/lib/forgeScope'
 
 // Days after the work is done before an unverified recommendation is flagged.
@@ -162,13 +162,15 @@ export const generateForgeAiRecommendations = async ({
 }) => {
   const supabase = db()
 
-  const { data: alerts, error: alertError } = await supabase
-    .from('forge_ai_watch_alerts')
-    .select('id, rule_key, severity, status, target_type, target_id, target_reference, title, summary, location_id, division_id, data')
-    .eq('organization_id', organizationId)
-    .in('status', ['open', 'acknowledged'])
-    .in('rule_key', Object.keys(ALERT_RECOMMENDATION_RULES))
-    .limit(1000)
+  const { data: alerts, error: alertError } = await selectAll<any>(
+    supabase
+      .from('forge_ai_watch_alerts')
+      .select('id, rule_key, severity, status, target_type, target_id, target_reference, title, summary, location_id, division_id, data')
+      .eq('organization_id', organizationId)
+      .in('status', ['open', 'acknowledged'])
+      .in('rule_key', Object.keys(ALERT_RECOMMENDATION_RULES))
+      .order('id')
+  )
 
   if (alertError) throw new Error('Unable to load Watch alerts: ' + alertError.message)
 

@@ -8,7 +8,8 @@ import { Card, CardContent } from '@repo/ui/components/ui/card'
 import { formatWhen, ImportStatusBadge, ImportTabs } from '@/components/imports/ImportBits'
 import { importRights, runnableTypes } from '@/lib/forgeImportAccess'
 import { IMPORT_STATUS_LABELS, IMPORT_STATUSES, IMPORT_TYPE_LABELS, IMPORT_TYPES } from '@/lib/forgeImportRules'
-import { listImportJobs, userNames } from '@/lib/forgeImportServer'
+import { IMPORT_LIST_LIMIT, listImportJobs, userNames } from '@/lib/forgeImportServer'
+import ListCapNote from '@/components/common/ListCapNote'
 import { requireTenantPermission } from '@/lib/forgeTenantAuth'
 
 export const metadata: Metadata = { title: 'Import Center' }
@@ -72,6 +73,7 @@ const ImportsPage = async ({ searchParams }: { searchParams: Promise<{ type?: st
           Filter
         </Button>
       </form>
+      <ListCapNote count={jobs.length} limit={IMPORT_LIST_LIMIT} what='imports' hint='Filter by type or status to see older ones.' />
       {jobs.length ? (
         <Card>
           <CardContent className='overflow-x-auto p-0'>
