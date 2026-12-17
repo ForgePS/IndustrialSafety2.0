@@ -51,9 +51,8 @@ const creatorAreas: { title: string; description: string; href: string; icon: ty
   },
   {
     title: 'Permission Registry',
-    description: 'Define every assignable action, scope and sensitive permission.',
+    description: 'Every permission key, its scopes and which ones are sensitive. Read-only.',
     href: '/admin/creator/permissions',
-    notBuilt: true,
     icon: TbShieldLock
   },
   {
@@ -91,9 +90,8 @@ const creatorAreas: { title: string; description: string; href: string; icon: ty
   },
   {
     title: 'Audit & Security',
-    description: 'Track platform changes, sensitive actions and Creator activity.',
+    description: 'Audit log of Creator and company-admin changes, with before and after values.',
     href: '/admin/creator/audit',
-    notBuilt: true,
     icon: TbKey
   },
   {
