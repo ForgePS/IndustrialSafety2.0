@@ -11,6 +11,8 @@ module.exports = {
   // TypeScript runs as a separate CI gate; legacy lint findings are tracked separately.
   eslint: { ignoreDuringBuilds: true },
   transpilePackages: ['@repo/ui'],
+  // Native PNG renderer for printer bridge jobs (port slice 32b): loaded from node_modules, not bundled.
+  serverExternalPackages: ['@resvg/resvg-js'],
   images: {
     remotePatterns: [
       ...(process.env.NEXT_PUBLIC_APP_DOMAIN ? [{

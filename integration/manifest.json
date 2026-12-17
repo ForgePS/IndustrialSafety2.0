@@ -2,7 +2,7 @@
   "product": "forge-industrial-safety-2.0",
   "version": "2.0.0",
   "basePath": "/v2",
-  "schemaVersion": "20270120100000",
+  "schemaVersion": "20270121100000",
   "database": {
     "schema": "forge2",
     "ledger": "forge2.schema_migrations"
@@ -3860,6 +3860,22 @@
       "sensitive": true
     },
     {
+      "key": "printing.manage",
+      "feature": "label_printing",
+      "group": "Labels & Printing",
+      "action": "manage",
+      "scopes": [
+        "own",
+        "assigned",
+        "location",
+        "division",
+        "organization"
+      ],
+      "defaultScope": "location",
+      "tenantAssignable": true,
+      "sensitive": false
+    },
+    {
       "key": "printing.print",
       "feature": "label_printing",
       "group": "Labels & Printing",
@@ -6434,7 +6450,12 @@
       "/personnel/create",
       "/personnel/structure",
       "/printing",
+      "/printing/bridges",
+      "/printing/jobs",
+      "/printing/jobs/[id]",
+      "/printing/jobs/[id]/label",
       "/printing/media",
+      "/printing/printers",
       "/printing/templates/[id]",
       "/printing/templates/[id]/design",
       "/printing/templates/[id]/print",
@@ -6707,6 +6728,13 @@
       "/api/training/materials",
       "/api/training/matrix",
       "/api/training/reports/[kind]",
+      "/api/v1/printer-bridge/v1/artifacts/[file]",
+      "/api/v1/printer-bridge/v1/bridges/[deviceId]/connect-info",
+      "/api/v1/printer-bridge/v1/bridges/[deviceId]/heartbeat",
+      "/api/v1/printer-bridge/v1/bridges/[deviceId]/jobs",
+      "/api/v1/printer-bridge/v1/bridges/[deviceId]/printers",
+      "/api/v1/printer-bridge/v1/jobs/[jobId]/status",
+      "/api/v1/printer-bridge/v1/pair",
       "/api/warehouse/cron",
       "/api/workers-comp/cron",
       "/api/workers-comp/forms/[formId]/pdf",
