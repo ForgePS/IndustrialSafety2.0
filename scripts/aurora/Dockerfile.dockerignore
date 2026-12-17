@@ -5,9 +5,9 @@
 !apps/web/src/lib/forgeFormImportRules.ts
 !apps/web/src/lib/forgeFormRules.ts
 !apps/web/src/lib/forgeMedicalRefusalRules.ts
-!apps/web/src/lib/forgeLotoRules.ts
 !apps/web/src/lib/forgeDrugAlcoholConsentRules.ts
 !apps/web/src/lib/forgeReasonableSuspicionRules.ts
+!apps/web/src/lib/forgeLotoRules.ts
 !scripts/portability/sql.cjs
 !scripts/legacy-migration/migrate-tenant.cjs
 !scripts/legacy-migration/forge1xMap.ts
