@@ -218,6 +218,112 @@ test('injury history graph: one line per year, legend totals, series and range t
   await expect(chart.getByTestId('injury-history-tooltip')).toContainText(String(year - 1))
 })
 
+test('injury history OSHA numbers follow the viewer’s location access; company-wide admins see every location', async ({ page, browser }) => {
+  const DEMO_USER = '20000000-0000-4000-8000-000000000002'
+  const year = new Date().getFullYear()
+  const injuryDate = `${year}-${String(new Date().getMonth() + 1).padStart(2, '0')}-01`
+  const created = { locations: [], cases: [], role: null }
+
+  // This year's row of the by-year table, and the lost-time legend total for this year.
+  const readHistory = async target => {
+    await open(target, '/dashboard')
+
+    const card = target.getByTestId('dashboard-injury-history')
+    const chart = card.getByTestId('injury-history-chart')
+
+    await expect(chart).toBeVisible({ timeout: 60000 })
+
+    const cells = await card.locator(`[data-history-year="${year}"] td`).allInnerTexts()
+
+    // With nothing recorded in 10 years the chart shows its empty message instead of the toggles.
+    if (await chart.getByText('No injuries or OSHA cases recorded yet.').isVisible()) {
+      return { recordable: Number(cells[2]), dart: Number(cells[3]), daysAway: Number(cells[4]), lostTime: 0 }
+    }
+
+    await chart.getByRole('button', { name: 'Lost-time cases' }).click()
+    await expect(chart).toHaveAttribute('data-series', 'lostTimeCases')
+
+    const legend = await chart.locator(`[data-history-legend="${year}"]`).innerText()
+
+    return { recordable: Number(cells[2]), dart: Number(cells[3]), daysAway: Number(cells[4]), lostTime: Number(legend.match(/\((\d+)\)/)[1]) }
+  }
+
+  const lostTimeCase = async (location, name, days) => {
+    const caseNumber = await rest('/rest/v1/rpc/next_forge_osha_case_number', { method: 'POST', body: { p_organization_id: ORG, p_location_id: location.id, p_year: year } })
+    const [row] = await rest('/rest/v1/forge_osha_cases', {
+      method: 'POST',
+      body: {
+        organization_id: ORG,
+        case_number: caseNumber,
+        location_id: location.id,
+        employee_name: name,
+        injury_date: injuryDate,
+        recordability: 'recordable',
+        case_outcome: 'days_away',
+        case_type: 'injury',
+        days_away: days,
+        created_by: ADMIN,
+        updated_by: ADMIN
+      }
+    })
+
+    created.cases.push(row.id)
+  }
+
+  try {
+    const [inside] = await rest('/rest/v1/locations', { method: 'POST', body: { organization_id: ORG, name: `S7 Scoped Plant ${RUN}`, code: `S7I${RUN}` } })
+    const [outside] = await rest('/rest/v1/locations', { method: 'POST', body: { organization_id: ORG, name: `S7 Other Plant ${RUN}`, code: `S7O${RUN}` } })
+
+    created.locations.push(inside.id, outside.id)
+
+    // The demo employee views OSHA for their locations only, and gets the new Inside plant.
+    const [role] = await rest('/rest/v1/forge_tenant_roles', {
+      method: 'POST',
+      body: { organization_id: ORG, role_key: `s7-osha-location-${RUN}`, name: `S7 OSHA by Location ${RUN}`, is_system_role: false, is_active: true, sort_order: 908 }
+    })
+
+    created.role = role.id
+
+    const [permission] = await rest('/rest/v1/forge_permission_registry?select=id&permission_key=eq.osha.view')
+
+    await rest('/rest/v1/forge_tenant_role_permissions', { method: 'POST', body: { role_id: role.id, permission_id: permission.id, allowed: true, scope: 'location' } })
+    await rest('/rest/v1/forge_tenant_user_roles', { method: 'POST', body: { organization_id: ORG, user_id: DEMO_USER, role_id: role.id } })
+    await rest('/rest/v1/forge_tenant_user_location_access', { method: 'POST', body: { organization_id: ORG, user_id: DEMO_USER, location_id: inside.id } })
+
+    const member = await browser.newContext()
+    const memberPage = await member.newPage()
+
+    await login(page, 'admin@forge2.local')
+    await login(memberPage, 'user@forge2.local')
+
+    const adminBefore = await readHistory(page)
+    const memberBefore = await readHistory(memberPage)
+
+    // One lost-time case in each plant, this month.
+    await lostTimeCase(inside, `S7 Inside ${RUN}`, 5)
+    await lostTimeCase(outside, `S7 Outside ${RUN}`, 7)
+
+    const adminAfter = await readHistory(page)
+    const memberAfter = await readHistory(memberPage)
+
+    // Company-wide access: both plants count.
+    expect(adminAfter).toEqual({ recordable: adminBefore.recordable + 2, dart: adminBefore.dart + 2, daysAway: adminBefore.daysAway + 12, lostTime: adminBefore.lostTime + 2 })
+
+    // Location access: only the Inside plant counts, in the table and the chart.
+    expect(memberAfter).toEqual({ recordable: memberBefore.recordable + 1, dart: memberBefore.dart + 1, daysAway: memberBefore.daysAway + 5, lostTime: memberBefore.lostTime + 1 })
+
+    await member.close()
+  } finally {
+    if (created.cases.length) await rest(`/rest/v1/forge_osha_cases?id=in.(${created.cases.join(',')})`, { method: 'DELETE' }).catch(() => {})
+    if (created.locations.length) {
+      await rest(`/rest/v1/forge_tenant_user_location_access?organization_id=eq.${ORG}&user_id=eq.${DEMO_USER}&location_id=in.(${created.locations.join(',')})`, { method: 'DELETE' }).catch(() => {})
+    }
+
+    if (created.role) await rest(`/rest/v1/forge_tenant_roles?id=eq.${created.role}`, { method: 'DELETE' }).catch(() => {})
+    if (created.locations.length) await rest(`/rest/v1/locations?id=in.(${created.locations.join(',')})`, { method: 'DELETE' }).catch(() => {})
+  }
+})
+
 test('customize: hide, resize, move and unpin, saved per user, then reset', async ({ page }) => {
   await login(page, 'admin@forge2.local')
   await open(page, '/dashboard')
