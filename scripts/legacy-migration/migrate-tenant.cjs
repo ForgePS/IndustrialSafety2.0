@@ -1770,9 +1770,16 @@ const buildPlan = ({ source, target, mapping, runId, operator, today }) => {
   const courseByCode = new Map(target.courses.filter(row => row.course_code).map(row => [map.nameKey(row.course_code), row.id]))
   const sourceCourse = new Map()
 
-  for (const row of source.trainingCourses) {
+  // Newest first, so a course 1.0 has in several editions under one title keeps its latest edition's details.
+  const newestFirst = (a, b) => String(b.created_at).localeCompare(String(a.created_at)) || String(a.id).localeCompare(String(b.id))
+
+  for (const row of [...source.trainingCourses].sort(newestFirst)) {
     counts.training.source += 1
-    const done = existing('industrial_training_sources', row.id, 'forge_training_courses')
+    // A 1.0 course with the same name as one already in 2.0 (or copied earlier in this run) is merged into it, and
+    // linked under its own target name: the link index allows one link per 2.0 row, as for merged supply lots.
+    const done =
+      existing('industrial_training_sources', row.id, 'forge_training_courses') ||
+      existing('industrial_training_sources', row.id, 'forge_training_courses.merged')
 
     if (done) {
       sourceCourse.set(row.id, done)
@@ -1782,8 +1789,9 @@ const buildPlan = ({ source, target, mapping, runId, operator, today }) => {
 
     const course = map.mapTrainingCourse(row)
     let id = courseIds.get(map.nameKey(course.title))
+    const matched = Boolean(id)
 
-    if (id) problem('training', 'industrial_training_sources', row.id, `Matched to the 2.0 course "${course.title}" that already exists.`)
+    if (matched) problem('training', 'industrial_training_sources', row.id, `Matched to the 2.0 course "${course.title}" that already exists.`)
     else {
       id = crypto.randomUUID()
       sql.push(insert('public.forge_training_courses', { id, organization_id: org, ...course }))
@@ -1791,7 +1799,7 @@ const buildPlan = ({ source, target, mapping, runId, operator, today }) => {
     }
 
     sourceCourse.set(row.id, id)
-    link('industrial_training_sources', row, 'forge_training_courses', id)
+    link('industrial_training_sources', row, matched ? 'forge_training_courses.merged' : 'forge_training_courses', id)
     counts.training.toCopy += 1
   }
 
@@ -3624,6 +3632,7 @@ const TARGET_TABLES = {
   forge_supply_kits: 'public.forge_supply_kits',
   forge_supply_inspections: 'public.forge_supply_inspections',
   forge_training_courses: 'public.forge_training_courses',
+  'forge_training_courses.merged': 'public.forge_training_courses',
   forge_training_assignments: 'public.forge_training_assignments',
   forge_training_completions: 'public.forge_training_completions',
   forge_training_completion_files: 'public.forge_training_completion_files',
