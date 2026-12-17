@@ -24,6 +24,7 @@ export type StorageBucket =
   | 'forge-loto'
   | 'forge-manufacturing'
   | 'forge-messaging'
+  | 'forge-sanitation'
   | 'forge-support'
   | 'forge-training'
   | 'forge-warehouse'
@@ -67,6 +68,7 @@ const supabaseDriver: StorageDriver = {
 
   async createSignedUrl(bucket, path, expiresInSeconds, options = {}) {
     if (bucket === LEGACY_DOCUMENTS_BUCKET) return { url: null, error: legacyUnavailable }
+
     const { data, error } = await (createServiceRoleClient() as any).storage
       .from(bucket)
       .createSignedUrl(path, expiresInSeconds, options.downloadAs ? { download: options.downloadAs } : undefined)
@@ -88,6 +90,7 @@ let s3Driver: StorageDriver | null = null
 
 const drivers: Record<string, () => StorageDriver> = {
   supabase: () => supabaseDriver,
+
   // Built on first use from AWS_REGION and FORGE_S3_* (storageS3.ts), then reused.
   s3: () => (s3Driver ??= s3DriverFromEnv())
 }
