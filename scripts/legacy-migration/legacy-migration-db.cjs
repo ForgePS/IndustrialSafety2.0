@@ -732,6 +732,11 @@ const main = () => {
   assert.match(cli(['apply', '--operator', 'Test Operator'], { fail: true, env: { FORGE_2X_EVIDENCE_STORE: '' } }), /photo\(s\) kept inside 1\.0 records need uploading/, 'photos need somewhere to go')
   assert.equal(one(`select count(*) from forge_personnel where organization_id = ${q(ORG)}`), before, 'and nothing was copied')
 
+  // rehearse runs every statement and keeps nothing: no records, no run
+  assert.match(cli(['rehearse'], { env: { FORGE_2X_EVIDENCE_STORE: '' } }), /Rehearsal passed/)
+  assert.equal(one(`select count(*) from forge_personnel where organization_id = ${q(ORG)}`), before, 'rehearse keeps nothing')
+  assert.equal(one(`select count(*) from forge_legacy_migration_runs where organization_id = ${q(ORG)}`), '0', 'rehearse records no run')
+
   // apply
   const applied = cli(['apply', '--operator', 'Test Operator'])
 

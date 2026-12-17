@@ -9,6 +9,8 @@
  *   inventory  Count the company's 1.0 records and write a draft mapping file to review (sites, OSHA divisions, roles).
  *   plan       Work out what would be copied, without writing anything: a report and the SQL that apply would run.
  *   apply      Plan, then run the SQL in one transaction. Running it again copies only what isn't copied yet.
+ *   rehearse   As apply, but the transaction is rolled back at the end: every statement runs against the real 2.0
+ *              database (deferred constraints included) and nothing is kept. Uploads no photos, records no run.
  *   verify     Check that nothing is left to copy, every copied record is still there, and nothing changed in 1.0 since.
  *   switch     Record a module as moved to 2.0 (--module), after a successful verify.
  *
@@ -3751,11 +3753,18 @@ const printCounts = counts => {
   }
 }
 
+/** The apply SQL with its commit swapped for a rollback, deferred constraints checked first (they fire at commit). */
+const rehearsalSql = sql => {
+  if (!sql.endsWith('\ncommit;\n')) throw new Error('The apply SQL does not end with its commit; not rehearsing it.')
+
+  return `${sql.slice(0, -'commit;\n'.length)}set constraints all immediate;\nrollback;\n`
+}
+
 const main = async () => {
   const { command, options } = parseArgs(process.argv.slice(2))
 
-  if (!['inventory', 'plan', 'apply', 'verify', 'switch'].includes(command)) {
-    console.error('Usage: migrate-tenant.cjs <inventory|plan|apply|verify|switch> --tenant <1.0 tenant id> --org <2.0 organization id> [--map file] [--out dir] [--operator name] [--module name]')
+  if (!['inventory', 'plan', 'apply', 'rehearse', 'verify', 'switch'].includes(command)) {
+    console.error('Usage: migrate-tenant.cjs <inventory|plan|apply|rehearse|verify|switch> --tenant <1.0 tenant id> --org <2.0 organization id> [--map file] [--out dir] [--operator name] [--module name]')
     process.exit(2)
   }
 
@@ -3775,7 +3784,7 @@ const main = async () => {
 
   console.log(`Connections: ${connections}`)
 
-  if (command !== 'inventory' && command !== 'plan' && !operator) throw new Error('--operator is required to record who ran it.')
+  if (!['inventory', 'plan', 'rehearse'].includes(command) && !operator) throw new Error('--operator is required to record who ran it.')
 
   if (command === 'switch') {
     if (!MODULES.includes(options.module)) throw new Error(`--module must be one of ${MODULES.join(', ')}.`)
@@ -3848,6 +3857,18 @@ const main = async () => {
     return
   }
 
+  if (command === 'rehearse') {
+    console.log(`Rehearsing: running the SQL apply would run, then rolling it back. ${plan.uploads.length} photo(s) would be uploaded; none are.`)
+    try {
+      targetDb.run(rehearsalSql(plan.sql))
+    } catch (failure) {
+      throw new Error(`Rehearsal failed; nothing was kept.\n${String(failure.stderr || failure.message).trim()}`)
+    }
+    console.log('Rehearsal passed: every statement ran, then it was rolled back. Nothing was kept.')
+
+    return
+  }
+
   if (command === 'apply') {
     // Photos first, at paths fixed by their 1.0 record and bytes: if the transaction then fails, the next apply writes
     // the same objects again and nothing points at a stray one.
@@ -3907,4 +3928,4 @@ if (require.main === module) {
   })
 }
 
-module.exports = { buildPlan, draftMapping, loadSource, loadTarget, verify, connect, openConnections, psqlRunner, oshaDivisions, lit, insert }
+module.exports = { rehearsalSql, buildPlan, draftMapping, loadSource, loadTarget, verify, connect, openConnections, psqlRunner, oshaDivisions, lit, insert }
