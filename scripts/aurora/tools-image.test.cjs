@@ -56,7 +56,14 @@ const allowedPaths = () =>
     .filter(line => line.startsWith('!'))
     .map(line => line.slice(1))
 
-const covers = (paths, file) => paths.some(entry => file === entry || file.startsWith(`${entry.replace(/\/$/, '')}/`))
+// An entry is a file, a directory that holds it, or a pattern whose `*` matches within one path segment (the
+// Dockerfile copies apps/web/src/lib/forge*Rules.ts, so a new rules file is in the image without a Dockerfile change).
+const matches = (entry, file) =>
+  entry.includes('*')
+    ? new RegExp(`^${entry.split('*').map(part => part.replace(/[.+?^${}()|[\]\\]/g, '\\$&')).join('[^/]*')}$`).test(file)
+    : file === entry || file.startsWith(`${entry.replace(/\/$/, '')}/`)
+
+const covers = (paths, file) => paths.some(entry => matches(entry, file))
 
 for (const entry of ENTRY_POINTS) {
   test(`the tools image holds every file ${entry} loads`, () => {
