@@ -326,3 +326,16 @@ export const loadFieldAlerts = cache(async (session: FieldSession) => {
 
   return { unread: unread || 0, emergencies: (emergencies || []) as Array<{ id: string; alert_number: string; headline: string; severity: string; is_drill: boolean }> }
 })
+
+/**
+ * Field slice F2: the Field session for a scan page, when the scanner is a signed-in member of the QR's company who
+ * may use the Field app and has that company active. Null otherwise (employees by number, anonymous visitors,
+ * people signed in to another company), who keep the plain scan pages.
+ */
+export const fieldSessionForScan = async (qrOrganizationId: string, viewerKind: string) => {
+  if (viewerKind !== 'user') return null
+
+  const session = await fieldSession()
+
+  return session?.allowed && session.organizationId === qrOrganizationId ? session : null
+}

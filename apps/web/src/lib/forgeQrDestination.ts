@@ -200,7 +200,10 @@ export const ASSET_STATUS_SOURCE_LABELS: Record<string, string> = {
   qr_issue: 'Issue reported from a QR scan',
   qr_inspection: 'Inspection started from a QR scan',
   inspection: 'Inspection',
-  import: 'Import'
+  import: 'Import',
+
+  // Field slice F2: out of service / return to service on the Field app's equipment page.
+  field_app: 'Field app'
 }
 
 const FALLBACK_STATUS_LABELS: Record<string, string> = { active: 'In service', out_of_service: 'Out of service', retired: 'Retired' }
