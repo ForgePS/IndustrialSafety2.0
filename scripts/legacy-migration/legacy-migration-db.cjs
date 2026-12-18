@@ -1618,9 +1618,9 @@ const main = () => {
   // apply again: only what's new
   const again = cli(['apply', '--operator', 'Test Operator'])
 
-  assert.match(again, /equipment\s+4\s+3\s+1\s+0/, 'the restored pump')
-  assert.match(again, /loto\s+4\s+2\s+1\s+1/, "the pump's procedure")
-  assert.match(again, /scan\s+13\s+5\s+5\s+3/, "the pump's QR and its procedure's, their scans and the status change")
+  assert.match(again, /equipment\s+5\s+3\s+1\s+1/, 'the restored pump')
+  assert.match(again, /loto\s+5\s+3\s+1\s+1/, "the pump's procedure")
+  assert.match(again, /scan\s+17\s+9\s+5\s+3/, "the pump's QR and its procedure's, their scans and the status change")
   const pump = linkOf('industrial_equipment', EQ_PUMP)
 
   assert.equal(one(`select concat_ws('|', asset_number, status, location_id = ${q(northYard)}, description) from forge_assets where id = ${q(pump)}`), 'P-3|out_of_service|t|Out of service in 1.0: Leaking seal')
@@ -1766,7 +1766,7 @@ const main = () => {
   // location (the training board is at North Yard). The retired kit QR goes on its site too, disabled.
   assert.match(cli(['switch', '--module', 'scan', '--operator', 'Test Operator'], { fail: true }), /scan can't be switched: 1 active 1\.0 QR code/)
   fs.writeFileSync(mapPath, JSON.stringify({ ...JSON.parse(fs.readFileSync(mapPath, 'utf8')), scanUnplaced: 'location' }, null, 2))
-  assert.match(cli(['apply', '--operator', 'Test Operator']), /scan\s+13\s+10\s+2\s+1/)
+  assert.match(cli(['apply', '--operator', 'Test Operator']), /scan\s+17\s+14\s+2\s+1/)
   assert.equal(one(`select concat_ws('|', target_type, target_id = ${q(northYard)}, status, default_action) from forge_qr_codes where id = ${q(linkOf('qr_links', QR_TRAIN))}`), 'location|t|active|scan_menu')
   assert.equal(one(`select concat_ws('|', target_id = ${q(mill)}, status) from forge_qr_codes where id = ${q(linkOf('qr_links', QR_KIT))}`), 't|disabled')
   assert.doesNotMatch(cli(['verify', '--operator', 'Test Operator']), /before switching scan/)
@@ -1793,7 +1793,7 @@ const main = () => {
 
   assert.match(scanned, /\[scan\] 1 record\(s\) still to copy/)
   assert.doesNotMatch(scanned, /changed in 1\.0/, 'a scan is not a change to the QR')
-  assert.match(cli(['apply', '--operator', 'Test Operator']), /scan\s+14\s+12\s+1\s+1/)
+  assert.match(cli(['apply', '--operator', 'Test Operator']), /scan\s+18\s+16\s+1\s+1/)
   assert.equal(one(`select scan_count || '|' || (last_scanned_at at time zone 'UTC') from forge_qr_codes where id = ${q(packing)}`), '4|2025-09-01 12:00:00')
   assert.match(cli(['verify', '--operator', 'Test Operator']), /Verified/)
 

@@ -4077,7 +4077,8 @@ const buildPlan = ({ source, target, mapping, runId, operator, today }) => {
             location_id: locationId,
             category_ids: raw(`array[${mapIds(mapped.categoryIds, 'industrial_supply_categories', 'forge_supply_categories', 'categories').map(lit).join(', ')}]::uuid[]`),
             item_ids: raw(`array[${mapIds(mapped.itemIds, 'industrial_supply_items', 'forge_supply_items', 'items').map(lit).join(', ')}]::uuid[]`),
-            notify_user_ids: raw(`array[${notify.map(lit).join(', ')}]::uuid[]`),
+            // A login's 2.0 id is SQL (a literal, or a lookup of a login this run makes), as for created_by.
+            notify_user_ids: raw(`array[${notify.join(', ')}]::uuid[]`),
             status: 'active',
             created_by: row.created_by_user_id && userTarget.get(row.created_by_user_id) ? raw(userTarget.get(row.created_by_user_id)) : null,
             created_at: row.created_at,
