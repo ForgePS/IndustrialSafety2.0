@@ -501,10 +501,11 @@ const SCAN_TARGET_SOURCES = ['industrial_equipment', 'industrial_fleet_vehicles'
 
 /** The 1.0 table a QR points at, when it's one of SCAN_TARGET_SOURCES. */
 const scanTargetTable = qr => {
-  const found = map.scanPlacement(qr.target_type, qr.target_id)
-  const table = 'placement' in found ? found.placement.sourceTable : map.scanTargetKey(qr.target_type) === 'LOTO_PROCEDURE' ? 'industrial_loto_procedures' : null
+  const target = map.scanEffectiveTarget(qr)
+  const found = map.scanPlacement(target.type, target.id)
+  const table = 'placement' in found ? found.placement.sourceTable : target.type === 'LOTO_PROCEDURE' ? 'industrial_loto_procedures' : null
 
-  return SCAN_TARGET_SOURCES.includes(table) && UUID.test(map.text(qr.target_id)) ? table : null
+  return SCAN_TARGET_SOURCES.includes(table) && UUID.test(target.id) ? table : null
 }
 
 const loadScanSource = (db, t) => {
@@ -523,7 +524,7 @@ const loadScanSource = (db, t) => {
   rows.scanTargets = new Map()
 
   for (const table of SCAN_TARGET_SOURCES.filter(name => present.has(name))) {
-    const ids = [...new Set(rows.scanQrs.filter(qr => scanTargetTable(qr) === table).map(qr => String(qr.target_id)))]
+    const ids = [...new Set(rows.scanQrs.filter(qr => scanTargetTable(qr) === table).map(qr => map.scanEffectiveTarget(qr).id))]
 
     for (const row of inBatches(ids, batch => db.rows(`select id, to_jsonb(x)->>'site_id' as site_id, archived_at from ${table} x where tenant_id = ${t} and id in (${batch.map(lit).join(', ')})`))) {
       rows.scanTargets.set(`${table}|${row.id}`, row)
@@ -571,7 +572,7 @@ const loadTarget = (db, organizationId) => {
     capaSequence: Number(db.rows(`select next_value from forge_corrective_action_sequences where organization_id = ${o}`)[0]?.next_value || 1),
     establishmentYears: db.rows(`select location_id, year from forge_osha_establishment_years where organization_id = ${o}`),
     supplyCategories: db.rows(`select id, code from forge_supply_categories where organization_id = ${o} and archived_at is null`),
-    supplyRooms: db.rows(`select id, code from forge_supply_locations where organization_id = ${o} and archived_at is null`),
+    supplyRooms: db.rows(`select id, code, location_id from forge_supply_locations where organization_id = ${o} and archived_at is null`),
     supplyItems: db.rows(`select id, item_number from forge_supply_items where organization_id = ${o}`),
     supplyVendors: db.rows(`select id, vendor_number, name from forge_supply_vendors where organization_id = ${o}`),
     supplyUnits: db.rows(`select asset_number from forge_supply_serials where organization_id = ${o}`).map(row => row.asset_number),
@@ -3603,9 +3604,16 @@ const buildPlan = ({ source, target, mapping, runId, operator, today }) => {
 
     return at && !Number.isNaN(at.getTime()) ? at.toISOString() : null
   }
-  // The procedures copied now (not copied before, not deleted in 1.0) are read whole, a few at a time, as the loop
-  // reaches them: the list holds them without 1.0's payload (see loadLotoSource).
-  const lotoDetail = source.lotoDetail(source.lotoProcedures.filter(row => !row.archived_at && !existing('industrial_loto_procedures', row.id, 'forge_loto_procedures')).map(row => row.id))
+  // A procedure deleted (archived) in 1.0 that a live QR sticker still opens: 1.0's scan page goes on showing it (its
+  // LOTO page doesn't look at archived_at), so it's copied, as retired, for the sticker to open in 2.0 (scan below).
+  const lotoStickered = new Set(source.scanQrs.filter(qr => map.isLiveScanQr(qr) && map.scanEffectiveTarget(qr).type === 'LOTO_PROCEDURE').map(qr => map.scanEffectiveTarget(qr).id))
+  const lotoKept = row => Boolean(row.archived_at) && lotoStickered.has(String(row.id))
+
+  // The procedures copied now (not copied before, not deleted in 1.0 unless kept) are read whole, a few at a time, as
+  // the loop reaches them: the list holds them without 1.0's payload (see loadLotoSource).
+  const lotoDetail = source.lotoDetail(
+    source.lotoProcedures.filter(row => (!row.archived_at || lotoKept(row)) && !existing('industrial_loto_procedures', row.id, 'forge_loto_procedures')).map(row => row.id)
+  )
 
   // 1.0 equipment by tag and by name, for procedures that name their equipment without linking it (a match only when
   // exactly one live record has it).
@@ -3633,14 +3641,15 @@ const buildPlan = ({ source, target, mapping, runId, operator, today }) => {
     }
 
     // Its whole 1.0 row and child rows (a deleted one isn't copied, so the listed row, without its payload, does).
-    const detail = listed.archived_at ? null : lotoDetail.get(listed.id)
+    const kept = lotoKept(listed)
+    const detail = listed.archived_at && !kept ? null : lotoDetail.get(listed.id)
     const row = detail?.row || listed
     const children = detail || { energySources: [], isolationPoints: [], steps: [] }
     const childRow = (table, sourceId) =>
       ({ industrial_loto_energy_sources: children.energySources, industrial_loto_isolation_points: children.isolationPoints, industrial_loto_steps: children.steps })[table].find(item => String(item.id) === String(sourceId))
     const fields = map.readLotoProcedure(row)
     const label = fields.title
-    const state = map.lotoStatus(row)
+    const state = kept ? { status: 'retired', note: null } : map.lotoStatus(row)
 
     if (!state) {
       problem('loto', 'industrial_loto_procedures', row.id, `"${label}" not copied: it was deleted (archived) in 1.0.`)
@@ -3663,6 +3672,14 @@ const buildPlan = ({ source, target, mapping, runId, operator, today }) => {
     }
 
     let assetId = null
+    // A kept (deleted) procedure whose equipment isn't in 2.0 goes on an asset made for it, like one with no equipment
+    // record: retired when 1.0 deleted the equipment too.
+    let equipmentGone = null
+
+    if (equipment && kept && !existing('industrial_equipment', equipment.id, 'forge_assets')) {
+      equipmentGone = equipment
+      equipment = null
+    }
 
     if (equipment) {
       assetId = existing('industrial_equipment', equipment.id, 'forge_assets')
@@ -3679,14 +3696,20 @@ const buildPlan = ({ source, target, mapping, runId, operator, today }) => {
       }
     } else {
       // No equipment record: an asset made from the equipment it names, one per name at a location.
-      const locationId = siteLocation.get(map.text(row.site_id)) || (fields.siteName ? locationIds.get(map.nameKey(fields.siteName)) : null) || null
-      const name = fields.equipment.name || label.replace(/\s+(LOTO|lockout)$/i, '') || label
-      const key = `${locationId || ''}|${map.nameKey(name)}`
+      const gone = equipmentGone ? map.readEquipment(equipmentGone) : null
+      const locationId =
+        siteLocation.get(map.text(row.site_id)) ||
+        (gone && siteLocation.get(map.text(equipmentGone.site_id))) ||
+        (fields.siteName ? locationIds.get(map.nameKey(fields.siteName)) : null) ||
+        null
+      const name = gone?.name || fields.equipment.name || label.replace(/\s+(LOTO|lockout)$/i, '') || label
+      const retiredAsset = Boolean(equipmentGone?.archived_at)
+      const key = `${retiredAsset ? 'retired|' : ''}${locationId || ''}|${map.nameKey(name)}`
 
       assetId = madeAssets.get(key) || null
       if (assetId) note(`no equipment record in 1.0; put on the 2.0 asset made for "${name}".`)
       else {
-        const tag = map.assetNumberOf(fields.equipment.tag)
+        const tag = map.assetNumberOf(gone?.tag || fields.equipment.tag)
         const number = tag && !usedAssetNumbers.has(tag.toUpperCase()) ? tag : nextAssetNumber()
         const divisionId = (fields.divisionName && divisionOf(fields.divisionName)) || (row.department_id && departmentDivision.get(row.department_id)) || null
         const areaId = locationId && fields.areaName ? areaAt.get(`${locationId}|${map.nameKey(fields.areaName)}`) || null : null
@@ -3700,8 +3723,16 @@ const buildPlan = ({ source, target, mapping, runId, operator, today }) => {
             asset_number: number,
             asset_type: map.assetTypeFor(mapping.equipmentTypes, fields.equipment.type),
             name: name.slice(0, 200),
-            description: [`Made by the copy from Forge 1.0 for the LOTO procedure "${label}", which named this equipment without an equipment record.`, fields.areaName && !areaId ? `Where: ${fields.areaName}` : ''].filter(Boolean).join('\n'),
-            status: 'active',
+            description: [
+              equipmentGone
+                ? `Made by the copy from Forge 1.0 for the LOTO procedure "${label}", deleted in 1.0, whose QR sticker still opens it. Its equipment "${name}" ${retiredAsset ? 'was deleted in 1.0 too' : "isn't copied to 2.0"}.`
+                : `Made by the copy from Forge 1.0 for the LOTO procedure "${label}", which named this equipment without an equipment record.`,
+              fields.areaName && !areaId ? `Where: ${fields.areaName}` : ''
+            ]
+              .filter(Boolean)
+              .join('\n'),
+            status: retiredAsset ? 'retired' : 'active',
+            retired_at: retiredAsset ? equipmentGone.archived_at : null,
             location_id: locationId,
             division_id: divisionId,
             area_id: areaId,
@@ -3715,13 +3746,15 @@ const buildPlan = ({ source, target, mapping, runId, operator, today }) => {
         sql.push(insert('public.forge_asset_activity', { organization_id: org, asset_id: assetId, activity_type: 'created', message: 'Copied from Forge 1.0 (for a LOTO procedure).', metadata: { forge_1x_loto_procedure_id: String(row.id) }, created_at: row.created_at }))
         madeAssets.set(key, assetId)
         assetLocation.set(assetId, locationId)
-        link('loto_equipment', { id: key, name, tag: fields.equipment.tag || null, type: fields.equipment.type || null, site_id: row.site_id || null, loto_procedure_id: String(row.id) }, 'forge_assets', assetId, { untimed: true })
+        link('loto_equipment', { id: key, name, tag: gone?.tag || fields.equipment.tag || null, type: fields.equipment.type || null, site_id: row.site_id || null, loto_procedure_id: String(row.id) }, 'forge_assets', assetId, { untimed: true })
         lotoAssetsAdded += 1
-        note(`no equipment record in 1.0; put on a new 2.0 asset "${name}" (${number})${locationId ? '' : ' with no location'}. Check it, or move the procedure to the right asset.`)
+        if (equipmentGone) note(`its equipment "${name}" ${retiredAsset ? 'was deleted in 1.0' : "isn't copied to 2.0"}; put on a new ${retiredAsset ? 'retired ' : ''}2.0 asset "${name}" (${number}).`)
+        else note(`no equipment record in 1.0; put on a new 2.0 asset "${name}" (${number})${locationId ? '' : ' with no location'}. Check it, or move the procedure to the right asset.`)
       }
     }
 
     if (state.note) note(state.note)
+    if (kept) note("deleted (archived) in 1.0, but a QR sticker still opens it there: copied as retired, and the sticker opens it in 2.0 as it does in 1.0.")
 
     let number = fields.number && fields.number.length <= 60 ? fields.number : null
 
@@ -3763,8 +3796,8 @@ const buildPlan = ({ source, target, mapping, runId, operator, today }) => {
         next_review_date: map.localDate(instant(fields.reviewDue), timeZone),
         approved_at: status === 'approved' || status === 'retired' ? approvedAt : null,
         approved_by: status === 'approved' || status === 'retired' ? userOf(fields.approvedByUserId) : null,
-        retired_at: status === 'retired' ? row.updated_at || row.created_at : null,
-        retirement_reason: status === 'retired' ? `${map.text(row.status) || 'Closed'} in Forge 1.0.` : null,
+        retired_at: status === 'retired' ? (kept ? row.archived_at : null) || row.updated_at || row.created_at : null,
+        retirement_reason: status === 'retired' ? (kept ? 'Deleted (archived) in Forge 1.0. Kept because its QR sticker still opens it.' : `${map.text(row.status) || 'Closed'} in Forge 1.0.`) : null,
         precautions: fields.precautions.precautions,
         print_purpose: fields.printPurpose,
         print_scope: fields.printScope,
@@ -3970,6 +4003,11 @@ const buildPlan = ({ source, target, mapping, runId, operator, today }) => {
     return siteLocation.get(qrSites.get(qrId)) || null
   }
 
+  // 2.0's supply rooms (copied before, or now) and their locations, for request stations.
+  const supplyRoomLocation = new Map(target.supplyRooms.map(row => [row.id, row.location_id]))
+
+  for (const [sourceId, id] of roomIds) if (roomLocation.get(sourceId)) supplyRoomLocation.set(id, roomLocation.get(sourceId))
+
   let lotoQrs = 0
 
   for (const row of source.scanQrs) {
@@ -3992,21 +4030,75 @@ const buildPlan = ({ source, target, mapping, runId, operator, today }) => {
       continue
     }
 
-    // What it points at, in 2.0: the copy of its 1.0 target, else why there's none.
-    const found = map.scanPlacement(row.target_type, row.target_id)
-    const targetRow = source.scanTargets.get(`${scanTargetTable(row)}|${row.target_id}`)
+    // What it points at, in 2.0: the copy of its 1.0 target, else why there's none. A LOTO sticker kept without a
+    // target opens the procedure its settings name, in 1.0 and here.
+    const pointsAt = map.scanEffectiveTarget(row)
+    const found = map.scanPlacement(pointsAt.type, pointsAt.id)
+    const targetRow = source.scanTargets.get(`${scanTargetTable(row)}|${pointsAt.id}`)
+    const siteId = map.text(row.site_id) || map.text(targetRow?.site_id)
     let place = null
     let why = null
+    let accessMode = map.scanAccessMode(row.access_mode)
+    let stationNotes = []
 
-    if ('placement' in found) {
+    if (pointsAt.type === map.SUPPLY_STATION_TARGET) {
+      // A safety supply request station: in 1.0 the QR is the station. 2.0's station is its own record (at a supply
+      // room), and its QR points at it. The sticker opens the request form, as 1.0's does.
+      const made = existing('qr_links', row.id, 'forge_supply_stations')
+      const mapped = map.mapSupplyStation(row)
+      const room = pointsAt.id ? existing('industrial_supply_locations', pointsAt.id, 'forge_supply_locations') : null
+      const locationId = siteLocation.get(siteId) || (room && supplyRoomLocation.get(room)) || null
+      const onlyRoom = !room && locationId ? [...supplyRoomLocation].filter(([, at]) => at === locationId) : []
+
+      accessMode = mapped.accessMode
+      if (made) place = { type: 'supply_station', id: made }
+      else if (pointsAt.id && !room) why = `its supply room (${pointsAt.id}) isn't copied to 2.0 (see the supplies notes)`
+      else if (!locationId) why = "its site isn't in 2.0, and 2.0 keeps a request station at a location"
+      else if (!room && onlyRoom.length !== 1) why = `it names no supply room in 1.0, and its location has ${onlyRoom.length ? 'several' : 'none'} in 2.0; 2.0 keeps a request station at one`
+      else {
+        const stationId = crypto.randomUUID()
+        const mapIds = (ids, table, targetTable, what) => {
+          const out = ids.map(id => existing(table, id, targetTable)).filter(Boolean)
+
+          if (out.length < ids.length) stationNotes.push(`${ids.length - out.length} of its ${ids.length} ${what} aren't copied to 2.0, so it doesn't offer them.`)
+
+          return out
+        }
+        const notify = mapped.notifyUserIds.map(id => userTarget.get(id)).filter(Boolean)
+
+        if (notify.length < mapped.notifyUserIds.length) stationNotes.push(`${mapped.notifyUserIds.length - notify.length} of the people it notified in 1.0 have no 2.0 login, so they aren't notified.`)
+        if (!room) stationNotes.push('it names no supply room in 1.0; put on its location\'s only supply room.')
+        sql.push(
+          insert('public.forge_supply_stations', {
+            id: stationId,
+            organization_id: org,
+            ...mapped.station,
+            supply_location_id: room || onlyRoom[0][0],
+            location_id: locationId,
+            category_ids: raw(`array[${mapIds(mapped.categoryIds, 'industrial_supply_categories', 'forge_supply_categories', 'categories').map(lit).join(', ')}]::uuid[]`),
+            item_ids: raw(`array[${mapIds(mapped.itemIds, 'industrial_supply_items', 'forge_supply_items', 'items').map(lit).join(', ')}]::uuid[]`),
+            notify_user_ids: raw(`array[${notify.map(lit).join(', ')}]::uuid[]`),
+            status: 'active',
+            created_by: row.created_by_user_id && userTarget.get(row.created_by_user_id) ? raw(userTarget.get(row.created_by_user_id)) : null,
+            created_at: row.created_at,
+            updated_at: row.updated_at || row.created_at
+          })
+        )
+        link('qr_links', row, 'forge_supply_stations', stationId, { untimed: true })
+        stationNotes = [...stationNotes, ...mapped.notes]
+        place = { type: 'supply_station', id: stationId }
+      }
+    } else if ('placement' in found) {
       const { placement } = found
-      const targetId = String(row.target_id)
+      const targetId = pointsAt.id
       const copied = placement.type === 'location' ? siteLocation.get(targetId) : existing(placement.sourceTable, targetId, placement.targetTable)
 
-      // A LOTO procedure's QR goes on the procedure's equipment, where 2.0's scan menu opens it (View LOTO).
+      // A LOTO procedure's QR goes on the procedure's equipment, where 2.0's scan menu opens it (View LOTO). A procedure
+      // deleted in 1.0 (copied as retired, see loto) isn't offered there: its sticker opens that procedure itself.
       const lotoTarget = placement.sourceTable === 'industrial_loto_procedures'
 
-      if (copied && lotoTarget) {
+      if (copied && lotoTarget && targetRow?.archived_at) place = { type: 'loto_procedure', id: copied }
+      else if (copied && lotoTarget) {
         if (lotoAsset.get(copied)) place = { type: 'asset', id: lotoAsset.get(copied) }
         else why = "its LOTO procedure's 2.0 record is gone"
       } else if (copied) place = { type: placement.type, id: copied }
@@ -4016,9 +4108,17 @@ const buildPlan = ({ source, target, mapping, runId, operator, today }) => {
       else if (targetRow.archived_at) why = `its ${placement.waitsFor} record was deleted (archived) in 1.0`
       else if (lotoTarget) why = "its LOTO procedure isn't copied (see the loto notes)"
       else why = `its ${placement.waitsFor} record isn't copied to 2.0 yet`
+    } else if (!pointsAt.id) {
+      // Points at nothing: 1.0's scan page shows its name, and anyone it lets in can report a problem, filed at its site.
+      // 2.0 keeps the same sticker (target 'unassigned'), its reports going to its site's location.
+      if (siteLocation.get(siteId)) {
+        place = { type: 'unassigned', id: siteLocation.get(siteId) }
+        problem('scan', 'qr_links', row.id, `QR "${label}" points at nothing in 1.0, where it shows its name and "Report an issue". It does the same in 2.0, its reports going to its site's location.`)
+      } else why = "it points at nothing in 1.0 and has no site, so 2.0 has no location for the problems reported from it"
     } else why = found.reason
 
-    const siteId = map.text(row.site_id) || map.text(targetRow?.site_id)
+    // 1.0 opens every LOTO procedure sticker without a sign-in (its scan page upgrades one to public on the first scan).
+    if (place?.type === 'loto_procedure' || pointsAt.type === 'LOTO_PROCEDURE') accessMode = 'public_report'
 
     if (!place && scanUnplaced === 'location' && siteLocation.get(siteId)) {
       place = { type: 'location', id: siteLocation.get(siteId) }
@@ -4034,13 +4134,15 @@ const buildPlan = ({ source, target, mapping, runId, operator, today }) => {
     }
 
     // A LOTO procedure the QR opens in 1.0 (its target, or one its settings link): copied onto this QR's asset, 2.0's menu opens it.
-    const lotoLinked = map.scanLotoProcedureId(row.action_config) || (map.scanTargetKey(row.target_type) === 'LOTO_PROCEDURE' ? map.text(row.target_id) : '')
+    const lotoLinked = map.scanLotoProcedureId(row.action_config) || (pointsAt.type === 'LOTO_PROCEDURE' ? pointsAt.id : '')
     const lotoHere = lotoLinked ? existing('industrial_loto_procedures', lotoLinked, 'forge_loto_procedures') : null
-    const lotoCopied = Boolean(lotoHere) && place.type === 'asset' && lotoAsset.get(lotoHere) === place.id
+    const lotoCopied = Boolean(lotoHere) && ((place.type === 'asset' && lotoAsset.get(lotoHere) === place.id) || (place.type === 'loto_procedure' && place.id === lotoHere))
     const { config, notes } = map.mapScanConfig(row.action_config, { employeeReturnToService: mapping.scanEmployeeReturnToService === true, lotoCopied })
 
-    if (lotoCopied && lotoStatusOf.get(lotoHere) !== 'approved') notes.push(`its LOTO procedure is ${lotoStatusOf.get(lotoHere)} in 2.0. View LOTO shows only approved procedures.`)
-    if (lotoCopied && map.scanTargetKey(row.target_type) === 'LOTO_PROCEDURE') lotoQrs += 1
+    notes.push(...stationNotes)
+    if (place.type === 'loto_procedure') notes.push("its LOTO procedure was deleted in 1.0, where the sticker still opens it: it's retired in 2.0, and the sticker opens it, as in 1.0.")
+    else if (lotoCopied && lotoStatusOf.get(lotoHere) !== 'approved') notes.push(`its LOTO procedure is ${lotoStatusOf.get(lotoHere)} in 2.0. View LOTO shows only approved procedures.`)
+    if (lotoCopied && place.type === 'asset' && pointsAt.type === 'LOTO_PROCEDURE') lotoQrs += 1
 
     for (const note of notes) problem('scan', 'qr_links', row.id, `QR "${label}": ${note}`)
     const code = map.scanQrNumber(row.display_code)
@@ -4065,7 +4167,7 @@ const buildPlan = ({ source, target, mapping, runId, operator, today }) => {
         target_type: place.type,
         target_id: place.id,
         default_action: 'scan_menu',
-        access_mode: map.scanAccessMode(row.access_mode),
+        access_mode: accessMode,
         action_config: config,
         scan_count: Math.max(0, Number(row.scan_count) || 0),
         last_scanned_at: row.last_scanned_at || null,
@@ -5022,6 +5124,7 @@ const TARGET_TABLES = {
   forge_supply_receipts: 'public.forge_supply_receipts',
   forge_supply_counts: 'public.forge_supply_counts',
   forge_supply_requests: 'public.forge_supply_requests',
+  forge_supply_stations: 'public.forge_supply_stations',
   forge_supply_kits: 'public.forge_supply_kits',
   forge_supply_inspections: 'public.forge_supply_inspections',
   forge_supply_activity: 'public.forge_supply_activity',
@@ -5125,7 +5228,7 @@ const verify = async ({ source, targetDb, organizationId, plan, acceptChanged, e
   // details kept in a setting or a site's payload. For those, compare what was copied with 1.0 as it is now.
   const userAccess = user => JSON.stringify([map.text(user.membership_status).toUpperCase(), map.text(user.user_status).toUpperCase(), [...(user.roles || [])].sort()])
   const users = new Map(source.users.map(user => [String(user.id), user]))
-  const snapshots = targetDb.rows(`select source_table, source_id, snapshot from forge_legacy_links where organization_id = ${o} and source_table in ('users', 'osha_form300a', 'qr_links')`)
+  const snapshots = targetDb.rows(`select source_table, source_id, snapshot from forge_legacy_links where organization_id = ${o} and source_table in ('users', 'osha_form300a', 'qr_links') and target_table <> 'forge_supply_stations'`)
   // Each scan in 1.0 moves its QR's updated_at: a QR has changed when its settings have.
   const qrs = new Map(source.scanQrs.map(row => [String(row.id), row]))
 
