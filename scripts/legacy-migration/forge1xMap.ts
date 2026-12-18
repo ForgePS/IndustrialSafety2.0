@@ -31,6 +31,7 @@ import {
   type ReasonableSuspicion
 } from '../../apps/web/src/lib/forgeReasonableSuspicionRules.ts'
 import { normalizeLotoArrows, normalizePrecautions, normalizeRestorationChecks, normalizeSequence, lotoEnergyLetter } from '../../apps/web/src/lib/forgeLotoRules.ts'
+import { addDays as calendarAddDays, dayOf as calendarDayOf, nextReminder as calendarNextReminder, startOfDay as calendarStartOfDay } from '../../apps/web/src/lib/forgeCalendarRules.ts'
 import {
   COMPLIANCE_FRAMEWORKS,
   FACILITY_TYPES,
@@ -3720,3 +3721,172 @@ export const sanitationCounters = (numbers: string[]) => {
 
   return [...high].map(([key, last]) => ({ kind: key.split('|')[0], year: Number(key.split('|')[1]), last }))
 }
+
+// ---------------------------------------------------------------------------
+// Calendar (port slice 31c): categories, events and reminders
+// ---------------------------------------------------------------------------
+
+const CALENDAR_DEFAULT_COLOR = '#696cff'
+const CALENDAR_DAY_MS = 86_400_000
+const CALENDAR_MAX_EVENT_MS = 366 * CALENDAR_DAY_MS
+
+/** A 1.0 category color as 2.0 keeps it (#rrggbb, lower case); #rgb is widened. Anything else falls back to 1.0's default. */
+export const calendarColor = (value: unknown) => {
+  const raw = text(value).toLowerCase()
+
+  if (/^#[0-9a-f]{6}$/.test(raw)) return { color: raw, changed: false }
+  if (/^#[0-9a-f]{3}$/.test(raw)) return { color: '#' + [...raw.slice(1)].map(c => c + c).join(''), changed: false }
+
+  return { color: CALENDAR_DEFAULT_COLOR, changed: true }
+}
+
+/** A 1.0 calendar category. Archived ones aren't copied (2.0 lists only active categories); null for those and nameless ones. */
+export const mapCalendarCategory = (row: Row) => {
+  const name = text(row.name).slice(0, 120)
+
+  if (!name || row.archived_at) return null
+  const notes: string[] = []
+  const color = calendarColor(row.color)
+
+  if (color.changed) notes.push(`Its color "${text(row.color)}" isn't one 2.0 reads; it has 1.0's default color.`)
+  const order = Math.round(Number(row.sort_order))
+
+  return {
+    category: { name, color: color.color, sort_order: Number.isFinite(order) ? Math.min(10000, Math.max(0, order)) : 100, created_at: isoOf(row.created_at), updated_at: isoOf(row.updated_at || row.created_at) },
+    notes
+  }
+}
+
+const calendarRepeat = (rule: unknown) => {
+  const found = /FREQ=(DAILY|WEEKLY|MONTHLY)/.exec(text(rule).toUpperCase())
+
+  return found ? (found[1].toLowerCase() as 'daily' | 'weekly' | 'monthly') : 'none'
+}
+
+/**
+ * A 1.0 calendar event in 2.0's terms, in the company's time zone. 1.0's "all day" was a flag on whatever times were
+ * typed, so an all-day event runs from local midnight on its first day to local midnight after its last, as 2.0 keeps
+ * them. A cancelled one (status CANCELLED, or archived) is copied cancelled. `{ error }` when it can't be copied.
+ */
+export const mapCalendarEvent = (row: Row, timeZone: string) => {
+  const notes: string[] = []
+  const start = new Date(String(row.starts_at || ''))
+  let end = new Date(String(row.ends_at || row.starts_at || ''))
+
+  if (Number.isNaN(start.getTime())) return { error: "it has no start time 1.0's calendar could read" }
+  if (Number.isNaN(end.getTime()) || end < start) {
+    notes.push('Its end was before its start; it ends when it starts.')
+    end = start
+  }
+
+  const allDay = Boolean(row.all_day)
+  let startsAt = start
+  let endsAt = end
+
+  if (allDay) {
+    const firstDay = calendarDayOf(start, timeZone)
+    const lastDay = end > start ? calendarDayOf(new Date(end.getTime() - 1), timeZone) : firstDay
+
+    startsAt = calendarStartOfDay(firstDay, timeZone)
+    endsAt = calendarStartOfDay(calendarAddDays(lastDay < firstDay ? firstDay : lastDay, 1), timeZone)
+  }
+
+  if (endsAt.getTime() - startsAt.getTime() > CALENDAR_MAX_EVENT_MS) {
+    notes.push('It ran over 366 days, the longest 2.0 has; it ends 366 days after it starts.')
+    endsAt = allDay ? calendarStartOfDay(calendarAddDays(calendarDayOf(startsAt, timeZone), 366), timeZone) : new Date(startsAt.getTime() + CALENDAR_MAX_EVENT_MS)
+  }
+
+  const repeat = calendarRepeat(row.recurrence_rule)
+
+  if (text(row.recurrence_rule) && repeat === 'none') notes.push(`Its repeat "${text(row.recurrence_rule)}" isn't daily, weekly or monthly; it is copied as happening once.`)
+  let until = repeat !== 'none' && row.recurrence_until ? calendarDayOf(new Date(String(row.recurrence_until)), timeZone) : null
+  const firstDay = calendarDayOf(startsAt, timeZone)
+
+  if (until && until < firstDay) until = firstDay
+  const count = repeat !== 'none' && row.recurrence_count != null && Number.isFinite(Number(row.recurrence_count)) ? Math.min(366, Math.max(1, Math.round(Number(row.recurrence_count)))) : null
+  const title = text(row.title) || 'Event from Forge 1.0'
+  const description = text(row.description)
+
+  if (title.length > 500) notes.push("Its title was longer than 2.0's 500 characters; the rest is cut.")
+  if (description.length > 5000) notes.push("Its description was longer than 2.0's 5,000 characters; the rest is cut.")
+  const cancelled = Boolean(row.archived_at) || text(row.status).toUpperCase() === 'CANCELLED'
+
+  return {
+    event: {
+      title: title.slice(0, 500),
+      description: description.slice(0, 5000) || null,
+      starts_at: startsAt.toISOString(),
+      ends_at: endsAt.toISOString(),
+      all_day: allDay,
+      repeat,
+      repeat_until: until,
+      repeat_count: count,
+      created_at: isoOf(row.created_at),
+      archived_at: cancelled ? isoOf(row.archived_at || row.updated_at || row.created_at) : null
+    },
+    cancelled,
+    notes
+  }
+}
+
+const REMINDER_CHANNELS: Record<string, 'in_app' | 'email' | 'both'> = { IN_APP: 'in_app', EMAIL: 'email', BOTH: 'both' }
+
+/**
+ * A 1.0 reminder in 2.0's terms. 1.0 kept one time for each. A pending reminder on an event becomes one "before" the
+ * event, by the minutes between them, so it goes off before each time the event happens and moves with it, as 2.0's
+ * do; a pending one whose time has passed (1.0 would have sent it the next time someone opened the reminders) is
+ * copied cancelled rather than sent late. `event` is the copied event's 2.0 timing and whether it was cancelled.
+ */
+export const mapCalendarReminder = (
+  row: Row,
+  { event, timeZone, now, hasTask }: { event: (Parameters<typeof calendarNextReminder>[0] & { cancelled: boolean }) | null; timeZone: string; now: Date; hasTask: boolean }
+) => {
+  const notes: string[] = []
+  const remindAt = new Date(String(row.remind_at || ''))
+
+  if (Number.isNaN(remindAt.getTime())) return { error: 'it has no time 1.0 could read' }
+  const channelKey = text(row.channel).toUpperCase()
+  const channel = REMINDER_CHANNELS[channelKey] || 'in_app'
+
+  if (!REMINDER_CHANNELS[channelKey]) notes.push(`Its channel "${text(row.channel)}" isn't one 2.0 has; it reminds in the app.`)
+  let title = text(row.title) || null
+
+  if (title && title.length > 200) {
+    notes.push("Its title was longer than 2.0's 200 characters; the rest is cut.")
+    title = title.slice(0, 200)
+  }
+
+  if (!event && !title) title = hasTask ? 'Task reminder from Forge 1.0' : 'Reminder from Forge 1.0'
+  const status = row.archived_at ? 'CANCELLED' : text(row.status).toUpperCase() || 'PENDING'
+  const cancelledAt = isoOf(row.archived_at || row.updated_at || row.created_at)
+  const base = { title, channel, created_at: isoOf(row.created_at) }
+
+  if (status === 'SENT') return { reminder: { ...base, kind: 'at', next_at: remindAt.toISOString(), status: 'sent', sent_count: 1, last_sent_at: isoOf(row.sent_at || row.updated_at) || remindAt.toISOString() }, notes }
+  if (status !== 'PENDING') return { reminder: { ...base, kind: 'at', next_at: remindAt.toISOString(), status: 'cancelled', cancelled_at: cancelledAt }, notes }
+
+  if (event && event.cancelled) {
+    notes.push('Its event was cancelled in 1.0; the reminder is copied cancelled.')
+
+    return { reminder: { ...base, kind: 'at', next_at: remindAt.toISOString(), status: 'cancelled', cancelled_at: cancelledAt }, notes }
+  }
+
+  const minutes = event ? Math.round((new Date(event.starts_at).getTime() - remindAt.getTime()) / 60000) : null
+
+  if (event && minutes !== null && minutes >= 0 && minutes <= 525600) {
+    const next = calendarNextReminder(event, minutes, now, timeZone)
+
+    if (next) return { reminder: { ...base, title: null, kind: 'before', offset_minutes: minutes, next_at: next.next_at, occurrence_at: next.occurrence_at, status: 'pending' }, notes }
+    notes.push("Its event won't happen again; the reminder is copied cancelled.")
+
+    return { reminder: { ...base, kind: 'at', next_at: remindAt.toISOString(), status: 'cancelled', cancelled_at: now.toISOString() }, notes }
+  }
+
+  if (remindAt <= now) {
+    notes.push("Its time had passed and 1.0 hadn't sent it; it is copied cancelled rather than sent late.")
+
+    return { reminder: { ...base, kind: 'at', next_at: remindAt.toISOString(), status: 'cancelled', cancelled_at: now.toISOString() }, notes }
+  }
+
+  return { reminder: { ...base, kind: 'at', next_at: remindAt.toISOString(), status: 'pending' }, notes }
+}
+

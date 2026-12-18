@@ -1121,3 +1121,91 @@ test('scan: what a 1.0 QR points at, and a supply request station as 2.0 keeps o
   assert.deepEqual([open.categoryIds, open.itemIds], [['c1'], ['i1', 'i2']])
   assert.match(open.notes[0], /photos/)
 })
+
+// ---- calendar (port slice 31c) --------------------------------------------------------------------------------------
+
+const TZ = 'America/Chicago'
+
+test('calendar categories: colors, order, archived ones left out', () => {
+  assert.deepEqual(map.calendarColor('#03C3EC'), { color: '#03c3ec', changed: false })
+  assert.deepEqual(map.calendarColor('#abc'), { color: '#aabbcc', changed: false })
+  assert.deepEqual(map.calendarColor('blue'), { color: '#696cff', changed: true })
+  const mapped = map.mapCalendarCategory({ name: ' Meeting ', color: 'red', sort_order: 20000, created_at: '2025-01-01T00:00:00Z' })
+
+  assert.deepEqual(mapped.category, { name: 'Meeting', color: '#696cff', sort_order: 10000, created_at: '2025-01-01T00:00:00.000Z', updated_at: '2025-01-01T00:00:00.000Z' })
+  assert.match(mapped.notes[0], /isn't one 2.0 reads/)
+  assert.equal(map.mapCalendarCategory({ name: 'Old', archived_at: '2025-01-01T00:00:00Z' }), null)
+  assert.equal(map.mapCalendarCategory({ name: '  ' }), null)
+})
+
+test('calendar events: times, all day in the company time zone, repeats and cancelled ones', () => {
+  const timed = map.mapCalendarEvent({ title: 'Toolbox talk', starts_at: '2026-03-02T15:00:00Z', ends_at: '2026-03-02T15:30:00Z', recurrence_rule: 'FREQ=WEEKLY', recurrence_until: '2026-04-01T04:59:59Z', recurrence_count: 500 }, TZ)
+
+  assert.deepEqual(
+    { ...timed.event, created_at: undefined },
+    { title: 'Toolbox talk', description: null, starts_at: '2026-03-02T15:00:00.000Z', ends_at: '2026-03-02T15:30:00.000Z', all_day: false, repeat: 'weekly', repeat_until: '2026-03-31', repeat_count: 366, created_at: undefined, archived_at: null }
+  )
+
+  // 1.0 all day kept the typed times: 9:00 to 17:00 on March 3 becomes the whole local day.
+  const allDay = map.mapCalendarEvent({ title: 'Audit', all_day: true, starts_at: '2026-03-03T15:00:00Z', ends_at: '2026-03-03T23:00:00Z' }, TZ).event
+
+  assert.deepEqual([allDay.starts_at, allDay.ends_at], ['2026-03-03T06:00:00.000Z', '2026-03-04T06:00:00.000Z'])
+  // Ending at local midnight after the last day doesn't add a day; across daylight saving the day is 23 hours.
+  const two = map.mapCalendarEvent({ title: 'Shutdown', all_day: true, starts_at: '2026-03-07T06:00:00Z', ends_at: '2026-03-09T05:00:00Z' }, TZ).event
+
+  assert.deepEqual([two.starts_at, two.ends_at], ['2026-03-07T06:00:00.000Z', '2026-03-09T05:00:00.000Z'])
+
+  const odd = map.mapCalendarEvent({ title: '', starts_at: '2026-03-02T15:00:00Z', ends_at: '2026-03-01T15:00:00Z', recurrence_rule: 'FREQ=YEARLY', recurrence_until: '2026-01-01T00:00:00Z', status: 'CANCELLED', updated_at: '2026-03-05T00:00:00Z' }, TZ)
+
+  assert.equal(odd.event.title, 'Event from Forge 1.0')
+  assert.equal(odd.event.ends_at, odd.event.starts_at)
+  assert.deepEqual([odd.event.repeat, odd.event.repeat_until, odd.event.repeat_count], ['none', null, null])
+  assert.equal(odd.cancelled, true)
+  assert.equal(odd.event.archived_at, '2026-03-05T00:00:00.000Z')
+  assert.equal(odd.notes.length, 2)
+  assert.equal(map.mapCalendarEvent({ title: 'x', recurrence_rule: 'FREQ=DAILY', starts_at: '2026-03-02T15:00:00Z', ends_at: '2026-03-02T16:00:00Z', recurrence_until: '2026-01-01T00:00:00Z' }, TZ).event.repeat_until, '2026-03-02', 'until before the start')
+  assert.match(map.mapCalendarEvent({ title: 'x', starts_at: 'nope' }, TZ).error, /start time/)
+  assert.match(map.mapCalendarEvent({ title: 'Long', starts_at: '2026-01-01T15:00:00Z', ends_at: '2027-06-01T15:00:00Z' }, TZ).notes[0], /366 days/)
+})
+
+test('calendar reminders: before each time, set times, sent, cancelled and late ones', () => {
+  const now = new Date('2026-03-01T12:00:00Z')
+  const weekly = { starts_at: '2026-02-23T15:00:00.000Z', ends_at: '2026-02-23T15:30:00.000Z', all_day: false, repeat: 'weekly', repeat_until: null, repeat_count: null, cancelled: false }
+  const before = map.mapCalendarReminder({ remind_at: '2026-02-23T14:45:00Z', status: 'PENDING', channel: 'BOTH', title: 'Reminder: Toolbox talk' }, { event: weekly, timeZone: TZ, now, hasTask: false })
+
+  assert.deepEqual(before.reminder, {
+    title: null,
+    channel: 'both',
+    created_at: null,
+    kind: 'before',
+    offset_minutes: 15,
+    next_at: '2026-03-02T14:45:00.000Z',
+    occurrence_at: '2026-03-02T15:00:00.000Z',
+    status: 'pending'
+  })
+
+  const sent = map.mapCalendarReminder({ remind_at: '2026-02-23T14:45:00Z', status: 'SENT', sent_at: '2026-02-23T14:46:00Z' }, { event: weekly, timeZone: TZ, now, hasTask: false })
+
+  assert.deepEqual([sent.reminder.kind, sent.reminder.status, sent.reminder.sent_count, sent.reminder.last_sent_at], ['at', 'sent', 1, '2026-02-23T14:46:00.000Z'])
+  assert.equal(map.mapCalendarReminder({ remind_at: '2026-04-01T00:00:00Z', status: 'PENDING', archived_at: '2026-02-01T00:00:00Z' }, { event: null, timeZone: TZ, now, hasTask: false }).reminder.status, 'cancelled')
+  assert.equal(map.mapCalendarReminder({ remind_at: '2026-04-01T00:00:00Z', status: 'PENDING' }, { event: { ...weekly, cancelled: true }, timeZone: TZ, now, hasTask: false }).reminder.status, 'cancelled')
+
+  // On a task 2.0 doesn't have, or on its own: at its time, with a title; late ones are cancelled, not sent.
+  const task = map.mapCalendarReminder({ remind_at: '2026-04-01T13:00:00Z', status: 'PENDING', channel: 'TEXT' }, { event: null, timeZone: TZ, now, hasTask: true })
+
+  assert.deepEqual([task.reminder.kind, task.reminder.title, task.reminder.channel, task.reminder.status], ['at', 'Task reminder from Forge 1.0', 'in_app', 'pending'])
+  assert.match(task.notes[0], /channel/)
+  const late = map.mapCalendarReminder({ remind_at: '2026-02-01T13:00:00Z', status: 'PENDING', title: 'x'.repeat(250) }, { event: null, timeZone: TZ, now, hasTask: false })
+
+  assert.equal(late.reminder.status, 'cancelled')
+  assert.equal(late.reminder.title.length, 200)
+
+  // A one-off event that is over: nothing more to remind; after its start (negative minutes): at its time.
+  const once = { ...weekly, repeat: 'none' }
+
+  assert.equal(map.mapCalendarReminder({ remind_at: '2026-02-23T14:45:00Z', status: 'PENDING' }, { event: once, timeZone: TZ, now, hasTask: false }).reminder.status, 'cancelled')
+  const after = map.mapCalendarReminder({ remind_at: '2026-03-10T16:00:00Z', status: 'PENDING' }, { event: { ...once, starts_at: '2026-03-10T15:00:00.000Z', ends_at: '2026-03-10T15:30:00.000Z' }, timeZone: TZ, now, hasTask: false })
+
+  assert.deepEqual([after.reminder.kind, after.reminder.status], ['at', 'pending'])
+  assert.match(map.mapCalendarReminder({ remind_at: 'nope' }, { event: null, timeZone: TZ, now, hasTask: false }).error, /no time/)
+})

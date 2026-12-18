@@ -787,6 +787,31 @@ const seedSanitation = () => {
   `)
 }
 
+// Calendar (port slice 31c): a category 2.0 already has (matched), one with a color 2.0 can't read, an archived one; a
+// weekly event at the mill, an all-day audit at the yard, a cancelled company-wide event linked to a 1.0 task; and
+// reminders: before the weekly event (for a copied user and one who isn't), one sent, one on the cancelled event, one
+// about the task (nobody listed: it reminds the one who set it), and one for nobody 2.0 has.
+const CAL = Object.fromEntries(['CAT_SAFETY', 'CAT_AUDIT', 'CAT_OLD', 'TASK', 'EV_WEEKLY', 'EV_ALLDAY', 'EV_CANCELLED', 'R_BEFORE', 'R_SENT', 'R_CANCEL', 'R_TASK', 'R_NOBODY'].map(key => [key, id()]))
+
+const seedCalendar = () =>
+  source(`
+    insert into industrial_tasks (id, tenant_id, created_at) values (${q(CAL.TASK)}, ${q(T)}, now());
+    insert into industrial_calendar_categories (id, tenant_id, name, color, sort_order, archived_at) values
+      (${q(CAL.CAT_SAFETY)}, ${q(T)}, 'safety', '#FF3E1D', 50, null),
+      (${q(CAL.CAT_AUDIT)}, ${q(T)}, 'Audits', 'navy', 90, null),
+      (${q(CAL.CAT_OLD)}, ${q(T)}, 'Old stuff', '#696cff', 99, now());
+    insert into industrial_calendar_events (id, tenant_id, site_id, title, description, starts_at, ends_at, all_day, status, category_id, recurrence_rule, recurrence_until, recurrence_count, series_id, task_id, created_by_user_id, archived_at) values
+      (${q(CAL.EV_WEEKLY)}, ${q(T)}, ${q(SITE_MILL)}, 'Toolbox talk', 'Every Monday', '2026-01-05T15:00:00Z', '2026-01-05T15:30:00Z', false, 'SCHEDULED', ${q(CAL.CAT_SAFETY)}, 'FREQ=WEEKLY', null, null, ${q(CAL.EV_WEEKLY)}, null, ${q(U_ADMIN)}, null),
+      (${q(CAL.EV_ALLDAY)}, ${q(T)}, ${q(SITE_YARD)}, 'Yard audit', null, '2026-03-03T15:00:00Z', '2026-03-03T23:00:00Z', true, 'SCHEDULED', ${q(CAL.CAT_AUDIT)}, null, null, null, null, null, null, null),
+      (${q(CAL.EV_CANCELLED)}, ${q(T)}, null, 'Fire drill', null, '2026-02-10T20:00:00Z', '2026-02-10T21:00:00Z', false, 'CANCELLED', ${q(CAL.CAT_OLD)}, null, null, null, null, ${q(CAL.TASK)}, ${q(U_ADMIN)}, '2026-02-01T00:00:00Z');
+    insert into industrial_reminders (id, tenant_id, event_id, task_id, title, remind_at, channel, status, recipient_user_ids, created_by_user_id, sent_at) values
+      (${q(CAL.R_BEFORE)}, ${q(T)}, ${q(CAL.EV_WEEKLY)}, null, 'Reminder: Toolbox talk', '2026-01-05T14:45:00Z', 'BOTH', 'PENDING', ${json([U_ADMIN, U_NEVER])}, ${q(U_ADMIN)}, null),
+      (${q(CAL.R_SENT)}, ${q(T)}, ${q(CAL.EV_ALLDAY)}, null, 'Reminder: Yard audit', '2026-03-02T15:00:00Z', 'EMAIL', 'SENT', ${json([U_ADMIN])}, null, '2026-03-02T15:01:00Z'),
+      (${q(CAL.R_CANCEL)}, ${q(T)}, ${q(CAL.EV_CANCELLED)}, null, null, '2026-02-10T19:00:00Z', 'IN_APP', 'PENDING', ${json([U_ADMIN])}, ${q(U_ADMIN)}, null),
+      (${q(CAL.R_TASK)}, ${q(T)}, null, ${q(CAL.TASK)}, null, '2030-01-07T15:00:00Z', 'IN_APP', 'PENDING', '[]'::jsonb, ${q(U_ADMIN)}, null),
+      (${q(CAL.R_NOBODY)}, ${q(T)}, null, ${q(CAL.TASK)}, 'Check extinguishers', '2030-01-07T15:00:00Z', 'IN_APP', 'PENDING', ${json([U_NEVER])}, null, null);
+  `)
+
 // ---------------------------------------------------------------------------
 // 2.0 company (as Creator makes one: the six tenant roles)
 // ---------------------------------------------------------------------------
@@ -802,6 +827,8 @@ const seedTarget = () => {
     from unnest(array['company-owner','company-administrator','location-administrator','supervisor','employee','read-only']) k;
     -- An existing location named like a 1.0 site, and an employee number already used in 2.0.
     insert into public.locations (organization_id, name, code) values (${q(ORG)}, 'North Yard', null);
+    -- 2.0's starting calendar categories (1.0's "safety" is matched to its Safety).
+    select public.forge_calendar_default_categories(${q(ORG)});
     -- A corrective action 2.0 already has, numbered without the sequence (as an older import might): copies skip it.
     insert into public.forge_corrective_actions (organization_id, action_number, title) values (${q(ORG)}, 'CA-000002', 'Already in 2.0');
     -- An asset 2.0 already has, numbered like the press's 1.0 tag, and an area at North Yard.
@@ -846,7 +873,7 @@ const cleanup = () => {
 
   try {
     asSuperuser(`begin; set local session_replication_role = replica;
-      ${['industrial_sanitation_concern_reports', 'industrial_sanitation_compressed_air_requests', 'industrial_sanitation_environmental_samples', 'industrial_sanitation_pest_findings', 'industrial_sanitation_pest_devices', 'industrial_sanitation_spills', 'industrial_sanitation_verifications', 'industrial_sanitation_cleaning_tasks', 'industrial_sanitation_master_schedule', 'industrial_sanitation_chemicals', 'industrial_sanitation_dust_measurements', 'industrial_sanitation_findings', 'industrial_sanitation_inspections', 'industrial_sanitation_templates', 'industrial_sanitation_locations', 'industrial_sanitation_zones', 'industrial_sanitation_facility_profiles', 'industrial_qr_link_audit_events', 'industrial_qr_link_scan_events', 'qr_link_versions', 'qr_links', 'industrial_scan_qr_codes', 'industrial_loto_records', 'industrial_loto_procedure_revisions', 'industrial_loto_steps', 'industrial_loto_isolation_points', 'industrial_loto_energy_sources', 'industrial_loto_procedures', 'industrial_equipment', 'industrial_personnel_disciplinary_actions', 'industrial_training_completions', 'industrial_training_assignment_assignees', 'industrial_training_assignments', 'industrial_training_sources', 'industrial_training_records', 'industrial_supply_audit_log', 'industrial_supply_recall_events', 'industrial_supply_settings', 'industrial_supply_inspections', 'industrial_supply_kit_items', 'industrial_supply_kits', 'industrial_supply_request_events', 'industrial_supply_request_items', 'industrial_supply_requests', 'industrial_supply_count_items', 'industrial_supply_counts', 'industrial_supply_receipts', 'industrial_supply_purchase_order_items', 'industrial_supply_purchase_orders', 'industrial_supply_transfers', 'industrial_supply_transactions', 'industrial_supply_employee_assignments', 'industrial_supply_serials', 'industrial_supply_lots', 'industrial_supply_location_inventory', 'industrial_supply_item_variants', 'industrial_supply_items', 'industrial_supply_vendors', 'industrial_supply_locations', 'industrial_supply_categories', 'industrial_form_submissions', 'industrial_form_definitions', 'industrial_corrective_actions', 'forge_documents', 'industrial_osha_cases', 'industrial_incidents', 'industrial_personnel', 'industrial_positions', 'industrial_employment_types', 'industrial_departments', 'industrial_sites', 'membership_role_assignments', 'roles', 'user_tenant_memberships', 'authentication_identities', 'users', 'persons', 'tenant_settings']
+      ${['industrial_reminders', 'industrial_calendar_events', 'industrial_calendar_categories', 'industrial_tasks', 'industrial_sanitation_concern_reports', 'industrial_sanitation_compressed_air_requests', 'industrial_sanitation_environmental_samples', 'industrial_sanitation_pest_findings', 'industrial_sanitation_pest_devices', 'industrial_sanitation_spills', 'industrial_sanitation_verifications', 'industrial_sanitation_cleaning_tasks', 'industrial_sanitation_master_schedule', 'industrial_sanitation_chemicals', 'industrial_sanitation_dust_measurements', 'industrial_sanitation_findings', 'industrial_sanitation_inspections', 'industrial_sanitation_templates', 'industrial_sanitation_locations', 'industrial_sanitation_zones', 'industrial_sanitation_facility_profiles', 'industrial_qr_link_audit_events', 'industrial_qr_link_scan_events', 'qr_link_versions', 'qr_links', 'industrial_scan_qr_codes', 'industrial_loto_records', 'industrial_loto_procedure_revisions', 'industrial_loto_steps', 'industrial_loto_isolation_points', 'industrial_loto_energy_sources', 'industrial_loto_procedures', 'industrial_equipment', 'industrial_personnel_disciplinary_actions', 'industrial_training_completions', 'industrial_training_assignment_assignees', 'industrial_training_assignments', 'industrial_training_sources', 'industrial_training_records', 'industrial_supply_audit_log', 'industrial_supply_recall_events', 'industrial_supply_settings', 'industrial_supply_inspections', 'industrial_supply_kit_items', 'industrial_supply_kits', 'industrial_supply_request_events', 'industrial_supply_request_items', 'industrial_supply_requests', 'industrial_supply_count_items', 'industrial_supply_counts', 'industrial_supply_receipts', 'industrial_supply_purchase_order_items', 'industrial_supply_purchase_orders', 'industrial_supply_transfers', 'industrial_supply_transactions', 'industrial_supply_employee_assignments', 'industrial_supply_serials', 'industrial_supply_lots', 'industrial_supply_location_inventory', 'industrial_supply_item_variants', 'industrial_supply_items', 'industrial_supply_vendors', 'industrial_supply_locations', 'industrial_supply_categories', 'industrial_form_submissions', 'industrial_form_definitions', 'industrial_corrective_actions', 'forge_documents', 'industrial_osha_cases', 'industrial_incidents', 'industrial_personnel', 'industrial_positions', 'industrial_employment_types', 'industrial_departments', 'industrial_sites', 'membership_role_assignments', 'roles', 'user_tenant_memberships', 'authentication_identities', 'users', 'persons', 'tenant_settings']
         .map(table => `delete from ${table} where tenant_id in (${q(T)}, ${q(OTHER_T)});`)
         .join('\n')}
       delete from tenants where id in (${q(T)}, ${q(OTHER_T)});
@@ -875,6 +902,7 @@ const main = () => {
 
   seedSource()
   seedSanitation()
+  seedCalendar()
   seedTarget()
 
   // inventory: a draft mapping to review
@@ -1096,6 +1124,48 @@ const main = () => {
     /2\.0 links corrective actions to findings/
   ])
     assert.match(notes, expected)
+  // calendar: categories matched by name, events at their location in the company's time zone, reminders before the
+  // event (moving with it), sent and cancelled ones kept, the people to remind as 2.0 users
+  assert.deepEqual(report.counts.calendar, { source: 11, copied: 0, toCopy: 9, skipped: 2 })
+  for (const expected of [
+    /2\.0 already has a category "safety"; the 1\.0 category is matched to it/,
+    /Its color "navy" isn't one 2\.0 reads/,
+    /Not copied: "Old stuff" was archived in 1\.0/,
+    /"Fire drill": it was linked to a 1\.0 task/,
+    /1 of the people it reminds weren't copied/,
+    /Its event was cancelled in 1\.0; the reminder is copied cancelled/,
+    /Not copied: nobody it reminds was copied/
+  ])
+    assert.match(notes, expected)
+  const calLink = (table, sourceId) => linkOf(`industrial_${table}`, sourceId)
+  const safety = one(`select id from forge_calendar_categories where organization_id = ${q(ORG)} and name = 'Safety'`)
+
+  assert.equal(calLink('calendar_categories', CAL.CAT_SAFETY), safety)
+  assert.equal(one(`select concat_ws('|', name, color, sort_order) from forge_calendar_categories where id = ${q(calLink('calendar_categories', CAL.CAT_AUDIT))}`), 'Audits|#696cff|90')
+  assert.equal(one(`select count(*) from forge_calendar_categories where organization_id = ${q(ORG)}`), '9', "2.0's eight and Audits")
+  const weekly = calLink('calendar_events', CAL.EV_WEEKLY)
+
+  assert.equal(
+    one(`select concat_ws('|', e.title, e.description, l.name, e.category_id = ${q(safety)}, e.repeat, e.starts_at at time zone 'UTC', e.all_day, e.archived_at is null, u.email) from forge_calendar_events e join locations l on l.id = e.location_id join auth.users u on u.id = e.created_by where e.id = ${q(weekly)}`),
+    'Toolbox talk|Every Monday|Main Mill|t|weekly|2026-01-05 15:00:00|f|t|dana@' + DOMAIN
+  )
+  assert.equal(
+    one(`select concat_ws('|', l.name, starts_at at time zone 'America/Chicago', ends_at at time zone 'America/Chicago', all_day) from forge_calendar_events e join locations l on l.id = e.location_id where e.id = ${q(calLink('calendar_events', CAL.EV_ALLDAY))}`),
+    'North Yard|2026-03-03 00:00:00|2026-03-04 00:00:00|t',
+    'all day runs midnight to midnight where the company is'
+  )
+  assert.equal(one(`select concat_ws('|', location_id is null, category_id is null, task_id is null, archived_at at time zone 'UTC') from forge_calendar_events where id = ${q(calLink('calendar_events', CAL.EV_CANCELLED))}`), 't|t|t|2026-02-01 00:00:00')
+  const beforeEvent = one(`select concat_ws('|', kind, offset_minutes, channel, status, title is null, cardinality(recipient_user_ids), next_at > now(), extract(isodow from occurrence_at at time zone 'America/Chicago'), (occurrence_at - next_at)::text) from forge_calendar_reminders where id = ${q(calLink('reminders', CAL.R_BEFORE))}`)
+
+  assert.equal(beforeEvent, 'before|15|both|pending|t|1|t|1|00:15:00', 'the next Monday, 15 minutes before')
+  assert.equal(one(`select concat_ws('|', kind, channel, status, sent_count, last_sent_at at time zone 'UTC') from forge_calendar_reminders where id = ${q(calLink('reminders', CAL.R_SENT))}`), 'at|email|sent|1|2026-03-02 15:01:00')
+  assert.equal(one(`select concat_ws('|', status, cancelled_at is not null) from forge_calendar_reminders where id = ${q(calLink('reminders', CAL.R_CANCEL))}`), 'cancelled|t')
+  assert.equal(
+    one(`select concat_ws('|', r.kind, r.title, r.status, r.event_id is null, r.task_id is null, u.email) from forge_calendar_reminders r join auth.users u on u.id = r.recipient_user_ids[1] where r.id = ${q(calLink('reminders', CAL.R_TASK))}`),
+    'at|Task reminder from Forge 1.0|pending|t|t|dana@' + DOMAIN
+  )
+  assert.equal(calLink('reminders', CAL.R_NOBODY), '')
+
   const sanLink = (table, sourceId) => linkOf(`industrial_sanitation_${table}`, sourceId)
   const legArea = sanLink('locations', SAN.A_LEG)
   const inspection = sanLink('inspections', SAN.IN_DONE)
@@ -1745,6 +1815,7 @@ const main = () => {
   assert.match(cli(['switch', '--module', 'forms', '--operator', 'Test Operator']), /moved to 2\.0/)
   assert.match(cli(['switch', '--module', 'training', '--operator', 'Test Operator']), /moved to 2\.0/)
   assert.match(cli(['switch', '--module', 'loto', '--operator', 'Test Operator']), /moved to 2\.0/)
+  assert.match(cli(['switch', '--module', 'calendar', '--operator', 'Test Operator']), /moved to 2\.0/)
   // A recordable case with no location blocks switching OSHA until the mapping file says where it goes.
   assert.match(cli(['switch', '--module', 'osha', '--operator', 'Test Operator'], { fail: true }), /osha can't be switched: 1 recordable OSHA case/)
 

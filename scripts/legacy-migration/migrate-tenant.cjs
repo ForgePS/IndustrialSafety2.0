@@ -19,7 +19,7 @@
  *   --out <dir>         Where reports, SQL and the draft mapping go. Default: .legacy-migration/ (git-ignored)
  *                       Both may be s3://bucket/prefix/ locations (an ECS task's own disk doesn't outlive it).
  *   --operator <name>   Who is running it, recorded on each run (apply, verify, switch).
- *   --module <name>     For switch: structure, users, personnel, incidents, osha, corrective_actions, forms, supplies, training, equipment, loto, scan or discipline.
+ *   --module <name>     For switch: structure, users, personnel, incidents, osha, corrective_actions, forms, supplies, training, equipment, loto, scan, discipline, sanitation or calendar.
  *   --accept-changed yes  For verify: accept records changed in 1.0 since they were copied (after bringing the changes across).
  *   --source-db <name>  Local only: the 1.0 database inside the local Supabase container (e.g. forge1x_source).
  *   --evidence-store <location>  Where apply uploads photos 1.0 kept inside records (FORGE_2X_EVIDENCE_STORE; on Aurora
@@ -51,7 +51,7 @@ const map = require('./forge1xMap.ts')
 const formRules = require('../../apps/web/src/lib/forgeFormImportRules.ts')
 const formSchema = require('../../apps/web/src/lib/forgeFormRules.ts')
 
-const MODULES = ['structure', 'users', 'personnel', 'incidents', 'osha', 'corrective_actions', 'forms', 'supplies', 'training', 'equipment', 'loto', 'scan', 'discipline', 'sanitation']
+const MODULES = ['structure', 'users', 'personnel', 'incidents', 'osha', 'corrective_actions', 'forms', 'supplies', 'training', 'equipment', 'loto', 'scan', 'discipline', 'sanitation', 'calendar']
 
 /**
  * Counted apart in reports. Files belong to the incidents module when it's switched, photos (kept inside 1.0's
@@ -186,6 +186,8 @@ const loadSource = (db, tenantId) => {
   const disciplinaryActions = hasDiscipline?.ok ? db.rows(`select * from industrial_personnel_disciplinary_actions where tenant_id = ${t} order by action_date, created_at, id`) : []
   // Sanitation (port slice 30), when this 1.0 has it.
   const sanitation = loadSanitationSource(db, t)
+  // Calendar categories, events and reminders (port slice 31), when this 1.0 has them.
+  const calendar = loadCalendarSource(db, t)
 
   // Stored files records point at: incident attachments, training certificates, and photos kept as a document or a
   // storage key inside corrective actions, form answers and supply inspections (looked up for their size and state).
@@ -234,6 +236,7 @@ const loadSource = (db, tenantId) => {
     ...loadScanSource(db, t),
     disciplinaryActions,
     ...sanitation,
+    ...calendar,
     users: db.rows(`
       select u.id, u.primary_email::text as email, coalesce(nullif(p.display_name, ''), u.username, u.primary_email::text) as name,
              u.status as user_status, m.status as membership_status, m.updated_at, ai.provider_subject as subject,
@@ -378,6 +381,18 @@ const loadSanitationSource = (db, t) => {
   rows.sanBuiltinTemplates = present.has('industrial_sanitation_templates') ? db.rows('select to_jsonb(x) as row from industrial_sanitation_templates x where tenant_id is null order by created_at, id').map(item => item.row) : []
 
   return rows
+}
+
+/** Calendar (port slice 31): 1.0's categories, events and reminders. */
+const CALENDAR_SOURCE = { calCategories: 'industrial_calendar_categories', calEvents: 'industrial_calendar_events', calReminders: 'industrial_reminders' }
+
+const loadCalendarSource = (db, t) => {
+  const tables = Object.values(CALENDAR_SOURCE)
+  const present = new Set(db.rows(`select t from unnest(array[${tables.map(lit).join(', ')}]) t where to_regclass('public.' || t) is not null`).map(row => row.t))
+
+  return Object.fromEntries(
+    Object.entries(CALENDAR_SOURCE).map(([key, table]) => [key, present.has(table) ? db.rows(`select to_jsonb(x) as row from ${table} x where tenant_id = ${t} order by created_at, id`).map(item => item.row) : []])
+  )
 }
 
 /** Every photo a 1.0 sanitation record keeps (answers, findings, dust, cleaning, spills, pests, samples, concerns). */
@@ -625,6 +640,8 @@ const loadTarget = (db, organizationId) => {
     sanTemplates: db.rows(`select id, organization_id, code, archived_at from forge_sanitation_templates where organization_id = ${o} or organization_id is null`),
     sanChemicals: db.rows(`select id, chemical_id from forge_sanitation_chemicals where organization_id = ${o} and archived_at is null`),
     chemicals: db.rows(`select id, product_name, manufacturer from forge_chemicals where organization_id = ${o}`),
+    // Calendar: the company's active categories, by name (1.0's are matched to them).
+    calCategories: db.rows(`select id, name from forge_calendar_categories where organization_id = ${o} and archived_at is null`),
     trainingAssignmentKeys: db.rows(`select course_id, personnel_id, assigned_at from forge_training_assignments where organization_id = ${o}`).map(row => `${row.course_id}|${row.personnel_id}|${Date.parse(row.assigned_at)}`),
     // Where incidents copied before landed, for OSHA cases placed by their incident.
     // Copied incidents still Other with no refusal form: copies made before 1.0's medical refusals had a 2.0 type.
@@ -5061,6 +5078,166 @@ const buildPlan = ({ source, target, mapping, runId, operator, today }) => {
 
   }
 
+  // ---- calendar (port slice 31): categories, events and reminders ---------------------------------------------------
+  // A 1.0 site is a 2.0 location; an event with no site is the whole company's. Archived categories aren't copied (their
+  // events keep going without one, as 2.0 does when a category is archived). 1.0's tasks aren't in 2.0 yet, so a link
+  // to one is reported. Reminders: see map.mapCalendarReminder.
+  {
+    const C = { categories: 'industrial_calendar_categories', events: 'industrial_calendar_events', reminders: 'industrial_reminders' }
+    const now = new Date()
+    const byName = new Map(target.calCategories.map(row => [map.nameKey(row.name), row.id]))
+    const categoryIds = new Map()
+    const eventIds = new Map()
+    const eventTiming = new Map()
+    const who = id => (id ? userTarget.get(String(id)) || null : null)
+    const actor = id => (who(id) ? raw(who(id)) : null)
+
+    if (source.calReminders.length) sql.push("select set_config('forge.calendar_workflow', 'on', true);")
+
+    for (const row of source.calCategories) {
+      counts.calendar.source += 1
+      const done = existing(C.categories, row.id, 'forge_calendar_categories')
+
+      if (done) {
+        categoryIds.set(String(row.id), done)
+        counts.calendar.copied += 1
+        continue
+      }
+
+      const mapped = map.mapCalendarCategory(row)
+
+      if (!mapped) {
+        if (row.archived_at) problem('calendar', C.categories, row.id, `Not copied: "${map.text(row.name)}" was archived in 1.0; its events are copied without a category.`)
+        else problem('calendar', C.categories, row.id, 'Not copied: it has no name.')
+        counts.calendar.skipped += 1
+        continue
+      }
+
+      for (const note of mapped.notes) problem('calendar', C.categories, row.id, note)
+      const same = byName.get(map.nameKey(mapped.category.name))
+
+      if (same) {
+        problem('calendar', C.categories, row.id, `2.0 already has a category "${mapped.category.name}"; the 1.0 category is matched to it.`)
+        categoryIds.set(String(row.id), same)
+        link(C.categories, row, 'forge_calendar_categories', same)
+        counts.calendar.toCopy += 1
+        continue
+      }
+
+      const id = crypto.randomUUID()
+
+      sql.push(insert('public.forge_calendar_categories', { id, organization_id: org, ...mapped.category }))
+      byName.set(map.nameKey(mapped.category.name), id)
+      categoryIds.set(String(row.id), id)
+      link(C.categories, row, 'forge_calendar_categories', id)
+      counts.calendar.toCopy += 1
+    }
+
+    for (const row of source.calEvents) {
+      counts.calendar.source += 1
+      const mapped = map.mapCalendarEvent(row, timeZone)
+
+      if (!mapped.error) eventTiming.set(String(row.id), { ...mapped.event, cancelled: mapped.cancelled })
+      const done = existing(C.events, row.id, 'forge_calendar_events')
+
+      if (done) {
+        eventIds.set(String(row.id), done)
+        counts.calendar.copied += 1
+        continue
+      }
+
+      const location = row.site_id ? siteLocation.get(row.site_id) || null : null
+
+      if (mapped.error || (row.site_id && !location)) {
+        problem('calendar', C.events, row.id, `Not copied: ${mapped.error || "its site wasn't copied"}.`)
+        counts.calendar.skipped += 1
+        continue
+      }
+
+      for (const note of mapped.notes) problem('calendar', C.events, row.id, `"${mapped.event.title}": ${note}`)
+      const category = row.category_id ? categoryIds.get(String(row.category_id)) || null : null
+
+      if (row.category_id && !category && !source.calCategories.some(item => String(item.id) === String(row.category_id) && item.archived_at)) {
+        problem('calendar', C.events, row.id, `"${mapped.event.title}": its category isn't in 2.0; it is copied without one.`)
+      }
+
+      if (row.task_id) problem('calendar', C.events, row.id, `"${mapped.event.title}": it was linked to a 1.0 task, which 2.0 doesn't have yet; it is copied without the link.`)
+      const id = crypto.randomUUID()
+      const creator = actor(row.created_by_user_id)
+
+      sql.push(
+        insert('public.forge_calendar_events', {
+          id,
+          organization_id: org,
+          location_id: location,
+          category_id: category,
+          ...mapped.event,
+          created_by: creator,
+          updated_by: creator,
+          archived_by: null
+        })
+      )
+      eventIds.set(String(row.id), id)
+      link(C.events, row, 'forge_calendar_events', id)
+      counts.calendar.toCopy += 1
+    }
+
+    for (const row of source.calReminders) {
+      counts.calendar.source += 1
+      if (existing(C.reminders, row.id, 'forge_calendar_reminders')) {
+        counts.calendar.copied += 1
+        continue
+      }
+
+      const skip = why => {
+        problem('calendar', C.reminders, row.id, `Not copied: ${why}.`)
+        counts.calendar.skipped += 1
+      }
+
+      const eventId = row.event_id ? eventIds.get(String(row.event_id)) || null : null
+
+      if (row.event_id && !eventId) {
+        skip("its event wasn't copied")
+        continue
+      }
+
+      const mapped = map.mapCalendarReminder(row, { event: row.event_id ? eventTiming.get(String(row.event_id)) || null : null, timeZone, now, hasTask: Boolean(row.task_id) })
+
+      if (mapped.error) {
+        skip(mapped.error)
+        continue
+      }
+
+      // The people to remind, as 2.0 users; anyone not copied is left out (the one who set it, when nobody is left).
+      const listed = map.jsonList(row.recipient_user_ids).map(String)
+      const people = [...new Set(listed.map(who).filter(Boolean))]
+
+      if (listed.length > people.length) problem('calendar', C.reminders, row.id, `${listed.length - people.length} of the people it reminds weren't copied; it reminds the rest.`)
+      if (!people.length && who(row.created_by_user_id)) people.push(who(row.created_by_user_id))
+      if (!people.length) {
+        skip('nobody it reminds was copied')
+        continue
+      }
+
+      for (const note of mapped.notes) problem('calendar', C.reminders, row.id, note)
+      if (row.task_id) problem('calendar', C.reminders, row.id, "It was about a 1.0 task, which 2.0 doesn't have yet; it is copied with its title.")
+      const id = crypto.randomUUID()
+
+      sql.push(
+        insert('public.forge_calendar_reminders', {
+          id,
+          organization_id: org,
+          event_id: eventId,
+          ...mapped.reminder,
+          recipient_user_ids: raw(`array[${people.slice(0, 50).join(', ')}]::uuid[]`),
+          created_by: actor(row.created_by_user_id)
+        })
+      )
+      link(C.reminders, row, 'forge_calendar_reminders', id)
+      counts.calendar.toCopy += 1
+    }
+  }
+
   // ---- links, then the run's result -----------------------------------------------------------------------------
   for (const row of newLinks) {
     sql.push(
@@ -5142,12 +5319,15 @@ const TARGET_TABLES = {
   forge_loto_procedures: 'public.forge_loto_procedures',
   forge_loto_energy_sources: 'public.forge_loto_energy_sources',
   forge_loto_steps: 'public.forge_loto_steps',
+  forge_calendar_categories: 'public.forge_calendar_categories',
+  forge_calendar_events: 'public.forge_calendar_events',
+  forge_calendar_reminders: 'public.forge_calendar_reminders',
   // A sanitation profile is the location's (it has no id of its own).
   forge_sanitation_profiles: ['public.forge_sanitation_profiles', 'location_id'],
   ...Object.fromEntries(['zones', 'areas', 'templates', 'inspections', 'dust', 'findings', 'chemicals', 'schedules', 'tasks', 'verifications', 'spills', 'pest_devices', 'pest_checks', 'samples', 'air_requests', 'concerns'].map(table => [`forge_sanitation_${table}`, `public.forge_sanitation_${table}`]))
 }
 
-const MODULE_OF = { industrial_sites: 'structure', industrial_departments: 'structure', industrial_positions: 'structure', users: 'users', industrial_personnel: 'personnel', industrial_incidents: 'incidents', industrial_osha_cases: 'osha', osha_form300a: 'osha', forge_documents: 'files', industrial_corrective_actions: 'corrective_actions', industrial_form_definitions: 'forms', industrial_form_submissions: 'forms', inline_photos: 'photos', training_course_name: 'training', training_employee_number: 'training_people', industrial_personnel_disciplinary_actions: 'discipline', ...Object.fromEntries(Object.values(SUPPLY_SOURCE).map(table => [table, 'supplies'])), ...Object.fromEntries(Object.values(TRAINING_SOURCE).map(table => [table, 'training'])), ...Object.fromEntries(Object.values(SCAN_SOURCE).map(table => [table, 'scan'])), qr_issue_reports: 'scan', industrial_equipment: 'equipment', industrial_equipment_document_links: 'equipment', ...Object.fromEntries([...Object.values(LOTO_SOURCE), ...LOTO_COUNTED, 'loto_equipment'].map(table => [table, 'loto'])), ...Object.fromEntries(Object.values(SANITATION_SOURCE).map(table => [table, 'sanitation'])) }
+const MODULE_OF = { industrial_sites: 'structure', industrial_departments: 'structure', industrial_positions: 'structure', users: 'users', industrial_personnel: 'personnel', industrial_incidents: 'incidents', industrial_osha_cases: 'osha', osha_form300a: 'osha', forge_documents: 'files', industrial_corrective_actions: 'corrective_actions', industrial_form_definitions: 'forms', industrial_form_submissions: 'forms', inline_photos: 'photos', training_course_name: 'training', training_employee_number: 'training_people', industrial_personnel_disciplinary_actions: 'discipline', ...Object.fromEntries(Object.values(SUPPLY_SOURCE).map(table => [table, 'supplies'])), ...Object.fromEntries(Object.values(TRAINING_SOURCE).map(table => [table, 'training'])), ...Object.fromEntries(Object.values(SCAN_SOURCE).map(table => [table, 'scan'])), qr_issue_reports: 'scan', industrial_equipment: 'equipment', industrial_equipment_document_links: 'equipment', ...Object.fromEntries([...Object.values(LOTO_SOURCE), ...LOTO_COUNTED, 'loto_equipment'].map(table => [table, 'loto'])), ...Object.fromEntries(Object.values(SANITATION_SOURCE).map(table => [table, 'sanitation'])), ...Object.fromEntries(Object.values(CALENDAR_SOURCE).map(table => [table, 'calendar'])) }
 
 /**
  * Things only the company can decide, which block switching a module until they're decided (problems marked
@@ -5207,7 +5387,7 @@ const verify = async ({ source, targetDb, organizationId, plan, acceptChanged, e
 
   const current = new Map()
 
-  for (const [table, rows] of [['industrial_sites', source.sites], ['industrial_departments', source.departments], ['industrial_positions', source.positions], ['industrial_personnel', source.personnel], ['industrial_incidents', source.incidents], ['industrial_osha_cases', source.oshaCases], ['users', source.users], ['forge_documents', source.documents], ['industrial_corrective_actions', source.correctiveActions], ['industrial_form_definitions', source.formDefinitions], ['industrial_form_submissions', source.formSubmissions], ...Object.entries(SUPPLY_SOURCE).map(([key, table]) => [table, source[key]]), ...Object.entries(TRAINING_SOURCE).map(([key, table]) => [table, source[key]]), ...Object.entries(EQUIPMENT_SOURCE).map(([key, table]) => [table, source[key]]), [LOTO_SOURCE.lotoProcedures, source.lotoProcedures], ...Object.entries(SCAN_SOURCE).map(([key, table]) => [table, source[key]]), ...Object.entries(SANITATION_SOURCE).map(([key, table]) => [table, source[key]])]) {
+  for (const [table, rows] of [['industrial_sites', source.sites], ['industrial_departments', source.departments], ['industrial_positions', source.positions], ['industrial_personnel', source.personnel], ['industrial_incidents', source.incidents], ['industrial_osha_cases', source.oshaCases], ['users', source.users], ['forge_documents', source.documents], ['industrial_corrective_actions', source.correctiveActions], ['industrial_form_definitions', source.formDefinitions], ['industrial_form_submissions', source.formSubmissions], ...Object.entries(SUPPLY_SOURCE).map(([key, table]) => [table, source[key]]), ...Object.entries(TRAINING_SOURCE).map(([key, table]) => [table, source[key]]), ...Object.entries(EQUIPMENT_SOURCE).map(([key, table]) => [table, source[key]]), [LOTO_SOURCE.lotoProcedures, source.lotoProcedures], ...Object.entries(SCAN_SOURCE).map(([key, table]) => [table, source[key]]), ...Object.entries(SANITATION_SOURCE).map(([key, table]) => [table, source[key]]), ...Object.entries(CALENDAR_SOURCE).map(([key, table]) => [table, source[key]])]) {
     for (const row of rows) current.set(`${table}|${row.id}`, row.updated_at)
   }
 

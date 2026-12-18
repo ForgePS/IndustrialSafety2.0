@@ -44,6 +44,10 @@ Menu: **System Tools** → Calendar (`/calendar`) and Reminders (`/reminders`).
 - **The notice** is "Reminder: <title>", with when the event starts ("Starts in 15 minutes: Toolbox talk, March 1, 2027, 9:00 AM – 9:30 AM") or the task, and a link to that time of the event, the task or the Reminders page. Email goes through 2.0's notification email.
 - **The dashboard** has two new blocks: **Upcoming Events** (the calendar's next seven days) and **My Reminders** (the next five reminding you). They can be hidden, moved and resized like the others.
 
+## Copying 1.0's calendar (31c)
+
+The 1.0 copy (`scripts/legacy-migration/migrate-tenant.cjs`) has a `calendar` module: categories (matched by name to 2.0's), events at their site's location in the company's time zone (all-day ones midnight to midnight; cancelled ones cancelled), and reminders (pending ones before each time their event happens; sent and cancelled ones kept; late ones cancelled rather than sent). Links to 1.0 tasks are reported, since 1.0's tasks aren't copied yet. See `docs/DATA_MIGRATION_1X.md`.
+
 ## Files
 
 - **Database:** `20270110100000_s31_calendar.sql`:
@@ -57,6 +61,8 @@ Menu: **System Tools** → Calendar (`/calendar`) and Reminders (`/reminders`).
 - **31b database:** `20270111100000_s31b_calendar_reminders.sql`: `forge_calendar_reminders` (before an event or at a set time, about an event, a task or on its own; in the app, email or both; up to 50 people), guards (the event and task must be the company's, a reminder stays with what it is about, sent and cancelled ones are kept as they were), cancelling an event's pending reminders with it, RLS with no direct access, and the live Reminders menu entry.
 - **31b rules and server:** the reminder section of `forgeCalendarRules.ts` (minutes, the next reminder before an event, when a late one is still sent, the form check and the notice) and `src/lib/forgeCalendarReminders.ts` (lists, adding and moving reminders, the sweep, the dashboard blocks).
 - **31b pages:** `src/app/(back)/reminders/`, the reminders section of the event page, `src/components/calendar/ReminderForms.tsx`, the Upcoming Events and My Reminders blocks in `src/components/dashboard/DashboardBlocks.tsx`, and `src/app/api/calendar/cron/route.ts`, listed in `scripts/forge-cron-jobs.json` (every five minutes).
+
+- **31c:** `20270112100000_s31c_calendar_1x_copy.sql` (the cutover table accepts `calendar`); `mapCalendarCategory`, `mapCalendarEvent` and `mapCalendarReminder` in `scripts/legacy-migration/forge1xMap.ts`; the calendar section of `migrate-tenant.cjs`.
 
 ## Tests
 
@@ -75,9 +81,10 @@ Run from `apps/web`:
   - The sweep: refused without the secret, in-app notices with the event's time and link, a weekly reminder moved on, a set-time one sent, nothing sent twice; and both dashboard blocks.
   - An employee reminds only themselves; cancelling the event cancels its reminders.
 - The dashboard spec (`tests/port-s7-dashboard.spec.cjs`) expects the two new blocks after Tasks Due.
+- **31c:** `node tests/port-s31c-calendar-db.cjs` (the cutover module, and sent or cancelled reminders accepted only under the copy's setting); from the repository root, `node --experimental-strip-types --test scripts/legacy-migration/forge1xMap.test.cjs` (3 calendar tests: colors, all-day events across daylight saving, repeats, cancelled events; reminders before each time, sent, cancelled and late) and `node --experimental-strip-types scripts/legacy-migration/legacy-migration-db.cjs` (the end-to-end copy, with a matched category, a weekly and an all-day event, a cancelled event linked to a task, five reminders, and switching `calendar`).
 
 ## Not yet
 
-- Copying 1.0's calendar and reminders (31c).
+- Links from events and reminders to 1.0 tasks, until 1.0's tasks are copied.
 - Reminders before a task's due date set from the task's own page (a reminder about a task is set on the Reminders page).
 - Changing or cancelling one time of a repeating event (1.0 couldn't either).
