@@ -86,7 +86,7 @@ Every 2.0 change must ship as one versioned release that deploys into 1.0's AWS 
 
 - 2.0 CI builds one container image per release, tagged with the version and commit, and pushes it to 1.0's ECR.
 - A migrate task applies that release's `forge2` migrations, then the ECS service rolls to the new image. This mirrors 1.0's existing deploy scripts.
-- Each release carries an **integration manifest** (`integration/manifest.json`). It lists the release's modules, routes, permission keys, feature flags and menu entries. 1.0 reads it at deploy time to register new menu entries, permission codes and feature definitions, so a new 2.0 module appears in 1.0 without a 1.0 code change.
+- Each release carries an **integration manifest** (`integration/manifest.json`), built when the release is built and never committed. It lists the release's modules, routes, permission keys, feature flags and menu entries. 1.0 reads it at deploy time to register new menu entries, permission codes and feature definitions, so a new 2.0 module appears in 1.0 without a 1.0 code change.
 
 ### Guards in 2.0 CI
 
@@ -131,7 +131,7 @@ Migrations stay written for Supabase. They are translated at deploy time, so the
 | Guard | `scripts/portability/check-portability.cjs`, `baseline.json` | Migrations newer than the baseline may use only what the shim provides. Code may reach Supabase Auth, Storage and Vercel only through `apps/web/src/lib/platform`; existing direct uses are listed and can only go down. Runs in CI |
 | Storage adapter | `apps/web/src/lib/platform/storage.ts`, `storageS3.ts` | Upload, remove, signed link and download. Every server call site uses it. `FORGE_STORAGE_PROVIDER=s3` keeps 2.0's logical buckets as key prefixes in `FORGE_S3_BUCKET` (optionally under `FORGE_S3_KEY_PREFIX`, e.g. `forge2/`), region `AWS_REGION`, uploads encrypted `aws:kms` like 1.0 (`FORGE_S3_SSE`). `forge-1x-documents` is 1.0's document bucket (`FORGE_1X_DOCUMENT_BUCKET` = 1.0's `S3_DOCUMENT_BUCKET`), read by 1.0's keys and never written. `FORGE_S3_ENDPOINT` points at MinIO for local runs. Env list in `apps/web/.env.example` |
 | Identity adapter | `apps/web/src/lib/platform/identity.ts` | `currentUser()` and `optionalUserId()`. All 10 former `getAuthUser` callers and the QR route use it; the Cognito driver is phase 1 |
-| Manifest | `integration/manifest.json`, `scripts/portability/build-manifest.cjs` | Modules and features (33), permissions (208), menu entries (28, from `forge_experience_elements`), routes (155 pages, 24 API) and scheduled jobs, read from the migrated registries. CI fails if it is out of date |
+| Manifest | `integration/manifest.json`, `scripts/portability/build-manifest.cjs` | Modules and features (33), permissions (208), menu entries (28, from `forge_experience_elements`), routes (155 pages, 24 API) and scheduled jobs, read from the migrated registries. Built per release, not committed; CI builds it on every pull request and uploads it as an artifact |
 
 Still on Supabase after phase 0, by design: the sign-in, sign-up and sign-out screens (inside 1.0 those belong to 1.0), `my-profile` (the boilerplate avatar upload), and the session-refresh middleware.
 
