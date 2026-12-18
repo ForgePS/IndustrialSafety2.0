@@ -143,8 +143,15 @@ jobs:
           SESSION_SECRET=forge-module-smoke-test-session-secret
           EOF
 
-      - name: Integration manifest is up to date
-        run: node scripts/portability/build-manifest.cjs --check
+      # The manifest is a release artifact (not committed), so this only fails if it can't be built.
+      - name: Build the integration manifest
+        run: node scripts/portability/build-manifest.cjs
+
+      - name: Upload the integration manifest
+        uses: actions/upload-artifact@v4
+        with:
+          name: integration-manifest
+          path: integration/manifest.json
 
       - name: Prepare second tenant for isolation test
         run: node apps/web/tests/setup-support-smoke.mjs

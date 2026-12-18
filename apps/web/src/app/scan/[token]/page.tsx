@@ -5,6 +5,8 @@ import ScanMenu from '@/components/scan/ScanMenu'
 import ScanPageShell from '@/components/scan/ScanPageShell'
 import AreaBriefing from '@/components/waypoint/AreaBriefing'
 import { loadArea, loadAreaBriefing } from '@/lib/forgeWaypoint'
+import { fieldSessionForScan } from '@/lib/forgeField'
+import { fieldScanActions } from '@/lib/forgeFieldRules'
 import { optionalUserId } from '@/lib/platform/identity'
 import { findQrTokenForLegacyToken } from '@/lib/forgeScanContext'
 import { allowsEmployeeIdentification, scanMenuForViewer, scanPath } from '@/lib/forgeScanRules'
@@ -34,7 +36,11 @@ const ScanMenuPage = async ({ params, searchParams }: { params: Promise<{ token:
   const { qr, target, viewer, actions } = context
   const anonymous = viewer.kind === 'anonymous'
   const canIdentify = anonymous && allowsEmployeeIdentification(qr.accessMode)
-  const menu = scanMenuForViewer(actions, viewer, qr.accessMode, qr.config)
+  const allowed = scanMenuForViewer(actions, viewer, qr.accessMode, qr.config)
+
+  // Field slice F2: in the Field app, equipment and locations open their Field pages.
+  const field = await fieldSessionForScan(qr.organizationId, viewer.kind)
+  const menu = field ? fieldScanActions(allowed, target, field.view) : allowed
   const otherCompanyUser = anonymous && Boolean(await optionalUserId())
 
   // Waypoint Area Card: the "Before you enter" brief comes before the menu. Equipment details need an
