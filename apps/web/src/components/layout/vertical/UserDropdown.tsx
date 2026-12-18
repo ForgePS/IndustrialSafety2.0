@@ -9,7 +9,7 @@ import Link from 'next/link'
 // Third-party Imports
 import { useMedia } from 'react-use'
 import { useTheme } from 'next-themes'
-import { TbUser, TbMoodSmile, TbSun, TbMoonStars, TbDeviceDesktop, TbLogout } from 'react-icons/tb'
+import { TbUser, TbMoodSmile, TbSun, TbMoonStars, TbDeviceDesktop, TbDeviceMobile, TbLogout } from 'react-icons/tb'
 import {
   DropdownMenu,
   DropdownMenuTrigger,
@@ -35,9 +35,12 @@ import type { PlatformUser } from '@/lib/platform/identityTypes'
 type Props = {
   user: PlatformUser | null
   roles?: string[]
+
+  /** Field slice F1: link to the Field app. */
+  fieldApp?: boolean
 }
 
-const UserDropdown = ({ user }: Props) => {
+const UserDropdown = ({ user, fieldApp = false }: Props) => {
   // Hooks
   const { setTheme, systemTheme } = useTheme()
   const { settings, updateSettings } = useSettings()
@@ -110,6 +113,14 @@ const UserDropdown = ({ user }: Props) => {
               </span>
             </Link>
           </DropdownMenuItem>
+        {fieldApp ? (
+          <DropdownMenuItem asChild>
+            <Link href='/field' className='flex gap-2' data-testid='user-menu-field-app'>
+              <TbDeviceMobile className='text-xl' />
+              <span className='flex-1 truncate'>Field app</span>
+            </Link>
+          </DropdownMenuItem>
+        ) : null}
         <form
           action={() =>
             signOutMutation.mutateAsync().then(() => {

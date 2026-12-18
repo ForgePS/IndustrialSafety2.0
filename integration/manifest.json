@@ -2,7 +2,7 @@
   "product": "forge-industrial-safety-2.0",
   "version": "2.0.0",
   "basePath": "/v2",
-  "schemaVersion": "20270121100000",
+  "schemaVersion": "20270125100000",
   "database": {
     "schema": "forge2",
     "ledger": "forge2.schema_migrations"
@@ -124,6 +124,15 @@
       "state": "enabled",
       "requiresEntitlement": true,
       "tenantConfigurable": true
+    },
+    {
+      "key": "field_app",
+      "name": "Field App",
+      "category": "Platform",
+      "type": "module",
+      "state": "enabled",
+      "requiresEntitlement": false,
+      "tenantConfigurable": false
     },
     {
       "key": "fleet",
@@ -1272,6 +1281,22 @@
       "feature": "environmental",
       "group": "Environmental Safety",
       "action": "view",
+      "scopes": [
+        "own",
+        "assigned",
+        "location",
+        "division",
+        "organization"
+      ],
+      "defaultScope": "organization",
+      "tenantAssignable": true,
+      "sensitive": false
+    },
+    {
+      "key": "field.access",
+      "feature": "field_app",
+      "group": "Field App",
+      "action": "access",
       "scopes": [
         "own",
         "assigned",
@@ -6244,6 +6269,12 @@
       "/environmental/waste",
       "/environmental/waste/[id]/edit",
       "/environmental/waste/new",
+      "/field",
+      "/field/alerts",
+      "/field/me",
+      "/field/report",
+      "/field/scan",
+      "/field/work",
       "/fleet",
       "/fleet/drivers",
       "/fleet/dvirs",

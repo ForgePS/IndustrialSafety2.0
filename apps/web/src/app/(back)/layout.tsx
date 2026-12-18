@@ -28,6 +28,7 @@ import { getEffectiveExperience } from '@/lib/forgeExperience'
 import { getHelpdeskStaffAccess } from '@/lib/forgeHelpdeskAccess'
 import { getForgeAiHeaderState } from '@/lib/forgeAiHeader'
 import { MSG_KEYS } from '@/lib/forgeMessagingAccess'
+import { hasFieldAccess } from '@/lib/forgeField'
 import { messagesHeaderState } from '@/lib/forgeMessagingServer'
 import NavigationProgress from '@components/layout/NavigationProgress'
 
@@ -69,6 +70,7 @@ const AdminLayout = async ({ children }: { children: ReactNode }) => {
 
   let forgeAi: Awaited<ReturnType<typeof getForgeAiHeaderState>> = null
   let unreadMessages: number | null = null
+  let fieldApp = false
 
   if (tenantContext.user && tenantContext.activeOrganization) {
     // Both need the person's access, so it is loaded once.
@@ -77,6 +79,8 @@ const AdminLayout = async ({ children }: { children: ReactNode }) => {
     const access = await getEffectiveTenantAccess({ organizationId, userId })
 
     const canMessage = access.effective.some(item => item.permissionKey === MSG_KEYS.use && item.allowed)
+
+    fieldApp = hasFieldAccess(access)
 
     ;[forgeAi, unreadMessages] = await Promise.all([getForgeAiHeaderState({ organizationId, access }), messagesHeaderState(organizationId, userId, canMessage)])
   }
@@ -104,6 +108,7 @@ const AdminLayout = async ({ children }: { children: ReactNode }) => {
             activeOrganizationId={tenantContext.activeOrganization?.id || null}
             forgeAi={forgeAi}
             unreadMessages={unreadMessages}
+            fieldApp={fieldApp}
           />
         }
       >
