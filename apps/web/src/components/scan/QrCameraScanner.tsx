@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 
 import { useRouter } from 'next/navigation'
-import { TbCamera, TbCameraOff, TbQrcode } from 'react-icons/tb'
+import { TbBulb, TbBulbOff, TbCamera, TbCameraOff, TbQrcode } from 'react-icons/tb'
 import { Button } from '@repo/ui/components/ui/button'
 import { Input } from '@repo/ui/components/ui/input'
 import { Label } from '@repo/ui/components/ui/label'
@@ -15,6 +15,9 @@ import { extractTokenFromQrText, scanPath } from '@/lib/forgeScanRules'
  * BarcodeDetector with the back camera, checked about every 400 ms; no extra library. Where the browser
  * has no BarcodeDetector (iOS Safari), it says so and puts the focus on manual entry. 1.0 reported an
  * error before even trying the camera; here the camera is only reported unavailable after it fails.
+ *
+ * Field slice F2 (1.0's field scanner): a flashlight button where the camera has a torch, and a camera picker where
+ * the device has more than one camera.
  */
 
 type DetectorLike = { detect: (source: CanvasImageSource) => Promise<{ rawValue: string }[]> }
@@ -37,6 +40,9 @@ const QrCameraScanner = () => {
   const [message, setMessage] = useState<string | null>(null)
   const [manual, setManual] = useState('')
   const [manualError, setManualError] = useState<string | null>(null)
+  const [cameras, setCameras] = useState<Array<{ id: string; label: string }>>([])
+  const [cameraId, setCameraId] = useState<string | null>(null)
+  const [torch, setTorch] = useState<'unsupported' | 'off' | 'on'>('unsupported')
 
   const stop = useCallback(() => {
     runRef.current += 1
@@ -45,6 +51,7 @@ const QrCameraScanner = () => {
     streamRef.current?.getTracks().forEach(track => track.stop())
     streamRef.current = null
     if (videoRef.current) videoRef.current.srcObject = null
+    setTorch('unsupported')
   }, [])
 
   const go = useCallback(
@@ -56,7 +63,7 @@ const QrCameraScanner = () => {
     [router, stop]
   )
 
-  const start = useCallback(async () => {
+  const start = useCallback(async (deviceId: string | null = null) => {
     const Detector = (window as unknown as { BarcodeDetector?: new (options: { formats: string[] }) => DetectorLike }).BarcodeDetector
 
     if (!Detector || !navigator.mediaDevices?.getUserMedia) {
@@ -85,7 +92,10 @@ const QrCameraScanner = () => {
     }
 
     try {
-      const stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: { ideal: 'environment' } }, audio: false })
+      const stream = await navigator.mediaDevices.getUserMedia({
+        video: deviceId ? { deviceId: { exact: deviceId } } : { facingMode: { ideal: 'environment' } },
+        audio: false
+      })
 
       if (run !== runRef.current) {
         stream.getTracks().forEach(track => track.stop())
@@ -94,6 +104,21 @@ const QrCameraScanner = () => {
       }
 
       streamRef.current = stream
+
+      // Flashlight where the camera has one; the camera list once permission gives the cameras their names.
+      const track = stream.getVideoTracks()[0]
+      const capabilities = (track?.getCapabilities?.() || {}) as { torch?: boolean }
+
+      setTorch(capabilities.torch ? 'off' : 'unsupported')
+      setCameraId(track?.getSettings?.().deviceId || deviceId)
+
+      try {
+        const devices = (await navigator.mediaDevices.enumerateDevices()).filter(device => device.kind === 'videoinput')
+
+        setCameras(devices.length > 1 ? devices.map((device, index) => ({ id: device.deviceId, label: device.label || `Camera ${index + 1}` })) : [])
+      } catch {
+        setCameras([])
+      }
 
       const video = videoRef.current
 
@@ -150,6 +175,20 @@ const QrCameraScanner = () => {
     return stop
   }, [start, stop])
 
+  const toggleTorch = async () => {
+    const track = streamRef.current?.getVideoTracks()[0]
+
+    if (!track || torch === 'unsupported') return
+    const next = torch === 'off'
+
+    try {
+      await track.applyConstraints({ advanced: [{ torch: next } as MediaTrackConstraintSet] })
+      setTorch(next ? 'on' : 'off')
+    } catch {
+      setTorch('unsupported')
+    }
+  }
+
   const submitManual = (event: React.FormEvent) => {
     event.preventDefault()
     const token = extractTokenFromQrText(manual)
@@ -191,6 +230,33 @@ const QrCameraScanner = () => {
           </div>
         )}
       </div>
+
+      {state === 'scanning' && (torch !== 'unsupported' || cameras.length > 1) ? (
+        <div className='flex flex-wrap items-center justify-center gap-3' data-testid='qr-camera-controls'>
+          {torch !== 'unsupported' ? (
+            <Button type='button' variant='outline' size='lg' aria-pressed={torch === 'on'} onClick={() => void toggleTorch()}>
+              {torch === 'on' ? <TbBulbOff className='size-5' aria-hidden /> : <TbBulb className='size-5' aria-hidden />}
+              {torch === 'on' ? 'Flashlight off' : 'Flashlight'}
+            </Button>
+          ) : null}
+          {cameras.length > 1 ? (
+            <label className='flex items-center gap-2 text-sm'>
+              <span className='text-textSecondary'>Camera</span>
+              <select
+                className='border-input bg-card h-11 max-w-56 rounded-md border px-2'
+                value={cameraId || ''}
+                onChange={event => void start(event.target.value || null)}
+              >
+                {cameras.map(camera => (
+                  <option key={camera.id} value={camera.id}>
+                    {camera.label}
+                  </option>
+                ))}
+              </select>
+            </label>
+          ) : null}
+        </div>
+      ) : null}
 
       {state === 'scanning' ? (
         <p className='text-textSecondary text-center text-sm' role='status'>
