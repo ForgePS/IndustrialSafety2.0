@@ -8,6 +8,7 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@repo
 import { toast } from '@repo/ui/utils/toast'
 
 import { archiveWcFormTemplate } from './formTemplateActions'
+import { appPath } from '@/lib/appPath'
 
 type Slot = {
   formKey: string
@@ -38,7 +39,7 @@ const WcFormTemplatesCard = ({ slots }: { slots: Slot[] }) => {
       body.set('formKey', formKey)
       body.set('file', file)
 
-      const response = await fetch('/api/workers-comp/forms/templates', { method: 'POST', body })
+      const response = await fetch(appPath('/api/workers-comp/forms/templates'), { method: 'POST', body })
       const payload = await response.json().catch(() => ({}))
 
       if (!response.ok) {

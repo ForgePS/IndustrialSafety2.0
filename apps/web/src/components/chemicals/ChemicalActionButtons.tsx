@@ -11,6 +11,7 @@ import { addSdsReference, confirmSdsCurrent, countContainer, discontinueChemical
 import type { ChemicalSettings, ReviewDecision } from '@/lib/forgeChemicalRules'
 import { reviewProblems, sdsProblems } from '@/lib/forgeChemicalRules'
 import { filterNote, filterOptions } from '@/components/common/optionFilter'
+import { appPath } from '@/lib/appPath'
 
 const field = 'bg-background w-full rounded-md border px-3 py-2 text-sm'
 
@@ -349,7 +350,7 @@ export const AddSdsButton = ({
         body.set('revisionDate', revisionDate)
         body.set('language', language)
         body.set('notes', notes)
-        const response = await fetch(`/chemicals/${chemicalId}/sds`, { method: 'POST', body })
+        const response = await fetch(appPath(`/chemicals/${chemicalId}/sds`), { method: 'POST', body })
 
         result = await response.json().catch(() => ({ error: 'Unable to upload the file.' }))
         if (!response.ok && !result.error) result = { error: 'Unable to upload the file.' }

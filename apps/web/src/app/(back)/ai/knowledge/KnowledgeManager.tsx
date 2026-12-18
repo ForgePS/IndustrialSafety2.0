@@ -15,6 +15,7 @@ import {
   reindexStaleKnowledgeSources,
   saveForgeAiKnowledgeSource
 } from './actions'
+import { appPath } from '@/lib/appPath'
 
 type Source = {
   id: string
@@ -163,7 +164,7 @@ const KnowledgeManager = ({ sources, versions }: { sources: Source[]; versions: 
     setUploading(true)
 
     try {
-      const response = await fetch('/api/forge-ai/knowledge/upload', { method: 'POST', body: form })
+      const response = await fetch(appPath('/api/forge-ai/knowledge/upload'), { method: 'POST', body: form })
       const result = await response.json().catch(() => ({}))
 
       if (!response.ok) {

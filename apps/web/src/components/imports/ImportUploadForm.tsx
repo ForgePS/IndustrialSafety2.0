@@ -9,6 +9,7 @@ import { toast } from '@repo/ui/utils/toast'
 
 import type { ImportType } from '@/lib/forgeImportRules'
 import { IMPORT_TYPE_LABELS } from '@/lib/forgeImportRules'
+import { appPath } from '@/lib/appPath'
 
 const field = 'bg-background w-full rounded-md border px-3 py-2 text-sm'
 
@@ -43,7 +44,7 @@ const ImportUploadForm = ({ types, profiles, initialType }: { types: ImportType[
         if (workbook && sheet.trim()) body.set('sheet', sheet.trim())
 
         try {
-          const response = await fetch('/imports/upload', { method: 'POST', body })
+          const response = await fetch(appPath('/imports/upload'), { method: 'POST', body })
           const result = await response.json().catch(() => ({}))
 
           if (!response.ok || !result.id) {
@@ -113,7 +114,7 @@ const ImportUploadForm = ({ types, profiles, initialType }: { types: ImportType[
               body.set('file', chosen)
 
               try {
-                const response = await fetch('/imports/sheets', { method: 'POST', body })
+                const response = await fetch(appPath('/imports/sheets'), { method: 'POST', body })
                 const result = await response.json().catch(() => ({}))
 
                 if (!response.ok || !Array.isArray(result.sheets)) {

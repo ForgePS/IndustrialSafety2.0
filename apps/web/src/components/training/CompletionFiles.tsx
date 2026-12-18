@@ -8,6 +8,7 @@ import { toast } from '@repo/ui/utils/toast'
 
 import { removeCompletionFile } from '@/app/(back)/training/completionFileActions'
 import { ATTACHMENT_MAX_BYTES } from '@/lib/forgeTrainingReportRules'
+import { appPath } from '@/lib/appPath'
 
 export type CompletionFile = { id: string; file_name: string }
 
@@ -32,7 +33,7 @@ const CompletionFiles = ({ completionId, files, canEdit, label }: { completionId
 
         body.set('file', file)
 
-        const response = await fetch(`/api/training/completions/${completionId}/files`, { method: 'POST', body })
+        const response = await fetch(appPath(`/api/training/completions/${completionId}/files`), { method: 'POST', body })
         const result = await response.json().catch(() => ({}))
 
         if (!response.ok) toast('error', result.error || 'Unable to upload the file.')

@@ -5,6 +5,7 @@ import { useRef, useState, useTransition } from 'react'
 import { useRouter } from 'next/navigation'
 import { Button } from '@repo/ui/components/ui/button'
 import { toast } from '@repo/ui/utils/toast'
+import { appPath } from '@/lib/appPath'
 
 /** Company Settings: the logo shown in the sidebar and printed on records such as the medical refusal acknowledgment. */
 const CompanyLogoCard = ({ logo, canManage }: { logo: string | null; canManage: boolean }) => {
@@ -15,7 +16,7 @@ const CompanyLogoCard = ({ logo, canManage }: { logo: string | null; canManage: 
 
   const send = (method: 'POST' | 'DELETE', body?: FormData, done = 'Saved.') =>
     startTransition(async () => {
-      const response = await fetch('/company/settings/logo', { method, body }).catch(() => null)
+      const response = await fetch(appPath('/company/settings/logo'), { method, body }).catch(() => null)
       const result = response ? await response.json().catch(() => ({})) : {}
 
       if (!response?.ok) return void toast('error', result.error || 'Unable to save the logo.')

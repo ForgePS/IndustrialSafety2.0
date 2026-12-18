@@ -4,6 +4,7 @@ import { useState, useTransition } from 'react'
 import { useRouter } from 'next/navigation'
 import { Button } from '@repo/ui/components/ui/button'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@repo/ui/components/ui/card'
+import { appPath } from '@/lib/appPath'
 
 export type EvidenceListItem = {
   id: string
@@ -48,7 +49,7 @@ const RecordEvidencePanel = ({
     data.set('resourceId', resourceId)
 
     try {
-      const response = await fetch('/api/evidence/upload', {
+      const response = await fetch(appPath('/api/evidence/upload'), {
         method: 'POST',
         body: data
       })
