@@ -7,6 +7,8 @@ import PrintButton from '@/components/common/PrintButton'
 import { detailRows, hazardLabels } from '@/components/permits/PermitDetails'
 import { formatDate, formatWhen } from '@/components/permits/format'
 import { companyLocations, loadPermit, loadPermitBundle, loadSpace, permitRights } from '@/lib/forgePermitAccess'
+import { getForgeQrBaseUrl } from '@/lib/forgeQr'
+import { generateForgeQrSvg } from '@/lib/forgeQrSvg'
 import type { PermitStatus } from '@/lib/forgePermitRules'
 import { mergeCheckDefinitions, PERMIT_ROLE_LABELS, PERMIT_ROLES, PERMIT_STATUS_LABELS, PERMIT_TYPE_INFO, permitPath, permitTypeFromSlug, personLabel } from '@/lib/forgePermitRules'
 import { requireTenantPermission } from '@/lib/forgeTenantAuth'
@@ -56,6 +58,16 @@ const PermitPrintPage = async ({ params }: { params: Promise<{ type: string; id:
   ])
 
   const { timeZone } = bundle
+  const fieldUrl = `${getForgeQrBaseUrl()}/field/permits/${permit.id}`
+  let fieldQr: string | null = null
+
+  try {
+    fieldQr = generateForgeQrSvg(fieldUrl, 3).replace(/width="\d+" height="\d+"/, 'width="96" height="96"')
+  } catch {
+    // A base URL too long for the embedded encoder: the sheet prints without the code.
+    fieldQr = null
+  }
+
   const user = (value: string | null | undefined) => (value ? bundle.users.get(value) || '' : '')
   const answers = new Map(bundle.answers.map(answer => [answer.check_key, answer]))
   const current = bundle.people.filter(person => !person.removed_at)
@@ -91,11 +103,21 @@ const PermitPrintPage = async ({ params }: { params: Promise<{ type: string; id:
               {permit.permit_number}: {permit.title}
             </p>
           </div>
-          <p className='text-right text-xs'>
-            Printed {formatWhen(new Date(), timeZone)}
-            <br />
-            Post at the job until the permit is closed.
-          </p>
+          <div className='flex items-start gap-3'>
+            <p className='text-right text-xs'>
+              Printed {formatWhen(new Date(), timeZone)}
+              <br />
+              Post at the job until the permit is closed.
+              {fieldQr ? (
+                <>
+                  <br />
+                  Scan to open it in the Field app.
+                </>
+              ) : null}
+            </p>
+            {/* Field slice F4: the posted permit's QR code opens its Field page (sign, gas tests, entry log, stop work). */}
+            {fieldQr ? <div className='w-24 shrink-0' data-permit-field-qr={fieldUrl} dangerouslySetInnerHTML={{ __html: fieldQr }} /> : null}
+          </div>
         </header>
 
         <section>
