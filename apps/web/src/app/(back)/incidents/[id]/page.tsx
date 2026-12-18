@@ -96,6 +96,11 @@ const IncidentDetailPage = async ({ params }: { params: Promise<{ id: string }> 
   const editPermission = permissionByKey.get('incidents.edit')
   const submitPermission = permissionByKey.get('incidents.submit')
   const approvePermission = permissionByKey.get('incidents.approve')
+
+  // Draft and Returned incidents are edited under incidents.edit. A Submitted incident is locked to its reporter
+  // but stays editable by an approver (incidents.approve) within scope, so they can correct it before approving.
+  // Must match updateIncident in ../actions.ts.
+  const detailsPermission = incident.status === 'submitted' ? approvePermission : editPermission
   const closePermission = permissionByKey.get('incidents.close')
   const canUseAi = Boolean(permissionByKey.get('forge_ai.use'))
   const assetViewPermission = permissionByKey.get('assets_equipment.view')
@@ -116,16 +121,17 @@ const IncidentDetailPage = async ({ params }: { params: Promise<{ id: string }> 
     canWithin(submitPermission),
     canWithin(approvePermission),
     canWithin(closePermission),
-    editPermission
+    detailsPermission
       ? getScopedPersonnel({
           organizationId,
           userId: context.user.id,
-          permission: editPermission
+          permission: detailsPermission
         })
       : Promise.resolve([])
   ])
 
-  const canEdit = Boolean(mayEditByScope) && ['draft','returned'].includes(incident.status)
+  const isOpenDraft = ['draft','returned'].includes(incident.status)
+  const canEdit = isOpenDraft ? Boolean(mayEditByScope) : incident.status === 'submitted' && Boolean(canApprove)
   const canUploadEvidence = Boolean(mayEditByScope) && Boolean(permissionByKey.get('records.evidence.upload'))
 
   // A link never grants asset access. Apply the asset's current scope before displaying it.

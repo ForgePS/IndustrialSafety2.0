@@ -46,7 +46,8 @@ const Header = async ({
   organizations = [],
   activeOrganizationId,
   forgeAi = null,
-  unreadMessages = null
+  unreadMessages = null,
+  fieldApp = false
 }: {
   organizations?: Array<{ id: string; name: string; slug: string; membershipRole: string }>
   activeOrganizationId?: string | null
@@ -54,6 +55,9 @@ const Header = async ({
 
   /** Null for people who don't use conversations. */
   unreadMessages?: number | null
+
+  /** Field slice F1: the person may use the Field app, so the user menu links to it. */
+  fieldApp?: boolean
 }) => {
   const user = await currentUser()
 
@@ -110,7 +114,7 @@ const Header = async ({
           </Button>
           <ModeDropdown />
           <LanguageDropdown />
-          <UserDropdown user={user} roles={userRoles} />
+          <UserDropdown user={user} roles={userRoles} fieldApp={fieldApp} />
         </div>
       </div>
     </LayoutHeader>

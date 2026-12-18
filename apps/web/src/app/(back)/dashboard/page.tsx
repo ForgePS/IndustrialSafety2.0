@@ -17,11 +17,13 @@ import {
 } from '@/components/dashboard/DashboardBlocks'
 import DashboardCustomize from '@/components/dashboard/DashboardCustomize'
 import SafetyIndexCard from '@/components/dashboard/SafetyIndexCard'
+import FieldPhoneBanner from '@/components/field/FieldPhoneBanner'
 import { parseBodyMapPeriod } from '@/lib/forgeBodyMapRules'
 import { getDashboardData, getDashboardLayout } from '@/lib/forgeDashboard'
 import { DASHBOARD_SIZE_CLASSES, resolvePinnedModules, type DashboardBlockId } from '@/lib/forgeDashboardRules'
 import { getEffectiveTenantAccess } from '@/lib/forgeEffectiveAccess'
 import { getEffectiveExperience } from '@/lib/forgeExperience'
+import { hasFieldAccess } from '@/lib/forgeField'
 import { getTenantContext } from '@/lib/forgeTenantContext'
 
 export const metadata: Metadata = { title: 'Dashboard' }
@@ -78,6 +80,7 @@ const DashboardPage = async ({ searchParams }: { searchParams: Promise<Record<st
 
   return (
     <div className='flex flex-col gap-6'>
+      {hasFieldAccess(access) ? <FieldPhoneBanner userId={user.id} /> : null}
       <div className='flex flex-wrap items-end justify-between gap-4'>
         <div>
           <p className='text-primary text-sm font-semibold uppercase tracking-wide'>{activeOrganization.name}</p>

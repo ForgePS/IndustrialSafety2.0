@@ -218,6 +218,12 @@ const buildModules = (text: string) => {
   return modules
 }
 
+/** The QR code's modules (true = dark), SIZE by SIZE, without the quiet zone. Throws when the text is too long. */
+export const forgeQrModules = (value: string): boolean[][] => buildModules(value)
+
+/** The most bytes the embedded encoder takes. */
+export const FORGE_QR_MAX_BYTES = 134
+
 export const generateForgeQrSvg = (value: string, moduleSize = 8) => {
   const modules = buildModules(value)
   const quietZone = 4

@@ -2,7 +2,7 @@
   "product": "forge-industrial-safety-2.0",
   "version": "2.0.0",
   "basePath": "/v2",
-  "schemaVersion": "20270109100000",
+  "schemaVersion": "20270125100000",
   "database": {
     "schema": "forge2",
     "ledger": "forge2.schema_migrations"
@@ -126,6 +126,15 @@
       "tenantConfigurable": true
     },
     {
+      "key": "field_app",
+      "name": "Field App",
+      "category": "Platform",
+      "type": "module",
+      "state": "enabled",
+      "requiresEntitlement": false,
+      "tenantConfigurable": false
+    },
+    {
       "key": "fleet",
       "name": "Fleet",
       "category": "Operations",
@@ -219,6 +228,15 @@
       "key": "jsa_jha",
       "name": "JSA / JHA",
       "category": "People & Training",
+      "type": "module",
+      "state": "enabled",
+      "requiresEntitlement": true,
+      "tenantConfigurable": true
+    },
+    {
+      "key": "label_printing",
+      "name": "Labels & Printing",
+      "category": "Operations",
       "type": "module",
       "state": "enabled",
       "requiresEntitlement": true,
@@ -1263,6 +1281,22 @@
       "feature": "environmental",
       "group": "Environmental Safety",
       "action": "view",
+      "scopes": [
+        "own",
+        "assigned",
+        "location",
+        "division",
+        "organization"
+      ],
+      "defaultScope": "organization",
+      "tenantAssignable": true,
+      "sensitive": false
+    },
+    {
+      "key": "field.access",
+      "feature": "field_app",
+      "group": "Field App",
+      "action": "access",
       "scopes": [
         "own",
         "assigned",
@@ -3851,6 +3885,70 @@
       "sensitive": true
     },
     {
+      "key": "printing.manage",
+      "feature": "label_printing",
+      "group": "Labels & Printing",
+      "action": "manage",
+      "scopes": [
+        "own",
+        "assigned",
+        "location",
+        "division",
+        "organization"
+      ],
+      "defaultScope": "location",
+      "tenantAssignable": true,
+      "sensitive": false
+    },
+    {
+      "key": "printing.print",
+      "feature": "label_printing",
+      "group": "Labels & Printing",
+      "action": "print",
+      "scopes": [
+        "own",
+        "assigned",
+        "location",
+        "division",
+        "organization"
+      ],
+      "defaultScope": "organization",
+      "tenantAssignable": true,
+      "sensitive": false
+    },
+    {
+      "key": "printing.templates",
+      "feature": "label_printing",
+      "group": "Labels & Printing",
+      "action": "manage_templates",
+      "scopes": [
+        "own",
+        "assigned",
+        "location",
+        "division",
+        "organization"
+      ],
+      "defaultScope": "organization",
+      "tenantAssignable": true,
+      "sensitive": false
+    },
+    {
+      "key": "printing.view",
+      "feature": "label_printing",
+      "group": "Labels & Printing",
+      "action": "view",
+      "scopes": [
+        "own",
+        "assigned",
+        "location",
+        "division",
+        "organization"
+      ],
+      "defaultScope": "organization",
+      "tenantAssignable": true,
+      "sensitive": false
+    },
+    {
       "key": "process_safety.approve",
       "feature": "process_safety",
       "group": "Process Safety",
@@ -5735,6 +5833,17 @@
       "routeLive": true
     },
     {
+      "key": "nav.label_printing",
+      "parent": null,
+      "label": "Labels & Printing",
+      "route": "/printing",
+      "feature": "label_printing",
+      "category": "System Tools",
+      "sortOrder": 215,
+      "enabled": true,
+      "routeLive": true
+    },
+    {
       "key": "nav.loto",
       "parent": null,
       "label": "Lockout / Tagout",
@@ -6160,6 +6269,12 @@
       "/environmental/waste",
       "/environmental/waste/[id]/edit",
       "/environmental/waste/new",
+      "/field",
+      "/field/alerts",
+      "/field/me",
+      "/field/report",
+      "/field/scan",
+      "/field/work",
       "/fleet",
       "/fleet/drivers",
       "/fleet/dvirs",
@@ -6365,6 +6480,18 @@
       "/personnel/[id]/discipline/new",
       "/personnel/create",
       "/personnel/structure",
+      "/printing",
+      "/printing/bridges",
+      "/printing/jobs",
+      "/printing/jobs/[id]",
+      "/printing/jobs/[id]/label",
+      "/printing/media",
+      "/printing/printers",
+      "/printing/templates/[id]",
+      "/printing/templates/[id]/design",
+      "/printing/templates/[id]/print",
+      "/printing/templates/[id]/zpl",
+      "/printing/templates/new",
       "/process-safety",
       "/process-safety/changes/[id]",
       "/process-safety/changes/[id]/edit",
@@ -6632,6 +6759,13 @@
       "/api/training/materials",
       "/api/training/matrix",
       "/api/training/reports/[kind]",
+      "/api/v1/printer-bridge/v1/artifacts/[file]",
+      "/api/v1/printer-bridge/v1/bridges/[deviceId]/connect-info",
+      "/api/v1/printer-bridge/v1/bridges/[deviceId]/heartbeat",
+      "/api/v1/printer-bridge/v1/bridges/[deviceId]/jobs",
+      "/api/v1/printer-bridge/v1/bridges/[deviceId]/printers",
+      "/api/v1/printer-bridge/v1/jobs/[jobId]/status",
+      "/api/v1/printer-bridge/v1/pair",
       "/api/warehouse/cron",
       "/api/workers-comp/cron",
       "/api/workers-comp/forms/[formId]/pdf",
