@@ -44,7 +44,8 @@ export type FieldLink = { key: string; label: string; description?: string; href
 export const FIELD_QUICK_ACTIONS: FieldLink[] = [
   { key: 'report', label: 'Report', description: 'Incident, observation or problem', href: '/field/report', moduleRoute: null },
   { key: 'scan', label: 'Scan a QR code', description: 'Equipment, location or form', href: '/field/scan', moduleRoute: null },
-  { key: 'inspect', label: 'Start an inspection', href: '/inspections/create', moduleRoute: '/inspections', permission: 'inspections.create' },
+  { key: 'inspect', label: 'Inspections', description: 'Start, continue or review', href: '/field/inspections', moduleRoute: '/inspections', permission: 'inspections.view' },
+  { key: 'actions', label: 'My corrective actions', href: '/field/actions', moduleRoute: '/corrective-actions', permission: 'corrective_actions.view' },
   { key: 'loto', label: 'LOTO', description: 'Procedures and lockouts', href: '/loto', moduleRoute: '/loto' },
   { key: 'jsa', label: 'JSAs', href: '/jsas', moduleRoute: '/jsas' },
   { key: 'forms', label: 'Forms', description: 'Fill out a form', href: '/forms', moduleRoute: '/forms', permission: 'forms.submit' },
@@ -61,10 +62,13 @@ export const FIELD_QUICK_ACTIONS: FieldLink[] = [
 
 /** The Report tab's choices. Equipment problems go through the equipment's QR code (slice 10), so the issue lands on it. */
 export const FIELD_REPORT_TYPES: FieldLink[] = [
-  { key: 'incident', label: 'Incident or injury', description: 'Something happened: an injury, damage, a spill or a near miss.', href: '/incidents/create', moduleRoute: '/incidents', permission: 'incidents.create' },
-  { key: 'observation', label: 'Safety observation', description: 'An unsafe act or condition, or something done well. Can be anonymous.', href: '/observations/create', moduleRoute: '/observations', permission: 'observations.create' },
-  { key: 'action', label: 'Corrective action', description: 'Something that needs fixing, with who and by when.', href: '/corrective-actions/create', moduleRoute: '/corrective-actions', permission: 'corrective_actions.create' },
-  { key: 'equipment', label: 'Equipment problem', description: "Scan the equipment's QR code and choose Report an issue.", href: '/field/scan', moduleRoute: null }
+  { key: 'incident', label: 'Incident or injury', description: 'Someone was hurt, something was damaged, or there was a spill.', href: '/field/report/incident', moduleRoute: '/incidents', permission: 'incidents.create' },
+  { key: 'near_miss', label: 'Near miss', description: 'Something almost happened. Nobody was hurt.', href: '/field/report/near-miss', moduleRoute: '/incidents', permission: 'incidents.create' },
+  { key: 'hazard', label: 'Hazard', description: 'An unsafe condition that needs fixing. Can be anonymous.', href: '/field/report/hazard', moduleRoute: '/observations', permission: 'observations.create' },
+  { key: 'observation', label: 'Safety observation', description: 'An unsafe act, or something done well. Can be anonymous.', href: '/field/report/observation', moduleRoute: '/observations', permission: 'observations.create' },
+  { key: 'equipment', label: 'Equipment problem', description: "Scan the equipment's QR code and choose Report an issue.", href: '/field/scan', moduleRoute: null },
+  { key: 'security', label: 'Security', description: 'Theft, trespass, a threat or a broken lock.', href: '/field/report/security', moduleRoute: '/incidents', permission: 'incidents.create' },
+  { key: 'action', label: 'Corrective action', description: 'Something that needs fixing, with who and by when.', href: '/corrective-actions/create', moduleRoute: '/corrective-actions', permission: 'corrective_actions.create' }
 ]
 
 export type FieldAccessView = { moduleRoutes: ReadonlySet<string>; permissions: ReadonlySet<string> }
@@ -334,3 +338,174 @@ export const compareEquipment = (a: { status?: string | null; asset_number?: str
   Number(b.status === 'out_of_service') - Number(a.status === 'out_of_service') ||
   String(a.asset_number || '').localeCompare(String(b.asset_number || ''), undefined, { numeric: true }) ||
   String(a.name || '').localeCompare(String(b.name || ''))
+
+// ---------------------------------------------------------------------------------------------------------------------
+// Reports (F3)
+// ---------------------------------------------------------------------------------------------------------------------
+
+export type FieldReportModule = 'incident' | 'observation'
+
+export type FieldReportKind = {
+  slug: string
+  module: FieldReportModule
+  label: string
+  intro: string
+
+  /** Values set for the person, and not shown. */
+  presets: Record<string, string>
+
+  /** Starting values the person can change. */
+  defaults?: Record<string, string>
+
+  /** Options left out of a select: they need the full form (consents, refusals). */
+  excludedOptions?: Record<string, string[]>
+  titleHint?: string
+}
+
+/** Incident types whose extra sections (consents, refusal) live on the full form only. */
+export const DESKTOP_ONLY_INCIDENT_TYPES = ['medical_refusal', 'drug_alcohol']
+
+export const FIELD_REPORT_KINDS: FieldReportKind[] = [
+  { slug: 'incident', module: 'incident', label: 'Incident or injury', intro: 'Tell us what happened. Safety reviews it and follows up.', presets: {}, excludedOptions: { incident_type: [...DESKTOP_ONLY_INCIDENT_TYPES, 'near_miss', 'security'] } },
+  { slug: 'near-miss', module: 'incident', label: 'Near miss', intro: 'Something almost happened. Reporting it helps stop the next one.', presets: { incident_type: 'near_miss' } },
+  { slug: 'security', module: 'incident', label: 'Security', intro: 'Theft, trespass, a threat or a broken lock.', presets: { incident_type: 'security' } },
+  { slug: 'hazard', module: 'observation', label: 'Hazard', intro: 'An unsafe condition that needs fixing.', presets: { observation_type: 'UNSAFE' }, defaults: { reporting_mode: 'named' }, titleHint: 'What is the hazard?' },
+  { slug: 'observation', module: 'observation', label: 'Safety observation', intro: 'An unsafe act or condition, or something done well.', presets: {}, defaults: { reporting_mode: 'named' } }
+]
+
+export const fieldReportKind = (slug: string | null | undefined) => FIELD_REPORT_KINDS.find(kind => kind.slug === slug) || null
+
+export const fieldReportPermission = (kind: FieldReportKind) => (kind.module === 'incident' ? 'incidents.create' : 'observations.create')
+export const fieldReportModuleRoute = (kind: FieldReportKind) => (kind.module === 'incident' ? '/incidents' : '/observations')
+
+type FormFieldLike = { key: string; fieldType: string; sectionKey: string; sectionLabel: string; required: boolean; readOnly?: boolean; sortOrder?: number; lookupOptions: Array<{ key: string; label: string }> }
+
+/**
+ * The form's fields as the Field report shows them: preset fields hidden, excluded options removed, read-only
+ * fields left out, grouped into steps by section (empty sections dropped). Steps and fields follow the configured
+ * field order (the form loader sorts sections by label, which would open a hazard on "Assignment").
+ */
+export const fieldReportSteps = <F extends FormFieldLike>(fields: F[], kind: FieldReportKind) => {
+  const steps: Array<{ key: string; label: string; fields: F[] }> = []
+  const ordered = fields
+    .map((field, index) => ({ field, index }))
+    .sort((a, b) => (a.field.sortOrder ?? a.index) - (b.field.sortOrder ?? b.index) || a.index - b.index)
+    .map(entry => entry.field)
+
+  for (const field of ordered) {
+    if (field.key in kind.presets || field.readOnly) continue
+
+    const excluded = kind.excludedOptions?.[field.key]
+    const shown = excluded ? { ...field, lookupOptions: field.lookupOptions.filter(option => !excluded.includes(option.key)) } : field
+    let step = steps.find(entry => entry.key === field.sectionKey)
+
+    if (!step) {
+      step = { key: field.sectionKey, label: field.sectionLabel, fields: [] }
+      steps.push(step)
+    }
+
+    step.fields.push(shown)
+  }
+
+  return steps.filter(step => step.fields.length)
+}
+
+/** Starting values: location / division from context, now for date-times, presets on top. Saved drafts win, except presets. */
+export const fieldReportDefaults = (
+  fields: Array<{ key: string; fieldType: string }>,
+  kind: FieldReportKind,
+  context: { locationId: string | null; divisionId?: string | null; nowLocal: string },
+  draft: Record<string, unknown> | null = null
+) => {
+  const values: Record<string, string | boolean> = {}
+
+  for (const field of fields) {
+    if (field.fieldType === 'checkbox' || field.fieldType === 'switch') values[field.key] = false
+    else if (field.fieldType === 'location') values[field.key] = context.locationId || ''
+    else if (field.fieldType === 'division') values[field.key] = context.divisionId || ''
+    else if (field.fieldType === 'datetime') values[field.key] = context.nowLocal
+    else values[field.key] = ''
+  }
+
+  for (const [key, value] of Object.entries(kind.defaults || {})) if (key in values) values[key] = value
+
+  for (const [key, value] of Object.entries(draft || {})) if (key in values && ((typeof value === 'string' && value.trim()) || typeof value === 'boolean')) values[key] = value
+
+  return { ...values, ...kind.presets }
+}
+
+/** A step's missing required answers, by field key. */
+export const missingRequired = (fields: Array<{ key: string; required: boolean; fieldType: string }>, values: Record<string, unknown>) =>
+  fields.filter(field => field.required && field.fieldType !== 'checkbox' && field.fieldType !== 'switch' && !String(values[field.key] ?? '').trim()).map(field => field.key)
+
+/** "2026-12-18T09:05" in the device's own time, for datetime-local inputs. */
+export const localDateTime = (date: Date) => {
+  const pad = (n: number) => String(n).padStart(2, '0')
+
+  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}T${pad(date.getHours())}:${pad(date.getMinutes())}`
+}
+
+export const fieldReportDraftKey = (userId: string, slug: string) => `forge-field-report:${userId}:${slug}`
+
+/** How long after filing a report its reporter may still attach photos without edit permission. */
+export const REPORT_PHOTO_WINDOW_MINUTES = 60
+
+export const withinReportPhotoWindow = (createdAt: string | null | undefined, now: Date = new Date()) => {
+  const created = createdAt ? new Date(createdAt).getTime() : NaN
+
+  return Number.isFinite(created) && now.getTime() - created >= -60_000 && now.getTime() - created <= REPORT_PHOTO_WINDOW_MINUTES * 60_000
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// Inspections (F3)
+// ---------------------------------------------------------------------------------------------------------------------
+
+export const FIELD_INSPECTION_GROUPS: Array<{ key: 'overdue' | 'today' | 'upcoming' | 'completed'; label: string }> = [
+  { key: 'overdue', label: 'Overdue' },
+  { key: 'today', label: 'Due today' },
+  { key: 'upcoming', label: 'Upcoming' },
+  { key: 'completed', label: 'Completed' }
+]
+
+export const FINISHED_INSPECTION_STATUSES = ['submitted', 'approved', 'closed']
+
+/** Which group an inspection goes in; null for statuses the hub doesn't show (canceled, archived). */
+export const fieldInspectionGroup = (inspection: { status: string; inspection_date?: string | null }, todayIso: string) => {
+  if (FINISHED_INSPECTION_STATUSES.includes(inspection.status)) return 'completed' as const
+  if (!OPEN_INSPECTION_STATUSES.includes(inspection.status)) return null
+
+  const day = dueDay(inspection.inspection_date)
+
+  if (!day || day === todayIso) return 'today' as const
+
+  return day < todayIso ? ('overdue' as const) : ('upcoming' as const)
+}
+
+export const fieldInspectionPath = (id: string) => `/field/inspections/${id}`
+export const fieldActionPath = (id: string) => `/field/actions/${id}`
+
+// ---------------------------------------------------------------------------------------------------------------------
+// Corrective actions (F3)
+// ---------------------------------------------------------------------------------------------------------------------
+
+export const CAPA_STATUS_LABELS: Record<string, string> = {
+  open: 'Open',
+  in_progress: 'In progress',
+  pending_verification: 'Waiting for verification',
+  verified: 'Verified',
+  closed: 'Closed',
+  canceled: 'Canceled'
+}
+
+/** "Mark complete" is offered on open and in-progress actions to someone with corrective_actions.submit. */
+export const canCompleteCapa = (status: string, permissions: ReadonlySet<string>) => ['open', 'in_progress'].includes(status) && permissions.has('corrective_actions.submit')
+
+/** What the completion note must say: required, and kept to the form's limit. */
+export const validateCompletionNote = (note: string | null | undefined) => {
+  const text = String(note || '').trim()
+
+  if (!text) return 'Say what was done.'
+  if (text.length > 4000) return 'Keep it under 4,000 characters.'
+
+  return null
+}

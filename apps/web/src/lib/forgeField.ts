@@ -14,6 +14,8 @@ import {
   dueDay,
   FIELD_ACCESS,
   FIELD_LOCATION_COOKIE,
+  fieldActionPath,
+  fieldInspectionPath,
   inspectionInScope,
   OPEN_ACTION_STATUSES,
   OPEN_INSPECTION_STATUSES,
@@ -186,7 +188,7 @@ export const loadMyWork = cache(async (session: FieldSession) => {
         title: row.title || row.action_number || 'Corrective action',
         detail: [row.action_number, row.severity ? `${String(row.severity).replace(/_/g, ' ')} severity` : null].filter(Boolean).join(' · ') || null,
         due: dueDay(row.due_at),
-        href: `/corrective-actions/${row.id}`,
+        href: fieldActionPath(row.id),
         locationId: row.location_id || null,
         locationName: locationName(row)
       })
@@ -221,7 +223,7 @@ export const loadMyWork = cache(async (session: FieldSession) => {
           title: row.template_name_snapshot || 'Inspection',
           detail: [row.inspection_number, row.status === 'returned' ? 'Returned for changes' : row.status === 'in_progress' ? 'In progress' : null].filter(Boolean).join(' · ') || null,
           due: dueDay(row.inspection_date),
-          href: `/inspections/${row.id}`,
+          href: fieldInspectionPath(row.id),
           locationId: row.location_id || null,
           locationName: locationName(row)
         })
