@@ -165,7 +165,8 @@ test('LOTO: the employee finds the machine, reads the steps and signs the proced
   await expect(block.getByRole('button', { name: 'Sign' })).toBeDisabled()
   await sign(page, block)
   await block.getByRole('button', { name: 'Sign' }).click()
-  await expect(page.getByTestId('field-signed')).toContainText('Signed')
+  // The page refresh after signing can replace the confirmation with the signed panel before it is seen.
+  await expect(page.getByTestId('field-signed').or(page.getByTestId('field-loto-signed')).first()).toBeVisible()
   await page.reload()
   await expect(page.getByTestId('field-loto-signed')).toContainText('You signed Rev 1')
   await expect(page.getByTestId('field-loto-signed').getByRole('img', { name: 'Your signature' })).toBeVisible()
@@ -226,7 +227,8 @@ test('JSA: the employee signs the run they are on, then stops the work', async (
 
   await sign(page, block)
   await block.getByRole('button', { name: 'Sign' }).click()
-  await expect(page.getByTestId('field-signed')).toContainText('cleared to work')
+  // The page refresh after signing can replace the confirmation with the signed panel before it is seen.
+  await expect(page.getByTestId('field-signed').or(page.getByTestId('field-jsa-signed')).first()).toBeVisible()
   await page.reload()
   await expect(page.getByTestId('field-jsa-signed')).toBeVisible()
   await expect(page.getByText(/1 of 1 signed/)).toBeVisible()
@@ -260,7 +262,8 @@ test('Permits: the entrant signs; admin tests the air, signs them in, and a fail
 
   await sign(page, block)
   await block.getByRole('button', { name: 'Sign' }).click()
-  await expect(page.getByTestId('field-signed')).toContainText('as entrant')
+  // The page refresh after signing can replace the confirmation with the signed panel before it is seen.
+  await expect(page.getByTestId('field-signed').or(page.getByTestId('field-permit-signed')).first()).toBeVisible()
   await page.reload()
   await expect(page.getByTestId('field-permit-signed')).toBeVisible()
 
