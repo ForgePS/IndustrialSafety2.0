@@ -2293,6 +2293,75 @@ export const scanLotoProcedureId = (raw: unknown) => {
   return SCAN_LINKED_IDS[0][0].map(alias => text(config[alias])).find(Boolean) || ''
 }
 
+/**
+ * What a 1.0 QR points at, as 1.0's scan page reads it: its target, else (a LOTO sticker kept without a target) the
+ * LOTO procedure its settings name, which 1.0's menu and LOTO page open (scan-actions.ts addLinkedSafetyActions,
+ * industrial-public-qr.service.ts getPublicLotoProcedure).
+ */
+export const scanEffectiveTarget = (row: Row): { type: string; id: string } => {
+  const type = scanTargetKey(row.target_type)
+  const id = text(row.target_id)
+
+  if (id) return { type, id }
+
+  const loto = scanLotoProcedureId(row.action_config)
+
+  return loto ? { type: 'LOTO_PROCEDURE', id: loto } : { type, id: '' }
+}
+
+/** 1.0's QR target for a safety supply request station (industrial-supply-request-qr.service.ts). */
+export const SUPPLY_STATION_TARGET = 'SUPPLY_REQUEST_STATION'
+
+const STATION_CATALOG: Record<string, string> = { ALL_SITE: 'requestable', CATEGORIES: 'categories', ITEMS: 'items', LOCATION_ONLY: 'in_stock' }
+const STATION_STOCK: Record<string, string> = { HIDDEN: 'hidden', AVAILABILITY: 'availability', EXACT: 'exact' }
+
+/**
+ * A 1.0 supply request station (a qr_links row; its settings are action_config.supplyRequestStation, read with 1.0's
+ * defaults as parseStationConfig does) as 2.0's forge_supply_stations fields, the QR's access mode, the 1.0 ids still to
+ * map (categories, items, people) and notes. 1.0 lets anyone request when the station allows anonymous requests or
+ * doesn't require an employee ID: 2.0's public_report. Otherwise the requester gives an employee number (employee_number).
+ */
+export const mapSupplyStation = (row: Row) => {
+  const config = record(row.action_config) || {}
+  const station = record(config.supplyRequestStation) || config
+  const flag = (key: string, fallback: boolean) => {
+    const value = asBool(station[key])
+
+    return value === null ? fallback : value
+  }
+  const ids = (key: string) => (Array.isArray(station[key]) ? (station[key] as unknown[]).map(text).filter(Boolean) : [])
+  const catalog = text(station.catalogMode).toUpperCase()
+  const stock = text(station.inventoryVisibility).toUpperCase()
+  const allowAnonymous = flag('allowAnonymous', false)
+  const requireEmployeeId = flag('requireEmployeeId', true)
+  const notes: string[] = []
+
+  if (flag('allowAttachments', false)) notes.push("it took photos with a request in 1.0; 2.0's request stations take none.")
+  if (catalog && !STATION_CATALOG[catalog]) notes.push(`its 1.0 catalog setting "${text(station.catalogMode)}" isn't one of 2.0's; it offers every requestable item.`)
+
+  const primary = text(station.primaryRecipientUserId)
+
+  return {
+    station: {
+      name: cleanName(row.label) || text(row.display_code) || 'Supply request station',
+      description: text(row.description) || null,
+      work_area: text(station.workArea) || null,
+      allow_contractors: flag('allowContractors', false),
+      allow_custom_items: flag('allowCustomItems', false),
+      allow_urgent: flag('allowUrgent', true),
+      allow_notes: flag('allowNotes', true),
+      catalog_mode: STATION_CATALOG[catalog] || 'requestable',
+      stock_display: STATION_STOCK[stock] || 'availability',
+      allow_out_of_stock: flag('allowOutOfStockRequests', true)
+    },
+    accessMode: allowAnonymous || !requireEmployeeId ? 'public_report' : 'employee_number',
+    categoryIds: ids('categoryIds'),
+    itemIds: ids('itemIds'),
+    notifyUserIds: [...new Set([...(primary ? [primary] : []), ...ids('notifyUserIds')])],
+    notes
+  }
+}
+
 /** The QR number: 1.0's display code (printed on the sticker) when it can be one, else null for 2.0 to number it. */
 export const scanQrNumber = (displayCode: unknown) => {
   const code = text(displayCode)

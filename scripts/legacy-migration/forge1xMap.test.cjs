@@ -1075,3 +1075,49 @@ test('sanitation records: statuses, numbers and the rules 2.0 checks', () => {
   assert.equal(map.mapSanitationProfile({ dust_action_threshold_inches: 50, facility_types: ['grain elevator'] }).profile.dust_threshold_in, 0.125)
   assert.deepEqual(map.mapSanitationProfile({ facility_types: ['grain elevator'] }).profile.facility_types, ['Grain Elevator'])
 })
+
+test('scan: what a 1.0 QR points at, and a supply request station as 2.0 keeps one', () => {
+  const id = '11111111-1111-4111-8111-111111111111'
+
+  assert.deepEqual(map.scanEffectiveTarget({ target_type: 'loto-procedure', target_id: id }), { type: 'LOTO_PROCEDURE', id })
+  assert.deepEqual(map.scanEffectiveTarget({ target_type: 'LOTO_PROCEDURE', target_id: null, action_config: { lotoProcedureId: id } }), { type: 'LOTO_PROCEDURE', id }, 'a LOTO sticker kept without a target opens the procedure its settings name')
+  assert.deepEqual(map.scanEffectiveTarget({ target_type: null, target_id: null, action_config: { viewLoto: true } }), { type: '', id: '' }, 'points at nothing')
+
+  const defaults = map.mapSupplyStation({ label: ' Break  room ', action_config: {} })
+
+  assert.equal(defaults.station.name, 'Break room')
+  assert.equal(defaults.accessMode, 'employee_number', "1.0's default: an employee ID is required")
+  assert.equal(defaults.station.catalog_mode, 'requestable')
+  assert.equal(defaults.station.stock_display, 'availability')
+  assert.deepEqual(defaults.notes, [])
+
+  const open = map.mapSupplyStation({
+    label: 'Shop',
+    action_config: {
+      supplyRequestStation: {
+        allowAnonymous: true,
+        allowContractors: 'true',
+        allowAttachments: true,
+        catalogMode: 'LOCATION_ONLY',
+        inventoryVisibility: 'EXACT',
+        allowUrgent: false,
+        categoryIds: ['c1'],
+        itemIds: ['i1', 'i2'],
+        notifyUserIds: ['u2', 'u1'],
+        primaryRecipientUserId: 'u1',
+        workArea: 'Dryer'
+      }
+    }
+  })
+
+  assert.equal(open.accessMode, 'public_report', 'anonymous requests allowed: anyone')
+  assert.equal(map.mapSupplyStation({ action_config: { requireEmployeeId: false } }).accessMode, 'public_report', 'no employee ID required: anyone')
+  assert.equal(open.station.allow_contractors, true)
+  assert.equal(open.station.allow_urgent, false)
+  assert.equal(open.station.catalog_mode, 'in_stock')
+  assert.equal(open.station.stock_display, 'exact')
+  assert.equal(open.station.work_area, 'Dryer')
+  assert.deepEqual(open.notifyUserIds, ['u1', 'u2'], 'the primary recipient first, once')
+  assert.deepEqual([open.categoryIds, open.itemIds], [['c1'], ['i1', 'i2']])
+  assert.match(open.notes[0], /photos/)
+})
