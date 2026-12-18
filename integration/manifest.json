@@ -2,7 +2,7 @@
   "product": "forge-industrial-safety-2.0",
   "version": "2.0.0",
   "basePath": "/v2",
-  "schemaVersion": "20270126100000",
+  "schemaVersion": "20270150100000",
   "database": {
     "schema": "forge2",
     "ledger": "forge2.schema_migrations"
@@ -120,6 +120,15 @@
       "key": "environmental",
       "name": "Environmental Safety",
       "category": "Compliance",
+      "type": "module",
+      "state": "enabled",
+      "requiresEntitlement": true,
+      "tenantConfigurable": true
+    },
+    {
+      "key": "executive_walkthrough",
+      "name": "Executive Walkthrough",
+      "category": "Analytics",
       "type": "module",
       "state": "enabled",
       "requiresEntitlement": true,
@@ -3885,6 +3894,54 @@
       "sensitive": true
     },
     {
+      "key": "presentation.manage",
+      "feature": "executive_walkthrough",
+      "group": "Executive Walkthrough",
+      "action": "manage",
+      "scopes": [
+        "own",
+        "assigned",
+        "location",
+        "division",
+        "organization"
+      ],
+      "defaultScope": "organization",
+      "tenantAssignable": true,
+      "sensitive": false
+    },
+    {
+      "key": "presentation.share",
+      "feature": "executive_walkthrough",
+      "group": "Executive Walkthrough",
+      "action": "share",
+      "scopes": [
+        "own",
+        "assigned",
+        "location",
+        "division",
+        "organization"
+      ],
+      "defaultScope": "organization",
+      "tenantAssignable": true,
+      "sensitive": true
+    },
+    {
+      "key": "presentation.view",
+      "feature": "executive_walkthrough",
+      "group": "Executive Walkthrough",
+      "action": "view",
+      "scopes": [
+        "own",
+        "assigned",
+        "location",
+        "division",
+        "organization"
+      ],
+      "defaultScope": "organization",
+      "tenantAssignable": true,
+      "sensitive": false
+    },
+    {
       "key": "printing.manage",
       "feature": "label_printing",
       "group": "Labels & Printing",
@@ -5701,6 +5758,17 @@
       "routeLive": true
     },
     {
+      "key": "nav.executive_walkthrough",
+      "parent": null,
+      "label": "Executive Walkthrough",
+      "route": "/presentation",
+      "feature": "executive_walkthrough",
+      "category": "System Tools",
+      "sortOrder": 262,
+      "enabled": true,
+      "routeLive": true
+    },
+    {
       "key": "nav.fleet",
       "parent": null,
       "label": "Fleet",
@@ -6483,6 +6551,9 @@
       "/personnel/[id]/discipline/new",
       "/personnel/create",
       "/personnel/structure",
+      "/presentation",
+      "/presentation/play",
+      "/presentation/studio",
       "/printing",
       "/printing/bridges",
       "/printing/jobs",
@@ -6683,6 +6754,7 @@
       "/training/reports/overdue",
       "/training/reports/qc",
       "/training/settings",
+      "/walkthrough/[token]",
       "/warehouse",
       "/warehouse/collisions",
       "/warehouse/docks",
