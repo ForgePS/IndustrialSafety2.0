@@ -45,6 +45,7 @@ There is no new table, permission or migration. The screens call the full site's
   - The phone's copy keeps the submission id the form was opened with, so photos already uploaded still belong to it.
   - It is dropped once saved, after 14 days, or when the saved draft on the server is newer.
   - A saved draft that hasn't been changed on the phone isn't copied there.
+  - The questions appear once the phone's copy has been checked, so the renderer starts from the restored answers. Changes that leave the answers the same aren't counted as typing: the signature pad clears itself when it is drawn or resized.
   - 1.0 kept field drafts in local storage too (`saveFormDraft`). 1.0 preferred whichever copy had more answers; 2.0 prefers the newer one.
 - **A submission** (`/field/forms/submissions/<id>`):
   - **The person's own draft** opens in the filler to finish.

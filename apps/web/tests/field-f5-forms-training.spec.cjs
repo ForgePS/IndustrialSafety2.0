@@ -96,6 +96,9 @@ async function login(page, email = 'user@forge2.local') {
   await page.waitForURL(url => !url.pathname.startsWith('/auth/login'), { timeout: 240000 })
 }
 
+/** The filler is interactive and has checked the phone's copy; typing before that would be lost. */
+const ready = page => expect(page.locator('[data-field-form-filler="ready"]')).toBeVisible()
+
 const chooseFieldLocation = page => page.context().addCookies([{ name: 'forge-field-location', value: LOCATION, url: baseURL }])
 
 const drawSignature = async page => {
@@ -199,8 +202,10 @@ test.afterAll(async () => {
   }
 
   if (fx.courseId) {
+    // Published course versions are frozen by a trigger; clean-up skips triggers for this session only.
     psql(
-      `delete from public.forge_training_attempts where course_id = '${fx.courseId}';
+      `set session_replication_role = replica;
+       delete from public.forge_training_attempts where course_id = '${fx.courseId}';
        delete from public.forge_training_progress where assignment_id in (select id from public.forge_training_assignments where course_id = '${fx.courseId}');
        delete from public.forge_training_completions where course_id = '${fx.courseId}';
        delete from public.forge_training_assignments where course_id = '${fx.courseId}';
@@ -243,10 +248,12 @@ test('fill a form: kept on the phone, checked, submitted to Needs signature, sam
   await expect(page.locator('[data-signature-deferred="supervisor"]')).toBeVisible()
 
   // Typed answers survive a reload.
+  await ready(page)
   await page.getByLabel('Area inspected').fill('Press line 4')
   await expect(page.getByTestId('field-form-kept')).toContainText('Kept on this phone', { timeout: 10000 })
   await page.reload()
   await page.waitForLoadState('networkidle')
+  await ready(page)
   await expect(page.getByTestId('field-form-restored')).toBeVisible()
   await expect(page.getByLabel('Area inspected')).toHaveValue('Press line 4')
 
@@ -286,6 +293,7 @@ test('fill a form: kept on the phone, checked, submitted to Needs signature, sam
   // The full site shows the same submission; the phone's copy is gone.
   await expect(page.getByTestId('field-submission-full-site')).toHaveAttribute('href', `/forms/submissions/${id}`)
   await open(page, `/field/forms/${fx.templateId}`)
+  await ready(page)
   await expect(page.getByTestId('field-form-restored')).toHaveCount(0)
   await expect(page.getByLabel('Area inspected')).toHaveValue('')
 
@@ -303,6 +311,7 @@ test('an assigned form: draft, My Work opens the draft, submit completes the ass
   await expect(assigned.getByRole('link')).toHaveAttribute('href', `/field/forms/${fx.assignedTemplateId}?assignment=${fx.assignmentId}`)
   await assigned.getByRole('link').click()
   await expect(page.getByTestId('field-form-assignment')).toContainText('Check the north dock.')
+  await ready(page)
 
   await page.getByLabel('What did you check').fill('North dock plates and chocks.')
   await page.getByRole('button', { name: 'Save draft' }).click()
@@ -320,6 +329,7 @@ test('an assigned form: draft, My Work opens the draft, submit completes the ass
   await expect(page.locator('[data-work-item="form"]').getByRole('link', { name: new RegExp(ASSIGNED_TITLE) })).toHaveAttribute('href', `/field/forms/submissions/${draftId}`)
 
   await open(page, `/field/forms/submissions/${draftId}`)
+  await ready(page)
   await expect(page.getByLabel('What did you check')).toHaveValue('North dock plates and chocks.')
   await page.getByRole('button', { name: 'Submit' }).click()
   await page.waitForURL(/\?sent=1/, { timeout: 60000 })
@@ -357,7 +367,7 @@ test('training: the overdue course is listed and completed in the course player'
   await expect(page.getByTestId('field-course')).toContainText('Three points of contact')
   await page.getByRole('button', { name: 'Mark Section Complete' }).click()
   await page.getByRole('button', { name: 'Start Quiz' }).click()
-  await page.locator('[data-testid^="quiz-question-"]').getByText('Three', { exact: true }).click()
+  await page.locator('[data-testid^="quiz-question-"]').getByText('Three', { exact: false }).click()
   await page.getByRole('button', { name: 'Submit Quiz' }).click()
   await expect(page.getByTestId('field-course')).toContainText('Passed', { timeout: 60000 })
 
@@ -392,7 +402,7 @@ test('on a tablet the forms list and a form fill in the rail layout', async ({ p
   expect(rail.width).toBeLessThan(120)
   await page.locator(`[data-field-form="${TITLE}"] a`).click()
   await page.waitForURL(new RegExp(`/field/forms/${fx.templateId}`))
-  await expect(page.locator('[data-field-form-filler]')).toBeVisible()
+  await ready(page)
   await expect(page.getByLabel('Area inspected')).toBeVisible()
 })
 

@@ -74,6 +74,9 @@ const FieldFormFiller = ({
   const [keptAt, setKeptAt] = useState<string | null>(null)
   const [pending, startTransition] = useTransition()
 
+  // True once the phone's copy has been checked (and the page is interactive).
+  const [ready, setReady] = useState(false)
+
   // Only answers changed here (or brought back) are kept; an untouched saved draft is already on the server.
   const dirty = useRef(false)
   const key = localDraftKey({ organizationId, userId, templateId: isNew ? templateId : null, submissionId: isNew ? null : initialSubmissionId })
@@ -90,6 +93,8 @@ const FieldFormFiller = ({
       setRestoredAt(kept.savedAt)
       dirty.current = true
     }
+
+    setReady(true)
 
     // Once, on open.
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -130,6 +135,19 @@ const FieldFormFiller = ({
       dirty.current = true
       set(value)
     }
+
+  // The renderer also reports changes that change nothing (the signature pad clears itself when it mounts or is
+  // resized); those don't count as typing.
+  const latest = useRef(answers)
+
+  latest.current = answers
+
+  const changeAnswers = (next: Record<string, unknown>) => {
+    if (JSON.stringify(next) === JSON.stringify(latest.current)) return
+
+    latest.current = next
+    change(setAnswers)(next)
+  }
 
   const startOver = () => {
     storage()?.removeItem(key)
@@ -173,7 +191,7 @@ const FieldFormFiller = ({
   const select = 'border-input bg-background h-12 w-full rounded-md border px-3 text-base'
 
   return (
-    <div className='flex flex-col gap-4' data-field-form-filler>
+    <div className='flex flex-col gap-4' data-field-form-filler={ready ? 'ready' : 'loading'}>
       {restoredAt ? (
         <div role='status' className='flex flex-wrap items-center gap-2 rounded-lg border border-amber-300 bg-amber-50 p-3 text-sm text-amber-900' data-testid='field-form-restored'>
           <span className='flex-1'>Restored the answers you hadn&apos;t saved ({timeOf(restoredAt)}).</span>
@@ -215,7 +233,12 @@ const FieldFormFiller = ({
       ) : null}
 
       <div className='bg-backgroundPaper border-divider rounded-lg border p-4 [&_input]:min-h-11 [&_input]:text-base [&_select]:min-h-11 [&_textarea]:text-base'>
-        <FormRenderer schema={schema} answers={answers} onChange={change(setAnswers)} errors={errors} photoSubmissionId={submissionId} defaultSignerName={defaultSignerName} />
+        {/* Mounted once the phone's copy is applied, so the renderer starts from the restored answers. */}
+        {ready ? (
+          <FormRenderer schema={schema} answers={answers} onChange={changeAnswers} errors={errors} photoSubmissionId={submissionId} defaultSignerName={defaultSignerName} />
+        ) : (
+          <p className='text-textSecondary py-6 text-center text-sm'>Loading the form…</p>
+        )}
       </div>
 
       {formError ? (
