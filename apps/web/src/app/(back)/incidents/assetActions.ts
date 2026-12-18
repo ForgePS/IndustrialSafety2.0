@@ -2,11 +2,19 @@
 
 import { revalidatePath } from 'next/cache'
 import { createServiceRoleClient } from '@repo/supabase/server'
+
 import { assetWithinScope } from '@/lib/forgeAssets'
 import { incidentWithinScope } from '@/lib/forgeIncidents'
 import { requireTenantPermission } from '@/lib/forgeTenantAuth'
 
-const getEditableIncident = async (supabase: any, organizationId: string, incidentId: string, userId: string, scope: string | null) => {
+type IncidentAccess = Awaited<ReturnType<typeof requireTenantPermission>>
+
+// Same rule as updateIncident (actions.ts): Draft/Returned under incidents.edit; Submitted only by an approver
+// (incidents.approve); Approved and Closed stay locked. Each within that permission's scope.
+const getEditableIncident = async (supabase: any, access: IncidentAccess, incidentId: string) => {
+  const organizationId = access.activeOrganization.id
+  const userId = access.user.id
+
   const { data: incident, error } = await supabase
     .from('forge_incidents')
     .select('*')
@@ -15,10 +23,23 @@ const getEditableIncident = async (supabase: any, organizationId: string, incide
     .maybeSingle()
 
   if (error || !incident) return { error: 'Incident not found.' }
-  if (!['draft', 'returned'].includes(incident.status)) return { error: 'Equipment can only be changed while the incident is Draft or Returned.' }
 
-  const allowed = await incidentWithinScope({ organizationId, userId, scope, incident })
-  return allowed ? { incident } : { error: 'This incident is outside your edit scope.' }
+  const byApprover = incident.status === 'submitted'
+
+  if (!byApprover && !['draft', 'returned'].includes(incident.status)) {
+    return { error: 'Equipment cannot be changed on an Approved or Closed incident.' }
+  }
+
+  const permission = access.access.effective.find(item => item.permissionKey === (byApprover ? 'incidents.approve' : 'incidents.edit'))
+
+  if (!permission?.allowed) {
+    return { error: byApprover ? 'Only an approver can change equipment on a Submitted incident.' : 'You do not have permission to edit incidents.' }
+  }
+
+  const allowed = await incidentWithinScope({ organizationId, userId, scope: permission.scope, incident })
+
+  
+return allowed ? { incident } : { error: 'This incident is outside your edit scope.' }
 }
 
 const logChange = async ({
@@ -33,6 +54,7 @@ const logChange = async ({
   action: 'linked' | 'unlinked'
 }) => {
   const message = `Asset ${assetNumber} ${action}.`
+
   const [activity, audit] = await Promise.all([
     supabase.from('forge_incident_activity').insert({
       organization_id: organizationId,
@@ -52,24 +74,23 @@ const logChange = async ({
       after_value: action === 'linked' ? { asset_id: assetId, asset_number: assetNumber } : null
     })
   ])
+
   if (activity.error || audit.error) {
     throw new Error('Equipment change succeeded, but its activity history could not be recorded.')
   }
 }
 
 export const linkIncidentAsset = async ({ incidentId, assetNumber }: { incidentId: string; assetNumber: string }) => {
-  const [incidentAccess, assetAccess] = await Promise.all([
-    requireTenantPermission('incidents.edit'),
-    requireTenantPermission('assets_equipment.view')
-  ])
-  const organizationId = incidentAccess.activeOrganization.id
-  if (assetAccess.activeOrganization.id !== organizationId) return { error: 'Organization context changed. Reload and try again.' }
+  const assetAccess = await requireTenantPermission('assets_equipment.view')
+  const organizationId = assetAccess.activeOrganization.id
 
   const number = assetNumber.trim().toUpperCase()
+
   if (!number || number.length > 64) return { error: 'Enter a valid Forge asset number.' }
 
   const supabase = createServiceRoleClient() as any
-  const checked = await getEditableIncident(supabase, organizationId, incidentId, incidentAccess.user.id, incidentAccess.permission.scope)
+  const checked = await getEditableIncident(supabase, assetAccess, incidentId)
+
   if ('error' in checked) return { error: checked.error }
 
   const { data: asset, error: assetError } = await supabase
@@ -96,7 +117,7 @@ export const linkIncidentAsset = async ({ incidentId, assetNumber }: { incidentI
     organization_id: organizationId,
     incident_id: incidentId,
     asset_id: asset.id,
-    linked_by: incidentAccess.user.id
+    linked_by: assetAccess.user.id
   })
 
   if (error?.code === '23505') return { error: 'This asset is already linked to the incident.' }
@@ -104,23 +125,21 @@ export const linkIncidentAsset = async ({ incidentId, assetNumber }: { incidentI
 
   await logChange({
     supabase, organizationId, incidentId, assetId: asset.id,
-    assetNumber: asset.asset_number, userId: incidentAccess.user.id, action: 'linked'
+    assetNumber: asset.asset_number, userId: assetAccess.user.id, action: 'linked'
   })
   revalidatePath('/incidents/' + incidentId)
   revalidatePath('/assets/' + asset.id)
-  return { message: 'Equipment linked to incident.' }
+  
+return { message: 'Equipment linked to incident.' }
 }
 
 export const unlinkIncidentAsset = async ({ incidentId, linkId }: { incidentId: string; linkId: string }) => {
-  const [incidentAccess, assetAccess] = await Promise.all([
-    requireTenantPermission('incidents.edit'),
-    requireTenantPermission('assets_equipment.view')
-  ])
-  const organizationId = incidentAccess.activeOrganization.id
-  if (assetAccess.activeOrganization.id !== organizationId) return { error: 'Organization context changed. Reload and try again.' }
+  const assetAccess = await requireTenantPermission('assets_equipment.view')
+  const organizationId = assetAccess.activeOrganization.id
 
   const supabase = createServiceRoleClient() as any
-  const checked = await getEditableIncident(supabase, organizationId, incidentId, incidentAccess.user.id, incidentAccess.permission.scope)
+  const checked = await getEditableIncident(supabase, assetAccess, incidentId)
+
   if ('error' in checked) return { error: checked.error }
 
   const { data: link } = await supabase.from('forge_incident_assets')
@@ -129,6 +148,7 @@ export const unlinkIncidentAsset = async ({ incidentId, linkId }: { incidentId: 
     .eq('incident_id', incidentId)
     .eq('id', linkId)
     .maybeSingle()
+
   if (!link) return { error: 'Equipment link not found.' }
 
   const { data: asset } = await supabase.from('forge_assets')
@@ -148,13 +168,15 @@ export const unlinkIncidentAsset = async ({ incidentId, linkId }: { incidentId: 
     .eq('id', linkId)
     .select('id')
     .maybeSingle()
+
   if (error || !deleted) return { error: 'Unable to remove equipment link.' }
 
   await logChange({
     supabase, organizationId, incidentId, assetId: asset.id,
-    assetNumber: asset.asset_number, userId: incidentAccess.user.id, action: 'unlinked'
+    assetNumber: asset.asset_number, userId: assetAccess.user.id, action: 'unlinked'
   })
   revalidatePath('/incidents/' + incidentId)
   revalidatePath('/assets/' + asset.id)
-  return { message: 'Equipment link removed.' }
+  
+return { message: 'Equipment link removed.' }
 }

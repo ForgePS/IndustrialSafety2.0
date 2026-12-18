@@ -11,7 +11,9 @@ import { DRUG_ALCOHOL_CONSENT_REQUIRED, DRUG_ALCOHOL_INCIDENT_TYPE, reasonableSu
 import { createRecordLink } from '@/lib/forgeRecordLinks'
 import { createRisk } from '@/lib/forgeRiskRegister'
 import { personnelRecordWithinScope } from '@/lib/forgeScope'
+import { getEffectiveTenantAccess } from '@/lib/forgeEffectiveAccess'
 import { requireTenantPermission } from '@/lib/forgeTenantAuth'
+import { getTenantContext } from '@/lib/forgeTenantContext'
 
 export type IncidentFormValues = Record<string, string | boolean | null>
 
@@ -354,7 +356,11 @@ export const updateIncident = async ({
   drugAlcoholConsents?: unknown
   reasonableSuspicion?: unknown
 }) => {
-  const context = await requireTenantPermission('incidents.edit')
+  const tenant = await getTenantContext()
+
+  if (!tenant.user || !tenant.activeOrganization) return { error: 'Sign in to a company to edit incidents.' }
+
+  const context = { user: tenant.user, activeOrganization: tenant.activeOrganization }
   const organizationId = context.activeOrganization.id
   const validation = await validateConfiguredForm({ organizationId, values })
 
@@ -371,14 +377,25 @@ export const updateIncident = async ({
 
   if (!before) return { error: 'Incident not found.' }
 
-  if (!['draft','returned'].includes(before.status)) {
-    return { error: 'Only Draft or Returned incidents can be edited.' }
+  // Draft and Returned incidents are edited under incidents.edit. Once Submitted, only an approver
+  // (incidents.approve, within its scope) may correct the details before approving. Approved and Closed stay locked.
+  const byApprover = before.status === 'submitted'
+
+  if (!byApprover && !['draft','returned'].includes(before.status)) {
+    return { error: 'Approved and Closed incidents cannot be edited.' }
+  }
+
+  const access = await getEffectiveTenantAccess({ organizationId, userId: context.user.id })
+  const permission = access.effective.find(item => item.permissionKey === (byApprover ? 'incidents.approve' : 'incidents.edit'))
+
+  if (!permission?.allowed) {
+    return { error: byApprover ? 'Only an approver can edit a Submitted incident.' : 'You do not have permission to edit incidents.' }
   }
 
   const allowed = await incidentWithinScope({
     organizationId,
     userId: context.user.id,
-    scope: context.permission.scope,
+    scope: permission.scope,
     incident: before
   })
 
@@ -417,7 +434,7 @@ export const updateIncident = async ({
   const afterAllowed = await incidentWithinScope({
     organizationId,
     userId: context.user.id,
-    scope: context.permission.scope,
+    scope: permission.scope,
     incident: {
       ...before,
       location_id: payload.location_id,
@@ -453,7 +470,7 @@ export const updateIncident = async ({
     incidentId,
     actorUserId: context.user.id,
     activityType: 'updated',
-    message: 'Incident details updated.'
+    message: byApprover ? 'Incident details updated by an approver while Submitted.' : 'Incident details updated.'
   })
 
   await writeAudit({
