@@ -13,7 +13,7 @@ import { useRun } from '@/components/messaging/useRun'
 import type { PickerPerson, ThreadView } from '@/lib/forgeMessagingServer'
 
 /** Port slice 26: mute, leave, and for a group's owner edit and close. The database checks each one again. */
-const ThreadControls = ({ view, userId, onChange }: { view: ThreadView; userId: string; onChange: () => void }) => {
+const ThreadControls = ({ view, userId, onChange, listHref = '/messaging' }: { view: ThreadView; userId: string; onChange: () => void; listHref?: string }) => {
   const router = useRouter()
   const [dialog, setDialog] = useState<'edit' | 'leave' | 'close' | null>(null)
   const [title, setTitle] = useState('')
@@ -43,7 +43,7 @@ const ThreadControls = ({ view, userId, onChange }: { view: ThreadView; userId: 
 
     return run(
       () => (dialog === 'leave' ? leaveThread(view.id) : closeThread(view.id)),
-      () => router.push('/messaging')
+      () => router.push(listHref)
     )
   }
 

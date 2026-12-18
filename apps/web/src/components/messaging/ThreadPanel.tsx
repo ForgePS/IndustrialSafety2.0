@@ -19,7 +19,7 @@ import type { ThreadMessage, ThreadView } from '@/lib/forgeMessagingServer'
 type Outgoing = { key: string; draft: Draft; state: 'sending' | 'sent' | 'failed'; seq?: number; error?: string; rejected?: boolean }
 
 /** Port slice 26: one conversation. See useThread for how it stays up to date. */
-const ThreadPanel = ({ initial, userId, timeZone }: { initial: ThreadView; userId: string; timeZone: string }) => {
+const ThreadPanel = ({ initial, userId, timeZone, listHref = '/messaging' }: { initial: ThreadView; userId: string; timeZone: string; listHref?: string }) => {
   const router = useRouter()
   const { view, messages, earlier, loadingEarlier, lost, polls, lose, poll, loadEarlier } = useThread(initial)
   const [draft, setDraft] = useState<Draft>(EMPTY_DRAFT)
@@ -205,7 +205,7 @@ const ThreadPanel = ({ initial, userId, timeZone }: { initial: ThreadView; userI
             </details>
           ) : null}
         </div>
-        <ThreadControls view={view} userId={userId} onChange={() => void poll()} />
+        <ThreadControls view={view} userId={userId} onChange={() => void poll()} listHref={listHref} />
       </div>
       <div
         ref={box}
