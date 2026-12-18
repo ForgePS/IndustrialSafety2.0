@@ -50,13 +50,13 @@ export const FIELD_QUICK_ACTIONS: FieldLink[] = [
   { key: 'forms', label: 'Forms', description: 'Fill out a form', href: '/forms', moduleRoute: '/forms', permission: 'forms.submit' },
   { key: 'training', label: 'My training', href: '/my-training', moduleRoute: '/my-training' },
   { key: 'permits', label: 'Permits', href: '/permits', moduleRoute: '/permits' },
-  { key: 'sanitation', label: 'Sanitation', href: '/sanitation', moduleRoute: '/sanitation' },
-  { key: 'sds', label: 'SDS / chemicals', href: '/chemicals', moduleRoute: '/chemicals' },
-  { key: 'supplies', label: 'Safety supplies', href: '/supplies', moduleRoute: '/supplies', permission: 'supplies.request' },
-  { key: 'fleet', label: 'Fleet / DVIR', href: '/fleet', moduleRoute: '/fleet' },
-  { key: 'forklifts', label: 'Forklifts', href: '/forklifts', moduleRoute: '/forklifts' },
-  { key: 'emergency', label: 'Emergency', href: '/emergency', moduleRoute: '/emergency' },
-  { key: 'messages', label: 'Messages', href: '/messaging', moduleRoute: '/messaging' }
+  { key: 'sanitation', label: 'Sanitation', href: '/field/sanitation', moduleRoute: '/sanitation' },
+  { key: 'sds', label: 'SDS / chemicals', href: '/field/sds', moduleRoute: '/chemicals' },
+  { key: 'supplies', label: 'Safety supplies', href: '/field/supplies', moduleRoute: null, permission: 'supplies.request' },
+  { key: 'fleet', label: 'Fleet / DVIR', href: '/field/fleet', moduleRoute: '/fleet' },
+  { key: 'forklifts', label: 'Forklifts', href: '/field/forklifts', moduleRoute: '/forklifts' },
+  { key: 'emergency', label: 'Emergency', href: '/field/emergency', moduleRoute: null },
+  { key: 'messages', label: 'Messages', href: '/field/messages', moduleRoute: '/messaging' }
 ]
 
 /** The Report tab's choices. Equipment problems go through the equipment's QR code (slice 10), so the issue lands on it. */

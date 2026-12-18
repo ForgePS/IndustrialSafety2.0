@@ -132,7 +132,7 @@ These are product requirements that should be delivered after or alongside parit
 - Email/SMS dispatch
 - Calendar/reminders
 - QR/scan services
-- Field app (phone-first screens at `/field`): plan in docs/PORT_FIELD_APP_PLAN.md; F1 (frame, Home, My Work, Scan, Report, Me, `field.access`) built, docs/PORT_F1_FIELD_SHELL.md; F2 (scan pages in the Field app, flashlight and camera picker, equipment list and page with out of service / return to service, location overview) built, docs/PORT_F2_FIELD_SCAN.md; F3–F8 to come
+- Field app (phone-first screens at `/field`): plan in docs/PORT_FIELD_APP_PLAN.md; F1 (frame, Home, My Work, Scan, Report, Me, `field.access`) built, docs/PORT_F1_FIELD_SHELL.md; F2 (scan pages in the Field app, flashlight and camera picker, equipment list and page with out of service / return to service, location overview) built, docs/PORT_F2_FIELD_SCAN.md; F6 (emergency with plant emergency numbers, messages, SDS, fleet DVIR, forklift checks, safety supplies, sanitation, My records) built, docs/PORT_F6_FIELD_OPS.md; F3–F5 and F7–F8 to come
 - Document control
 - Training/qualification checks
 - Reporting/analytics

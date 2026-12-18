@@ -78,6 +78,10 @@ const FieldMe = async () => {
         <FieldCompanySwitch organizations={session.organizations.map(org => ({ id: org.id, name: org.name }))} activeId={session.organizationId} />
         <p className='text-textSecondary text-sm'>Choose which location&apos;s work you see with the location at the top of the screen.</p>
         <div className='border-divider overflow-hidden rounded-lg border'>
+          <Link href='/field/me/records' className={row} data-testid='field-my-records'>
+            <span className='text-textPrimary flex-1 font-semibold'>My records</span>
+            <TbChevronRight className='text-textSecondary text-xl' aria-hidden />
+          </Link>
           <Link href='/my-profile' className={row}>
             <span className='text-textPrimary flex-1 font-semibold'>My profile and password</span>
             <TbChevronRight className='text-textSecondary text-xl' aria-hidden />
