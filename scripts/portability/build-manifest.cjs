@@ -2,8 +2,12 @@
 // Builds integration/manifest.json: what this 2.0 release adds to 1.0 (modules, permissions, menu
 // entries, routes). 1.0 reads it at deploy time to register them (docs/INTEGRATION_2X_INTO_1X_PLAN.md).
 //
-//   node scripts/portability/build-manifest.cjs           write the manifest
-//   node scripts/portability/build-manifest.cjs --check   fail if the committed manifest is out of date
+//   node scripts/portability/build-manifest.cjs                write integration/manifest.json
+//   node scripts/portability/build-manifest.cjs --out <file>   write it somewhere else
+//
+// The manifest is a release artifact, not a committed file: it is built from the release's own migrations
+// and routes when the release is built (git-ignored here). CI builds it on every pull request and uploads it,
+// so a build failure (such as a cron route with no scheduled job) still fails the pull request.
 //
 // Needs a database with all migrations applied (local Supabase, or SUPABASE_DB_URL in CI). Registry
 // rows come from migrations only; seed data (tenants, demo records) is never read.
@@ -12,9 +16,9 @@ const path = require('path')
 const { query } = require('./db.cjs')
 
 const root = path.resolve(__dirname, '..', '..')
-const manifestPath = path.join(root, 'integration', 'manifest.json')
+const outIndex = process.argv.indexOf('--out')
+const manifestPath = outIndex === -1 ? path.join(root, 'integration', 'manifest.json') : path.resolve(process.argv[outIndex + 1])
 const appDir = path.join(root, 'apps', 'web', 'src', 'app')
-const check = process.argv.includes('--check')
 
 // json_agg separates elements with newlines, which would split the psql row; JSON text never holds
 // a raw newline (strings escape it), so removing them is safe.
@@ -104,17 +108,6 @@ const manifest = {
 
 const text = JSON.stringify(manifest, null, 2) + '\n'
 
-if (check) {
-  const current = fs.existsSync(manifestPath) ? fs.readFileSync(manifestPath, 'utf8').replace(/\r\n/g, '\n') : ''
-
-  if (current !== text) {
-    console.error('integration/manifest.json is out of date. Run: node scripts/portability/build-manifest.cjs')
-    process.exit(1)
-  }
-
-  console.log('integration/manifest.json is up to date.')
-} else {
-  fs.mkdirSync(path.dirname(manifestPath), { recursive: true })
-  fs.writeFileSync(manifestPath, text)
-  console.log(`wrote integration/manifest.json: ${features.length} modules/features, ${permissions.length} permissions, ${navigation.length} menu entries, ${routes.pages.length} pages, ${routes.api.length} API routes`)
-}
+fs.mkdirSync(path.dirname(manifestPath), { recursive: true })
+fs.writeFileSync(manifestPath, text)
+console.log(`wrote ${path.relative(root, manifestPath)}: ${features.length} modules/features, ${permissions.length} permissions, ${navigation.length} menu entries, ${routes.pages.length} pages, ${routes.api.length} API routes`)

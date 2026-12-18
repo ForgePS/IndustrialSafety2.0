@@ -55,7 +55,7 @@ There is no new table, permission or migration. The screens call the full site's
     - the answers;
     - a link to the full site for signing, printing, editing and history.
   - **Who can open it:** the person who can edit it, or anyone with `forms.view` whose scope covers it, as on the full site. Otherwise 404.
-- **Form QR codes and linked forms:** `fieldFormHrefFor` maps the full site's form links (`/forms/fill/<id>`, `/forms/submissions/<id>/edit`) to these screens. The scan menu in the Field frame is F2's (PR #114). It should pass its form actions through `fieldFormHrefFor` once both are merged (see "Not yet").
+- **Form QR codes and linked forms:** a form QR code, and a form linked to an equipment or location code, open the scan menu (slice 10). In the Field app, F2's `fieldScanActions` now sends their **Fill out** actions to `/field/forms/<form>` through `fieldFormHrefFor`. This needs the Forms module and `forms.submit`; without them the action keeps the full-site link. `fieldFormHrefFor` maps the full site's form links (`/forms/fill/<id>`, `/forms/submissions/<id>/edit`) to these screens.
 
 ### Ready for offline (F7)
 
@@ -86,13 +86,14 @@ F7 queues form saves. F5 leaves two things in place for that:
   - Someone else's assignment is 404.
   - The certificate link opens the full site's certificate page.
 
-## Changes to F1
+## Changes to F1 and F2
 
 - Home's **Forms** quick action opens `/field/forms`. **My training** opens `/field/training`, and now also needs `my_training.view`.
 - **My Work:**
   - A form opens `/field/forms/<form>?assignment=<id>`, or its draft at `/field/forms/submissions/<id>`.
   - Training opens `/field/training/<id>`.
 - **Me:** Training's "Assigned to me" opens `/field/training`.
+- **Scan menu (F2):** in the Field app, **Fill out** actions open `/field/forms/<form>`.
 
 ## Changes from 1.0
 
@@ -104,7 +105,6 @@ F7 queues form saves. F5 leaves two things in place for that:
 ## Not yet
 
 - **Offline:** filling and queueing with no signal, and caching forms for offline, are F7. What's here is kept on the phone but needs a connection to save.
-- **Scan menu form links:** F2 (PR #114) shows the scan menu in the Field frame. Its form actions still open `/forms/fill/<id>`. After F2 and F5 are both on main, `fieldScanActions` should map them with `fieldFormHrefFor`. It is a one-line change in F2's code, left out here so the two slices don't touch the same function.
 - **Signing on the phone:** signing as supervisor or EHS Director, and sending sign links, stay on the full site. A signer reached by a sign link already gets the phone-friendly `/sign/<token>` page.
 - **Division default:** the Field app has no division preference (see F1), so division starts empty.
 
@@ -120,7 +120,7 @@ F7 queues form saves. F5 leaves two things in place for that:
 - **Pages:** `apps/web/src/app/field/forms/` (list, `[id]` fill, `submissions/[id]`) and `apps/web/src/app/field/training/` (list, `[id]` course).
 - **Components:** `apps/web/src/components/field/FieldFormFiller.tsx` (renderer, phone copy, Save draft / Submit) and `FieldUnavailable.tsx`.
 - **Full site:** `apps/web/src/app/(back)/forms/submissionActions.ts`, where a resent new submission is not stored twice.
-- **F1:** `forgeFieldRules.ts` (quick actions), `forgeField.ts` (My Work links) and `field/me/page.tsx`.
+- **F1 / F2:** `forgeFieldRules.ts` (quick actions, and form actions in `fieldScanActions`), `forgeField.ts` (My Work links) and `field/me/page.tsx`.
 
 ## Tests
 
@@ -132,6 +132,6 @@ SMOKE_BASE_URL=http://localhost:3000 npx playwright test apps/web/tests/field-f5
 
 | File | What |
 | --- | --- |
-| `tests/field-f5-rules.test.cjs` | Paths and the full-site link mapping; search; the location filter; categories; the save request surviving a queue; the phone copy's key, reading, expiry and server-newer rule; empty forms; the default location; training groups; F1's links. |
+| `tests/field-f5-rules.test.cjs` | Paths and the full-site link mapping; search; the location filter; categories; the save request surviving a queue; scanned form actions; the phone copy's key, reading, expiry and server-newer rule; empty forms; the default location; training groups; F1's links. |
 | `tests/field-f5-forms-training-db.cjs` | Anonymous callers and members get no submissions directly and can't write them. A resent submission id is refused. Published versions can't change. Members can't record training progress, attempts or completions, or complete their own assignment. The employee role and the standard-user template have `field.access`, `forms.submit`, `forms.view` and `my_training.view`. |
 | `tests/field-f5-forms-training.spec.cjs` | As the employee on an iPhone: Home's links; search. Filling a form: kept across a reload, the Field location filled in, No without a note refused, the conditional question, signature and employee number, then Needs signature, with the record checked in the database. An assigned form: draft, My Work opens the draft, submit completes the assignment. A missing submission is 404. Training: overdue in the list and in My Work, section and quiz completed, then listed as Completed. Someone else's assignment is 404. On a tablet: the rail layout. With `forms.submit` denied: Forms is unavailable and its quick action is gone. |

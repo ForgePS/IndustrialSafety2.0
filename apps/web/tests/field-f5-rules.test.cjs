@@ -139,6 +139,20 @@ test('training: overdue first, then to do by due date, then recently completed',
   assert.deepEqual(groups.done.map(row => row.id), ['6', '5'])
 })
 
+test('in the Field app, a scanned form opens the Field form screen', () => {
+  const view = (routes, permissions) => ({ moduleRoutes: new Set(routes), permissions: new Set(permissions) })
+  const menu = () => [
+    { id: 'fill_form', label: 'Fill out: Pre-use', description: 'Opens the form in Forge. Requires sign-in.', href: `/forms/fill/${T}` },
+    { id: 'history', label: 'History', description: 'x', href: '/assets/a1/history' }
+  ]
+  const actions = field.fieldScanActions(menu(), { type: 'form', id: T }, view(['/forms'], ['forms.submit']))
+
+  assert.equal(actions[0].href, `/field/forms/${T}`)
+  assert.equal(actions[1].href, '/assets/a1/history', 'other actions are left alone')
+  assert.equal(field.fieldScanActions(menu(), { type: 'form', id: T }, view(['/forms'], []))[0].href, `/forms/fill/${T}`, 'without forms.submit')
+  assert.equal(field.fieldScanActions(menu(), { type: 'form', id: T }, view([], ['forms.submit']))[0].href, `/forms/fill/${T}`, 'without the module')
+})
+
 test('F1 links now open the Field screens', () => {
   const view = (routes, permissions) => ({ moduleRoutes: new Set(routes), permissions: new Set(permissions) })
   const forms = field.FIELD_QUICK_ACTIONS.find(link => link.key === 'forms')

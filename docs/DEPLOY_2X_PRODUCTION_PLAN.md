@@ -100,7 +100,7 @@ New workflow `deploy-2x.yml`, using GitHub OIDC to a deploy role scoped to the V
 - **`development`:** runs automatically on merge to main.
 - **`production`:** needs a reviewer's approval.
 
-**Steps:** build the image → push it to ECR, tagged with the git sha → run the migrator task → update the service → wait until it is stable → smoke test `/v2/api/health` and the sign-in redirect.
+**Steps:** build the image → build the integration manifest (`node scripts/portability/build-manifest.cjs` against a database with the release's migrations applied) and store it with the release, tagged with the git sha → push the image to ECR, tagged with the git sha → run the migrator task → update the service → wait until it is stable → smoke test `/v2/api/health` and the sign-in redirect.
 
 ## Work in this repo before any of it
 

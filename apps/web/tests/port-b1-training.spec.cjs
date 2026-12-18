@@ -177,3 +177,43 @@ test('archive and reactivate a course', async ({ page }) => {
   await expect(page.getByTestId('course-archived')).toHaveCount(0)
   expect((await get('forge_training_courses', `id=eq.${seeded.course.id}&select=is_active`)).is_active).toBe(true)
 })
+
+test('a long assignment list shows 100 rows and grows on request', async ({ page }) => {
+  const bulk = await post('forge_training_courses', { organization_id: ORG, title: `B1 Bulk ${RUN}`, validity_months: 12, created_by: ADMIN, updated_by: ADMIN })
+  const people = await rest('/rest/v1/forge_personnel', {
+    method: 'POST',
+    body: Array.from({ length: 105 }, (_, index) => ({
+      organization_id: ORG, first_name: 'Bulk', last_name: `B1 ${RUN} ${index}`, employee_number: `B1BULK-${RUN}-${index}`,
+      employment_status: 'active', employment_type: 'full_time', created_by: ADMIN, updated_by: ADMIN
+    }))
+  })
+
+  try {
+    await rest('/rest/v1/forge_training_assignments', {
+      method: 'POST',
+      body: people.map(person => ({ organization_id: ORG, course_id: bulk.id, personnel_id: person.id, status: 'assigned', due_date: daysAgo(-30), assigned_by: ADMIN }))
+    })
+
+    await login(page, 'admin@forge2.local')
+    await open(page, '/training?course=' + bulk.id)
+
+    const rows = page.locator('[data-assignment-row]')
+    const more = page.getByTestId('assignments-show-more')
+
+    await expect(page.locator('[data-assignments-count]')).toHaveText('105 assignments')
+    await expect(rows).toHaveCount(100)
+    await expect(more).toContainText('Showing 100 of 105')
+    await more.getByRole('button', { name: 'Show 5 more' }).click()
+    await expect(rows).toHaveCount(105)
+    await expect(more).toHaveCount(0)
+
+    // A narrower filter starts again from the first rows.
+    await page.getByLabel('Search assignments').fill(`B1BULK-${RUN}-10`)
+    await expect(rows).toHaveCount(6) // -10 and -100 to -104
+    await expect(more).toHaveCount(0)
+  } finally {
+    await rest(`/rest/v1/forge_training_assignments?course_id=eq.${bulk.id}`, { method: 'DELETE' }).catch(() => {})
+    await rest(`/rest/v1/forge_training_courses?id=eq.${bulk.id}`, { method: 'DELETE' }).catch(() => {})
+    await rest(`/rest/v1/forge_personnel?employee_number=like.B1BULK-${RUN}-*`, { method: 'DELETE' }).catch(() => {})
+  }
+})

@@ -1,3 +1,5 @@
+import { fieldFormHrefFor } from './forgeFieldFormsRules.ts'
+
 /**
  * Field slice F1 (docs/PORT_F1_FIELD_SHELL.md): the rules of the Field app's frame, Home and My Work. Pure, so the
  * tests can load them without a server.
@@ -27,6 +29,9 @@ export const activeFieldTab = (pathname: string): FieldTab['key'] | null => {
   if (path === FIELD_HOME) return 'home'
 
   for (const tab of FIELD_TABS) if (tab.key !== 'home' && (path === tab.href || path.startsWith(tab.href + '/'))) return tab.key
+
+  // F2: a scanned code's pages, equipment and locations are reached by scanning.
+  if (/^(\/scan|\/field\/equipment|\/field\/location)(\/|$)/.test(path)) return 'scan'
 
   return null
 }
@@ -250,3 +255,89 @@ export const currentCertifications = (rows: CertificationRow[], todayIso: string
     })
     .sort((a, b) => ['expired', 'expiring', 'valid', 'no_expiry'].indexOf(a.state) - ['expired', 'expiring', 'valid', 'no_expiry'].indexOf(b.state) || a.title.localeCompare(b.title))
 }
+
+// ---------------------------------------------------------------------------------------------------------------------
+// Scan (F2)
+// ---------------------------------------------------------------------------------------------------------------------
+
+type FieldScanAction = { id: string; label: string; description: string; href?: string; locked?: 'identify' | 'sign_in' }
+
+/**
+ * Field slice F2: the scan menu as the Field app shows it to a signed-in member. Equipment opens its Field page
+ * instead of the full asset record; a location gets its Field overview. Everything else is unchanged.
+ */
+export const fieldScanActions = <A extends FieldScanAction>(
+  actions: A[],
+  target: { type: string; id: string; locationId?: string | null },
+  view: FieldAccessView
+): A[] => {
+  const mayOpenAssets = view.moduleRoutes.has('/assets') && view.permissions.has('assets_equipment.view')
+
+  // F5: a form QR code or a form linked to the code opens the Field form screen.
+  const mayFillForms = view.moduleRoutes.has('/forms') && view.permissions.has('forms.submit')
+
+  const rewritten = actions.map(action =>
+    action.id === 'open_record' && target.type === 'asset' && mayOpenAssets
+      ? { ...action, label: 'Equipment details', description: 'Status, inspections, open issues and service history.', href: fieldEquipmentPath(target.id) }
+      : action.id === 'fill_form' && action.href && mayFillForms
+        ? { ...action, description: 'Opens the form here.', href: fieldFormHrefFor(action.href) }
+        : action
+  )
+
+  if (target.type === 'location' && target.locationId) {
+    rewritten.push({ id: 'open_record', label: 'Location overview', description: 'Open work, permits, lockouts and equipment here.', href: fieldLocationPath(target.locationId) } as A)
+  }
+
+  return rewritten
+}
+
+export const fieldEquipmentPath = (assetId: string) => `/field/equipment/${assetId}`
+export const fieldLocationPath = (locationId: string) => `/field/location/${locationId}`
+
+// ---------------------------------------------------------------------------------------------------------------------
+// Equipment (F2)
+// ---------------------------------------------------------------------------------------------------------------------
+
+export const EQUIPMENT_STATUS_LABELS: Record<string, string> = {
+  active: 'In service',
+  out_of_service: 'Out of service',
+  maintenance: 'In maintenance',
+  reserved: 'Reserved',
+  retired: 'Retired'
+}
+
+/** Which service change the equipment page offers: out of service from in service, back from out of service; none when retired or otherwise. */
+export const serviceChangeFor = (status: string | null | undefined): 'out_of_service' | 'active' | null =>
+  status === 'out_of_service' ? 'active' : status === 'active' || status === 'maintenance' || status === 'reserved' ? 'out_of_service' : null
+
+/** Taking equipment out of service needs a reason (as on the scan menu); returning it doesn't. */
+export const validateServiceChange = (to: string, reason: string | null | undefined) => {
+  if (to !== 'out_of_service' && to !== 'active') return 'Choose out of service or return to service.'
+  if (to === 'out_of_service' && !String(reason || '').trim()) return 'Say why it is out of service.'
+  if (String(reason || '').length > 500) return 'Keep the reason under 500 characters.'
+
+  return null
+}
+
+/** Search on the equipment list: number, name, serial or type, any order of words, case ignored. */
+export const matchesEquipmentSearch = (
+  asset: { asset_number?: string | null; name?: string | null; serial_number?: string | null; asset_type?: string | null },
+  query: string | null | undefined
+) => {
+  const words = String(query || '')
+    .toLowerCase()
+    .split(/\s+/)
+    .filter(Boolean)
+
+  if (!words.length) return true
+
+  const haystack = [asset.asset_number, asset.name, asset.serial_number, asset.asset_type].filter(Boolean).join(' ').toLowerCase()
+
+  return words.every(word => haystack.includes(word))
+}
+
+/** Out of service first, then by number. */
+export const compareEquipment = (a: { status?: string | null; asset_number?: string | null; name?: string | null }, b: typeof a) =>
+  Number(b.status === 'out_of_service') - Number(a.status === 'out_of_service') ||
+  String(a.asset_number || '').localeCompare(String(b.asset_number || ''), undefined, { numeric: true }) ||
+  String(a.name || '').localeCompare(String(b.name || ''))
