@@ -50,7 +50,7 @@ A guided way to build a JSA / JHA. It's a new feature, not a port: Industrial 1.
 | Generator page and editor | `apps/web/src/app/(back)/jsas/generate/` |
 | Print / PDF view | `apps/web/src/app/(back)/jsas/[id]/print/page.tsx` |
 | AI prompt `jsa.hazard_suggest@1` | `apps/web/src/lib/forgeAiPrompts.ts` |
-| Migration | `apps/web/supabase/migrations/20261115150000_forge_jsa_generator.sql` |
+| Migration | `apps/web/supabase/migrations/20270127100000_forge_jsa_generator.sql` |
 
 ### Task library
 
