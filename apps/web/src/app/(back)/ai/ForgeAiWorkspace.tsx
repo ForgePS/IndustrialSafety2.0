@@ -35,6 +35,7 @@ import {
   saveForgeAiFeedback,
   setForgeAiConversationPinned
 } from './conversationActions'
+import { appPath } from '@/lib/appPath'
 
 type Conversation = {
   id: string
@@ -165,7 +166,7 @@ const ForgeAiWorkspace = ({
     setPending(true)
 
     try {
-      const response = await fetch('/api/forge-ai/chat', {
+      const response = await fetch(appPath('/api/forge-ai/chat'), {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
