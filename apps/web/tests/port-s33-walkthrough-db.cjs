@@ -118,6 +118,7 @@ async function main() {
   if (!API_URL || !SERVICE_ROLE_KEY || !ANON_KEY) throw new Error('Set the Supabase URL and keys (see docs/LOCAL_DEVELOPMENT.md).')
   const user = await signIn('user@forge2.local')
   const before = psql(`select row_to_json(s) from public.forge_walkthrough_settings s where organization_id = '${OTHER_ORG}';`).trim()
+  const beforeOrg = psql(`select row_to_json(s) from public.forge_walkthrough_settings s where organization_id = '${ORG}';`).trim()
 
   try {
     // Settings: one step, fields left out keep their value, limits held
@@ -284,6 +285,7 @@ async function main() {
           delete from public.forge_walkthrough_rate_limits where bucket_key in ('${sha(TAG + 'visitor')}', '${sha(TAG + 'busy')}', '${sha(TAG + 'other visitor')}', '${sha(TAG + 'pin')}');
           update public.forge_walkthrough_settings set enabled = true where organization_id = '${ORG}';`)
     if (!before) psql(`delete from public.forge_walkthrough_settings where organization_id = '${OTHER_ORG}';`)
+    if (!beforeOrg) psql(`delete from public.forge_walkthrough_settings where organization_id = '${ORG}';`)
   }
 
   console.log('\nport-s33 walkthrough database checks passed')
