@@ -132,7 +132,7 @@ These are product requirements that should be delivered after or alongside parit
 - Email/SMS dispatch
 - Calendar/reminders
 - QR/scan services
-- Field app (phone-first screens at `/field`): plan in docs/PORT_FIELD_APP_PLAN.md; F1 (frame, Home, My Work, Scan, Report, Me, `field.access`) built, docs/PORT_F1_FIELD_SHELL.md; F2–F8 to come
+- Field app (phone-first screens at `/field`): plan in docs/PORT_FIELD_APP_PLAN.md; F1 (frame, Home, My Work, Scan, Report, Me, `field.access`) built, docs/PORT_F1_FIELD_SHELL.md; F5 (forms: library, assigned, fill with drafts kept on the phone, submit; training: my assignments and the course player) built, docs/PORT_F5_FIELD_FORMS_TRAINING.md; F2–F4 and F6–F8 to come
 - Document control
 - Training/qualification checks
 - Reporting/analytics

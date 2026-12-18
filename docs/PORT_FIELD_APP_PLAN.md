@@ -1,6 +1,6 @@
 # Field app plan: Forge Safety field version in 2.0
 
-**Status:** plan approved. F1 built ([PORT_F1_FIELD_SHELL.md](PORT_F1_FIELD_SHELL.md)). **Written:** 2026-12-17.
+**Status:** plan approved. F1 built ([PORT_F1_FIELD_SHELL.md](PORT_F1_FIELD_SHELL.md)). F5 built ([PORT_F5_FIELD_FORMS_TRAINING.md](PORT_F5_FIELD_FORMS_TRAINING.md)). **Written:** 2026-12-17.
 
 1.0 had a separate phone app for people on the floor: "Forge Safety - Field Version" (`legacy/forge-platform/apps/field-web`). 2.0 has no equivalent. 2.0 is a superset of 1.0, so this is a parity blocker. The parity matrix also requires every module to "work cleanly on field/mobile" before it can reach VALIDATED.
 
