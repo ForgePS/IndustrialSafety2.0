@@ -2,7 +2,7 @@
   "product": "forge-industrial-safety-2.0",
   "version": "2.0.0",
   "basePath": "/v2",
-  "schemaVersion": "20270125100000",
+  "schemaVersion": "20270126100000",
   "database": {
     "schema": "forge2",
     "ledger": "forge2.schema_migrations"
@@ -6271,6 +6271,9 @@
       "/environmental/waste/new",
       "/field",
       "/field/alerts",
+      "/field/equipment",
+      "/field/equipment/[id]",
+      "/field/location/[id]",
       "/field/me",
       "/field/report",
       "/field/scan",
