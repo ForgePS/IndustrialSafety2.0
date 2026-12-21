@@ -67,7 +67,7 @@ const PerformancePage = async ({ searchParams }: { searchParams: Promise<Record<
         ) : null}
       </div>
 
-      <form method='get' action='/analytics/performance' className='print:hidden' data-testid='performance-form'>
+      <form method='get' action={appPath('/analytics/performance')} className='print:hidden' data-testid='performance-form'>
         <Card>
           <CardContent className='flex flex-col gap-4 p-4'>
             <div className='grid gap-3 sm:grid-cols-2 lg:grid-cols-5'>

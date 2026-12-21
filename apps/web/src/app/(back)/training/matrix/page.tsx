@@ -63,7 +63,7 @@ const TrainingMatrixPage = async ({ searchParams }: { searchParams: Promise<Reco
 
       <Card>
         <CardContent className='p-5'>
-          <form method='get' action='/training/matrix' className='grid gap-4 md:grid-cols-[1fr_220px_auto] md:items-end'>
+          <form method='get' action={appPath('/training/matrix')} className='grid gap-4 md:grid-cols-[1fr_220px_auto] md:items-end'>
             <label className='flex flex-col gap-2 text-sm'>
               <span className='text-textSecondary'>Group</span>
               <select name='group' defaultValue={groupId || ''} className='border-input bg-card text-textSecondary h-[38px] rounded-md border px-3'>

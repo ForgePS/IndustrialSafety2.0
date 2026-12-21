@@ -93,7 +93,7 @@ const PrintJsaPage = async ({
           Back to JSA
         </Link>
         {detail.executions.length ? (
-          <form className='flex items-center gap-2' action=''>
+          <form className='flex items-center gap-2'>
             <label htmlFor='execution' className='text-textSecondary'>
               Sign-off sheet for
             </label>
