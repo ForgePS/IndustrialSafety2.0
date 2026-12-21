@@ -13,7 +13,7 @@ import PeoplePicker from '@/components/messaging/PeoplePicker'
 import type { PickerPerson } from '@/lib/forgeMessagingServer'
 
 /** Port slice 26: start a direct conversation (or open the one that exists) or a group. */
-const NewConversation = () => {
+const NewConversation = ({ threadHref = '/messaging/t/' }: { threadHref?: string }) => {
   const router = useRouter()
   const [open, setOpen] = useState(false)
   const [type, setType] = useState<'direct' | 'group'>('direct')
@@ -28,7 +28,7 @@ const NewConversation = () => {
 
       if (!result.id) return void toast('error', result.error || 'The conversation could not be started.')
       setOpen(false)
-      router.push('/messaging/t/' + result.id)
+      router.push(threadHref + result.id)
     })
 
   return (
