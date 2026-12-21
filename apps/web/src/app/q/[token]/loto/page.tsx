@@ -12,6 +12,8 @@ import { loadScanQr, recordScanEvent, resolveScanViewer } from '@/lib/forgeScanC
 export const dynamic = 'force-dynamic'
 export const metadata: Metadata = { title: 'LOTO Procedures', robots: { index: false, follow: false } }
 
+const LOTO_STATUS_LABELS: Record<string, string> = { draft: 'Draft', review: 'In review', approved: 'Approved', retired: 'Retired' }
+
 const Photos = ({ photos }: { photos: LotoPhoto[] }) =>
   photos.length ? (
     <div className='mt-3 grid grid-cols-1 gap-3 sm:grid-cols-2'>
@@ -39,20 +41,26 @@ const PublicLotoPage = async ({ params }: { params: Promise<{ token: string }> }
   const { data } = await supabase.rpc('forge_resolve_qr_token', { p_token: token })
   const resolved = Array.isArray(data) ? data[0] : null
 
-  if (!resolved || resolved.target_type !== 'asset') redirect('/q/unavailable')
+  // A QR copied from a 1.0 sticker on one LOTO procedure (target 'loto_procedure') opens that procedure, whatever its
+  // status: 1.0 kept showing a deleted (archived) procedure on scan, and 2.0 keeps it as retired.
+  const oneProcedure = resolved?.target_type === 'loto_procedure'
+
+  if (!resolved || (resolved.target_type !== 'asset' && !oneProcedure)) redirect('/q/unavailable')
 
   // Port slice 10: a scan-menu QR with "View LOTO" turned on also opens this page from its menu.
   const scanQr = resolved.default_action === 'scan_menu' ? await loadScanQr(token) : null
 
-  if (resolved.default_action !== 'loto_view' && !(scanQr && scanQr.targetType === 'asset' && scanQr.config.lotoView)) redirect('/q/unavailable')
+  if (resolved.default_action !== 'loto_view' && !(scanQr && (scanQr.targetType === 'asset' || oneProcedure) && scanQr.config.lotoView)) redirect('/q/unavailable')
 
-  const view = await getPublicLotoForAsset({ organizationId: resolved.organization_id, assetId: resolved.target_id })
+  const view = await getPublicLotoForAsset(
+    oneProcedure ? { organizationId: resolved.organization_id, procedureId: resolved.target_id } : { organizationId: resolved.organization_id, assetId: resolved.target_id }
+  )
 
   if (!view) redirect('/q/unavailable')
 
   const { asset, organizationName, procedures, photos } = view as any
 
-  if (scanQr) await recordScanEvent({ qr: scanQr, action: 'view_loto', viewer: await resolveScanViewer(scanQr), recordType: 'asset', recordId: scanQr.targetId })
+  if (scanQr) await recordScanEvent({ qr: scanQr, action: 'view_loto', viewer: await resolveScanViewer(scanQr), recordType: oneProcedure ? 'loto_procedure' : 'asset', recordId: scanQr.targetId })
 
   return (
     <main className='min-h-screen bg-slate-100 px-4 py-6 text-slate-900'>
@@ -78,6 +86,20 @@ const PublicLotoPage = async ({ params }: { params: Promise<{ token: string }> }
           </div>
         ) : null}
 
+        {oneProcedure && scanQr ? (
+          // 1.0's LOTO sticker page: the procedure, then "Back to actions" and "Report a problem".
+          <nav className='flex flex-wrap gap-2 text-sm'>
+            <Link className='rounded-md border bg-white px-3 py-2 font-semibold' href={`/scan/${token}?menu=1`}>
+              Back to actions
+            </Link>
+            {scanQr.config.reportIssue ? (
+              <Link className='rounded-md bg-red-600 px-3 py-2 font-semibold text-white' href={`/scan/${token}/report`}>
+                Report a problem
+              </Link>
+            ) : null}
+          </nav>
+        ) : null}
+
         {procedures.map((procedure: any) => {
           const content = effectiveLotoContent(procedure)
           const precautions = normalizePrecautions(procedure.precautions)
@@ -94,6 +116,11 @@ const PublicLotoPage = async ({ params }: { params: Promise<{ token: string }> }
                 </div>
                 {procedure.lockedOut ? (
                   <span className='rounded bg-red-600 px-2 py-1 text-xs font-bold text-white'>LOCKED OUT NOW</span>
+                ) : null}
+                {oneProcedure && procedure.status !== 'approved' ? (
+                  <span className='rounded bg-slate-200 px-2 py-1 text-xs font-bold text-slate-800' data-loto-status={procedure.status}>
+                    {LOTO_STATUS_LABELS[procedure.status] || procedure.status}
+                  </span>
                 ) : null}
               </div>
 

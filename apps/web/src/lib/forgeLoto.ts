@@ -572,12 +572,27 @@ export const getLotoProceduresForAsset = async ({ organizationId, assetId }: { o
   return data || []
 }
 
+const PUBLIC_LOTO_COLUMNS =
+  'id, procedure_number, title, description, status, revision_number, effective_date, next_review_date, required_ppe, special_precautions, precautions, restoration_notes, print_purpose, print_scope, print_enforcement, shutdown_sequence, restore_sequence, restoration_checks, forge_loto_energy_sources(*), forge_loto_steps(*), forge_loto_applications(status)'
+
 /**
- * What the public QR page shows for one asset: approved procedures only, with energy sources,
- * steps and photos. People, lockout history and review notes are not included.
+ * What a public LOTO sticker shows: the asset's approved procedures, or (procedureId, a QR copied from a 1.0 sticker
+ * on one procedure) that one procedure whatever its status, as 1.0 showed it. With energy sources, steps and photos;
+ * people, lockout history and review notes are not included.
  */
-export const getPublicLotoForAsset = async ({ organizationId, assetId }: { organizationId: string; assetId: string }) => {
+export const getPublicLotoForAsset = async ({ organizationId, assetId, procedureId }: { organizationId: string; assetId?: string; procedureId?: string }) => {
   const supabase = createServiceRoleClient() as any
+
+  if (procedureId && !assetId) {
+    const { data: owner } = await supabase.from('forge_loto_procedures').select('asset_id').eq('organization_id', organizationId).eq('id', procedureId).maybeSingle()
+
+    if (!owner) return null
+    assetId = owner.asset_id as string
+  }
+
+  let procedureQuery = supabase.from('forge_loto_procedures').select(PUBLIC_LOTO_COLUMNS).eq('organization_id', organizationId).eq('asset_id', assetId)
+
+  procedureQuery = procedureId ? procedureQuery.eq('id', procedureId) : procedureQuery.eq('status', 'approved')
 
   const [{ data: asset }, { data: organization }, { data: procedures }] = await Promise.all([
     supabase
@@ -587,15 +602,7 @@ export const getPublicLotoForAsset = async ({ organizationId, assetId }: { organ
       .eq('id', assetId)
       .maybeSingle(),
     supabase.from('organizations').select('name').eq('id', organizationId).maybeSingle(),
-    supabase
-      .from('forge_loto_procedures')
-      .select(
-        'id, procedure_number, title, description, revision_number, effective_date, next_review_date, required_ppe, special_precautions, precautions, restoration_notes, print_purpose, print_scope, print_enforcement, shutdown_sequence, restore_sequence, restoration_checks, forge_loto_energy_sources(*), forge_loto_steps(*), forge_loto_applications(status)'
-      )
-      .eq('organization_id', organizationId)
-      .eq('asset_id', assetId)
-      .eq('status', 'approved')
-      .order('procedure_number')
+    procedureQuery.order('procedure_number')
   ])
 
   if (!asset) return null

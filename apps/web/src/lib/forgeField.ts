@@ -289,7 +289,7 @@ export const loadMyWork = cache(async (session: FieldSession) => {
         title: execution?.forge_jsas?.title || 'JSA',
         detail: [execution?.execution_number, 'Your sign-off is needed'].filter(Boolean).join(' · '),
         due: dueDay(execution?.started_at),
-        href: `/jsas/${execution?.jsa_id}/executions/${execution?.id}`,
+        href: `/field/jsa/${execution?.id}`,
         locationId: execution?.location_id || null,
         locationName: execution?.locations?.name || null
       }
