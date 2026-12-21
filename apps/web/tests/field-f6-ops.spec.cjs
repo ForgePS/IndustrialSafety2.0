@@ -281,7 +281,8 @@ test('Messages: a conversation shows unread, opens in the Field app and takes a 
   await page.locator('textarea').first().fill(reply)
   await page.getByRole('button', { name: /^Send/ }).click()
   await expect(page.getByText(reply)).toBeVisible({ timeout: 60000 })
-  expect(psql(`select count(*) from public.forge_msg_messages where thread_id = '${fixture.threadId}' and body = '${reply}';`)).toBe('1')
+  // The thread shows the reply as soon as it is sent; the row lands with the server's answer.
+  await expect.poll(() => psql(`select count(*) from public.forge_msg_messages where thread_id = '${fixture.threadId}' and body = '${reply}';`), { timeout: 60000 }).toBe('1')
   await page.getByRole('link', { name: 'Messages' }).first().click()
   await expect(page.locator(`[data-field-thread="${TAG} crew"]`)).toHaveAttribute('data-field-thread-unread', '0')
 })
