@@ -79,6 +79,10 @@ const PREFIXED = /^(appPath\(|`\$\{(basePath|process\.env\.BASEPATH \|\| '')\}\/
 const NOT_APP_PATH = /^['"`](mailto:|tel:|https?:|#|\?)/
 const FULL_URLS = new Set(['issue.external_url', 'l.issue.external_url', 'part.href', 'photo.url', 'platformOrigin', 'r.source_url', '"${escapeHtml(link)}"'])
 const anchorOk = href => PREFIXED.test(href) || NOT_APP_PATH.test(href) || FULL_URLS.has(href)
+// telHref() (lib/forgeFieldOpsRules.ts) always returns a tel: link. Only a lone call with a plain argument counts.
+const TEL_HREF = /^telHref\([\w.]+\)$/
+const FULL_URLS = new Set(['issue.external_url', 'l.issue.external_url', 'part.href', 'photo.url', 'platformOrigin', '"${escapeHtml(link)}"'])
+const anchorOk = href => PREFIXED.test(href) || NOT_APP_PATH.test(href) || TEL_HREF.test(href) || FULL_URLS.has(href)
 
 // Native forms. next/form's <Form> adds the base path itself. Variables that hold a server action or handler, not a URL:
 const ACTION_FUNCTIONS = new Set(['submit'])
@@ -108,8 +112,8 @@ const offendersIn = find =>
   sourceFiles(SRC).flatMap(file => find(fs.readFileSync(file, 'utf8')).map(found => `${path.relative(SRC, file)}:${found}`))
 
 test('the anchor and location checks catch raw app URLs', () => {
-  const bad = ["<a href='/x'>", '<a href="/x">', "<a href={'/x/' + id}>", '<a href={`/x/${id}`}>', "<a\n  onClick={() => go()}\n  href={exportHref('csv')}\n>", '<a href={csvHref} download>']
-  const good = ["<a href={appPath('/x')}>", '<a href={`${basePath}/x`}>', "<a href='#top'>", '<a href={`mailto:${email}`}>', '<a href={part.href}>', "<Link href='/x'>"]
+  const bad = ["<a href='/x'>", '<a href="/x">', "<a href={'/x/' + id}>", '<a href={`/x/${id}`}>', "<a\n  onClick={() => go()}\n  href={exportHref('csv')}\n>", '<a href={csvHref} download>', "<a href={telHref(phone) || '/x'}>"]
+  const good = ["<a href={appPath('/x')}>", '<a href={`${basePath}/x`}>', "<a href='#top'>", '<a href={`mailto:${email}`}>', '<a href={part.href}>', '<a href={telHref(main.phone)}>', "<Link href='/x'>"]
 
   for (const text of bad) assert.equal(anchorHrefs(text).filter(({ href }) => !anchorOk(href)).length, 1, text)
   for (const text of good) assert.equal(anchorHrefs(text).filter(({ href }) => !anchorOk(href)).length, 0, text)

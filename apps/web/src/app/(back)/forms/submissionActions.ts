@@ -207,14 +207,37 @@ const STATUS_MESSAGES: Record<string, string> = {
   pending_signature: 'Form submitted; waiting for a supervisor or EHS Director signature.'
 }
 
-export const saveFormSubmission = async (input: SaveFormSubmissionInput): Promise<SaveFormSubmissionResult> => {
+export const saveFormSubmission = async (request: SaveFormSubmissionInput): Promise<SaveFormSubmissionResult> => {
   const auth = await session()
 
   if (!auth) return { ok: false, error: 'Sign in again to save this form.' }
 
   const { user, organizationId, access } = auth
-  const mode = input.mode === 'submit' ? 'submit' : 'draft'
+  const mode = request.mode === 'submit' ? 'submit' : 'draft'
   const supabase = db()
+  let input = request
+
+  // Field slice F5: a new submission sent again with the same id (a lost response, or F7's queue resending) is not
+  // created twice. If it is still the sender's draft of that form, this save updates it; if it was already sent, the
+  // repeat changes nothing and answers as the first send did.
+  if (!input.submissionId && input.newSubmissionId && UUID.test(input.newSubmissionId)) {
+    const { data: prior } = await supabase
+      .from('forge_form_submissions')
+      .select('id, created_by, template_id, status, submission_number, row_version')
+      .eq('organization_id', organizationId)
+      .eq('id', input.newSubmissionId)
+      .maybeSingle()
+
+    if (prior) {
+      if (prior.created_by !== user.id || prior.template_id !== input.templateId) return { ok: false, error: 'Unable to save the form. Reload and try again.' }
+
+      if (prior.status !== 'draft') {
+        return { ok: true, id: prior.id, status: prior.status, submissionNumber: prior.submission_number, rowVersion: Number(prior.row_version) }
+      }
+
+      input = { submissionId: prior.id, answers: input.answers, locationId: input.locationId, divisionId: input.divisionId, mode }
+    }
+  }
 
   // Load what is being saved and check access.
   let existing: any = null

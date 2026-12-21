@@ -6,7 +6,7 @@ import type { SubmitDvirResult } from '@/lib/forgeFleetDvirs'
  * Port slice 11 (piece B): what a driver sees after a scan DVIR. No internal links: employees identified by
  * number only get back to the scan menu.
  */
-const DvirScanResult = ({ result, menuHref }: { result: Extract<SubmitDvirResult, { ok: true }>; menuHref: string }) => (
+const DvirScanResult = ({ result, menuHref, menuLabel = 'Back to scan menu' }: { result: Extract<SubmitDvirResult, { ok: true }>; menuHref: string; menuLabel?: string }) => (
   <div className='flex flex-col gap-4' data-testid='dvir-result' data-dvir-number={result.number} data-out-of-service={result.outOfService ? 'true' : 'false'}>
     <div className={'rounded-lg border p-4 ' + (result.defects.length ? 'border-amber-300 bg-amber-50 text-amber-950' : 'border-green-300 bg-green-50 text-green-900')}>
       <p className='text-lg font-bold'>DVIR {result.number} submitted.</p>
@@ -46,7 +46,7 @@ const DvirScanResult = ({ result, menuHref }: { result: Extract<SubmitDvirResult
     ))}
 
     <Link href={menuHref} className='bg-primary rounded-lg px-4 py-4 text-center text-lg font-bold text-white' data-testid='dvir-back-to-menu'>
-      Back to scan menu
+      {menuLabel}
     </Link>
   </div>
 )

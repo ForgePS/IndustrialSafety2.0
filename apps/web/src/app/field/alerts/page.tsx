@@ -19,7 +19,7 @@ const FieldAlerts = async ({ searchParams }: { searchParams: Promise<{ filter?: 
     <div className='flex flex-col gap-4'>
       <h1 className='text-textPrimary text-2xl font-extrabold'>Alerts</h1>
       {alerts.emergencies.map(alert => (
-        <Link key={alert.id} href={`/emergency/alerts/${alert.id}`} className='flex min-h-16 items-center gap-3 rounded-lg bg-red-600 p-4 text-white'>
+        <Link key={alert.id} href={`/field/emergency/alerts/${alert.id}`} className='flex min-h-16 items-center gap-3 rounded-lg bg-red-600 p-4 text-white'>
           <TbAlertTriangle className='shrink-0 text-2xl' aria-hidden />
           <span className='font-bold'>
             {alert.is_drill ? 'Drill: ' : ''}

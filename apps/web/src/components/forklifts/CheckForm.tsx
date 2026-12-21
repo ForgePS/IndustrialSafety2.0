@@ -33,7 +33,8 @@ const CheckForm = ({
   operators,
   initialProblem,
   criticalOutOfService,
-  lastHours
+  lastHours,
+  resultHref = '/forklifts/checks/'
 }: {
   forkliftId: string
   items: CheckItem[]
@@ -43,6 +44,9 @@ const CheckForm = ({
   initialProblem: string | null
   criticalOutOfService: boolean
   lastHours: number | null
+
+  /** Where to go after recording, with the check's id appended. */
+  resultHref?: string
 }) => {
   const router = useRouter()
   const [pending, startTransition] = useTransition()
@@ -92,7 +96,7 @@ const CheckForm = ({
           }
 
           toast(result.result === 'pass' ? 'success' : 'error', result.message || 'Check recorded.')
-          router.push('/forklifts/checks/' + result.id)
+          router.push(resultHref + result.id)
         })
       }}
     >
