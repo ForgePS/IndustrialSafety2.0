@@ -136,6 +136,7 @@ const FormSubmissionDetailPage = async ({ params }: { params: Promise<{ id: stri
           {submission.submitted_at ? new Date(submission.submitted_at).toLocaleString() : 'Not submitted'}
           {submission.submitted_by ? <div className='text-textSecondary text-xs font-normal'>by {names[submission.submitted_by] || 'unknown'}</div> : null}
           {!submission.submitted_by && submission.source_system === 'employee_kiosk' ? <div className='text-textSecondary text-xs font-normal'>by the employee at the kiosk</div> : null}
+          {!submission.submitted_by && submission.source_system === 'qr_employee' ? <div className='text-textSecondary text-xs font-normal'>by the employee, from the form&apos;s QR code</div> : null}
         </Fact>
         <Fact label='Last updated'>{new Date(submission.updated_at).toLocaleString()}</Fact>
       </div>
