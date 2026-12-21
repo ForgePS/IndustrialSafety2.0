@@ -3,6 +3,7 @@ import Link from 'next/link'
 import { TbChevronRight, TbSearch } from 'react-icons/tb'
 
 import FieldUnavailable from '@/components/field/FieldUnavailable'
+import { appPath } from '@/lib/appPath'
 import { fieldPage } from '@/lib/forgeField'
 import { fieldFormsAvailable, loadFieldForms } from '@/lib/forgeFieldForms'
 import { fieldFormPath, formMatchesFieldLocation, groupFormsByCategory, matchesFormSearch } from '@/lib/forgeFieldFormsRules'
@@ -104,7 +105,7 @@ const FieldForms = async ({ searchParams }: { searchParams: Promise<{ q?: string
         <h2 id='forms-all' className='text-textSecondary text-sm font-bold uppercase tracking-wide'>
           {session.locationId ? 'Forms for this location' : 'All forms'} ({here.length})
         </h2>
-        <form role='search' action='/field/forms' className='relative'>
+        <form role='search' action={appPath('/field/forms')} className='relative'>
           <TbSearch className='text-textSecondary pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-xl' aria-hidden />
           <input
             type='search'
