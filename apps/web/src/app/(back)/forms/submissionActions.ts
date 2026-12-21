@@ -6,6 +6,7 @@ import { revalidatePath } from 'next/cache'
 import { createServiceRoleClient } from '@repo/supabase/server'
 
 import { writeForgeAudit } from '@/lib/forgeAudit'
+import { dotContext, loadCompanyDriverInScope } from '@/lib/forgeDotServer'
 import { getEffectiveTenantAccess } from '@/lib/forgeEffectiveAccess'
 import { formSubmissionActivity, loadFormSubmission, loadLatestTemplateVersion } from '@/lib/forgeFormAccess'
 import { submissionCompletesAssignment } from '@/lib/forgeFormAssignmentRules'
@@ -15,6 +16,7 @@ import type { FormField, FormSubmissionStatus, SignatureAnswer } from '@/lib/for
 import {
   employeeNumberFromAnswers,
   isDeferredSignatureField,
+  isMvrConsentTemplateTitle,
   isSignatureAnswerPresent,
   isValidSignatureImage,
   missingDirectorSignatures,
@@ -46,6 +48,9 @@ export type SaveFormSubmissionInput = {
 
   /** Fill a new submission against this open assignment of the signed-in user (forms assigned to people). */
   assignmentId?: string | null
+
+  /** A new submission about this company driver (MVR consent opened from the DOT roster); needs DOT edit on them. */
+  companyDriverId?: string | null
 
   /** Update this submission. */
   submissionId?: string
@@ -202,6 +207,46 @@ const loadPersonnel = async (organizationId: string, personnelId: string) => {
   return (data as { id: string; first_name: string; last_name: string; employee_number: string | null; location_id: string | null; division_id: string | null } | null) || null
 }
 
+const recordMvrConsentForm = async ({
+  organizationId,
+  personnelId,
+  submissionNumber,
+  actorUserId
+}: {
+  organizationId: string
+  personnelId: string
+  submissionNumber: string
+  actorUserId: string
+}) => {
+  const supabase = db()
+
+  const { data: driver } = await supabase
+    .from('forge_dot_company_drivers')
+    .select('id, mvr_consent_on')
+    .eq('organization_id', organizationId)
+    .eq('personnel_id', personnelId)
+    .maybeSingle()
+
+  if (!driver) return
+
+  const today = new Date().toISOString().slice(0, 10)
+
+  if (!driver.mvr_consent_on) {
+    await supabase.from('forge_dot_company_drivers').update({ mvr_consent_on: today, updated_by: actorUserId }).eq('id', driver.id)
+  }
+
+  await supabase.from('forge_dot_mvr_events').insert({
+    organization_id: organizationId,
+    company_driver_id: driver.id,
+    kind: 'consent_received',
+    note: `Form ${submissionNumber}`,
+    actor_user_id: actorUserId
+  })
+
+  revalidatePath('/dot/company-drivers')
+  revalidatePath('/dot/company-drivers/' + driver.id)
+}
+
 const STATUS_MESSAGES: Record<string, string> = {
   submitted: 'Form submitted.',
   pending_signature: 'Form submitted; waiting for a supervisor or EHS Director signature.'
@@ -223,6 +268,7 @@ export const saveFormSubmission = async (input: SaveFormSubmissionInput): Promis
   let versionTitle: string
   let fields: FormField[]
   let assignment: Awaited<ReturnType<typeof loadOwnOpenAssignment>> = null
+  let driverPersonnelId: string | null = null
 
   if (input.submissionId) {
     if (!UUID.test(input.submissionId)) return { ok: false, error: 'Form submission not found.' }
@@ -265,6 +311,16 @@ export const saveFormSubmission = async (input: SaveFormSubmissionInput): Promis
       if (!assignment) return { ok: false, error: 'This form is no longer assigned to you. It may have been completed or cancelled.' }
     }
 
+    if (input.companyDriverId) {
+      const driver = UUID.test(input.companyDriverId)
+        ? await loadCompanyDriverInScope(await dotContext('dot.edit', { forRoute: true }), input.companyDriverId)
+        : { error: 'Company driver not found.' }
+
+      if (!('ok' in driver)) return { ok: false, error: 'You cannot file forms for this company driver.' }
+
+      driverPersonnelId = driver.row.personnel_id || null
+    }
+
     const version = await loadLatestTemplateVersion({ organizationId, templateId: template.id })
 
     if (!version) return { ok: false, error: 'This form has not been published yet.' }
@@ -292,15 +348,19 @@ export const saveFormSubmission = async (input: SaveFormSubmissionInput): Promis
   const current = (existing?.status || null) as FormSubmissionStatus | null
   const status = resolveSubmissionStatus(fields, answers, mode, current)
 
-  // Subject person from the employee number answer, else the person the form is assigned to; default the
-  // location / division from them.
+  // Subject person from the employee number answer, else the person the form is assigned to or the company driver
+  // it was opened for; default the location / division from them. A later save keeps a subject the answers cannot
+  // have set (assignment, company driver, or a form with no employee number field).
   const assignmentId: string | null = existing ? existing.assignment_id || null : assignment?.id || null
   const assigneeId: string | null = existing ? null : assignment?.personnel_id || null
 
   const subject =
     (await findSubjectPersonnel({ organizationId, employeeNumber: employeeNumberFromAnswers(fields, answers) })) ||
     (assigneeId ? await loadPersonnel(organizationId, assigneeId) : null) ||
-    (existing?.subject_personnel_id && existing.assignment_id ? await loadPersonnel(organizationId, existing.subject_personnel_id) : null)
+    (driverPersonnelId ? await loadPersonnel(organizationId, driverPersonnelId) : null) ||
+    (existing?.subject_personnel_id && (existing.assignment_id || !fields.some(field => field.type === 'employee_number'))
+      ? await loadPersonnel(organizationId, existing.subject_personnel_id)
+      : null)
 
   const locationId = await validPlacement(organizationId, 'locations', input.locationId)
   const divisionId = await validPlacement(organizationId, 'divisions', input.divisionId)
@@ -405,6 +465,11 @@ export const saveFormSubmission = async (input: SaveFormSubmissionInput): Promis
       revalidatePath('/forms/assigned')
       revalidatePath('/forms/assignments')
     }
+  }
+
+  // A submitted MVR consent about a company driver dates their roster consent (like uploading a signed copy).
+  if (leavingDraft && values.subject_personnel_id && isMvrConsentTemplateTitle(versionTitle)) {
+    await recordMvrConsentForm({ organizationId, personnelId: values.subject_personnel_id, submissionNumber: saved.submission_number, actorUserId: user.id }).catch(() => {})
   }
 
   // Ask the EHS Director to sign when a form first lands waiting for their signature.

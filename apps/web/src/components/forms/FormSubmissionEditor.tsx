@@ -29,7 +29,8 @@ const FormSubmissionEditor = ({
   initialLocationId,
   initialDivisionId,
   defaultSignerName,
-  assignmentId = null
+  assignmentId = null,
+  companyDriverId = null
 }: {
   templateId?: string
   submissionId: string
@@ -46,6 +47,9 @@ const FormSubmissionEditor = ({
 
   /** A new submission filled against this open assignment (forms assigned to people). */
   assignmentId?: string | null
+
+  /** A new submission about this company driver (MVR consent opened from the DOT roster). */
+  companyDriverId?: string | null
 }) => {
   const router = useRouter()
   const [answers, setAnswers] = useState<Record<string, unknown>>(initialAnswers)
@@ -62,7 +66,7 @@ const FormSubmissionEditor = ({
       setFormError(null)
 
       const result = await saveFormSubmission({
-        ...(isNew ? { templateId, newSubmissionId: submissionId, assignmentId } : { submissionId, expectedRowVersion: rowVersion ?? undefined }),
+        ...(isNew ? { templateId, newSubmissionId: submissionId, assignmentId, companyDriverId } : { submissionId, expectedRowVersion: rowVersion ?? undefined }),
         answers,
         locationId: locationId || null,
         divisionId: divisionId || null,

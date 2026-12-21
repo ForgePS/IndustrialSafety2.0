@@ -3,6 +3,7 @@ import { createServiceRoleClient } from '@repo/supabase/server'
 import type { EffectivePermission } from '@/lib/forgeEffectiveAccess'
 import { getScopedPersonnel } from '@/lib/forgePersonnel'
 import { selectAll, selectInChunks } from '@/lib/forgeInChunks'
+import { isMvrConsentTemplateTitle } from '@/lib/forgeFormRules'
 import { getTenantScopeAssignments } from '@/lib/forgeScope'
 import {
   DOT_DEFAULT_HIDDEN_DOCUMENTS,
@@ -99,6 +100,7 @@ export const getDotFileCounts = async ({
   if (!ids.length) return result
 
   const supabase = createServiceRoleClient() as any
+
   const { data } = await selectInChunks<any>(ids, chunk =>
     supabase.from('forge_dot_files').select(`id, ${column}, slot`).eq('organization_id', organizationId).in(column, chunk).is('removed_at', null).order('id')
   )
@@ -146,6 +148,7 @@ export const getScopedDriverFiles = async ({
   if (!peopleById.size) return []
 
   const supabase = createServiceRoleClient() as any
+
   const { data: files, error } = await selectInChunks<any>([...peopleById.keys()] as string[], chunk => {
     const query = supabase.from('forge_dot_driver_files').select('*').eq('organization_id', organizationId).in('personnel_id', chunk)
 
@@ -324,7 +327,43 @@ export const getCompanyDriverDetail = async ({ organizationId, driverId }: { org
       : Promise.resolve({ data: null })
   ])
 
-  return { driver, person, uploads: uploads || [], events: events || [], dqf: dqf || null }
+  const [mvrConsentTemplate, consentForms] = await Promise.all([findMvrConsentTemplate(organizationId), getMvrConsentForms({ organizationId, personnelId: driver.personnel_id })])
+
+  return { driver, person, uploads: uploads || [], events: events || [], dqf: dqf || null, mvrConsentTemplate, consentForms }
+}
+
+/** The organization's MVR consent form in Forms (1.0's "Acknowledgement for Driving Company Vehicles"), if any. */
+export const findMvrConsentTemplate = async (organizationId: string): Promise<{ id: string; title: string } | null> => {
+  const { data } = await (createServiceRoleClient() as any)
+    .from('forge_form_templates')
+    .select('id, title, status, current_version, updated_at')
+    .eq('organization_id', organizationId)
+    .neq('status', 'archived')
+    .order('updated_at', { ascending: false })
+    .limit(1000)
+
+  const matches = ((data || []) as any[]).filter(row => isMvrConsentTemplateTitle(row.title))
+
+  // Prefer a published one.
+  const best = matches.find(row => Number(row.current_version) > 0) || matches[0]
+
+  return best ? { id: best.id, title: best.title } : null
+}
+
+/** Submitted MVR consent forms about this person (newest first). */
+export const getMvrConsentForms = async ({ organizationId, personnelId }: { organizationId: string; personnelId: string | null }) => {
+  if (!personnelId) return []
+
+  const { data } = await (createServiceRoleClient() as any)
+    .from('forge_form_submissions')
+    .select('id, submission_number, title, status, submitted_at, created_at, forge_form_templates(title)')
+    .eq('organization_id', organizationId)
+    .eq('subject_personnel_id', personnelId)
+    .neq('status', 'archived')
+    .order('created_at', { ascending: false })
+    .limit(200)
+
+  return ((data || []) as any[]).filter(row => isMvrConsentTemplateTitle(row.forge_form_templates?.title || row.title))
 }
 
 // ---------------------------------------------------------------------------

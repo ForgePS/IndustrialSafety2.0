@@ -1,6 +1,7 @@
 import type { Metadata } from 'next'
 import Link from 'next/link'
 import { notFound } from 'next/navigation'
+import { Button } from '@repo/ui/components/ui/button'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@repo/ui/components/ui/card'
 
 import DotFileSlot from '@/components/dot/DotFileSlot'
@@ -9,6 +10,7 @@ import DotStatusPill, { issueTone } from '@/components/dot/DotStatusPill'
 import { getCompanyDriverDetail, personName, personWithinScope } from '@/lib/forgeDot'
 import { getScopedPersonnel } from '@/lib/forgePersonnel'
 import { DOT_ISSUE_LABELS, companyDriverIssues, formatUsDate } from '@/lib/forgeDotRules'
+import { FORM_SUBMISSION_STATUS_LABELS, type FormSubmissionStatus } from '@/lib/forgeFormRules'
 import { requireTenantPermission } from '@/lib/forgeTenantAuth'
 import CompanyDriverForm from './CompanyDriverForm'
 import CompleteSampleForm from './CompleteSampleForm'
@@ -36,11 +38,14 @@ const CompanyDriverPage = async ({ params }: { params: Promise<{ id: string }> }
 
   if (!detail || !(await personWithinScope({ organizationId, userId: context.user.id, scope: context.permission.scope, person: detail.person }))) notFound()
 
-  const { driver, person, uploads, events, dqf } = detail
+  const { driver, person, uploads, events, dqf, mvrConsentTemplate, consentForms } = detail
   const canEdit = allowed('dot.edit')
+  const canFillForms = canEdit && allowed('forms.submit')
   const today = new Date().toISOString().slice(0, 10)
   const consentUploads = uploads.filter((item: any) => item.slot === 'mvr_consent')
-  const issues = companyDriverIssues(driver, { consentUploads: consentUploads.length, todayIso: today, year: Number(today.slice(0, 4)) })
+  // A signed consent form in Forms counts like an uploaded copy.
+  const signedConsentForms = consentForms.filter((item: any) => item.status !== 'draft').length
+  const issues = companyDriverIssues(driver, { consentUploads: consentUploads.length + signedConsentForms, todayIso: today, year: Number(today.slice(0, 4)) })
   const slotFiles = (slot: string) => uploads.filter((item: any) => item.slot === slot)
 
   let candidates: Array<{ id: string; name: string }> = []
@@ -127,7 +132,10 @@ const CompanyDriverPage = async ({ params }: { params: Promise<{ id: string }> }
           <Card>
             <CardHeader>
               <CardTitle>Documents</CardTitle>
-              <CardDescription>Uploading a consent form or MVR report dates this record. A new MVR sets the next one due a year out, here and on the driver file.</CardDescription>
+              <CardDescription>
+                Fill out the MVR consent form here or upload a signed copy; either dates this record. Uploading a new MVR report sets the next one due a year out, here
+                and on the driver file.
+              </CardDescription>
             </CardHeader>
             <CardContent className='flex flex-col gap-4'>
               {[
@@ -137,6 +145,35 @@ const CompanyDriverPage = async ({ params }: { params: Promise<{ id: string }> }
               ].map(([slot, label]) => (
                 <div key={slot}>
                   <div className='mb-1 text-sm font-medium'>{label}</div>
+                  {slot === 'mvr_consent' ? (
+                    <div className='mb-2 flex flex-col gap-1' data-mvr-consent-forms>
+                      {consentForms.map((item: any) => (
+                        <div key={item.id} className='flex flex-wrap justify-between gap-2 text-sm'>
+                          <Link className='text-primary hover:underline' href={'/forms/submissions/' + item.id}>
+                            {item.submission_number}
+                          </Link>
+                          <span className='text-textSecondary'>
+                            {FORM_SUBMISSION_STATUS_LABELS[item.status as FormSubmissionStatus] || item.status} · {formatUsDate((item.submitted_at || item.created_at || '').slice(0, 10))}
+                          </span>
+                        </div>
+                      ))}
+                      {canFillForms && mvrConsentTemplate ? (
+                        <div>
+                          <Button size='sm' asChild>
+                            <Link href={`/forms/fill/${mvrConsentTemplate.id}?companyDriver=${driver.id}`}>Fill out form</Link>
+                          </Button>
+                        </div>
+                      ) : canFillForms ? (
+                        <p className='text-textSecondary text-xs'>
+                          To fill it out here, add an MVR consent form in{' '}
+                          <Link className='text-primary hover:underline' href='/forms'>
+                            Forms
+                          </Link>{' '}
+                          (a title with &ldquo;MVR consent&rdquo;).
+                        </p>
+                      ) : null}
+                    </div>
+                  ) : null}
                   <DotFileSlot parentType='company_driver' parentId={driver.id} slot={slot} files={slotFiles(slot)} canEdit={canEdit} label={label} />
                 </div>
               ))}
