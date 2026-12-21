@@ -1,5 +1,10 @@
 /**
  * NX-02R §24 — JSA execution Playwright (hard expects).
+ *
+ * On the JSA Management workflow a JSA reaches field use only through site validation and signed
+ * reviews, and work cannot start until the pre-job briefing is authorized. Non-active parents for
+ * the replayed-action checks are driven through the real workflow (tests/nx02-jsa-flow.cjs), never
+ * by writing status directly.
  */
 const fs = require('fs')
 const path = require('path')
@@ -14,6 +19,7 @@ const {
   addJsaPpeAndTraining,
   activateJsaViaWorkflow
 } = require('./nx02h-playwright-helpers.cjs')
+const { createJsaFlow } = require('./nx02-jsa-flow.cjs')
 
 const JSA_POST = /\/jsas(\/|$)/i
 const ORG_A = '20000000-0000-4000-8000-000000000100'
@@ -57,6 +63,15 @@ for (const line of fs.existsSync(envPath) ? fs.readFileSync(envPath, 'utf8').spl
 for (const name of ['SUPABASE_SERVICE_ROLE_KEY', 'NEXT_PUBLIC_SUPABASE_URL']) {
   if (process.env[name]) env[name] = process.env[name]
 }
+
+const flow = () =>
+  createJsaFlow({
+    baseUrl: env.NEXT_PUBLIC_SUPABASE_URL,
+    serviceKey: env.SUPABASE_SERVICE_ROLE_KEY,
+    organizationId: ORG_A,
+    actorUserId: USER_A,
+    source: 'nx02r_execution_spec'
+  })
 
 async function rest(method, urlPath, body) {
   const key = env.SUPABASE_SERVICE_ROLE_KEY
@@ -162,14 +177,19 @@ test.describe('NX-02R JSA execution', () => {
 
   test('server rejects execution create for every non-active parent status (replayed action)', async () => {
     // Replay the real Start-execution server action captured on the ACTIVE JSA, but retarget it at
-    // a non-active JSA. The server gate must reject each status and no execution row may exist.
-    const targetId = draftUrl.match(/\/jsas\/([0-9a-f-]+)/i)?.[1]
-    expect(targetId).toBeTruthy()
+    // a JSA that is not authorized for field use. The target is moved through the real workflow
+    // (site validation, signed reviews, publish, suspend, supersede, retire); the server gate must
+    // reject every stage and no execution row may exist.
     expect(jsaId).toBeTruthy()
+    const f = flow()
+    const target = await f.createDraft({ title: 'NX-02R exec gate target ' + Date.now(), locationId: LOC_A })
+    await f.seedContent(target.id)
+    const targetId = target.id
 
-    for (const status of ['draft', 'in_review', 'approved', 'superseded', 'retired']) {
-      const patched = await rest('PATCH', '/rest/v1/forge_jsas?id=eq.' + targetId, { status })
-      expect(patched.ok, 'fixture status patch ' + status).toBeTruthy()
+    const expectReplayDenied = async status => {
+      const row = await f.load(targetId)
+      expect(row.status, 'fixture status').toBe(status)
+      expect(row.authorized_for_field_use, status + ' is not authorized for field use').toBe(false)
 
       await page.goto(jsaUrl, { waitUntil: 'networkidle' })
       await page.waitForTimeout(400)
@@ -211,7 +231,39 @@ test.describe('NX-02R JSA execution', () => {
       expect(Array.isArray(rows.data) ? rows.data.length : -1, 'no execution for ' + status).toBe(0)
     }
 
-    await rest('PATCH', '/rest/v1/forge_jsas?id=eq.' + targetId, { status: 'draft' })
+    const ok = result => expect(result?.ok, JSON.stringify(result)).toBe(true)
+
+    await expectReplayDenied('draft')
+    await f.submit(targetId)
+    await expectReplayDenied('site_validation')
+    await f.completeValidationInputs(targetId)
+    await f.mustDecide(targetId, 'site_validation', 'validated')
+    await expectReplayDenied('supervisor_review')
+    await f.mustDecide(targetId, 'supervisor_review', 'approved')
+    await expectReplayDenied('safety_manager_review')
+    await f.mustDecide(targetId, 'safety_manager_review', 'approved')
+    await expectReplayDenied('approved')
+
+    ok(await f.activate(targetId))
+    ok(await f.transition(targetId, 'suspended', 'suspend', { comment: 'NX-02R gate check' }))
+    await expectReplayDenied('suspended')
+
+    ok(await f.transition(targetId, 'approved', 'reinstate', { comment: 'NX-02R gate check' }))
+    ok(await f.activate(targetId))
+    const revision = await f.rpc('forge_create_jsa_revision', {
+      p_organization_id: ORG_A,
+      p_source_jsa_id: targetId,
+      p_actor_user_id: USER_A,
+      p_change_summary: 'NX-02R supersede gate target',
+      p_idempotency_key: 'nx02r-exec-gate-rev-' + targetId,
+      p_fail_after: null
+    })
+    ok(revision)
+    await f.driveToActive(revision.jsa_id)
+    await expectReplayDenied('superseded')
+
+    ok(await f.transition(targetId, 'retired', 'retire_from_superseded', { comment: 'NX-02R gate check' }))
+    await expectReplayDenied('retired')
   })
 
   test('execution mutations bind to the authorized JSA; crew window enforced (replayed actions)', async () => {
@@ -219,19 +271,10 @@ test.describe('NX-02R JSA execution', () => {
     expect(executionId).toBeTruthy()
     const executionPath = new URL(executionUrl).pathname
 
-    // Another JSA + planned execution in the SAME organization (not the one being authorized).
-    const foreignJsa = await rest('POST', '/rest/v1/forge_jsas', {
-      organization_id: ORG_A,
-      jsa_number: 'JSA-NX02R2-FOREIGN-' + Date.now(),
-      title: 'NX-02R2 foreign JSA',
-      status: 'draft',
-      version: 1,
-      location_id: LOC_A,
-      created_by: USER_A,
-      updated_by: USER_A
-    })
-    expect(foreignJsa.ok, JSON.stringify(foreignJsa.data)).toBeTruthy()
-    foreignJsaId = first(foreignJsa.data).id
+    // Another field-authorized JSA + planned execution in the SAME organization (not the one being
+    // authorized). Executions need an active, site-validated parent, so it goes through the workflow.
+    const foreignJsa = await flow().createActiveJsa({ title: 'NX-02R2 foreign JSA ' + Date.now(), locationId: LOC_A })
+    foreignJsaId = foreignJsa.id
     const foreignExec = await rest('POST', '/rest/v1/forge_jsa_executions', {
       organization_id: ORG_A,
       jsa_id: foreignJsaId,
@@ -268,8 +311,12 @@ test.describe('NX-02R JSA execution', () => {
     await page.waitForTimeout(400)
     await selectByLabelHint(page.locator('#crew-person'), /NX Crew Two/i)
     const activeRetarget = await retargetActionPayload(page, executionPath, null, null, async () => {
+      // Work can only be active once the briefing is authorized (briefing guard).
       const flipped = await rest('PATCH', '/rest/v1/forge_jsa_executions?id=eq.' + executionId, {
-        status: 'active'
+        status: 'active',
+        authorization_status: 'authorized',
+        authorized_by: USER_A,
+        authorized_at: new Date().toISOString()
       })
       expect(flipped.ok, JSON.stringify(flipped.data)).toBeTruthy()
     })
@@ -283,11 +330,17 @@ test.describe('NX-02R JSA execution', () => {
       expect(await participantCount(executionId)).toBe(ownBefore)
     } finally {
       await page.unrouteAll({ behavior: 'ignoreErrors' })
-      await rest('PATCH', '/rest/v1/forge_jsa_executions?id=eq.' + executionId, { status: 'planned' })
+      const restored = await rest('PATCH', '/rest/v1/forge_jsa_executions?id=eq.' + executionId, {
+        status: 'planned',
+        authorization_status: 'pending',
+        authorized_by: null,
+        authorized_at: null
+      })
+      expect(restored.ok, JSON.stringify(restored.data)).toBeTruthy()
     }
   })
 
-  test('activation blocked before acks; all ack; activate; stop; resume; complete; persist', async () => {
+  test('activation blocked before acks and before briefing authorization; activate; stop; resume; complete; persist', async () => {
     await page.goto(executionUrl, { waitUntil: 'networkidle' })
     await page.waitForTimeout(500)
 
@@ -330,6 +383,22 @@ test.describe('NX-02R JSA execution', () => {
     }
 
     await expect(page.getByText(/Pending ack/i)).toHaveCount(0)
+    const executionId = executionUrl.match(/\/executions\/([0-9a-f-]+)/i)?.[1]
+    const executionRow = async () =>
+      first((await rest('GET', '/rest/v1/forge_jsa_executions?id=eq.' + executionId + '&select=status,authorization_status')).data)
+
+    // Acknowledged crew alone does not start work: the briefing must be authorized first.
+    expect((await executionRow()).authorization_status).toBe('pending')
+    await clickUntilPost(page, page.getByRole('button', { name: /^Activate work$/i }), JSA_POST)
+    await page.waitForTimeout(600)
+    await page.reload({ waitUntil: 'networkidle' })
+    expect((await executionRow()).status, 'work must not start before briefing authorization').toBe('briefing')
+
+    // Briefing authorization (what the briefing workspace records once verification is complete).
+    await flow().authorizeBriefing(executionId)
+    expect((await executionRow()).authorization_status).toBe('authorized')
+    await page.reload({ waitUntil: 'networkidle' })
+
     const activate = page.getByRole('button', { name: /^Activate work$/i })
     await clickUntilPost(page, activate, JSA_POST)
     await page.waitForTimeout(600)

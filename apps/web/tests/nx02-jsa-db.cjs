@@ -1,9 +1,12 @@
 /**
  * NX-02 JSA/JHA — feature, numbering, step+hazard+control, risk score, execution.
+ * Executions (pre-job briefings) need a field-authorized JSA, so the contract JSA is driven
+ * through the JSA Management workflow (site validation + signed reviews) before execution.
  * Run: node apps/web/tests/nx02-jsa-db.cjs
  */
 const fs = require('fs')
 const path = require('path')
+const { createJsaFlow } = require('./nx02-jsa-flow.cjs')
 
 const envPath = path.join(__dirname, '../.env.local')
 if (fs.existsSync(envPath)) {
@@ -151,6 +154,14 @@ async function main() {
   const riskBand = bands?.[0]?.band_key
   assert(riskBand, 'Cell must map to a risk band')
 
+  const flow = createJsaFlow({
+    baseUrl: API_URL,
+    serviceKey: SERVICE_ROLE_KEY,
+    organizationId: ORG_A,
+    actorUserId: USER_A,
+    source: 'nx02_jsa_db'
+  })
+
   const created = await request('/rest/v1/forge_jsas', {
     method: 'POST',
     body: {
@@ -164,11 +175,15 @@ async function main() {
       version: 1,
       risk_matrix_id: matrixId,
       risk_matrix_version: matrixVersion,
+      emergency_procedures: '- Stop the conveyor and call the emergency coordinator',
+      stop_work_criteria: '- Energy not isolated or guarding missing',
       created_by: USER_A,
       updated_by: USER_A
     }
   })
   assert(created?.[0]?.id, 'JSA insert must succeed')
+  assert(created[0].status === 'draft', 'New JSA must be a draft')
+  assert(created[0].authorized_for_field_use === false, 'Draft JSA must not be authorized for field use')
 
   const step = await request('/rest/v1/forge_jsa_steps', {
     method: 'POST',
@@ -194,8 +209,11 @@ async function main() {
       category_key: 'physical',
       likelihood_key: 'likely',
       severity_key: 'major',
-      risk_score: riskScore,
-      risk_band_key: riskBand,
+      residual_likelihood_key: 'unlikely',
+      residual_severity_key: 'minor',
+      // Client-supplied scores are ignored: the database computes them from the matrix.
+      risk_score: 1,
+      risk_band_key: 'low',
       sort_order: 10,
       created_by: USER_A
     }
@@ -203,6 +221,7 @@ async function main() {
   assert(hazard?.[0]?.id, 'Hazard insert must succeed')
   assert(hazard[0].risk_score === riskScore, 'Hazard risk_score must match matrix cell')
   assert(hazard[0].risk_band_key === riskBand, 'Hazard risk_band_key must match matrix cell')
+  assert(hazard[0].residual_score != null, 'Residual risk must be scored server-side')
 
   const control = await request('/rest/v1/forge_jsa_controls', {
     method: 'POST',
@@ -233,17 +252,32 @@ async function main() {
   )
   assert(personnel?.[0]?.id, 'Demo personnel required for execution participant')
 
+  const executionBody = status => ({
+    organization_id: ORG_A,
+    jsa_id: created[0].id,
+    execution_number: exeNumber,
+    // Crew is assembled while planned (NX-02R2: no crew additions to active work).
+    status,
+    lead_personnel_id: personnel[0].id,
+    created_by: USER_A
+  })
+
+  // Gate: no execution against a JSA that is not authorized for field use (draft here).
+  const draftExecution = await flow.raw('POST', '/rest/v1/forge_jsa_executions', executionBody('planned'))
+  assert(!draftExecution.ok, 'Execution against a draft JSA must be refused')
+  assert(
+    /active, site-validated/i.test(JSON.stringify(draftExecution.data)),
+    'Draft execution refusal must cite the field-use gate: ' + JSON.stringify(draftExecution.data)
+  )
+
+  // Draft → site validation → supervisor → safety manager (signed) → approved → active.
+  const activeJsa = await flow.driveToActive(created[0].id)
+  assert(activeJsa.status === 'active', 'Contract JSA must be active')
+  assert(activeJsa.authorized_for_field_use === true, 'Active, validated JSA must be authorized for field use')
+
   const execution = await request('/rest/v1/forge_jsa_executions', {
     method: 'POST',
-    body: {
-      organization_id: ORG_A,
-      jsa_id: created[0].id,
-      execution_number: exeNumber,
-      // Crew is assembled while planned (NX-02R2: no crew additions to active work).
-      status: 'planned',
-      lead_personnel_id: personnel[0].id,
-      created_by: USER_A
-    }
+    body: executionBody('planned')
   })
   assert(execution?.[0]?.id, 'Execution insert must succeed')
 
@@ -268,22 +302,12 @@ async function main() {
     method: 'DELETE',
     prefer: 'return=minimal'
   })
-  await request('/rest/v1/forge_jsa_controls?jsa_id=eq.' + created[0].id, {
-    method: 'DELETE',
-    prefer: 'return=minimal'
-  })
-  await request('/rest/v1/forge_jsa_hazards?jsa_id=eq.' + created[0].id, {
-    method: 'DELETE',
-    prefer: 'return=minimal'
-  })
-  await request('/rest/v1/forge_jsa_steps?jsa_id=eq.' + created[0].id, {
-    method: 'DELETE',
-    prefer: 'return=minimal'
-  })
-  await request('/rest/v1/forge_jsas?id=eq.' + created[0].id, {
-    method: 'DELETE',
-    prefer: 'return=minimal'
-  })
+  // The active revision's content and signed approvals are immutable / append-only, so the
+  // contract JSA is retired and archived through the workflow instead of deleted.
+  const retired = await flow.transition(created[0].id, 'retired', 'retire_from_active', { comment: 'NX-02 contract cleanup' })
+  assert(retired?.ok === true, 'Retire contract JSA failed: ' + JSON.stringify(retired))
+  const archived = await flow.transition(created[0].id, 'archived', 'archive_retired', { comment: 'NX-02 contract cleanup' })
+  assert(archived?.ok === true, 'Archive contract JSA failed: ' + JSON.stringify(archived))
 
   console.log('NX-02 JSA/JHA contract checks passed.')
 }
