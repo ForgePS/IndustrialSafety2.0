@@ -23,6 +23,7 @@ import {
   todayIn,
   weakControlsOnly
 } from '@/lib/forgeManufacturingRules'
+import { appPath } from '@/lib/appPath'
 import type { HazardCategory, RiskBand, RootCause, StopCategory } from '@/lib/forgeManufacturingRules'
 import { companyTimeZone, listHazards, listLines, listStartupChecks, listStops, loadMfgSettings, locationNames, mfgPage, mfgTemplate, openMfgCapas } from '@/lib/forgeManufacturingServer'
 
@@ -267,7 +268,7 @@ const MfgOverviewPage = async () => {
         <CardHeader>
           <CardTitle className='flex flex-wrap items-baseline justify-between gap-2 text-lg'>
             Safety stops and startup checks, last 12 months
-            <a href={STOPS_CSV} download className='text-primary text-sm font-normal hover:underline' data-stops-export>
+            <a href={appPath(STOPS_CSV)} download className='text-primary text-sm font-normal hover:underline' data-stops-export>
               Download stops (CSV)
             </a>
           </CardTitle>

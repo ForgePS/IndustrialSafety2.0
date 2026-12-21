@@ -87,7 +87,7 @@ const WcFormTemplatesCard = ({ slots }: { slots: Slot[] }) => {
               <div className='flex flex-wrap items-center gap-2 text-sm'>
                 <span className='break-all'>{slot.current.fileName}</span>
                 <span className='text-textSecondary'>· uploaded {new Date(slot.current.uploadedAt).toLocaleDateString()}</span>
-                <Button size='sm' variant='outline' asChild><a href={`/api/workers-comp/forms/templates/${slot.current.id}`} target='_blank' rel='noopener'>View</a></Button>
+                <Button size='sm' variant='outline' asChild><a href={appPath(`/api/workers-comp/forms/templates/${slot.current.id}`)} target='_blank' rel='noopener'>View</a></Button>
                 <Button size='sm' variant='outline' disabled={pending} onClick={() => window.confirm(`Stop offering ${slot.title} on cases?`) && archive(slot.current!.id)}>Remove</Button>
               </div>
             ) : (

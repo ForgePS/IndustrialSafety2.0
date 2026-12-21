@@ -3,6 +3,7 @@ import type { Metadata } from 'next'
 import { Button } from '@repo/ui/components/ui/button'
 import { Card, CardContent } from '@repo/ui/components/ui/card'
 
+import { appPath } from '@/lib/appPath'
 import { requireTenantPermission } from '@/lib/forgeTenantAuth'
 import { WC_REPORTS } from '@/lib/forgeWorkersCompReports'
 
@@ -37,7 +38,7 @@ const WcReportsPage = async () => {
                 <div className='text-textSecondary text-sm'>{report.description}</div>
               </div>
               <Button size='sm' variant='outline' asChild>
-                <a href={report.href} data-testid={`wc-report-${report.key}`}>Download CSV</a>
+                <a href={appPath(report.href)} data-testid={`wc-report-${report.key}`}>Download CSV</a>
               </Button>
             </div>
           ))}

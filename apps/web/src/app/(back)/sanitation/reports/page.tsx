@@ -1,6 +1,7 @@
 import type { Metadata } from 'next'
 
 import { field, SanitationHeader, SanitationTabs } from '@/components/sanitation/SanitationBits'
+import { appPath } from '@/lib/appPath'
 import { companyLocations, companyTimeZone, locationsIn } from '@/lib/forgeSanitation'
 import { AUDIT_SECTIONS, EXPORT_KINDS, MAX_EXPORT_ROWS, MAX_RANGE_DAYS, parseReportRange, reportDateTime } from '@/lib/forgeSanitationReportRules'
 import type { ExportKind } from '@/lib/forgeSanitationReportRules'
@@ -82,7 +83,7 @@ const ReportsPage = async ({ searchParams }: { searchParams: Promise<Record<stri
         <ul className='grid gap-2 text-sm sm:grid-cols-2 lg:grid-cols-3' data-exports>
           {(Object.entries(EXPORT_KINDS) as [ExportKind, (typeof EXPORT_KINDS)[ExportKind]][]).map(([kind, item]) => (
             <li key={kind}>
-              <a href={`/sanitation/reports/export/${kind}${suffix}`} className='text-primary hover:underline' data-export={kind} download>
+              <a href={appPath(`/sanitation/reports/export/${kind}${suffix}`)} className='text-primary hover:underline' data-export={kind} download>
                 {item.label}
               </a>
               {!item.dated ? <span className='text-textSecondary'> (current list)</span> : null}

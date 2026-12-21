@@ -4,6 +4,7 @@ import { Button } from '@repo/ui/components/ui/button'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@repo/ui/components/ui/card'
 import { createServiceRoleClient } from '@repo/supabase/server'
 
+import { appPath } from '@/lib/appPath'
 import { getComplianceMatrix } from '@/lib/forgeTrainingLms'
 import { MATRIX_STATUS_LABELS } from '@/lib/forgeTrainingRules'
 import type { MatrixStatus } from '@/lib/forgeTrainingRules'
@@ -55,7 +56,7 @@ const TrainingMatrixPage = async ({ searchParams }: { searchParams: Promise<Reco
           <p className='text-textSecondary mt-2'>Required courses come from training groups. Expiring means within 30 days.</p>
         </div>
         <div className='flex flex-wrap gap-3'>
-          {canExport ? <Button variant='outline' asChild><a href={`/api/training/matrix${query ? `?${query}` : ''}`}>Download CSV</a></Button> : null}
+          {canExport ? <Button variant='outline' asChild><a href={appPath(`/api/training/matrix${query ? `?${query}` : ''}`)}>Download CSV</a></Button> : null}
           <Button variant='tonalDefault' asChild><Link href='/training'>Back to Training</Link></Button>
         </div>
       </div>
