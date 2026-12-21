@@ -9,6 +9,7 @@ import { Button } from '@repo/ui/components/ui/button'
 import { Textarea } from '@repo/ui/components/ui/textarea'
 
 import type { ForgeAiSource } from '@/lib/forgeAiResponseCheck'
+import { appPath } from '@/lib/appPath'
 
 export type ForgeAiRecordContextType = 'incident' | 'inspection' | 'asset' | 'personnel' | 'training_course' | 'qr' | 'loto' | 'task'
 
@@ -82,7 +83,7 @@ const ForgeAiAssistantPanel = ({
     setPending(true)
 
     try {
-      const response = await fetch('/api/forge-ai/chat', {
+      const response = await fetch(appPath('/api/forge-ai/chat'), {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ conversationId, message: text, context })

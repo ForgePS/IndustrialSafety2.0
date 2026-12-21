@@ -9,6 +9,7 @@ import { toast } from '@repo/ui/utils/toast'
 
 import { removeDotFile } from '@/app/(back)/dot/actions'
 import { DOT_FILE_MAX_BYTES, DOT_FILE_TYPES } from '@/lib/forgeDotRules'
+import { appPath } from '@/lib/appPath'
 
 export type DotUpload = { id: string; file_name: string; content_type: string; created_at: string }
 
@@ -58,7 +59,7 @@ const DotFileSlot = ({
         body.set('parentId', parentId)
         body.set('slot', slot)
 
-        const response = await fetch('/api/dot/files', { method: 'POST', body })
+        const response = await fetch(appPath('/api/dot/files'), { method: 'POST', body })
         const result = await response.json().catch(() => ({}))
 
         if (!response.ok) toast('error', result.error || 'Unable to upload the file.')
