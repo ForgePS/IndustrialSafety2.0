@@ -422,3 +422,126 @@ test('rice package: initial and residual scores calculate for every hazard', { s
     }
   }
 })
+
+// ----------------------------------------------------------------------------- import planning and importer
+test('import planning: create, unchanged (duplicate content), revise with retirement, invalid', () => {
+  const a = goodTemplate()
+  const b = { ...goodTemplate(), code: 'JSA-048', title: 'Machine Guarding' }
+  const c = { code: 'JSA-049', title: 'Title only', category: 'maintenance-repair' }
+  const plan = tpl.planTemplateImport(
+    [{ doc: a, hash: 'h-a' }, { doc: b, hash: 'h-b2' }, { doc: c, hash: 'h-c' }, { doc: a, hash: 'h-a' }],
+    [
+      { id: 'r-a0', template_code: 'JSA-047', revision_number: '00', content_hash: 'h-a', status: 'draft' },
+      { id: 'r-b0', template_code: 'JSA-048', revision_number: '00', content_hash: 'h-b1', status: 'draft' }
+    ]
+  )
+  assert.equal(plan[0].action, 'unchanged')
+  assert.equal(plan[1].action, 'revise')
+  assert.equal(plan[1].revision, '01')
+  assert.deepEqual(plan[1].retireIds, ['r-b0'])
+  assert.equal(plan[2].action, 'invalid')
+  assert.equal(plan[3].action, 'invalid', 'second copy of a code in one import is a duplicate')
+  assert.deepEqual(tpl.summarizeImportPlan(plan), { created: 0, revised: 1, unchanged: 1, invalid: 2 })
+  assert.equal(tpl.planTemplateImport([{ doc: a, hash: 'x' }], [])[0].action, 'create')
+  assert.equal(tpl.nextRevisionNumber(['00', '03', '01']), '04')
+})
+
+// A minimal in-memory stand-in for the Supabase query builder: enough for the importer.
+const fakeClient = seed => {
+  const db = JSON.parse(JSON.stringify(seed))
+  const writes = []
+  const from = table => {
+    const filters = []
+    let op = 'select'
+    let payload = null
+    const rows = () => (db[table] || []).filter(r => filters.every(f => f(r)))
+    const q = {
+      select: () => q,
+      eq: (k, v) => (filters.push(r => r[k] === v), q),
+      is: (k, v) => (filters.push(r => (r[k] ?? null) === v), q),
+      in: (k, vs) => (filters.push(r => vs.includes(r[k])), q),
+      insert: row => ((op = 'insert'), (payload = row), q),
+      update: patch => ((op = 'update'), (payload = patch), q),
+      maybeSingle: () => q.then(res => ({ data: res.data?.[0] ?? null, error: null })),
+      single: () => q.then(res => ({ data: res.data?.[0] ?? null, error: null })),
+      then: (ok, fail) => {
+        let data
+        if (op === 'insert') {
+          const row = { id: table + '-' + ((db[table] || []).length + 1), ...payload }
+          ;(db[table] = db[table] || []).push(row)
+          writes.push([table, 'insert', row])
+          data = [row]
+        } else if (op === 'update') {
+          for (const r of rows()) Object.assign(r, payload), writes.push([table, 'update', r.id])
+          data = []
+        } else data = rows()
+        return Promise.resolve({ data, error: null }).then(ok, fail)
+      }
+    }
+    return q
+  }
+  return { client: { from }, db, writes }
+}
+
+const importer = require(path.join(__dirname, '../src/lib/forgeJsaTemplateImport.ts'))
+const categorySeed = { forge_jsa_template_categories: manifest.categories.map(c => ({ industry_key: 'rice-processing', category_key: c.key })) }
+
+test('package import with no authored content is blocked and writes no templates', async () => {
+  const { client, db } = fakeClient(categorySeed)
+  const report = await importer.importTemplatePackage(client, {
+    organizationId: null, actorUserId: null, industryKey: 'rice-processing', manifest, templates: [], mode: 'apply'
+  })
+  assert.equal(report.ok, false)
+  assert.match(report.blocked, /Forge_Rice_JSA_Manual\.docx/)
+  assert.equal((db.forge_jsa_templates || []).length, 0)
+  assert.equal(db.forge_jsa_template_packages[0].import_status, 'awaiting_source')
+  assert.equal(db.forge_jsa_template_import_runs.length, 1)
+})
+
+test('a partial package is refused as a whole', async () => {
+  const { client, db } = fakeClient(categorySeed)
+  const report = await importer.importTemplatePackage(client, {
+    organizationId: null, actorUserId: null, industryKey: 'rice-processing', manifest, templates: [goodTemplate()], mode: 'apply'
+  })
+  assert.equal(report.ok, false)
+  assert.ok(report.issues.some(i => i.code === 'missing_templates'))
+  assert.equal((db.forge_jsa_templates || []).length, 0)
+  assert.equal(db.forge_jsa_template_packages[0].import_status, 'failed')
+})
+
+test('tenant template import is idempotent and versions changed content', async () => {
+  const { client, db } = fakeClient(categorySeed)
+  const run = templates => importer.importTemplatePackage(client, {
+    organizationId: 'org-1', actorUserId: 'u-1', industryKey: 'rice-processing', templates, mode: 'apply'
+  })
+  const first = await run([goodTemplate()])
+  assert.equal(first.ok, true)
+  assert.deepEqual(first.summary, { created: 1, revised: 0, unchanged: 0, invalid: 0 })
+  const row = db.forge_jsa_templates[0]
+  assert.equal(row.organization_id, 'org-1')
+  assert.equal(row.status, 'draft')
+  assert.equal(row.validation_status, 'not_validated')
+  assert.equal(row.revision_number, '00')
+  assert.equal(row.authorized_for_field_use, false)
+
+  const again = await run([goodTemplate()])
+  assert.deepEqual(again.summary, { created: 0, revised: 0, unchanged: 1, invalid: 0 })
+  assert.equal(db.forge_jsa_templates.length, 1)
+
+  const changed = goodTemplate()
+  changed.steps[0].title = 'Notify affected employees and supervisors'
+  const third = await run([changed])
+  assert.deepEqual(third.summary, { created: 0, revised: 1, unchanged: 0, invalid: 0 })
+  assert.equal(db.forge_jsa_templates.length, 2)
+  assert.equal(db.forge_jsa_templates[0].status, 'retired')
+  assert.equal(db.forge_jsa_templates[1].revision_number, '01')
+  assert.equal(db.forge_jsas, undefined, 'tenant JSAs are never touched')
+})
+
+test('content hash ignores key order but not content', () => {
+  const a = goodTemplate()
+  const b = Object.fromEntries(Object.entries(a).reverse())
+  assert.equal(importer.templateContentHash(a), importer.templateContentHash(b))
+  b.title = 'Lockout/Tagout (revised)'
+  assert.notEqual(importer.templateContentHash(a), importer.templateContentHash(b))
+})

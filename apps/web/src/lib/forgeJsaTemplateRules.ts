@@ -79,6 +79,7 @@ export type PackageManifest = {
   expected_step_count: number
   categories: { key: string; name: string; sort_order?: number }[]
   templates: ManifestEntry[]
+  source_documents: { file: string; role?: string; status?: string }[]
 }
 
 export type Issue = { code: string; message: string; template?: string; path?: string }
@@ -402,3 +403,70 @@ export const registerRowsToSteps = (
 
   return { templates: [...templates.values()], issues }
 }
+
+// ---------------------------------------------------------------------------------------------------------------
+// Import planning. Templates are keyed by (scope, code, revision). An import never edits a stored revision: the
+// same content is "unchanged", new content becomes the next revision and the earlier one is retired. Nothing
+// here touches tenant JSAs; a JSA copied from a template is an independent record.
+
+export type ExistingTemplateRevision = {
+  id: string
+  template_code: string
+  revision_number: string
+  content_hash: string
+  status: string
+}
+
+export type ImportAction =
+  | { action: 'create'; code: string; revision: string; hash: string }
+  | { action: 'revise'; code: string; revision: string; hash: string; retireIds: string[] }
+  | { action: 'unchanged'; code: string; revision: string; id: string }
+  | { action: 'invalid'; code: string; issues: Issue[] }
+
+export const nextRevisionNumber = (revisions: readonly string[]) => {
+  const max = revisions.reduce((acc, r) => Math.max(acc, Number.parseInt(r, 10) || 0), -1)
+  return String(max + 1).padStart(2, '0')
+}
+
+export const planTemplateImport = (
+  templates: readonly { doc: unknown; hash: string }[],
+  existing: readonly ExistingTemplateRevision[]
+): ImportAction[] => {
+  const byCode = new Map<string, ExistingTemplateRevision[]>()
+  for (const row of existing) {
+    const list = byCode.get(row.template_code) || []
+    list.push(row)
+    byCode.set(row.template_code, list)
+  }
+
+  const seen = new Set<string>()
+  return templates.map(({ doc, hash }) => {
+    const code = String((doc as { code?: unknown } | null)?.code || '?')
+    const issues = validateTemplate(doc)
+    if (seen.has(code)) issues.push({ code: 'duplicate_in_import', template: code, message: code + ' appears more than once in this import.' })
+    seen.add(code)
+    if (issues.length) return { action: 'invalid' as const, code, issues }
+
+    const rows = byCode.get(code) || []
+    if (!rows.length) return { action: 'create' as const, code, revision: '00', hash }
+
+    // Duplicate detection: identical content already stored under any revision is not imported again.
+    const same = rows.find(row => row.content_hash === hash)
+    if (same) return { action: 'unchanged' as const, code, revision: same.revision_number, id: same.id }
+
+    return {
+      action: 'revise' as const,
+      code,
+      revision: nextRevisionNumber(rows.map(row => row.revision_number)),
+      hash,
+      retireIds: rows.filter(row => row.status !== 'retired').map(row => row.id)
+    }
+  })
+}
+
+export const summarizeImportPlan = (plan: readonly ImportAction[]) => ({
+  created: plan.filter(p => p.action === 'create').length,
+  revised: plan.filter(p => p.action === 'revise').length,
+  unchanged: plan.filter(p => p.action === 'unchanged').length,
+  invalid: plan.filter(p => p.action === 'invalid').length
+})
