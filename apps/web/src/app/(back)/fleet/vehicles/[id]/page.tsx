@@ -10,6 +10,8 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@
 import VehicleActionsPanel from '@/components/fleet/VehicleActionsPanel'
 import VehicleDocuments from '@/components/fleet/VehicleDocuments'
 import VehiclePageHeader from '@/components/fleet/VehiclePageHeader'
+import RecordLabelButton, { canPrintLabels, qrLinks } from '@/components/printing/RecordLabelButton'
+import { VEHICLE_DEFAULTS, vehicleLabel } from '@/lib/forgeModuleLabels'
 import VehicleQrCard from '@/components/fleet/VehicleQrCard'
 import VehicleStatusBadge, { VehiclePill } from '@/components/fleet/VehicleStatusBadge'
 import { loadFleetSettings } from '@/lib/forgeFleetAccess'
@@ -109,6 +111,9 @@ const VehiclePage = async ({ params }: { params: Promise<{ id: string }> }) => {
 
   const vin = vinWarning(vehicle.vin)
 
+  // Slice 32c: the label's QR is the vehicle's own code, for people who can see QR codes.
+  const vehicleQr = can('qr_management.view') && (await canPrintLabels()) ? (await qrLinks(organizationId, 'vehicle', [vehicle.id])).get(vehicle.id) : null
+
   return (
     <div className='flex flex-col gap-6'>
       <VehiclePageHeader
@@ -123,14 +128,25 @@ const VehiclePage = async ({ params }: { params: Promise<{ id: string }> }) => {
           </span>
         }
         actions={
-          can('fleet.edit') && !removed ? (
-            <Button variant='outline' asChild>
-              <Link href={`/fleet/vehicles/${vehicle.id}/edit`}>
-                <TbEdit />
-                Edit
-              </Link>
-            </Button>
-          ) : null
+          <>
+            {can('fleet.edit') && !removed ? (
+              <Button variant='outline' asChild>
+                <Link href={`/fleet/vehicles/${vehicle.id}/edit`}>
+                  <TbEdit />
+                  Edit
+                </Link>
+              </Button>
+            ) : null}
+            {removed ? null : (
+              <RecordLabelButton
+                module='fleet'
+                recordType={vehicle.dot_regulated ? 'dot_vehicle' : 'vehicle'}
+                items={[vehicleLabel(vehicle, { qr: vehicleQr })]}
+                defaultIncluded={VEHICLE_DEFAULTS}
+                note={vehicleQr ? null : can('qr_management.create') ? 'This vehicle has no QR code yet. Create one on its QR card to put it on the label.' : null}
+              />
+            )}
+          </>
         }
       />
 

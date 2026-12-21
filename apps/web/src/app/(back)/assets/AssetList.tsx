@@ -1,6 +1,7 @@
 'use client'
 
 import { useMemo, useState } from 'react'
+
 import Link from 'next/link'
 import { TbPlus, TbSearch } from 'react-icons/tb'
 import { Badge } from '@repo/ui/components/ui/badge'
@@ -8,6 +9,10 @@ import { Button } from '@repo/ui/components/ui/button'
 import { Card, CardContent } from '@repo/ui/components/ui/card'
 import { Input } from '@repo/ui/components/ui/input'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@repo/ui/components/ui/table'
+
+import PrintLabelButton from '@/components/printing/PrintLabelButton'
+import { ASSET_DEFAULTS, assetLabel } from '@/lib/forgeModuleLabels'
+import { MAX_BATCH } from '@/lib/forgeRecordLabels'
 
 export type AssetListItem = {
   id: string
@@ -31,8 +36,12 @@ const AssetList = ({
   typeLabels,
   statusLabels,
   conditionLabels,
-  criticalityLabels
+  criticalityLabels,
+  printQr = null
 }: {
+
+  /** Slice 32c: present when the person can print labels; each asset's QR link, when it has one. */
+  printQr?: Record<string, string> | null
   assets: AssetListItem[]
   canCreate: boolean
   typeLabels: Record<string, string>
@@ -72,7 +81,20 @@ const AssetList = ({
           <h1 className='text-textPrimary text-3xl font-bold'>Assets & Equipment</h1>
           <p className='text-textSecondary mt-2'>Equipment identity, assignment, condition, maintenance, and meter history within your access scope.</p>
         </div>
-        {canCreate ? <Button asChild><Link href='/assets/create'><TbPlus />Add Asset</Link></Button> : null}
+        <div className='flex flex-wrap gap-2'>
+          {printQr && filtered.length ? (
+            <PrintLabelButton
+              module='equipment'
+              recordType='equipment'
+              label={filtered.length > MAX_BATCH ? `Print first ${MAX_BATCH} labels` : filtered.length === 1 ? 'Print label' : `Print ${filtered.length} labels`}
+              items={filtered.slice(0, MAX_BATCH).map(asset =>
+                assetLabel({ ...asset, asset_type: typeLabels[asset.asset_type] || asset.asset_type }, { location: asset.locationName, qr: printQr[asset.id] })
+              )}
+              defaultIncluded={ASSET_DEFAULTS}
+            />
+          ) : null}
+          {canCreate ? <Button asChild><Link href='/assets/create'><TbPlus />Add Asset</Link></Button> : null}
+        </div>
       </div>
 
       <Card>
