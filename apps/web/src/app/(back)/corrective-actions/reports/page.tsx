@@ -92,7 +92,7 @@ const CorrectiveActionReportsPage = async ({ searchParams }: { searchParams: Pro
               </Button>
             ))}
           </nav>
-          <form method='get' action='/corrective-actions/reports' className='flex flex-wrap items-end gap-2'>
+          <form method='get' action={appPath('/corrective-actions/reports')} className='flex flex-wrap items-end gap-2'>
             <input type='hidden' name='preset' value='custom' />
             <label className='flex flex-col gap-1 text-xs'>
               From

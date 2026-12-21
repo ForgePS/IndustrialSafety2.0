@@ -42,7 +42,7 @@ const TrainingRecordsPage = async ({ searchParams }: { searchParams: Promise<Rec
       description='Search every training record: online, kiosk, paper and recorded completions.'
       csvHref={searched ? '/api/training/reports/records' + queryString(params, KEYS) : undefined}
     >
-      <form className='flex flex-wrap items-end gap-3' action='/training/reports'>
+      <form className='flex flex-wrap items-end gap-3' action={appPath('/training/reports')}>
         <input name='q' aria-label='Search' defaultValue={filters.q || ''} placeholder='Name, employee #, course or certificate' className={field + ' w-72'} />
         <select name='course' aria-label='Course' defaultValue={filters.courseId || ''} className={field}>
           <option value=''>Any course</option>

@@ -95,7 +95,7 @@ const AnalyticsPage = async ({ searchParams }: { searchParams: Promise<Record<st
         </div>
       </div>
 
-      <form method='get' action='/analytics' className='flex flex-wrap items-end gap-3 print:hidden' data-testid='analytics-filters'>
+      <form method='get' action={appPath('/analytics')} className='flex flex-wrap items-end gap-3 print:hidden' data-testid='analytics-filters'>
         <input type='hidden' name='period' value={period} />
         <input type='hidden' name='tab' value={tab} />
         <label className='flex flex-col gap-1 text-sm'>

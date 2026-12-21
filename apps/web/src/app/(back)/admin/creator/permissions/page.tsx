@@ -11,6 +11,7 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@
 import { createServiceRoleClient } from '@repo/supabase/server'
 
 // Lib Imports
+import { appPath } from '@/lib/appPath'
 import { requireForgePlatformRole } from '@/lib/forgeCreatorAuth'
 import { selectAllPages } from '@/lib/forgeInChunks'
 
@@ -136,7 +137,7 @@ const PermissionRegistryPage = async ({ searchParams }: { searchParams: Promise<
         </Card>
       </div>
 
-      <form className='flex flex-wrap items-center gap-3' action='/admin/creator/permissions'>
+      <form className='flex flex-wrap items-center gap-3' action={appPath('/admin/creator/permissions')}>
         <Input name='q' defaultValue={q} placeholder='Search key, name, group or description' className='max-w-sm' />
         {filter !== 'all' ? <input type='hidden' name='filter' value={filter} /> : null}
         <Button type='submit' variant='outline'>

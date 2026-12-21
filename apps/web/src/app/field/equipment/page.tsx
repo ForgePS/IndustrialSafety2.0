@@ -3,6 +3,7 @@ import Link from 'next/link'
 import { redirect } from 'next/navigation'
 import { TbChevronRight } from 'react-icons/tb'
 
+import { appPath } from '@/lib/appPath'
 import { fieldPage } from '@/lib/forgeField'
 import { listFieldEquipment } from '@/lib/forgeFieldPlaces'
 import { EQUIPMENT_STATUS_LABELS, fieldEquipmentPath, matchesEquipmentSearch } from '@/lib/forgeFieldRules'
@@ -47,7 +48,7 @@ const FieldEquipmentList = async ({ searchParams }: { searchParams: Promise<{ q?
         </p>
       </div>
 
-      <form action='/field/equipment' className='flex gap-2' role='search'>
+      <form action={appPath('/field/equipment')} className='flex gap-2' role='search'>
         <label className='sr-only' htmlFor='equipment-search'>
           Search equipment
         </label>

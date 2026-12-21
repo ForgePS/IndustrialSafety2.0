@@ -15,6 +15,7 @@ import {
   options
 } from '@/lib/forgeFoodSafety'
 import ListCapNote from '@/components/common/ListCapNote'
+import { appPath } from '@/lib/appPath'
 import { LOT_STATUSES, LOT_TYPES, lotStatusLabel, lotTypeLabel, supplierStatusLabel } from '@/lib/forgeFoodSafetyRules'
 
 export const metadata: Metadata = { title: 'Lots and traceability' }
@@ -42,7 +43,7 @@ const LotsPage = async ({ searchParams }: { searchParams: Promise<Record<string,
         current='lots'
         rights={rights}
       />
-      <form className='flex flex-wrap items-end gap-2 text-sm' action='/food-safety/lots'>
+      <form className='flex flex-wrap items-end gap-2 text-sm' action={appPath('/food-safety/lots')}>
         <label className='flex flex-col gap-1'>
           Lot number
           <input name='q' defaultValue={query.q || ''} className='bg-background rounded-md border px-3 py-2' />
