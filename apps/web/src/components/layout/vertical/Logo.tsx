@@ -8,6 +8,9 @@ import { cn } from '@repo/ui/lib/utils'
 // SVG Imports
 import AppLogo from '@/assets/svg/Logo'
 
+// Util Imports
+import { appPath } from '@/lib/appPath'
+
 // Config Imports
 import appConfig from '@configs/appConfig'
 
@@ -39,7 +42,7 @@ const Logo = ({
       >
         {/* eslint-disable-next-line @next/next/no-img-element */}
         <img
-          src={companyLogoSrc}
+          src={appPath(companyLogoSrc)}
           alt={companyName ? `${companyName} logo` : 'Company logo'}
           className='bs-full is-full object-contain object-left'
           onError={() => setFailed(companyLogoSrc)}

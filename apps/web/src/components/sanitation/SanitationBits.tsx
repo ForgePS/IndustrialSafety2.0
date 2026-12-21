@@ -1,6 +1,7 @@
 import Link from 'next/link'
 import { Badge } from '@repo/ui/components/ui/badge'
 
+import { appPath } from '@/lib/appPath'
 import type { AirStatus, AreaStatus, ComplianceStatus, ConcernStatus, FindingStatus, SampleStatus, Severity, SpillStatus, TaskStatus } from '@/lib/forgeSanitationRules'
 import {
   ACTIVITY_LEVELS,
@@ -145,9 +146,9 @@ export const PhotoStrip = ({ photos }: { photos: string[] }) =>
   photos?.length ? (
     <div className='flex flex-wrap gap-2'>
       {photos.map((path, index) => (
-        <a key={path} href={photoHref(path)} target='_blank' rel='noreferrer' className='block'>
+        <a key={path} href={appPath(photoHref(path))} target='_blank' rel='noreferrer' className='block'>
           {/* eslint-disable-next-line @next/next/no-img-element */}
-          <img src={photoHref(path)} alt={`Photo ${index + 1}`} className='h-20 w-20 rounded-md border object-cover' />
+          <img src={appPath(photoHref(path))} alt={`Photo ${index + 1}`} className='h-20 w-20 rounded-md border object-cover' />
         </a>
       ))}
     </div>

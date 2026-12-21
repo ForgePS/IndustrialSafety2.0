@@ -124,7 +124,7 @@ const FleetImportForm = () => {
                     <TableCell>{row.line}</TableCell>
                     <TableCell>
                       {row.vehicleId && !summary.dryRun ? (
-                        <a className='text-primary hover:underline' href={'/fleet/vehicles/' + row.vehicleId}>
+                        <a className='text-primary hover:underline' href={appPath('/fleet/vehicles/' + row.vehicleId)}>
                           {row.label}
                         </a>
                       ) : (

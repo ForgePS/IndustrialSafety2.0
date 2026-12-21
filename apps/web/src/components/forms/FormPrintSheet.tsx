@@ -2,6 +2,7 @@ import type { ReactNode } from 'react'
 
 import Link from 'next/link'
 
+import { appPath } from '@/lib/appPath'
 import type { FormField, SignatureAnswer } from '@/lib/forgeFormRules'
 import { formatAnswer, isDeferredSignatureField, isFieldVisible, isSignatureAnswerPresent, YES_NO_NA_OPTIONS, yesNoNotesFieldId } from '@/lib/forgeFormRules'
 import FormPrintButton from './FormPrintButton'
@@ -212,7 +213,7 @@ const FilledValue = ({ field, answers }: { field: FormField; answers: Record<str
     return (
       <div className='flex flex-wrap gap-2'>
         {ids.map(id => (
-          <img key={id} src={`/forms/submissions/photos/${id}`} alt='Form photo' className='h-24 w-24 rounded border object-cover' />
+          <img key={id} src={appPath(`/forms/submissions/photos/${id}`)} alt='Form photo' className='h-24 w-24 rounded border object-cover' />
         ))}
       </div>
     )

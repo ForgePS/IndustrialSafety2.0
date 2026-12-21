@@ -3,6 +3,7 @@ import { Button } from '@repo/ui/components/ui/button'
 
 import ReportFilters from '@/components/reporting/ReportFilters'
 import ReportTable from '@/components/reporting/ReportTable'
+import { appPath } from '@/lib/appPath'
 import { reportParamsQuery, type ReportColumn, type ReportDefinitionMeta, type ReportParams, type ReportResult } from '@/lib/forgeReportRules'
 
 /** Port slice 13: filters, export buttons and results for one run (a built-in report or a saved one). */
@@ -52,14 +53,14 @@ const ReportRunView = ({
             <Button asChild>
               {/* File downloads, not pages: plain anchors keep the browser from client-routing them. */}
               {/* eslint-disable-next-line @next/next/no-html-link-for-pages */}
-              <a href={href('csv')} download data-report-export='csv'>
+              <a href={appPath(href('csv'))} download data-report-export='csv'>
                 <TbDownload />
                 Download CSV
               </a>
             </Button>
             <Button asChild variant='outline'>
               {/* eslint-disable-next-line @next/next/no-html-link-for-pages */}
-              <a href={href('pdf')} download data-report-export='pdf'>
+              <a href={appPath(href('pdf'))} download data-report-export='pdf'>
                 <TbDownload />
                 Download PDF
               </a>

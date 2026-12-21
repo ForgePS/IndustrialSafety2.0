@@ -55,6 +55,7 @@ import {
   todayIn,
   totalQuantity
 } from '@/lib/forgeChemicalRules'
+import { appPath } from '@/lib/appPath'
 import type { StorageGroup } from '@/lib/forgeChemicalRules'
 import { requireTenantPermission } from '@/lib/forgeTenantAuth'
 
@@ -360,7 +361,7 @@ const ChemicalPage = async ({ params }: { params: Promise<{ id: string }> }) => 
               {current.map(row => (
                 <li key={row.id} className='flex flex-wrap items-center justify-between gap-2 rounded-md border p-2' data-sds-row={row.id}>
                   <span>
-                    <a href={'/chemicals/sds/' + row.id} target='_blank' rel='noreferrer' className='text-primary font-medium hover:underline' data-sds-open>
+                    <a href={appPath('/chemicals/sds/' + row.id)} target='_blank' rel='noreferrer' className='text-primary font-medium hover:underline' data-sds-open>
                       SDS revised {formatDate(row.revision_date)}
                     </a>{' '}
                     <span className='text-textSecondary text-xs'>
@@ -384,7 +385,7 @@ const ChemicalPage = async ({ params }: { params: Promise<{ id: string }> }) => 
               <ul className='mt-2 flex flex-col gap-1 text-xs'>
                 {history.map(row => (
                   <li key={row.id}>
-                    <a href={'/chemicals/sds/' + row.id} target='_blank' rel='noreferrer' className='text-primary hover:underline'>
+                    <a href={appPath('/chemicals/sds/' + row.id)} target='_blank' rel='noreferrer' className='text-primary hover:underline'>
                       Revised {formatDate(row.revision_date)}
                     </a>{' '}
                     <span className='text-textSecondary'>
