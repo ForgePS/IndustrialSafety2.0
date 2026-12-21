@@ -326,6 +326,9 @@ const JsaDetailPage = async ({
           </div>
         </div>
         <div className='flex flex-wrap items-center gap-2'>
+          <Button asChild variant='outline' data-testid='jsa-print'>
+            <Link href={'/jsas/' + record.id + '/print'}>Print / PDF</Link>
+          </Button>
           <CreateJsaFromTemplateButton
             jsaId={record.id}
             isTemplate={Boolean(record.is_template)}

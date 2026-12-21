@@ -7,6 +7,7 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@
 
 import VehiclePageHeader from '@/components/fleet/VehiclePageHeader'
 import VehicleStatusBadge, { VehiclePill } from '@/components/fleet/VehicleStatusBadge'
+import { appPath } from '@/lib/appPath'
 import {
   INSURANCE_STATUS_LABELS,
   VEHICLE_TYPES,
@@ -82,7 +83,7 @@ const VehiclesPage = async ({ searchParams }: { searchParams: Promise<Search> })
         }
       />
 
-      <form className='flex flex-wrap items-center gap-3' action='/fleet/vehicles'>
+      <form className='flex flex-wrap items-center gap-3' action={appPath('/fleet/vehicles')}>
         <input name='q' defaultValue={params.q || ''} placeholder='Search unit, VIN, plate, make, model or driver' className='border-input bg-card h-[38px] w-80 rounded-md border px-3 text-sm' />
         <select name='type' defaultValue={params.type || ''} className={selectClass} aria-label='Type'>
           <option value=''>Any type</option>

@@ -2,7 +2,7 @@
 
 import { useMemo, useState } from 'react'
 import Link from 'next/link'
-import { TbClipboardList, TbPlus, TbSearch } from 'react-icons/tb'
+import { TbClipboardList, TbPlus, TbSearch, TbSparkles } from 'react-icons/tb'
 import { Badge } from '@repo/ui/components/ui/badge'
 import { Button } from '@repo/ui/components/ui/button'
 import { Card, CardContent } from '@repo/ui/components/ui/card'
@@ -82,12 +82,20 @@ const JsaList = ({
         </div>
         <div className='flex flex-wrap gap-2'>
           {canCreate ? (
-            <Button asChild data-testid='jsa-create'>
-              <Link href='/jsas/create'>
-                <TbPlus className='mr-2' />
-                New JSA
-              </Link>
-            </Button>
+            <>
+              <Button asChild variant='outline' data-testid='jsa-generate'>
+                <Link href='/jsas/generate'>
+                  <TbSparkles className='mr-2' />
+                  JSA Generator
+                </Link>
+              </Button>
+              <Button asChild data-testid='jsa-create'>
+                <Link href='/jsas/create'>
+                  <TbPlus className='mr-2' />
+                  New JSA
+                </Link>
+              </Button>
+            </>
           ) : null}
         </div>
       </div>

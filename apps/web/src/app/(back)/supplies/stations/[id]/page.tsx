@@ -10,6 +10,9 @@ import { listRequests, loadStation, requestableItems, stationQrCodes } from '@/l
 import type { StationCatalogMode, StockDisplay } from '@/lib/forgeSupplyRules'
 import { isUuid, STATION_CATALOG_LABELS, stationStockText, STOCK_DISPLAY_LABELS } from '@/lib/forgeSupplyRules'
 import { supplyPage } from '@/lib/forgeSupplyServer'
+import RecordLabelButton from '@/components/printing/RecordLabelButton'
+import { SUPPLY_STATION_DEFAULTS, supplyStationLabel } from '@/lib/forgeModuleLabels'
+import { getForgeQrScanUrl } from '@/lib/forgeQr'
 
 export const metadata: Metadata = { title: 'Request station' }
 
@@ -46,6 +49,15 @@ const StationPage = async ({ params }: { params: Promise<{ id: string }> }) => {
         }
       >
         {canManage ? <StationButtons stationId={station.id} hasQr={qrs.length > 0} /> : null}
+        {station.status === 'archived' ? null : (
+          <RecordLabelButton
+            module='supplies'
+            recordType='supply_station'
+            items={[supplyStationLabel(station, { qr: qrs.find(qr => qr.status === 'active')?.token ? getForgeQrScanUrl(qrs.find(qr => qr.status === 'active')?.token as string) : null })]}
+            defaultIncluded={SUPPLY_STATION_DEFAULTS}
+            note={qrs.length ? null : 'This station has no QR code yet. Create its QR code to put one on the label.'}
+          />
+        )}
       </SupplyHeader>
       <div className='grid gap-4 lg:grid-cols-2'>
         <Card>

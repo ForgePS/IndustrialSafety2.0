@@ -3,6 +3,7 @@ import { Button } from '@repo/ui/components/ui/button'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@repo/ui/components/ui/card'
 
 import TrainingReportShell from '@/components/training/TrainingReportShell'
+import { appPath } from '@/lib/appPath'
 import { qcParamsFrom, queryString } from '@/lib/forgeTrainingReportParams'
 import { QC_DAY_OPTIONS, getActiveCourses, getTrainingQc } from '@/lib/forgeTrainingReports'
 import { QC_LOW_THRESHOLD, qcTone } from '@/lib/forgeTrainingReportRules'
@@ -41,7 +42,7 @@ const TrainingQcPage = async ({ searchParams }: { searchParams: Promise<Record<s
       description='How quizzes perform, and the questions people miss most.'
       csvHref={'/api/training/reports/qc' + queryString(params, ['course', 'days'])}
     >
-      <form className='flex flex-wrap items-center gap-3' action='/training/reports/qc'>
+      <form className='flex flex-wrap items-center gap-3' action={appPath('/training/reports/qc')}>
         <select name='course' aria-label='Course' defaultValue={filters.courseId || ''} className={field}>
           <option value=''>All courses</option>
           {courses.map(course => (

@@ -7,6 +7,8 @@ import { Badge } from '@repo/ui/components/ui/badge'
 import { Button } from '@repo/ui/components/ui/button'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@repo/ui/components/ui/card'
 
+import { appPath } from '@/lib/appPath'
+
 type Result = { error?: string; message?: string; url?: string; passed?: boolean; completionId?: string | null }
 
 export type CoursePlayerData = {
@@ -171,7 +173,7 @@ const CoursePlayer = ({
                 <p className='text-textSecondary'>Finish the required sections to complete the course.</p>
               )
             ) : data.status === 'completed' && data.completionId ? (
-              <div><Button variant='outline' asChild><a href={certificateBase + data.completionId}>View Certificate</a></Button></div>
+              <div><Button variant='outline' asChild><a href={appPath(certificateBase + data.completionId)}>View Certificate</a></Button></div>
             ) : null}
           </CardContent>
         </Card>
@@ -251,7 +253,7 @@ const CoursePlayer = ({
                   Attempt {data.review.attemptNumber}: {data.review.scorePercent}% — {data.review.passed ? 'Passed' : 'Not passed'}
                 </div>
                 {data.review.passed && data.review.completionId ? (
-                  <div><Button variant='outline' asChild><a href={certificateBase + data.review.completionId}>View Certificate</a></Button></div>
+                  <div><Button variant='outline' asChild><a href={appPath(certificateBase + data.review.completionId)}>View Certificate</a></Button></div>
                 ) : null}
                 <ol className='flex flex-col gap-2'>
                   {data.review.items.map((item, index) => (

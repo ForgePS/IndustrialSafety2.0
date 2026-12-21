@@ -1,0 +1,158 @@
+/**
+ * 2.0 runs under BASEPATH=/v2 on AWS, and fetch does not add the base path, so a client fetch('/x') reaches 1.0's
+ * CloudFront behaviour (static files, GET only) and every upload fails there. Plain <a href>, window.location, native
+ * <form action> and <img src> have the same gap. That code wraps app URLs in appPath() (src/lib/appPath.ts); this test keeps it that way.
+ * Run: node --experimental-strip-types --test apps/web/tests/app-path.test.cjs
+ */
+const test = require('node:test')
+const assert = require('node:assert/strict')
+const fs = require('fs')
+const path = require('path')
+
+const SRC = path.join(__dirname, '../src')
+
+const sourceFiles = dir =>
+  fs.readdirSync(dir, { withFileTypes: true }).flatMap(entry => {
+    const full = path.join(dir, entry.name)
+
+    if (entry.isDirectory()) return sourceFiles(full)
+
+    return /\.(ts|tsx)$/.test(entry.name) ? [full] : []
+  })
+
+test('appPath puts the build-time base path in front', () => {
+  const load = () => {
+    delete require.cache[require.resolve(path.join(SRC, 'lib/appPath.ts'))]
+
+    return require(path.join(SRC, 'lib/appPath.ts'))
+  }
+
+  const before = process.env.NEXT_PUBLIC_FORGE_BASEPATH
+
+  try {
+    delete process.env.NEXT_PUBLIC_FORGE_BASEPATH
+    assert.equal(load().appPath('/company/settings/logo'), '/company/settings/logo')
+    process.env.NEXT_PUBLIC_FORGE_BASEPATH = '/v2'
+    assert.equal(load().appPath('/company/settings/logo'), '/v2/company/settings/logo')
+  } finally {
+    if (before === undefined) delete process.env.NEXT_PUBLIC_FORGE_BASEPATH
+    else process.env.NEXT_PUBLIC_FORGE_BASEPATH = before
+  }
+})
+
+test('no fetch of a root-relative app URL without appPath', () => {
+  const offenders = sourceFiles(SRC).flatMap(file =>
+    fs
+      .readFileSync(file, 'utf8')
+      .split('\n')
+      .map((line, index) => ({ line, index }))
+      .filter(({ line }) => /\bfetch\(\s*['"`]\//.test(line))
+      .map(({ index }) => `${path.relative(SRC, file)}:${index + 1}`)
+  )
+
+  assert.deepEqual(offenders, [])
+})
+
+/** The value of one attribute on every native <tag>, with its line. Attributes may be on their own lines. */
+const attrValues = (text, tag, attr) =>
+  [...text.matchAll(new RegExp(`<${tag}(?=\\s)(?:[^>]|=>)*?\\s${attr}=`, 'g'))].map(match => {
+    const start = match.index + match[0].length
+    let end = start
+
+    if (text[start] === '{') {
+      for (let depth = 0; end < text.length; end++) {
+        if (text[end] === '{') depth++
+        if (text[end] === '}' && --depth === 0) break
+      }
+    } else end = text.indexOf(text[start], start + 1)
+
+    // {expression} without its braces, or 'text' with its quotes.
+    const value = text[start] === '{' ? text.slice(start + 1, end).trim() : text.slice(start, end + 1)
+
+    return { value, line: text.slice(0, start).split('\n').length }
+  })
+
+const anchorHrefs = text => attrValues(text, 'a', 'href').map(({ value, line }) => ({ href: value, line }))
+
+// Hrefs that need no base path: already prefixed, not an app path, or a full URL held in a variable.
+const PREFIXED = /^(appPath\(|`\$\{(basePath|process\.env\.BASEPATH \|\| '')\}\/|\(process\.env\.BASEPATH \|\| ''\) \+)/
+const NOT_APP_PATH = /^['"`](mailto:|tel:|https?:|#|\?)/
+const FULL_URLS = new Set(['issue.external_url', 'l.issue.external_url', 'part.href', 'photo.url', 'platformOrigin', '"${escapeHtml(link)}"'])
+const anchorOk = href => PREFIXED.test(href) || NOT_APP_PATH.test(href) || FULL_URLS.has(href)
+
+// Native forms. next/form's <Form> adds the base path itself. Variables that hold a server action or handler, not a URL:
+const ACTION_FUNCTIONS = new Set(['submit'])
+const actionOk = value =>
+  PREFIXED.test(value) || NOT_APP_PATH.test(value) || ACTION_FUNCTIONS.has(value) || /^\w+(Form|Action)$/.test(value) || /^\w+\.bind\(/.test(value) || /^(async )?\([^)]*\) =>/.test(value)
+
+// Images whose source is held in a variable: data URLs (signatures, logos on print pages), object URLs and signed storage URLs.
+// props.logoSrc (WalkthroughPlayer): presentation/play/page.tsx already puts BASEPATH in front; public links use a data URL.
+const FULL_IMAGE_URLS = new Set([
+  'logo', 'logoUrl', 'companyLogoDataUrl(logo)', 'image', 'value', 'value.image', 'field.signed.image', 'src', 'photo.url', 'photo.preview', 'previewUrl',
+  'props.logoSrc', 'data.signatureImage', 'row.signatureImage', 'consent.employeeSignature', 'consent.witnessSignature', 'refusal.employeeSignature', 'refusal.witnessSignature',
+  'observation.observerSignature', 'observation.secondObserverSignature', 'inspection.signature.value', 'issue.signature_data_url'
+])
+const imageOk = value => PREFIXED.test(value) || /^['"`](data:|blob:|https?:)/.test(value) || FULL_IMAGE_URLS.has(value)
+
+const badActions = text => attrValues(text, 'form', 'action').filter(({ value }) => !actionOk(value))
+const badImages = text => attrValues(text, 'img', 'src').filter(({ value }) => !imageOk(value))
+
+// location = '/x', location.href = '/x', location.assign('/x'), location.replace('/x'), window.open('/x'), also after ||.
+const RAW_LOCATION =
+  /(?:\b(?:window|document|globalThis)\.location(?:\.href)?\s*=(?!=)|(?<![\w.])location\.href\s*=(?!=)|\blocation\.(?:assign|replace)\(|\bwindow\.open\()(?:[^\n]*(?:\|\||\?\??|:)\s*|\s*)['"`]\//
+
+const rawLocationLines = text =>
+  [...text.matchAll(new RegExp(RAW_LOCATION, 'g'))].map(match => text.slice(0, match.index).split('\n').length)
+
+const offendersIn = find =>
+  sourceFiles(SRC).flatMap(file => find(fs.readFileSync(file, 'utf8')).map(found => `${path.relative(SRC, file)}:${found}`))
+
+test('the anchor and location checks catch raw app URLs', () => {
+  const bad = ["<a href='/x'>", '<a href="/x">', "<a href={'/x/' + id}>", '<a href={`/x/${id}`}>', "<a\n  onClick={() => go()}\n  href={exportHref('csv')}\n>", '<a href={csvHref} download>']
+  const good = ["<a href={appPath('/x')}>", '<a href={`${basePath}/x`}>', "<a href='#top'>", '<a href={`mailto:${email}`}>', '<a href={part.href}>', "<Link href='/x'>"]
+
+  for (const text of bad) assert.equal(anchorHrefs(text).filter(({ href }) => !anchorOk(href)).length, 1, text)
+  for (const text of good) assert.equal(anchorHrefs(text).filter(({ href }) => !anchorOk(href)).length, 0, text)
+
+  const badLocation = ["window.location.assign('/x')", "window.location.href = '/x?y=' + id", "window.location = `/x`", "location.replace('/x')", "window.location.assign(url || '/')", "window.open('/x')"]
+  const goodLocation = ["window.location.assign(appPath('/x'))", "window.location.assign(url || appPath('/'))", "if (window.location.pathname === '/x') return", "const location = '/x'", "window.open(result.url, '_blank')"]
+
+  for (const text of badLocation) assert.equal(rawLocationLines(text).length, 1, text)
+  for (const text of goodLocation) assert.equal(rawLocationLines(text).length, 0, text)
+})
+
+test('no plain <a href> to an app URL without appPath', () => {
+  const offenders = offendersIn(text => anchorHrefs(text).filter(({ href }) => !anchorOk(href)).map(({ href, line }) => `${line} ${href}`))
+
+  assert.deepEqual(offenders, [], 'Wrap the href in appPath(). A variable that always holds a full URL goes in FULL_URLS.')
+})
+
+test('no location change to a root-relative app URL without appPath', () => {
+  assert.deepEqual(offendersIn(rawLocationLines), [])
+})
+
+test('the form and image checks catch raw app URLs', () => {
+  const badForm = ["<form action='/x'>", '<form method="get" action="/x">', "<form action={'/x/' + id}>", '<form action={`/x/${id}`}>', '<form action={action}>', "<form\r\n  onChange={() => go()}\r\n  action='/x'\r\n>"]
+  const goodForm = ["<form action={appPath('/x')}>", '<form action={appPath(action)}>', '<form action={saveAction}>', '<form action={beginInspection.bind(null, id)}>', '<form action={() => signOut()}>', '<form onSubmit={submit}>', "<Form action='/x'>", "<form data-action='/x'>"]
+
+  for (const text of badForm) assert.equal(badActions(text).length, 1, text)
+  for (const text of goodForm) assert.equal(badActions(text).length, 0, text)
+
+  const badImage = ["<img src='/x.png'>", '<img alt="" src="/x.png">', '<img src={`/x/${id}`}>', '<img src={companyLogoSrc}>', "<img\r\n  onError={() => setFailed(true)}\r\n  src='/x.png'\r\n/>"]
+  const goodImage = ["<img src={appPath('/x.png')}>", "<img src='data:image/png;base64,AA'>", '<img src={photo.url}>', "<img data-src='/x.png'>"]
+
+  for (const text of badImage) assert.equal(badImages(text).length, 1, text)
+  for (const text of goodImage) assert.equal(badImages(text).length, 0, text)
+})
+
+test('no native <form action> to an app URL without appPath', () => {
+  const offenders = offendersIn(text => badActions(text).map(({ value, line }) => `${line} ${value}`))
+
+  assert.deepEqual(offenders, [], 'Wrap the action in appPath(). A server action not named ...Action or ...Form goes in ACTION_FUNCTIONS.')
+})
+
+test('no <img src> to an app URL without appPath', () => {
+  const offenders = offendersIn(text => badImages(text).map(({ value, line }) => `${line} ${value}`))
+
+  assert.deepEqual(offenders, [], 'Wrap the src in appPath(). A variable that always holds a full or data URL goes in FULL_IMAGE_URLS.')
+})

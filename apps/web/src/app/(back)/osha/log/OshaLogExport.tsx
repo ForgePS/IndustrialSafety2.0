@@ -4,6 +4,8 @@ import { useState } from 'react'
 
 import { Button } from '@repo/ui/components/ui/button'
 
+import { appPath } from '@/lib/appPath'
+
 /**
  * Form 300 CSV download. OSHA keeps a separate log for each establishment (29 CFR 1904.30), so export needs one
  * establishment selected. When cases have print issues the user must confirm with "Export anyway".
@@ -25,7 +27,7 @@ const OshaLogExport = ({ href, establishmentSelected, issueCount }: { href: stri
   if (!issueCount) {
     return (
       <Button variant='outline' asChild>
-        <a href={href} data-testid='osha-log-csv'>Download CSV</a>
+        <a href={appPath(href)} data-testid='osha-log-csv'>Download CSV</a>
       </Button>
     )
   }
@@ -46,7 +48,7 @@ const OshaLogExport = ({ href, establishmentSelected, issueCount }: { href: stri
       </p>
       <div className='flex flex-wrap gap-2'>
         <Button size='sm' asChild>
-          <a href={href} onClick={() => setConfirming(false)} data-testid='osha-log-csv-confirm-export'>Export anyway</a>
+          <a href={appPath(href)} onClick={() => setConfirming(false)} data-testid='osha-log-csv-confirm-export'>Export anyway</a>
         </Button>
         <Button size='sm' variant='tonalDefault' onClick={() => setConfirming(false)}>Cancel</Button>
       </div>

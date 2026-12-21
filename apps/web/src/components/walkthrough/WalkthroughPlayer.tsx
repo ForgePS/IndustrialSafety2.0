@@ -2,6 +2,8 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 
+import { appPath } from '@/lib/appPath'
+
 /**
  * Port slice 33: the Executive Walkthrough player (1.0 WalkthroughController, overlay, captions and controls).
  *
@@ -172,7 +174,7 @@ const WalkthroughPlayer = (props: Props) => {
       } else if (event.key === 'ArrowRight') go(index + 1)
       else if (event.key === 'ArrowLeft') go(index - 1)
       else if (event.key.toLowerCase() === 'c') setCaptions(value => !value)
-      else if (event.key === 'Escape' && props.exitHref) window.location.assign(props.exitHref)
+      else if (event.key === 'Escape' && props.exitHref) window.location.assign(appPath(props.exitHref))
     }
 
     window.addEventListener('keydown', onKey)
@@ -329,7 +331,7 @@ const WalkthroughPlayer = (props: Props) => {
             </button>
           ) : null}
           {props.exitHref ? (
-            <a href={props.exitHref} className='rounded px-3 py-1 hover:bg-white/10' data-walkthrough-exit>
+            <a href={appPath(props.exitHref)} className='rounded px-3 py-1 hover:bg-white/10' data-walkthrough-exit>
               Exit
             </a>
           ) : null}

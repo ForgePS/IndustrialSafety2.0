@@ -11,6 +11,7 @@ import { printToPrinter } from '@/app/(back)/printing/printer-actions'
 import type { LabelField, LabelLayout } from '@/lib/forgeLabelRender'
 import { builtInValues, labelValues, renderLabel } from '@/lib/forgeLabelRender'
 
+import { printLabelSvgs } from './printLabelSvgs'
 import { field } from './PrintingBits'
 
 /**
@@ -27,37 +28,6 @@ const today = () => {
   return { date: `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}`, time: `${pad(now.getHours())}:${pad(now.getMinutes())}` }
 }
 
-/** Prints the labels from a hidden frame holding only them, one a page at the label's size. */
-const printLabels = (svg: string, count: number, widthIn: number, heightIn: number) => {
-  const frame = document.createElement('iframe')
-
-  frame.setAttribute('aria-hidden', 'true')
-  frame.style.cssText = 'position:fixed;right:0;bottom:0;width:0;height:0;border:0;visibility:hidden'
-  document.body.appendChild(frame)
-  const doc = frame.contentDocument!
-
-  doc.open()
-  doc.write(
-    '<!doctype html><html><head><title>Labels</title><style>' +
-      `@page{size:${widthIn}in ${heightIn}in;margin:0}html,body{margin:0;padding:0;background:#fff}` +
-      `.label{width:${widthIn}in;height:${heightIn}in;overflow:hidden;break-after:page}.label:last-child{break-after:auto}` +
-      `.label svg{display:block;width:${widthIn}in;height:${heightIn}in}` +
-      '</style></head><body>' +
-      Array.from({ length: count }, () => '<div class="label">' + svg + '</div>').join('') +
-      '</body></html>'
-  )
-  doc.close()
-  const win = frame.contentWindow!
-
-  win.addEventListener('afterprint', () => setTimeout(() => frame.remove(), 0))
-  setTimeout(() => {
-    win.focus()
-    win.print()
-
-    // Browsers without afterprint in frames still clean up.
-    setTimeout(() => frame.remove(), 60_000)
-  }, 50)
-}
 
 export type PrinterChoice = { id: string; name: string; note: string | null; isDefault: boolean }
 
@@ -101,7 +71,7 @@ const LabelPrintSheet = ({
         onSubmit={event => {
           event.preventDefault()
           if (missing.length || !printed.printable) return
-          if (!chosen || !templateId) return printLabels(printed.svg, count, widthIn, heightIn)
+          if (!chosen || !templateId) return printLabelSvgs(Array.from({ length: count }, () => printed.svg), widthIn, heightIn)
           startTransition(async () => {
             const result = await printToPrinter({ templateId, printerId: chosen.id, values: entered, copies: count, version: version || undefined })
 

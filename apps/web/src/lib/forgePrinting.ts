@@ -192,6 +192,14 @@ export type NewJob = {
   sourceModule?: string | null
   sourceRecordId?: string | null
 
+  /** Slice 32c: the kind of record, and the batch the label is part of. */
+  recordType?: string | null
+  batchId?: string | null
+  batchIndex?: number | null
+
+  /** Slice 32c: the record's values kept on the job, for a label laid out before printing (the standard label). */
+  recordedValues?: Record<string, string>
+
   /** Values to print as they are (a reprint), instead of filling defaults and built-ins again. */
   exactValues?: Record<string, string>
 }
@@ -225,7 +233,7 @@ export const createPrintJob = async (job: NewJob): Promise<{ id: string; error: 
       template_version_id: job.templateVersionId ?? null,
       template_version: job.templateVersion ?? null,
       label_name: job.labelName.slice(0, 300),
-      field_values: values,
+      field_values: job.recordedValues || values,
       width_in: job.widthIn,
       height_in: job.heightIn,
       dpi,
@@ -235,6 +243,9 @@ export const createPrintJob = async (job: NewJob): Promise<{ id: string; error: 
       is_test: Boolean(job.isTest),
       source_module: job.sourceModule ?? null,
       source_record_id: job.sourceRecordId ?? null,
+      record_type: job.recordType ?? null,
+      batch_id: job.batchId ?? null,
+      batch_index: job.batchIndex ?? null,
       reprint_of_id: job.reprintOfId ?? null,
       reprint_reason: job.reprintReason ?? null,
       requested_by: job.userId,
@@ -295,6 +306,9 @@ export const byteaToBuffer = (value: unknown) => {
 
 export type PrintJob = {
   id: string
+  batch_id?: string | null
+  batch_index?: number | null
+  record_type?: string | null
   printer_id: string | null
   bridge_id: string | null
   location_id: string | null
@@ -324,7 +338,7 @@ export type PrintJob = {
 }
 
 export const JOB_COLUMNS =
-  'id, printer_id, bridge_id, location_id, template_id, template_version, label_name, field_values, width_in, height_in, dpi, copies, status, is_test, reprint_of_id, reprint_reason, requested_by, queued_at, expires_at, completed_at, failed_at, cancelled_at, cancel_reason, error_code, error_message, source_module, source_record_id'
+  'id, printer_id, bridge_id, location_id, template_id, template_version, label_name, field_values, width_in, height_in, dpi, copies, status, is_test, reprint_of_id, reprint_reason, requested_by, queued_at, expires_at, completed_at, failed_at, cancelled_at, cancel_reason, error_code, error_message, source_module, source_record_id, record_type, batch_id, batch_index'
 
 /** Jobs the person may see: their own, plus every job at the locations printing.manage reaches. */
 export const visibleJobsQuery = (organizationId: string, userId: string, manage: Grant | null) => {
@@ -390,4 +404,46 @@ export const printGrant = (who: Pick<PrintingRights, 'print' | 'manage'>): Grant
   if (who.print?.locations === null || who.manage?.locations === null) return { locations: null }
 
   return { locations: [...new Set([...(who.print?.locations || []), ...(who.manage?.locations || [])])] }
+}
+
+// ---------------------------------------------------------------------------
+// Slice 32c: print batches
+// ---------------------------------------------------------------------------
+
+export type PrintBatch = {
+  id: string
+  printer_id: string | null
+  location_id: string | null
+  name: string
+  source_module: string | null
+  record_type: string | null
+  copies_per_item: number
+  stop_on_fail: boolean
+  total_jobs: number
+  completed_jobs: number
+  failed_jobs: number
+  cancelled_jobs: number
+  status: string
+  requested_by: string | null
+  created_at: string
+  finished_at: string | null
+}
+
+export const BATCH_COLUMNS =
+  'id, printer_id, location_id, name, source_module, record_type, copies_per_item, stop_on_fail, total_jobs, completed_jobs, failed_jobs, cancelled_jobs, status, requested_by, created_at, finished_at'
+
+/** Batches the person may see: their own, plus every batch at the locations printing.manage reaches. */
+export const visibleBatchesQuery = (organizationId: string, userId: string, manage: Grant | null) => {
+  const query = db().from('forge_print_batches').select(BATCH_COLUMNS).eq('organization_id', organizationId)
+
+  if (manage?.locations === null) return query
+  if (manage?.locations?.length) return query.or(`requested_by.eq.${userId},location_id.in.(${manage.locations.join(',')})`)
+
+  return query.eq('requested_by', userId)
+}
+
+export const loadBatch = async (organizationId: string, id: string): Promise<PrintBatch | null> => {
+  const { data } = await db().from('forge_print_batches').select(BATCH_COLUMNS).eq('organization_id', organizationId).eq('id', id).maybeSingle()
+
+  return data || null
 }

@@ -6,6 +6,7 @@ import { useRouter } from 'next/navigation'
 import { Button } from '@repo/ui/components/ui/button'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@repo/ui/components/ui/card'
 import { toast } from '@repo/ui/utils/toast'
+import { appPath } from '@/lib/appPath'
 
 const MAX_BYTES = 20 * 1024 * 1024
 
@@ -44,7 +45,7 @@ const FormCatalogImportPanel = () => {
       body.set('file', file)
       body.set('dryRun', dryRun ? '1' : '0')
 
-      const response = await fetch('/forms/import/run', { method: 'POST', body })
+      const response = await fetch(appPath('/forms/import/run'), { method: 'POST', body })
       const result = await response.json().catch(() => ({ error: 'The import failed.' }))
 
       if (!response.ok) {

@@ -6,6 +6,7 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@
 
 import DotHeader, { allowedFrom } from '@/components/dot/DotHeader'
 import DotStatusPill, { issueTone } from '@/components/dot/DotStatusPill'
+import { appPath } from '@/lib/appPath'
 import { getDotSettings, getScopedCompanyDrivers, personName } from '@/lib/forgeDot'
 import { getScopedPersonnel } from '@/lib/forgePersonnel'
 import {
@@ -190,7 +191,7 @@ const CompanyDriversPage = async ({ searchParams }: { searchParams: Promise<{
         ) : null}
       </div>
 
-      <form className='flex flex-wrap items-center gap-3' action='/dot/company-drivers'>
+      <form className='flex flex-wrap items-center gap-3' action={appPath('/dot/company-drivers')}>
         <input
           type='search'
           name='q'

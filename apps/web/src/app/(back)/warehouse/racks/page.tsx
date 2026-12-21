@@ -3,6 +3,7 @@ import Link from 'next/link'
 import { Button } from '@repo/ui/components/ui/button'
 
 import { DueBadge, RackStatusBadge, WarehouseTabs } from '@/components/warehouse/WarehouseBadges'
+import { appPath } from '@/lib/appPath'
 import { companyLocations, companyTimeZone, listRacks, listZones, loadWarehouseSettings, locationsIn, rackStandingFromDb } from '@/lib/forgeWarehouseAccess'
 import { dueState, isUuid, RACK_STATUS_LABELS, RACK_TYPE_LABELS, todayIn } from '@/lib/forgeWarehouseRules'
 import type { RackType } from '@/lib/forgeWarehouseRules'
@@ -47,7 +48,7 @@ const RacksPage = async ({ searchParams }: { searchParams: Promise<Record<string
         </div>
         <div className='flex flex-wrap gap-2'>
           <Button asChild variant='outline'>
-            <a href={'/warehouse/racks/export' + (query ? '?' + query : '')} data-racks-export>
+            <a href={appPath('/warehouse/racks/export' + (query ? '?' + query : ''))} data-racks-export>
               Export CSV
             </a>
           </Button>

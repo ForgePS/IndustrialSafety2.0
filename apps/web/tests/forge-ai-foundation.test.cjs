@@ -261,7 +261,8 @@ test('prompt versions are pinned: editing text without a version bump fails here
       'agent.risk@1': 'ae18912a555edd3e',
       'agent.reporting@1': 'c1010f3d656faef5',
       'agent.monitoring@1': 'd8306e934b1d769a',
-      'agent.workflow@1': '87f3ef980123dd6f'
+      'agent.workflow@1': '87f3ef980123dd6f',
+      'jsa.hazard_suggest@1': '06c95be93e000f35'
     }
   )
 })

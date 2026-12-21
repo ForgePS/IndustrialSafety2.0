@@ -9,6 +9,7 @@ import { createServiceRoleClient } from '@repo/supabase/server'
 
 import LotoTabs from '../LotoTabs'
 import FormPrintButton from '@/components/forms/FormPrintButton'
+import { appPath } from '@/lib/appPath'
 import { formPlacementOptions } from '@/lib/forgeFormSubmissions'
 import type { LotoAcknowledgmentRow } from '@/lib/forgeLotoAcknowledgments'
 import { listLotoAcknowledgments, organizationTimeZone } from '@/lib/forgeLotoAcknowledgments'
@@ -200,7 +201,7 @@ const LotoAcknowledgmentsPage = async ({ searchParams }: { searchParams: Promise
 
         <Card>
           <CardContent className='pt-6'>
-            <form method='get' action='/loto/acknowledgments' className='grid gap-3 md:grid-cols-3 xl:grid-cols-6' data-testid='loto-ack-filters'>
+            <form method='get' action={appPath('/loto/acknowledgments')} className='grid gap-3 md:grid-cols-3 xl:grid-cols-6' data-testid='loto-ack-filters'>
               <div className='flex flex-col gap-1 xl:col-span-2'>
                 <Label htmlFor='ack-q'>Employee</Label>
                 <Input id='ack-q' name='q' defaultValue={filters.q} placeholder='Name or employee number' />
