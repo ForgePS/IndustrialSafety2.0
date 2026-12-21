@@ -36,6 +36,11 @@ const JobPage = async ({ params }: { params: Promise<{ id: string }> }) => {
   return (
     <div className='flex flex-col gap-6'>
       <PrintingHeader title={job.label_name} description={(printer ? 'To ' + (printer.display_name || printer.name) + ' · ' : '') + job.copies + (job.copies === 1 ? ' copy' : ' copies')}>
+        {job.batch_id ? (
+          <Link href={'/printing/batches/' + job.batch_id} className='text-primary text-sm hover:underline' data-job-batch>
+            Label {job.batch_index} of its batch
+          </Link>
+        ) : null}
         <Link href='/printing/jobs' className='text-primary text-sm hover:underline'>
           All print jobs
         </Link>

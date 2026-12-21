@@ -1,11 +1,15 @@
 import { notFound } from 'next/navigation'
 import Link from 'next/link'
+
 import type { Metadata } from 'next'
 import { Badge } from '@repo/ui/components/ui/badge'
 import { Button } from '@repo/ui/components/ui/button'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@repo/ui/components/ui/card'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@repo/ui/components/ui/table'
 import { createServiceRoleClient } from '@repo/supabase/server'
+
+import { ASSET_DEFAULTS, assetLabel } from '@/lib/forgeModuleLabels'
+import RecordLabelButton, { canPrintLabels, qrLinks } from '@/components/printing/RecordLabelButton'
 import AssetRecordForm from '../AssetRecordForm'
 import AssetRetireCard from '../AssetRetireCard'
 import type { AssetFormValues } from '../actions'
@@ -73,6 +77,7 @@ const AssetDetailPage = async ({ params }: { params: Promise<{ id: string }> }) 
     scope: context.permission.scope,
     asset
   })
+
   if (!mayView) notFound()
 
   const permissions = new Map(
@@ -130,13 +135,16 @@ const AssetDetailPage = async ({ params }: { params: Promise<{ id: string }> }) 
     : []
 
   let relatedIncidents: Array<{ id: string; number: string; summary: string; status: string }> = []
+
   if (incidentViewPermission) {
     const { data: links, error: linkError } = await supabase.from('forge_incident_assets')
       .select('incident_id')
       .eq('organization_id', organizationId)
       .eq('asset_id', id)
       .order('linked_at', { ascending: false })
+
     if (linkError) throw new Error('Unable to load related incidents: ' + linkError.message)
+
     if (links?.length) {
       // In slices: an asset involved in many incidents would make one .in() list too long for the URL.
       const incidents = await fetchInChunks<any>(
@@ -150,22 +158,30 @@ const AssetDetailPage = async ({ params }: { params: Promise<{ id: string }> }) 
             .order('id'),
         'Unable to load related incidents'
       )
+
       const visible = await Promise.all((incidents || []).map(async (incident: any) => ({
         incident,
         allowed: await incidentWithinScope({
           organizationId, userId: context.user.id, scope: incidentViewPermission.scope, incident
         })
       })))
+
       const byId = new Map(visible.filter(item => item.allowed).map(item => [item.incident.id, item.incident]))
+
       relatedIncidents = links.flatMap((link: any) => {
         const incident = byId.get(link.incident_id) as any
-        return incident ? [{
+
+        
+return incident ? [{
           id: incident.id, number: incident.incident_number,
           summary: incident.summary, status: incident.status
         }] : []
       })
     }
   }
+
+  // Slice 32c: the Print label button, with the asset's QR code when the person can see QR codes (as in 1.0).
+  const assetQr = canViewQr && (await canPrintLabels()) ? (await qrLinks(organizationId, 'asset', [asset.id])).get(asset.id) : null
 
   const typeLabels = Object.fromEntries(typeLookup.options.map(option => [option.key, option.label]))
   const statusLabels = Object.fromEntries(statusLookup.options.map(option => [option.key, option.label]))
@@ -214,6 +230,13 @@ const AssetDetailPage = async ({ params }: { params: Promise<{ id: string }> }) 
           {canUseAi ? <ForgeAiContextButton contextType='asset' recordId={asset.id} recordLabel={asset.asset_number} /> : null}
           {canCreateLoto && !asset.retired_at ? <Button variant='outline' asChild><Link href={'/loto/create?asset=' + asset.id}>Create LOTO</Link></Button> : null}
           {canCreateQr && !asset.retired_at ? <Button variant='outline' asChild><Link href={'/qr/create?asset=' + asset.id}>Create QR</Link></Button> : null}
+          <RecordLabelButton
+            module='equipment'
+            recordType='equipment'
+            items={[assetLabel({ ...asset, asset_type: typeLabels[asset.asset_type] || asset.asset_type }, { location: asset.locations?.name, qr: assetQr })]}
+            defaultIncluded={ASSET_DEFAULTS}
+            note={assetQr ? null : canCreateQr ? 'This asset has no QR code yet. Create QR to put one on its label.' : 'This asset has no QR code to print.'}
+          />
           {canMaintain && !asset.retired_at ? <Button variant='outline' asChild><Link href={'/assets/' + asset.id + '/maintenance/create'}>Add Maintenance</Link></Button> : null}
           {canMeter && !asset.retired_at ? <Button variant='outline' asChild><Link href={'/assets/' + asset.id + '/meter-readings/create'}>Add Meter Reading</Link></Button> : null}
         </div>

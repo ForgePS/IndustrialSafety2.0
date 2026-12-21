@@ -49,6 +49,8 @@ import {
 } from '@/lib/forgeSupplyRules'
 import type { InventoryType, MovementKind } from '@/lib/forgeSupplyRules'
 import { supplyPage } from '@/lib/forgeSupplyServer'
+import RecordLabelButton from '@/components/printing/RecordLabelButton'
+import { SUPPLY_ITEM_DEFAULTS, supplyItemLabel } from '@/lib/forgeModuleLabels'
 
 export const metadata: Metadata = { title: 'Supply item' }
 
@@ -154,6 +156,7 @@ const ItemPage = async ({ params }: { params: Promise<{ id: string }> }) => {
             <ArchiveItemButton itemId={item.id} name={item.name} archived={archived} />
           </>
         ) : null}
+        {archived ? null : <RecordLabelButton module='supplies' recordType='supply_item' items={[supplyItemLabel(item)]} defaultIncluded={SUPPLY_ITEM_DEFAULTS} />}
       </SupplyHeader>
       <SupplyTabs active='items' canManage={page.canCatalog} />
 

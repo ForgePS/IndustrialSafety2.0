@@ -2,7 +2,7 @@
   "product": "forge-industrial-safety-2.0",
   "version": "2.0.0",
   "basePath": "/v2",
-  "schemaVersion": "20270125100000",
+  "schemaVersion": "20270130100000",
   "database": {
     "schema": "forge2",
     "ledger": "forge2.schema_migrations"
@@ -6481,6 +6481,7 @@
       "/personnel/create",
       "/personnel/structure",
       "/printing",
+      "/printing/batches/[id]",
       "/printing/bridges",
       "/printing/jobs",
       "/printing/jobs/[id]",

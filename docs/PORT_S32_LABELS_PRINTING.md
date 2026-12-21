@@ -6,7 +6,7 @@ It comes to 2.0 in five parts:
 
 - **32a:** media profiles, label templates with draft and published versions, a designer with a live preview, ZPL export, and printing a label from the browser at its real size.
 - **32b:** printers, printer bridges and print jobs, printing to a printer through the Windows Forge Printer Bridge, the print queue, cancel and reprint (below).
-- **32c:** the print dialog in the modules that print labels, with each module's label fields, plus print batches.
+- **32c:** the Print label button and dialog in the modules that print labels, with each module's label fields, plus print batches (below).
 - **32d:** printer groups and routing rules (with failover), print supplies (ribbons and label stock), print analytics, direct Bluetooth printing to Brady printers from the browser, and HTML label templates.
 - **32e:** the 1.0 copy of templates, media profiles, printers, bridges and print history. Bridges can stay paired: 1.0 kept each token as its plain SHA-256, as 2.0 does, so the copied hash still matches. Each bridge's server address still has to be changed to 2.0's.
 
@@ -115,3 +115,58 @@ The Printers page lists a location's printers. Someone with `printing.manage` se
 - `node --experimental-strip-types --test apps/web/tests/port-s32-printers-rules.test.cjs`: pairing codes, status reports, online and available, the printer list, and the claim payload.
 - `node apps/web/tests/port-s32-printers-db.cjs`: pairing, claiming, expiry, finished jobs, append-only events, deletes, closed tables and the permission.
 - `SMOKE_BASE_URL=http://localhost:3000 npx playwright test tests/port-s32-printers.spec.cjs --reporter=line --workers=1` (from `apps/web`): a stand-in bridge pairs, reports printers and prints a label sent from the print page; reprint, cancel, removing a bridge, and access.
+
+## 32c: printing from records, and batches
+
+### The Print label dialog
+
+The modules' record pages have 1.0's **Print label** button, for people with `printing.print` (or `printing.manage`). Its dialog sets:
+
+- **Printer:** the person's published printers, default first, or this computer's print dialog. The last printer, label stock and copies are remembered in the browser, as in 1.0.
+- **Label:** the standard label at a label stock size (the company's media profiles, then 1.0's four built-in sizes), or a published template at its own size.
+- **Copies.** For several records, also which label to start at and, for a printer, whether to stop at the first failed label.
+- **Content:** the title and QR code always print. Each other detail is ticked on or off, and a few start ticked for each module.
+- **QR size and text size**, from 50% to 150%, for the standard label.
+
+A live preview shows the first label. The standard label follows 1.0's layout: title, a "Name: value" line for each ticked detail (up to 12), the QR code, caption and footer. A record's text is printed as written; it never fills a `{{placeholder}}`. A template fills its fields and placeholders from the record's values, and says which ones the records are missing.
+
+### Where it prints from
+
+| Module | 2.0 page | QR code on the label |
+| --- | --- | --- |
+| Equipment | `/assets/[id]`; the asset list prints the assets shown | The asset's QR code, for people who can see QR codes |
+| LOTO | `/loto/[id]`; the procedure list prints the page shown | The equipment's LOTO QR code (made when the procedure is printed) |
+| Personnel | `/personnel/[id]` | A link to the person's page |
+| Inspections | `/inspections/[id]` | A link to the inspection |
+| OSHA | `/osha/cases/[id]` | None; the employee's name is never printed |
+| Emergency | `/emergency/[id]` | None |
+| Sanitation | `/sanitation/areas/[id]`, `/sanitation/pests/[id]` | The area's or device's QR code |
+| Safety Supplies | `/supplies/items/[id]`, `/supplies/stations/[id]` | The station's QR code (items have none) |
+| Fleet (1.0's DOT vehicles) | `/fleet/vehicles/[id]` | The vehicle's QR code |
+| Training | `/training/portal`, when a kiosk link is made | The kiosk link. 2.0 keeps only its hash, so the label prints when the link is made. |
+
+A record with no QR code yet says so in the dialog.
+
+### Batches
+
+Several records sent to a printer make a batch: one job per label, in list order, up to 200. The database counts a batch's jobs as they finish, and its status follows: waiting, printing, then printed, partly printed, failed or cancelled. With **stop at the first failed label**, a failure cancels the labels the bridge hasn't collected. `/printing/batches/[id]` shows each label's status and problem, and cancels the rest. The jobs page lists recent batches, and a job links to its batch.
+
+### What changed from 1.0
+
+- **Pages, not workspaces.** 1.0 opened the dialog from module workspaces. 2.0 puts it on each record's page, and on the equipment and LOTO lists for batches.
+- **Printing through the browser too.** Any record's label can go to this computer's print dialog, one label per page at the label's size.
+- **No new QR codes on view.** 1.0 could make an asset's QR code while opening the dialog. 2.0 makes them where QR codes are managed. LOTO still makes its QR code when a procedure is printed.
+- **Re-delivery.** As in 1.0, a job stays claimable by its bridge until the bridge reports on it, and the bridge skips job ids it already has. 32b's database check expected two overlapping polls never to get the same job. They can, so the check now tests what 1.0 promises.
+
+### Where it lives
+
+- Migration: `apps/web/supabase/migrations/20270130100000_s32c_print_batches.sql`. It adds batches, a job's batch, place and record type, the counting triggers, and stop on failure.
+- Rules (pure): `apps/web/src/lib/forgeRecordLabels.ts` (values, content choices, the standard label, stock) and `forgeModuleLabels.ts` (each module's label fields).
+- Actions: `apps/web/src/app/(back)/printing/record-label-actions.ts`. Components: `PrintLabelButton.tsx` (the dialog), `RecordLabelButton.tsx` (shown only to people who print labels), `BatchCancelButton.tsx`, `printLabelSvgs.ts`.
+- Pages: `/printing/batches/[id]`.
+
+### Tests
+
+- `node --experimental-strip-types --test apps/web/tests/port-s32-record-labels-rules.test.cjs`: values, content choices, the standard label and its sizes, and each module's fields.
+- `node apps/web/tests/port-s32-record-labels-db.cjs`: batch counts and status, stop on failure, a job keeping its batch, deleting a batch, and closed tables.
+
