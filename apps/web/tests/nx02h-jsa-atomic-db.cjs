@@ -169,25 +169,47 @@ async function main() {
     )
   }
 
-  // --- Final approval needs every signed stage, even if a stage was moved without a signature ---
-  console.log('  final approval requires signed supervisor and safety manager stages')
+  // --- Review stages move only through signed decisions; direct writes cannot reach field use ---
+  console.log('  bare stage transitions and direct status/validation writes refused')
   const unsigned = await flow.createDraft({ title: 'NX-02H unsigned stage' })
   await flow.seedContent(unsigned.id)
+  for (const patch of [{ validation_status: 'validated' }, { status: 'suspended' }, { status: 'in_review' }]) {
+    let refused = false
+    try {
+      await request('/rest/v1/forge_jsas?id=eq.' + unsigned.id, { method: 'PATCH', body: patch })
+    } catch {
+      refused = true
+    }
+    assert(refused, 'Direct draft write must be refused: ' + JSON.stringify(patch))
+  }
+  cur = await loadJsa(unsigned.id)
+  assert(cur.status === 'draft' && cur.validation_status === 'not_validated', 'Refused writes must leave the draft untouched')
+
   await flow.submit(unsigned.id)
   await flow.completeValidationInputs(unsigned.id)
+  const bareValidation = await flow.transition(unsigned.id, 'supervisor_review', 'complete_validation')
+  assert(bareValidation?.ok === false, 'Bare complete_validation must be refused')
   await flow.mustDecide(unsigned.id, 'site_validation', 'validated')
-  // A bare workflow transition carries no signature (the app refuses it in forgeJsaWorkflowSync).
-  await flow.transition(unsigned.id, 'safety_manager_review', 'supervisor_approve')
-  const unsignedFinal = await flow.decide(unsigned.id, 'safety_manager_review', 'approved')
-  const unsignedRow = await loadJsa(unsigned.id)
-  assert(unsignedFinal?.ok === false, 'Safety manager approval without supervisor signature must fail')
-  assert(unsignedRow.status !== 'approved', 'A JSA without a signed supervisor approval must not be approved')
-  if (unsignedRow.status === 'safety_manager_review') {
-    assert(
-      /supervisor review/i.test(String(unsignedFinal?.error || '')),
-      'Refusal must cite the missing supervisor signature: ' + JSON.stringify(unsignedFinal)
-    )
-  }
+  const bareSupervisor = await flow.transition(unsigned.id, 'safety_manager_review', 'supervisor_approve')
+  assert(bareSupervisor?.ok === false, 'Bare supervisor_approve must be refused: ' + JSON.stringify(bareSupervisor))
+  assert(/signed review decision/i.test(String(bareSupervisor?.error || '')), 'Refusal must cite the signed decision')
+  const earlyFinal = await flow.decide(unsigned.id, 'safety_manager_review', 'approved')
+  assert(earlyFinal?.ok === false, 'Safety manager approval before supervisor review must fail')
+  cur = await loadJsa(unsigned.id)
+  assert(cur.status === 'supervisor_review', 'Refused stage moves must leave the JSA in supervisor review')
+  const forged = await flow.raw('POST', '/rest/v1/forge_jsa_approvals', {
+    organization_id: ORG_A,
+    jsa_id: unsigned.id,
+    review_cycle: cur.review_cycle,
+    approval_stage: 'supervisor_review',
+    approver_user_id: USER_A,
+    decision: 'approved',
+    signature_method: 'typed_name',
+    signature_name: 'Forged',
+    signature_reference: 'sha256:forged',
+    signed_at: new Date().toISOString()
+  })
+  assert(!forged.ok, 'Approval rows outside the signed decision must be refused')
 
   // --- Happy path approve + activate atomic + only one active ---
   console.log('  activate atomic + only one active')

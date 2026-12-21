@@ -35,8 +35,9 @@ files exist, then they assert 70 templates and 283 steps.
 
 ## Data model (migration summary)
 
-There is a single migration, `apps/web/supabase/migrations/20270201100000_jsa_management_module.sql`.
-It is idempotent, follows the portability guard and is translated for Aurora.
+The schema is `apps/web/supabase/migrations/20270201100000_jsa_management_module.sql`, with the
+guard follow-up `20270201110000_jsa_lifecycle_guard_hardening.sql`. Both are idempotent, follow the
+portability guard and are translated for Aurora.
 
 **New tables (18).** Every tenant table carries `organization_id`, and a tenant-reference guard
 trigger rejects any reference to another tenant's row.
@@ -265,7 +266,7 @@ How references are handled:
 | Suite | Command | Result |
 | --- | --- | --- |
 | Rules and importer (risk engine, workflow, template planning, importer) | `node --experimental-strip-types --test apps/web/tests/jsa-management-rules.test.cjs` | 37 tests: 34 pass, 0 fail, 3 skipped (rice content BLOCKED). Added to CI. |
-| Database (lifecycle gates, immutability, server scoring, blockers, cross-tenant refusal, template copy independence, briefing guard, stop-work) | Aurora rehearsal, then `JSA_DB_DATABASE=forge2_rehearsal JSA_DB_SCHEMA=forge2 JSA_DB_AUTH_SCHEMA=forge2_auth node --test apps/web/tests/jsa-management-db.cjs` | 10 / 10 pass |
+| Database (lifecycle gates, immutability, server scoring, blockers, cross-tenant refusal, template copy independence, briefing guard, stop-work) | Aurora rehearsal, then `JSA_DB_DATABASE=forge2_rehearsal JSA_DB_SCHEMA=forge2 JSA_DB_AUTH_SCHEMA=forge2_auth node --test apps/web/tests/jsa-management-db.cjs` | 11 / 11 pass |
 | Type-check | `pnpm --filter forge-industrial-safety-2.0-web type-check` | Pass |
 | Portability / translation | `node scripts/portability/check-portability.cjs`; `translate-migrations.cjs --check` | Pass |
 
@@ -310,14 +311,16 @@ How references are handled:
    - Playwright browser runs
 7. **ESLint.** ESLint is not enforced in CI; the new files follow the existing style after
    `eslint --fix`.
-8. **Database gate gaps (service-role writes).** The lifecycle guard gates only moves into
-   `supervisor_review`, `safety_manager_review`, `approved` (from safety manager review) and
-   `active`. With the service role and no bypass flag:
-   - a draft can be set to `validation_status = 'validated'`, moved to `suspended`, then
-     `approved`, then `active`, and ends up authorized for field use without steps, validation or
-     signatures;
-   - the raw `forge_perform_jsa_version_transition` RPC moves a revision between review stages
-     without a signed approval. Final approval still requires both signatures.
+8. **Database gate gaps (fixed).** The original lifecycle guard gated only moves into the review
+   stages, `approved` and `active`. Direct service-role writes could take a draft to field use
+   (`validated` → `suspended` → `approved` → `active`), and the bare transition RPC could skip
+   signed stages. Migration `20270201110000_jsa_lifecycle_guard_hardening.sql` closes this:
+   - a status change must be an active `jsa.lifecycle` transition;
+   - signed transitions (`rule_config.signature`), `validation_status`/`validated_by`/`validated_at`
+     changes and `forge_jsa_approvals` inserts are accepted only inside
+     `forge_jsa_record_review_decision`, which marks its transaction with the local setting
+     `forge.jsa_review_decision`;
+   - `forge.jsa_lifecycle_bypass` (seeds) still skips the gates.
 
-   Authenticated users only have SELECT on `forge_jsas`, so this matters for server code, not for
-   end users directly.
+   Covered by `jsa-management-db.cjs` ("status, site validation and approvals move only through the
+   workflow and signed decisions") and the NX02 hardening suites.

@@ -153,9 +153,14 @@ async function main() {
     console.log('  create status=active DENY (trigger)')
   }
 
-  // 2) Direct status writes into the gated states are refused (lifecycle guard).
+  // 2) Status changes outside the workflow are refused (lifecycle + workflow guards), including the
+  //    suspended/in_review detours, and site validation cannot be marked directly.
   const draft = await flow.createDraft({ title: 'NX-02R exec gate ' + Date.now(), locationId: LOC_A, extra: { prepared_by_personnel_id: PERSON_A } })
-  for (const status of ['supervisor_review', 'safety_manager_review', 'approved', 'active']) {
+  const validationTamper = await request('PATCH', '/rest/v1/forge_jsas?id=eq.' + draft.id + '&organization_id=eq.' + ORG_A, { validation_status: 'validated' })
+  assert(!validationTamper.ok, 'direct validation_status PATCH must be refused')
+  assert((await flow.load(draft.id)).validation_status === 'not_validated', 'validation must stay not_validated')
+  console.log('  direct validation_status PATCH DENY')
+  for (const status of ['in_review', 'supervisor_review', 'safety_manager_review', 'suspended', 'approved', 'active', 'superseded', 'retired', 'archived']) {
     const tamper = await request('PATCH', '/rest/v1/forge_jsas?id=eq.' + draft.id + '&organization_id=eq.' + ORG_A, { status })
     const current = (await flow.load(draft.id)).status
     assert(!tamper.ok || current === 'draft', 'direct status PATCH to ' + status + ' must be refused')
