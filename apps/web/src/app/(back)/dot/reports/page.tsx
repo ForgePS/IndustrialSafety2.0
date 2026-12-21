@@ -5,6 +5,7 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@repo
 
 import DotHeader, { allowedFrom } from '@/components/dot/DotHeader'
 import DotStatusPill from '@/components/dot/DotStatusPill'
+import { appPath } from '@/lib/appPath'
 import { getDotSettings, getScopedDriverFiles } from '@/lib/forgeDot'
 import { buildReportRow, reportColumns, reportStatsLine, reportTotals } from '@/lib/forgeDotRules'
 import { requireTenantPermission } from '@/lib/forgeTenantAuth'
@@ -60,7 +61,7 @@ const DotReportsPage = async () => {
           <Button asChild>
             {/* A file download, not a page: a plain anchor keeps the browser from client-routing it. */}
             {/* eslint-disable-next-line @next/next/no-html-link-for-pages */}
-            <a href='/api/dot/compliance-report' download>
+            <a href={appPath('/api/dot/compliance-report')} download>
               <TbDownload />
               Download CSV
             </a>
@@ -91,7 +92,7 @@ const DotReportsPage = async () => {
               {rows.map(row => (
                   <tr key={row.id} className='border-b' data-report-row={row.name}>
                     <td className='bg-card sticky left-0 py-2 pr-4'>
-                      <a className='font-semibold hover:underline' href={'/dot/drivers/' + row.id}>
+                      <a className='font-semibold hover:underline' href={appPath('/dot/drivers/' + row.id)}>
                         {row.name}
                       </a>
                       <div className='text-textSecondary'>{[row.employeeNumber && '#' + row.employeeNumber, row.location].filter(Boolean).join(' · ')}</div>

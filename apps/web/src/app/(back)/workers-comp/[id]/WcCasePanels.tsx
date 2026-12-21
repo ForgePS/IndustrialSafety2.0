@@ -28,6 +28,7 @@ import {
   updateWorkStatusPeriod
 } from '../actions'
 import type { WcCaseValues, WcEncounterValues, WcRestrictionValues } from '../actions'
+import { appPath } from '@/lib/appPath'
 import { OSHA_CASE_OUTCOME_LABELS, OSHA_CASE_TYPE_LABELS } from '@/lib/forgeOshaRules'
 import type { OshaCaseOutcome, OshaCaseType } from '@/lib/forgeOshaRules'
 import {
@@ -251,7 +252,7 @@ export const WcCaseEditor = ({
           ) : null}
           {oshaCase ? (
             <div className='flex flex-wrap items-center gap-3 md:col-span-12' data-testid='wc-osha-linked'>
-              <a className='text-primary font-semibold hover:underline' href={`/osha/cases/${oshaCase.id}`}>OSHA case {oshaCase.caseNumber}</a>
+              <a className='text-primary font-semibold hover:underline' href={appPath(`/osha/cases/${oshaCase.id}`)}>OSHA case {oshaCase.caseNumber}</a>
               <Badge size='sm' variant='secondary'>{oshaCase.recordability === 'recordable' ? 'Recordable' : oshaCase.recordability === 'not_recordable' ? 'Not recordable' : 'Pending'}</Badge>
               <span className='text-textSecondary text-sm'>{oshaCase.daysAway} days away · {oshaCase.restrictedDays} restricted on the log</span>
               {canEdit && status !== 'archived' ? (

@@ -2,6 +2,8 @@ import Link from 'next/link'
 import { TbDownload } from 'react-icons/tb'
 import { Button } from '@repo/ui/components/ui/button'
 
+import { appPath } from '@/lib/appPath'
+
 export type TrainingReportTab = 'records' | 'overdue' | 'activity' | 'qc'
 
 const TABS: Array<{ key: TrainingReportTab; label: string; href: string }> = [
@@ -37,7 +39,7 @@ const TrainingReportShell = ({
           <Button variant='outline' asChild>
             {/* A file download, not a page: a plain anchor keeps the browser from client-routing it. */}
             {/* eslint-disable-next-line @next/next/no-html-link-for-pages */}
-            <a href={csvHref} download>
+            <a href={appPath(csvHref)} download>
               <TbDownload />
               Download CSV
             </a>

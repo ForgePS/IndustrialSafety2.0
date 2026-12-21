@@ -50,7 +50,7 @@ const CompletionFiles = ({ completionId, files, canEdit, label }: { completionId
       {files.map(file => (
         <span key={file.id} className='bg-secondary inline-flex items-center gap-1 rounded px-2 py-0.5 text-xs'>
           <TbFileText />
-          <a href={'/api/training/completion-files/' + file.id} target='_blank' rel='noopener' className='text-primary max-w-40 truncate hover:underline'>
+          <a href={appPath('/api/training/completion-files/' + file.id)} target='_blank' rel='noopener' className='text-primary max-w-40 truncate hover:underline'>
             {file.file_name}
           </a>
           {canEdit ? (

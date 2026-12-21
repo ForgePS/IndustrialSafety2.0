@@ -8,6 +8,7 @@ import { Card, CardContent, CardHeader, CardTitle } from '@repo/ui/components/ui
 import { formatWhen, ImportStatusBadge, ImportTabs, RowStatusBadge } from '@/components/imports/ImportBits'
 import { ImportApproval, ImportBackgroundToggle, ImportRetryButton, ImportRollback, ImportRunButton, ImportScanReview, ImportStartInBackground, ImportTakeOver } from '@/components/imports/ImportJobControls'
 import ImportMappingForm from '@/components/imports/ImportMappingForm'
+import { appPath } from '@/lib/appPath'
 import type { ImportOptions } from '@/lib/forgeImportAdapters'
 import { vehicleColumns } from '@/lib/forgeImportAdapters'
 import { importRights, runnableTypes, runProblem } from '@/lib/forgeImportAccess'
@@ -269,7 +270,7 @@ const ImportJobPage = async ({ params, searchParams }: { params: Promise<{ id: s
               {errorsCount ? (
                 <Button variant='outline' size='sm' asChild>
                   {/* eslint-disable-next-line @next/next/no-html-link-for-pages */}
-                  <a href={`/imports/${job.id}/errors`} download data-import-errors-csv>
+                  <a href={appPath(`/imports/${job.id}/errors`)} download data-import-errors-csv>
                     <TbDownload />
                     Rows not imported (CSV)
                   </a>

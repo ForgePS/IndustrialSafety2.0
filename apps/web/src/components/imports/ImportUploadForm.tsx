@@ -168,7 +168,7 @@ const ImportUploadForm = ({ types, profiles, initialType }: { types: ImportType[
         <Button variant='outline' asChild>
           {/* A file download, not a page. */}
           {/* eslint-disable-next-line @next/next/no-html-link-for-pages */}
-          <a href={`/imports/template/${type}`} download data-import-template>
+          <a href={appPath(`/imports/template/${type}`)} download data-import-template>
             <TbDownload />
             Download template
           </a>

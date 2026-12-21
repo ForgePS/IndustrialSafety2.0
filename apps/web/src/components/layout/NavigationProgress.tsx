@@ -4,6 +4,8 @@ import { useEffect, useState } from 'react'
 
 import { usePathname, useSearchParams } from 'next/navigation'
 
+import { appPath } from '@/lib/appPath'
+
 /**
  * A thin bar across the top of the screen from the moment an in-app link is clicked until the new page
  * arrives. App Router keeps the old page on screen while the server renders the next one; on a slow page
@@ -34,7 +36,7 @@ const NavigationProgress = () => {
 
       const url = new URL(anchor.href, window.location.href)
 
-      if (url.origin !== window.location.origin || url.pathname.startsWith('/api/')) return
+      if (url.origin !== window.location.origin || url.pathname.startsWith(appPath('/api/'))) return
       if (url.pathname === window.location.pathname && url.search === window.location.search) return
 
       setActive(true)

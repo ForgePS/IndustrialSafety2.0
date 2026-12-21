@@ -22,6 +22,7 @@ import {
   loadDocumentSettings,
   loadVersions
 } from '@/lib/forgeDocumentAccess'
+import { appPath } from '@/lib/appPath'
 import { canDownloadVersion, nextVersionNumber } from '@/lib/forgeDocumentLibrary'
 import { allowedKeys, loadDistributionOptions, loadLocations, requireDocumentsAccess, userNames } from '@/lib/forgeDocumentLibraryServer'
 import {
@@ -169,13 +170,13 @@ const DocumentPage = async ({ params }: { params: Promise<{ id: string }> }) => 
                   <div className='text-textSecondary text-xs'>{formatBytes(Number(current.size_bytes))}</div>
                 </div>
                 <Button size='sm' variant='outline' asChild>
-                  <a href={fileHref(current.id)} target='_blank' rel='noreferrer'>
+                  <a href={appPath(fileHref(current.id))} target='_blank' rel='noreferrer'>
                     <TbExternalLink />
                     Open
                   </a>
                 </Button>
                 <Button size='sm' variant='outline' asChild>
-                  <a href={fileHref(current.id, true)} data-testid='download-current'>
+                  <a href={appPath(fileHref(current.id, true))} data-testid='download-current'>
                     <TbDownload />
                     Download
                   </a>
@@ -210,7 +211,7 @@ const DocumentPage = async ({ params }: { params: Promise<{ id: string }> }) => 
                           <TableCell className='font-semibold'>{version.version_number}</TableCell>
                           <TableCell>
                             {canDownloadVersion(access, doc, version) ? (
-                              <a className='text-primary hover:underline' href={fileHref(version.id)} target='_blank' rel='noreferrer'>
+                              <a className='text-primary hover:underline' href={appPath(fileHref(version.id))} target='_blank' rel='noreferrer'>
                                 {version.file_name}
                               </a>
                             ) : (
@@ -355,7 +356,7 @@ const DocumentPage = async ({ params }: { params: Promise<{ id: string }> }) => 
                 ) : null}
                 {access.viewAcknowledgments ? (
                   <Button size='sm' variant='outline' asChild>
-                    <a href={`/documents/${doc.id}/acknowledgments.csv`}>
+                    <a href={appPath(`/documents/${doc.id}/acknowledgments.csv`)}>
                       <TbFileSpreadsheet />
                       Export CSV
                     </a>

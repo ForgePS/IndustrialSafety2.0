@@ -4,6 +4,7 @@ import { Button } from '@repo/ui/components/ui/button'
 import { Card, CardContent } from '@repo/ui/components/ui/card'
 
 import ChemicalTabs from '@/components/chemicals/ChemicalTabs'
+import { appPath } from '@/lib/appPath'
 import { chemicalRights, eitherGrant } from '@/lib/forgeChemicalAccess'
 import { requireTenantPermission } from '@/lib/forgeTenantAuth'
 
@@ -45,7 +46,7 @@ const Tier2Page = async ({ searchParams }: { searchParams: Promise<{ location?: 
               </Link>
             </Button>
             <Button asChild variant='outline'>
-              <a href={'/chemicals/reports/tier2/export' + params} data-tier2-csv>
+              <a href={appPath('/chemicals/reports/tier2/export' + params)} data-tier2-csv>
                 Export CSV
               </a>
             </Button>

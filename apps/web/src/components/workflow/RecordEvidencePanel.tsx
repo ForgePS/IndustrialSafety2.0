@@ -92,7 +92,7 @@ const RecordEvidencePanel = ({
                 ) : null}
               </div>
               <Button variant='outline' size='sm' asChild>
-                <a href={'/api/evidence/' + item.id}>Download</a>
+                <a href={appPath('/api/evidence/' + item.id)}>Download</a>
               </Button>
             </div>
           ))

@@ -4,6 +4,7 @@ import { Button } from '@repo/ui/components/ui/button'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@repo/ui/components/ui/card'
 
 import VehiclePageHeader from '@/components/fleet/VehiclePageHeader'
+import { appPath } from '@/lib/appPath'
 import { allowedKeys } from '@/lib/forgeFleetVehicles'
 import { requireTenantPermission } from '@/lib/forgeTenantAuth'
 
@@ -30,7 +31,7 @@ const FleetReportsPage = async () => {
             </CardHeader>
             <CardContent>
               <Button variant='outline' asChild>
-                <a href={report.href} data-report={report.href} download>
+                <a href={appPath(report.href)} data-report={report.href} download>
                   <TbDownload />
                   Download CSV
                 </a>

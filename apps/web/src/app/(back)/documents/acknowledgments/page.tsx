@@ -6,6 +6,7 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@
 
 import AcknowledgeButton from '@/components/documents/AcknowledgeButton'
 import { DocumentPageHeader } from '@/components/documents/DocumentPageHeader'
+import { appPath } from '@/lib/appPath'
 import { pendingAcknowledgments } from '@/lib/forgeDocumentAccess'
 import { selectInChunks } from '@/lib/forgeInChunks'
 import { requireTenantPermission } from '@/lib/forgeTenantAuth'
@@ -88,7 +89,7 @@ const AcknowledgmentsPage = async () => {
                       <div className='flex flex-wrap items-center gap-2'>
                         <a
                           className='border-input hover:bg-secondary inline-flex h-8 items-center rounded-md border px-3 text-sm'
-                          href={`/documents/${doc.id}/versions/${doc.current_version_id}/file`}
+                          href={appPath(`/documents/${doc.id}/versions/${doc.current_version_id}/file`)}
                           target='_blank'
                           rel='noreferrer'
                           data-testid='open-document'

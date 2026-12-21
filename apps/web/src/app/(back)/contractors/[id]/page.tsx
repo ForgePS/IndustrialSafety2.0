@@ -9,6 +9,7 @@ import DocumentForm from '@/components/contractors/DocumentForm'
 import StandingBadge, { ProblemList } from '@/components/contractors/StandingBadge'
 import StatusPanel from '@/components/contractors/StatusPanel'
 import ActionButton from '@/components/emergency/ActionButton'
+import { appPath } from '@/lib/appPath'
 import { companyStatusLabel, documentTypeLabel, expiryState } from '@/lib/forgeContractorRules'
 import { companyLocations, contractorRights, loadCompany, todayIso, workerName } from '@/lib/forgeContractors'
 import { userNames } from '@/lib/forgeDocumentLibraryServer'
@@ -149,7 +150,7 @@ const ContractorPage = async ({ params, searchParams }: { params: Promise<{ id: 
                       </td>
                       <td className='py-2 pr-4'>
                         {document.storage_path ? (
-                          <a href={`/contractors/${company.id}/documents/${document.id}`} target='_blank' rel='noreferrer' className='text-primary hover:underline'>
+                          <a href={appPath(`/contractors/${company.id}/documents/${document.id}`)} target='_blank' rel='noreferrer' className='text-primary hover:underline'>
                             {document.file_name}
                           </a>
                         ) : (

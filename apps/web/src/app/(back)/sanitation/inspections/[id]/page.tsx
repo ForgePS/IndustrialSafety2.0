@@ -28,6 +28,7 @@ import {
   rightsAt,
   userNameMap
 } from '@/lib/forgeSanitation'
+import { appPath } from '@/lib/appPath'
 import { emailRecipients } from '@/lib/forgeSanitationReports'
 import { formatInches, isUuid, SEVERITY_LABELS } from '@/lib/forgeSanitationRules'
 import { sanitationPage } from '@/lib/forgeSanitationServer'
@@ -77,7 +78,7 @@ const InspectionPage = async ({ params }: { params: Promise<{ id: string }> }) =
           .join(' · ')}
       >
         {completed ? (
-          <a href={`/sanitation/inspections/${inspection.id}/pdf`} className='hover:bg-muted rounded-md border px-4 py-2 text-sm font-medium' data-download-pdf>
+          <a href={appPath(`/sanitation/inspections/${inspection.id}/pdf`)} className='hover:bg-muted rounded-md border px-4 py-2 text-sm font-medium' data-download-pdf>
             Download PDF
           </a>
         ) : null}
