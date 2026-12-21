@@ -812,6 +812,56 @@ const seedCalendar = () =>
       (${q(CAL.R_NOBODY)}, ${q(T)}, null, ${q(CAL.TASK)}, 'Check extinguishers', '2030-01-07T15:00:00Z', 'IN_APP', 'PENDING', ${json([U_NEVER])}, null, null);
   `)
 
+// Workers' comp (port slice 34): a carrier 2.0 already has (twice in 1.0) and an archived one; Pat's claim (off work since the day after,
+// as its OSHA case says), a second claim for the same injury, Sam's (named, not linked; its OSHA case says otherwise),
+// and one for somebody 1.0 has no record of, marked recordable with no incident. Then what hangs off them, with some
+// deleted, a visit whose words must never reach the report, and two signed forms.
+const WC = Object.fromEntries(
+  ['CAR_ACME', 'CAR_ACME_AGAIN', 'CAR_OLD', 'PAT', 'PAT_AGAIN', 'SAM', 'NOBODY', 'P_OFF', 'P_DELETED', 'P_NOCHANGE', 'P_RESTRICTED', 'P_INSIDE', 'RESTRICTION', 'VISIT', 'VISIT_DELETED', 'WEEK', 'WEEK_AGAIN', 'WEEK_BLANK', 'F_ACK', 'F_HIPAA'].map(key => [key, id()])
+)
+
+const seedWorkersComp = () =>
+  source(`
+    insert into industrial_workers_comp_carriers (id, tenant_id, name, status, contact, archived_at) values
+      (${q(WC.CAR_ACME)}, ${q(T)}, 'Acme Mutual', 'ACTIVE', ${json({ phone: '555-0101' })}, null),
+      (${q(WC.CAR_ACME_AGAIN)}, ${q(T)}, 'ACME MUTUAL', 'ACTIVE', '{}'::jsonb, null),
+      (${q(WC.CAR_OLD)}, ${q(T)}, 'Old Insurance', 'ACTIVE', ${json({ adjuster: 'Rae Fox', email: 'rae@old.test' })}, now());
+    insert into industrial_workers_comp_cases (id, tenant_id, site_id, department_id, personnel_id, incident_id, case_number, status, severity, workflow_stage, reported_at, days_away, restricted_days, claim_summary, source_payload, created_at, updated_at) values
+      (${q(WC.PAT)}, ${q(T)}, ${q(SITE_MILL)}, ${q(DEPT_PACK)}, ${q(P_PAT)}, ${q(I_APP)}, 'CLM-88', 'OPEN', 'LOST_TIME', 'TREATMENT', '2025-07-22 12:00+00', 200, 10,
+       ${json({ carrierId: WC.CAR_ACME, claimNumber: 'CLM-88', adjuster: 'Rae Fox', dateOfInjury: '2025-07-21', bodyParts: 'Left hand', notes: 'Hand caught in conveyor' })},
+       ${json({ workerName: 'Pat Lee', oshaRecordable: true, oshaCaseId: C_DAYS, oshaCaseOutcome: 'DAYS_AWAY', oshaIllnessCategory: '1', nextAction: { label: 'Call clinic', dueDate: '2025-08-01', priority: 'HIGH' } })},
+       '2025-07-22 12:00+00', '2025-08-01 12:00+00'),
+      (${q(WC.PAT_AGAIN)}, ${q(T)}, null, null, ${q(P_PAT)}, null, null, 'CLOSED', null, 'CLOSED', null, null, null, ${json({ dateOfInjury: '2025-07-21', carrierName: 'Self pay' })}, '{}'::jsonb, '2025-07-23 12:00+00', '2025-08-23 12:00+00'),
+      (${q(WC.SAM)}, ${q(T)}, null, null, null, ${q(I_REFUSAL)}, 'CLM-90', 'ACTIVE', 'Severe', 'INTAKE', '2025-10-03 12:00+00', 0, 0, ${json({ dateOfInjury: '2025-10-02', claimNumber: 'CLM-90' })},
+       ${json(JSON.stringify({ workerName: 'Sam Ortiz', oshaRecordable: 'true', oshaCaseId: C_DUPLICATE }))}, '2025-10-03 12:00+00', '2025-10-03 12:00+00'),
+      (${q(WC.NOBODY)}, ${q(T)}, null, null, null, null, 'WC-2025-0041', 'OPEN', 'MINOR', 'INTAKE', '2025-09-02 12:00+00', null, null,
+       ${json({ dateOfInjury: '2025-09-01', carrierName: 'New Mutual', lostTimeStart: '2025-09-02', lostTimeEnd: '2025-09-05' })}, ${json({ workerName: 'Taylor Brook', oshaRecordable: true })}, '2025-09-02 12:00+00', '2025-09-02 12:00+00');
+    insert into industrial_workers_comp_work_status_periods (id, tenant_id, case_id, status, start_date, end_date, notes, created_by_user_id, created_at, archived_at) values
+      (${q(WC.P_OFF)}, ${q(T)}, ${q(WC.PAT)}, 'OFF_WORK', '2025-07-22', null, 'Off until cleared', ${q(U_ADMIN)}, '2025-07-22 12:00+00', null),
+      (${q(WC.P_DELETED)}, ${q(T)}, ${q(WC.PAT)}, 'FULL_DUTY', '2025-07-22', null, null, null, '2025-07-22 11:00+00', now()),
+      (${q(WC.P_NOCHANGE)}, ${q(T)}, ${q(WC.PAT)}, 'No Change', '2025-08-01', null, null, null, '2025-08-01 12:00+00', null),
+      (${q(WC.P_RESTRICTED)}, ${q(T)}, ${q(WC.SAM)}, 'RESTRICTED', '2025-10-03', '2025-10-31', null, null, '2025-10-03 12:00+00', null),
+      (${q(WC.P_INSIDE)}, ${q(T)}, ${q(WC.SAM)}, 'LOST_TIME', '2025-10-10', '2025-10-12', null, null, '2025-10-10 12:00+00', null);
+    insert into industrial_workers_comp_restrictions (id, tenant_id, case_id, description, start_date, end_date, status, source_payload) values
+      (${q(WC.RESTRICTION)}, ${q(T)}, ${q(WC.PAT)}, 'One-handed work', '2025-07-22', null, 'ACTIVE',
+       ${json({ accommodations: { standWalk: '4-6', sit: 'unlimited', liftingLevel: 'light', upperExtremities: ['no-vibratory', 'limit-push-pull'], pushPullLimitLbs: '25', lowerExtremities: [], injurySides: ['left'], injuryParts: ['hand'], transitionalHours: '4' } })});
+    insert into industrial_workers_comp_medical_encounters (id, tenant_id, case_id, appointment_date, provider, provider_specialty, diagnosis, treatment, notes, restricted_payload, created_by_user_id, source_payload, created_at, archived_at) values
+      (${q(WC.VISIT)}, ${q(T)}, ${q(WC.PAT)}, '2025-07-22', 'Dr. Yu', 'Hand surgery', 'SECRETDIAGNOSIS', 'Splint', 'SECRETNOTE', '{}'::jsonb, ${q(U_ADMIN)}, ${json({ workStatus: { status: 'OFF_WORK', startDate: '2025-07-22' }, workStatusPeriodId: WC.P_OFF })}, '2025-07-22 18:00+00', null),
+      (${q(WC.VISIT_DELETED)}, ${q(T)}, ${q(WC.PAT)}, '2025-07-23', 'Dr. Yu', null, 'SECRETDELETED', null, null, '{}'::jsonb, null, '{}'::jsonb, '2025-07-23 18:00+00', now());
+    insert into industrial_workers_comp_weekly_updates (id, tenant_id, case_id, week_of, notes, created_by_user_id, created_at) values
+      (${q(WC.WEEK)}, ${q(T)}, ${q(WC.PAT)}, '2025-07-31', 'On plan', ${q(U_ADMIN)}, '2025-07-31 12:00+00'),
+      (${q(WC.WEEK_AGAIN)}, ${q(T)}, ${q(WC.PAT)}, '2025-07-28', 'Therapy booked', null, '2025-08-01 12:00+00'),
+      (${q(WC.WEEK_BLANK)}, ${q(T)}, ${q(WC.PAT)}, '2025-08-07', ' ', null, '2025-08-07 12:00+00');
+    insert into industrial_workers_comp_forms (id, tenant_id, case_id, form_key, status, form_data, signature_data_url, signer_name, signer_relationship, signed_at, created_by_user_id, voided_at, voided_by_user_id, void_reason, email_log, created_at, updated_at) values
+      (${q(WC.F_ACK)}, ${q(T)}, ${q(WC.PAT)}, 'INJURY_GUIDELINES_ACK', 'SIGNED', ${json({ employeeName: 'Pat Lee', signedDate: '2025-07-22' })}, 'data:image/png;base64,${PNG}', 'Pat Lee', 'Self', '2025-07-22 15:00+00', ${q(U_ADMIN)}, null, null, null,
+       ${json([{ at: '2025-07-22T16:00:00Z', byUserId: U_ADMIN, to: [{ email: 'hr@mill.test', accepted: true }] }])}, '2025-07-22 15:00+00', '2025-07-22 15:00+00'),
+      (${q(WC.F_HIPAA)}, ${q(T)}, ${q(WC.PAT_AGAIN)}, 'HIPAA_AUTHORIZATION', 'VOIDED', ${json({ patientName: 'Pat Lee', dateOfBirth: '1988-02-03', providerName: 'SECRETPROVIDER', initials: { releaseRecords: 'PL' }, signedDate: '2025-07-23' })}, ${q(REFUSAL_SIGNATURE)}, 'Pat Lee', 'Self', '2025-07-23 15:00+00', ${q(U_ADMIN)}, '2025-07-24 15:00+00', ${q(U_ADMIN)}, 'Wrong clinic', '[]'::jsonb, '2025-07-23 15:00+00', '2025-07-24 15:00+00');
+  `)
+
+/** The company's own form PDF, as 2.0's Workers' comp settings records an uploaded one. */
+const wcTemplate = key =>
+  `insert into public.forge_wc_form_templates (organization_id, form_key, title, storage_path, file_name, size_bytes, sha256, page_count) values (${q(ORG)}, '${key}', 'Company form', '${ORG}/templates/${key}.pdf', '${key}.pdf', 1000, repeat('a', 64), 1);`
+
 // ---------------------------------------------------------------------------
 // 2.0 company (as Creator makes one: the six tenant roles)
 // ---------------------------------------------------------------------------
@@ -829,6 +879,9 @@ const seedTarget = () => {
     insert into public.locations (organization_id, name, code) values (${q(ORG)}, 'North Yard', null);
     -- 2.0's starting calendar categories (1.0's "safety" is matched to its Safety).
     select public.forge_calendar_default_categories(${q(ORG)});
+    -- A workers' comp carrier 2.0 already has (1.0's "Acme Mutual" is matched to it), and one of the two form PDFs.
+    insert into public.forge_wc_carriers (organization_id, name) values (${q(ORG)}, 'ACME Mutual');
+    ${wcTemplate('injury_guidelines_ack')}
     -- A corrective action 2.0 already has, numbered without the sequence (as an older import might): copies skip it.
     insert into public.forge_corrective_actions (organization_id, action_number, title) values (${q(ORG)}, 'CA-000002', 'Already in 2.0');
     -- An asset 2.0 already has, numbered like the press's 1.0 tag, and an area at North Yard.
@@ -873,7 +926,7 @@ const cleanup = () => {
 
   try {
     asSuperuser(`begin; set local session_replication_role = replica;
-      ${['industrial_reminders', 'industrial_calendar_events', 'industrial_calendar_categories', 'industrial_tasks', 'industrial_sanitation_concern_reports', 'industrial_sanitation_compressed_air_requests', 'industrial_sanitation_environmental_samples', 'industrial_sanitation_pest_findings', 'industrial_sanitation_pest_devices', 'industrial_sanitation_spills', 'industrial_sanitation_verifications', 'industrial_sanitation_cleaning_tasks', 'industrial_sanitation_master_schedule', 'industrial_sanitation_chemicals', 'industrial_sanitation_dust_measurements', 'industrial_sanitation_findings', 'industrial_sanitation_inspections', 'industrial_sanitation_templates', 'industrial_sanitation_locations', 'industrial_sanitation_zones', 'industrial_sanitation_facility_profiles', 'industrial_qr_link_audit_events', 'industrial_qr_link_scan_events', 'qr_link_versions', 'qr_links', 'industrial_scan_qr_codes', 'industrial_loto_records', 'industrial_loto_procedure_revisions', 'industrial_loto_steps', 'industrial_loto_isolation_points', 'industrial_loto_energy_sources', 'industrial_loto_procedures', 'industrial_equipment', 'industrial_personnel_disciplinary_actions', 'industrial_training_completions', 'industrial_training_assignment_assignees', 'industrial_training_assignments', 'industrial_training_sources', 'industrial_training_records', 'industrial_supply_audit_log', 'industrial_supply_recall_events', 'industrial_supply_settings', 'industrial_supply_inspections', 'industrial_supply_kit_items', 'industrial_supply_kits', 'industrial_supply_request_events', 'industrial_supply_request_items', 'industrial_supply_requests', 'industrial_supply_count_items', 'industrial_supply_counts', 'industrial_supply_receipts', 'industrial_supply_purchase_order_items', 'industrial_supply_purchase_orders', 'industrial_supply_transfers', 'industrial_supply_transactions', 'industrial_supply_employee_assignments', 'industrial_supply_serials', 'industrial_supply_lots', 'industrial_supply_location_inventory', 'industrial_supply_item_variants', 'industrial_supply_items', 'industrial_supply_vendors', 'industrial_supply_locations', 'industrial_supply_categories', 'industrial_form_submissions', 'industrial_form_definitions', 'industrial_corrective_actions', 'forge_documents', 'industrial_osha_cases', 'industrial_incidents', 'industrial_personnel', 'industrial_positions', 'industrial_employment_types', 'industrial_departments', 'industrial_sites', 'membership_role_assignments', 'roles', 'user_tenant_memberships', 'authentication_identities', 'users', 'persons', 'tenant_settings']
+      ${['industrial_workers_comp_forms', 'industrial_workers_comp_weekly_updates', 'industrial_workers_comp_medical_encounters', 'industrial_workers_comp_restrictions', 'industrial_workers_comp_work_status_periods', 'industrial_workers_comp_cases', 'industrial_workers_comp_carriers', 'industrial_reminders', 'industrial_calendar_events', 'industrial_calendar_categories', 'industrial_tasks', 'industrial_sanitation_concern_reports', 'industrial_sanitation_compressed_air_requests', 'industrial_sanitation_environmental_samples', 'industrial_sanitation_pest_findings', 'industrial_sanitation_pest_devices', 'industrial_sanitation_spills', 'industrial_sanitation_verifications', 'industrial_sanitation_cleaning_tasks', 'industrial_sanitation_master_schedule', 'industrial_sanitation_chemicals', 'industrial_sanitation_dust_measurements', 'industrial_sanitation_findings', 'industrial_sanitation_inspections', 'industrial_sanitation_templates', 'industrial_sanitation_locations', 'industrial_sanitation_zones', 'industrial_sanitation_facility_profiles', 'industrial_qr_link_audit_events', 'industrial_qr_link_scan_events', 'qr_link_versions', 'qr_links', 'industrial_scan_qr_codes', 'industrial_loto_records', 'industrial_loto_procedure_revisions', 'industrial_loto_steps', 'industrial_loto_isolation_points', 'industrial_loto_energy_sources', 'industrial_loto_procedures', 'industrial_equipment', 'industrial_personnel_disciplinary_actions', 'industrial_training_completions', 'industrial_training_assignment_assignees', 'industrial_training_assignments', 'industrial_training_sources', 'industrial_training_records', 'industrial_supply_audit_log', 'industrial_supply_recall_events', 'industrial_supply_settings', 'industrial_supply_inspections', 'industrial_supply_kit_items', 'industrial_supply_kits', 'industrial_supply_request_events', 'industrial_supply_request_items', 'industrial_supply_requests', 'industrial_supply_count_items', 'industrial_supply_counts', 'industrial_supply_receipts', 'industrial_supply_purchase_order_items', 'industrial_supply_purchase_orders', 'industrial_supply_transfers', 'industrial_supply_transactions', 'industrial_supply_employee_assignments', 'industrial_supply_serials', 'industrial_supply_lots', 'industrial_supply_location_inventory', 'industrial_supply_item_variants', 'industrial_supply_items', 'industrial_supply_vendors', 'industrial_supply_locations', 'industrial_supply_categories', 'industrial_form_submissions', 'industrial_form_definitions', 'industrial_corrective_actions', 'forge_documents', 'industrial_osha_cases', 'industrial_incidents', 'industrial_personnel', 'industrial_positions', 'industrial_employment_types', 'industrial_departments', 'industrial_sites', 'membership_role_assignments', 'roles', 'user_tenant_memberships', 'authentication_identities', 'users', 'persons', 'tenant_settings']
         .map(table => `delete from ${table} where tenant_id in (${q(T)}, ${q(OTHER_T)});`)
         .join('\n')}
       delete from tenants where id in (${q(T)}, ${q(OTHER_T)});
@@ -903,6 +956,7 @@ const main = () => {
   seedSource()
   seedSanitation()
   seedCalendar()
+  seedWorkersComp()
   seedTarget()
 
   // inventory: a draft mapping to review
@@ -1164,6 +1218,79 @@ const main = () => {
     one(`select concat_ws('|', r.kind, r.title, r.status, r.event_id is null, r.task_id is null, u.email) from forge_calendar_reminders r join auth.users u on u.id = r.recipient_user_ids[1] where r.id = ${q(calLink('reminders', CAL.R_TASK))}`),
     'at|Task reminder from Forge 1.0|pending|t|t|dana@' + DOMAIN
   )
+
+  // workers' comp: carriers matched by name, claims with their people, dates and numbers, one work status a day, days
+  // and OSHA links that leave the log alone, visits, one note a week, and signed forms with their signature as a file.
+  assert.deepEqual(report.counts.workers_comp, { source: 20, copied: 0, toCopy: 15, skipped: 5 })
+  const wcNotes = report.problems.filter(item => item.module === 'workers_comp').map(item => item.message).join('\n')
+
+  for (const expected of [
+    /already a carrier "Acme Mutual" in 2\.0/,
+    /1\.0 had 200 day\(s\) away and 10 restricted typed in; 2\.0 counts \d+ and 0 from its work status\.$/m,
+    /same person and injury date, and 2\.0 keeps one; this one is copied archived/,
+    /It had no number; it is WC-2025-0042/,
+    /matched to the one person with that name/,
+    /severity "Severe" isn't one 2\.0 has/,
+    /2\.0 would put 3 away, 26 restricted and "days_away" on the OSHA log.*aren't linked and the log stays as it was/,
+    /Marked OSHA recordable in 1\.0, but 2\.0 needs its incident/,
+    /isn't linked to a person in 2\.0; the name is kept/,
+    /carrier "New Mutual" wasn't in 1\.0's carrier list/,
+    /copied as an off-work period/,
+    /status "No Change" isn't a work status in 2\.0/,
+    /gives way on those days/,
+    /2 notes for the week of 2025-07-31 are one note/,
+    /HIPAA Authorization PDF yet/
+  ]) {
+    assert.match(wcNotes, expected)
+  }
+
+  assert.doesNotMatch(JSON.stringify(report), /SECRET/, 'the report never repeats what a visit or form says')
+  const wcLink = (table, key, target) => linkOf(`industrial_workers_comp_${table}`, WC[key], target)
+  const wcCase = (key, columns) => one(`select concat_ws('|', ${columns}) from forge_wc_cases c where c.id = ${q(wcLink('cases', key))}`)
+
+  assert.equal(wcLink('carriers', 'CAR_ACME'), one(`select id from forge_wc_carriers where organization_id = ${q(ORG)} and name = 'ACME Mutual'`))
+  assert.equal(wcLink('carriers', 'CAR_ACME_AGAIN'), wcLink('carriers', 'CAR_ACME'), 'two 1.0 carriers of one name are one in 2.0')
+  assert.equal(one(`select count(*) from forge_legacy_links where organization_id = ${q(ORG)} and target_table in ('forge_wc_carriers.merged', 'forge_wc_weekly_updates.merged')`), '2')
+  assert.equal(one(`select concat_ws('|', contact_name, email, is_active) from forge_wc_carriers where id = ${q(wcLink('carriers', 'CAR_OLD'))}`), 'Rae Fox|rae@old.test|f')
+  assert.equal(
+    wcCase('PAT', `case_number, claim_number, employee_name, injury_date, reported_date, status, stage, severity, adjuster_name, body_parts, claim_notes, next_action_label, next_action_due, next_action_priority, osha_recordable, osha_case_type`),
+    'CLM-88|CLM-88|Pat Lee|2025-07-21|2025-07-22|active|treatment|lost_time|Rae Fox|Left hand|Hand caught in conveyor|Call clinic|2025-08-01|high|t|injury'
+  )
+  assert.equal(
+    wcCase('PAT', `personnel_id = ${q(pat)}, incident_id = ${q(linkOf('industrial_incidents', I_APP))}, location_id = ${q(mill)}, (select name from divisions d where d.id = c.division_id), carrier_id = ${q(wcLink('carriers', 'CAR_ACME'))}, osha_case_id = ${q(linkOf('industrial_osha_cases', C_DAYS))}, created_at at time zone 'UTC'`),
+    't|t|t|Milling|t|t|2025-07-22 12:00:00',
+    "linked to its OSHA case: 2.0's 180 days away are what the log has"
+  )
+  assert.equal(wcCase('PAT_AGAIN', `case_number, status, stage, is_self_pay, personnel_id = ${q(pat)}, location_id = ${q(mill)}`), 'WC-2025-0042|archived|closed|t|t|t')
+  assert.equal(wcCase('SAM', `personnel_id = ${q(sam)}, status, severity is null, osha_recordable, osha_case_id is null`), 't|active|t|t|t')
+  assert.equal(one(`select concat_ws('|', days_away, restricted_days, case_outcome) from forge_osha_cases where id = ${q(linkOf('industrial_osha_cases', C_DUPLICATE))}`), '0|0|other_recordable', "Sam's OSHA case is as 1.0 had it")
+  assert.equal(wcCase('NOBODY', `case_number, claim_number is null, employee_name, personnel_id is null, location_id is null, osha_recordable, (select name from forge_wc_carriers r where r.id = c.carrier_id)`), 'WC-2025-0041|t|Taylor Brook|t|t|f|New Mutual')
+  assert.equal(one(`select next_value from forge_wc_case_sequences where organization_id = ${q(ORG)} and case_year = 2025`), '43')
+
+  const wcPeriods = key => rows(`select concat_ws('|', work_status, start_date, coalesce(end_date::text, 'open')) from forge_wc_work_status_periods where case_id = ${q(wcLink('cases', key))} order by start_date`)
+
+  assert.deepEqual(wcPeriods('PAT'), ['off_work|2025-07-22|open'])
+  assert.deepEqual(wcPeriods('SAM'), ['restricted|2025-10-03|2025-10-09', 'off_work|2025-10-10|2025-10-12', 'restricted|2025-10-13|2025-10-31'])
+  assert.deepEqual(wcPeriods('NOBODY'), ['off_work|2025-09-02|2025-09-05'])
+  assert.equal(
+    one(`select concat_ws('|', status, stand_walk_hours, sit_hours, lifting_level, array_to_string(upper_extremity, ','), push_pull_limit_lbs, cardinality(lower_extremity), transitional_hours_per_day, replace(description, chr(10), ' / ')) from forge_wc_restrictions where id = ${q(wcLink('restrictions', 'RESTRICTION'))}`),
+    'active|4-6|unlimited|light|no-vibratory,limit-push-pull|25|0|4|One-handed work / Injury: left, hand'
+  )
+  assert.equal(
+    one(`select concat_ws('|', encounter_date, provider_name, provider_specialty, diagnosis, treatment, notes, created_by = ${q(dana)}) from forge_wc_medical_encounters where id = ${q(wcLink('medical_encounters', 'VISIT'))}`),
+    '2025-07-22|Dr. Yu|Hand surgery|SECRETDIAGNOSIS|Splint|SECRETNOTE|t'
+  )
+  assert.equal(one(`select count(*) from forge_legacy_links where organization_id = ${q(ORG)} and source_table in ('industrial_workers_comp_medical_encounters', 'industrial_workers_comp_forms') and snapshot::text ~ 'SECRET|base64'`), '0', 'the links of visits and forms keep no medical content')
+  assert.equal(wcLink('weekly_updates', 'WEEK'), wcLink('weekly_updates', 'WEEK_AGAIN'))
+  assert.equal(one(`select concat_ws('|', week_of, replace(notes, chr(10), ' / ')) from forge_wc_weekly_updates where id = ${q(wcLink('weekly_updates', 'WEEK'))}`), '2025-07-31|On plan / Therapy booked')
+  const ack = wcLink('forms', 'F_ACK')
+
+  assert.equal(one(`select concat_ws('|', status, field_data->>'employee_name', signer_name, signed_at at time zone 'UTC', signed_by = ${q(dana)}) from forge_wc_case_forms where id = ${q(ack)}`), 'signed|Pat Lee|Pat Lee|2025-07-22 15:00:00|t')
+  assert.deepEqual(rows(`select concat_ws('|', event_type, created_at at time zone 'UTC', detail->'recipients'->0->>'to') from forge_wc_case_form_events where case_form_id = ${q(ack)} order by id`), ['created|2025-07-22 15:00:00', 'signed|2025-07-22 15:00:00', 'emailed|2025-07-22 16:00:00|hr@mill.test'])
+  const signatureFile = path.join(EVIDENCE, 'forge-wc-forms', ...one(`select signature_path from forge_wc_case_forms where id = ${q(ack)}`).split('/'))
+
+  assert.equal(fs.readFileSync(signatureFile).toString('base64'), PNG, "the signature is in 2.0's forge-wc-forms storage")
+  assert.equal(wcLink('forms', 'F_HIPAA'), '', "waits for the company's PDF")
   assert.equal(calLink('reminders', CAL.R_NOBODY), '')
 
   const sanLink = (table, sourceId) => linkOf(`industrial_sanitation_${table}`, sourceId)
@@ -1782,6 +1909,7 @@ const main = () => {
   assert.match(again, /files\s+7\s+3\s+0\s+4/)
   assert.match(again, /discipline\s+4\s+3\s+0\s+1/)
   assert.match(again, /sanitation\s+26\s+22\s+0\s+4/)
+  assert.match(again, /workers_comp\s+20\s+15\s+0\s+5/)
   assert.match(again, /corrective_actions\s+4\s+4\s+0\s+1/)
   assert.equal(one(`select count(*) from forge_corrective_actions where organization_id = ${q(ORG)}`), '5')
   assert.match(again, /forms\s+8\s+8\s+0\s+2/)
@@ -1816,6 +1944,25 @@ const main = () => {
   assert.match(cli(['switch', '--module', 'training', '--operator', 'Test Operator']), /moved to 2\.0/)
   assert.match(cli(['switch', '--module', 'loto', '--operator', 'Test Operator']), /moved to 2\.0/)
   assert.match(cli(['switch', '--module', 'calendar', '--operator', 'Test Operator']), /moved to 2\.0/)
+  // A signed form with no company PDF in 2.0 blocks switching workers' comp. Once the PDF is there, the next apply copies
+  // the form, voided as it was, onto its case, which is archived.
+  assert.match(cli(['switch', '--module', 'workers_comp', '--operator', 'Test Operator'], { fail: true }), /workers_comp can't be switched: 1 signed workers' comp form/)
+  target(wcTemplate('hipaa_authorization'))
+  assert.match(cli(['apply', '--operator', 'Test Operator']), /workers_comp\s+20\s+15\s+1\s+4/)
+  const hipaa = wcLink('forms', 'F_HIPAA')
+
+  assert.equal(
+    one(`select concat_ws('|', f.status, c.status, f.void_reason, f.voided_at at time zone 'UTC', f.field_data->>'provider_name', f.field_data->>'initial_release_records', f.signature_path like '%.jpg') from forge_wc_case_forms f join forge_wc_cases c on c.id = f.case_id where f.id = ${q(hipaa)}`),
+    'voided|archived|Wrong clinic|2025-07-24 15:00:00|SECRETPROVIDER|PL|t'
+  )
+  assert.match(cli(['verify', '--operator', 'Test Operator']), /Verified/)
+  assert.match(cli(['switch', '--module', 'workers_comp', '--operator', 'Test Operator']), /moved to 2\.0/)
+  const signatureCopy = fs.readFileSync(signatureFile)
+
+  fs.rmSync(signatureFile)
+  assert.match(cli(['verify', '--operator', 'Test Operator'], { fail: true }), new RegExp(`\\[workers_comp\\] Photo ${WC.F_ACK} is recorded in 2\\.0, but .* isn't in .*forge-wc-forms`))
+  fs.writeFileSync(signatureFile, signatureCopy)
+  assert.match(cli(['verify', '--operator', 'Test Operator']), /Verified/)
   // A recordable case with no location blocks switching OSHA until the mapping file says where it goes.
   assert.match(cli(['switch', '--module', 'osha', '--operator', 'Test Operator'], { fail: true }), /osha can't be switched: 1 recordable OSHA case/)
 

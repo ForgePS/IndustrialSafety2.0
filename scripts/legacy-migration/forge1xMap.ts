@@ -31,6 +31,15 @@ import {
   type ReasonableSuspicion
 } from '../../apps/web/src/lib/forgeReasonableSuspicionRules.ts'
 import { normalizeLotoArrows, normalizePrecautions, normalizeRestorationChecks, normalizeSequence, lotoEnergyLetter } from '../../apps/web/src/lib/forgeLotoRules.ts'
+import {
+  WC_LIFTING_OPTIONS,
+  WC_LOWER_EXTREMITY_LABELS,
+  WC_SIT_OPTIONS,
+  WC_STAND_WALK_OPTIONS,
+  WC_UPPER_EXTREMITY_LABELS,
+  addDaysIso,
+  thursdayWeekOf
+} from '../../apps/web/src/lib/forgeWorkersCompRules.ts'
 import { addDays as calendarAddDays, dayOf as calendarDayOf, nextReminder as calendarNextReminder, startOfDay as calendarStartOfDay } from '../../apps/web/src/lib/forgeCalendarRules.ts'
 import {
   COMPLIANCE_FRAMEWORKS,
@@ -3890,3 +3899,487 @@ export const mapCalendarReminder = (
   return { reminder: { ...base, kind: 'at', next_at: remindAt.toISOString(), status: 'pending' }, notes }
 }
 
+// ---------------------------------------------------------------------------
+// Workers' comp (port slice 34): claims and what hangs off them
+// ---------------------------------------------------------------------------
+//
+// Read as 1.0's screens read them (legacy/forge-platform/apps/platform-api/src/modules/industrial):
+// workers-comp-helpers.ts hydrateWorkersCompFromSource, wc-restrictions-accommodations.ts and
+// workers-comp-forms.service.ts. Notes never repeat what a claim, restriction, visit or form says: they are kept in
+// the run's report, which people without medical access may read.
+
+const lines = (...parts: unknown[]) => {
+  const kept: string[] = []
+
+  for (const part of parts) {
+    const value = text(part)
+
+    if (value && !kept.includes(value)) kept.push(value)
+  }
+
+  return kept.join('\n') || null
+}
+
+/** The first of these that is a real date, as YYYY-MM-DD. */
+const firstDay = (...values: unknown[]) => {
+  for (const value of values) {
+    const day = asDate(value)
+
+    if (day) return day
+  }
+
+  return null
+}
+
+const isLiveStatus = (value: unknown) => ['', 'ACTIVE', 'OPEN'].includes(text(value).toUpperCase())
+
+/** A 1.0 insurance carrier. 1.0 kept its contact details in one free-form object. Null when it has no name. */
+export const mapWcCarrier = (row: Row) => {
+  const name = cleanName(row.name)
+
+  if (!name) return null
+  const contact = { ...unwrapPayload(row.source_payload), ...unwrapPayload(row.contact) }
+
+  return {
+    name,
+    policy_number: firstText(contact, ['policyNumber', 'policy_number', 'policy']) || null,
+    // The payload also carries the carrier's own name.
+    contact_name: [contact.contactName, contact.adjuster, contact.adjusterName, contact.name].map(cleanName).find(value => value && nameKey(value) !== nameKey(name)) || null,
+    phone: firstText(contact, ['phone', 'phoneNumber', 'telephone']) || null,
+    email: firstText(contact, ['email', 'emailAddress']) || null,
+    claims_address: firstText(contact, ['claimsAddress', 'address', 'mailingAddress']) || null,
+    is_active: !row.archived_at && isLiveStatus(row.status),
+    created_at: isoOf(row.created_at)
+  }
+}
+
+const WC_SEVERITY_FROM: Record<string, string> = {
+  minor: 'minor',
+  first_aid: 'minor',
+  moderate: 'moderate',
+  medical_only: 'moderate',
+  medical_treatment: 'moderate',
+  restricted: 'restricted',
+  restricted_duty: 'restricted',
+  lost_time: 'lost_time',
+  fatality: 'fatality',
+  fatal: 'fatality',
+  death: 'fatality'
+}
+
+/** 1.0's workflow stage, read as its case page reads it. */
+export const wcStage = (raw: unknown) => {
+  const stage = lowerKey(raw)
+
+  if (!stage || stage === 'reported' || stage === 'intake') return 'intake'
+  if (stage === 'closed') return 'closed'
+  if (stage.includes('medical') && stage.includes('review')) return 'medical_review'
+  if (stage.includes('treat')) return 'treatment'
+  if (stage.includes('return') || stage.includes('rtw')) return 'return_to_work'
+  if (stage.includes('claim')) return 'claim_admin'
+  if (stage.includes('invest')) return 'investigation'
+
+  return null
+}
+
+const SELF_PAY = /^(self[\s-]*(pay|paid|insured|insurance|funded)|no carrier|none|n\/?a)$/i
+
+/** A 1.0 case number that is 1.0's or 2.0's own (WC-2025-0007), not a number an insurer gave the claim. */
+const OWN_CASE_NUMBER = /^WC-\d{4}-\d+$/i
+
+export type WcCaseContext = { today: string; personName: string | null; incidentDate: string | null; locationName: string | null }
+
+/**
+ * A 1.0 claim in 2.0's terms, with what the copy resolves against other records (person, carrier, OSHA case) beside it.
+ * What was saved on the case wins over what its import carried, except the stage, as in 1.0.
+ */
+export const mapWcCase = (row: Row, { today, personName, incidentDate, locationName }: WcCaseContext) => {
+  const notes: string[] = []
+  const payload = unwrapPayload(row.source_payload)
+  const claim = record(payload.claim) || {}
+  const employee = record(payload.employee) || {}
+  const intake = record(payload.intake) || {}
+  const next = record(payload.nextAction) || {}
+  const saved = unwrapPayload(row.claim_summary)
+  const adjusters = [saved, claim].map(source => record(jsonList(source.adjusters)[0]) || {})
+  const pick = (...values: unknown[]) => values.map(text).find(Boolean) || ''
+
+  // Dates: when it happened, and when it was reported (never before it happened, never in the future).
+  const injuries = [saved.dateOfInjury, intake.incidentDate, claim.dateOfInjury].map(asDate).filter((day): day is string => Boolean(day))
+  const reported = firstDay(intake.reportedDate, row.reported_at)
+  let injury = injuries.find(day => day <= today) || null
+
+  if (!injury) {
+    injury = [incidentDate, reported, dayOf(row.created_at)].find(day => day && day <= today) || today
+    notes.push(`${injuries.length ? 'Its injury date is in the future' : 'It has no injury date'}; copied with ${injury === incidentDate ? "its incident's date" : injury === reported ? 'the day it was reported' : 'the day it was added'} (${injury}).`)
+  }
+
+  let reportedDate = reported
+
+  if (reportedDate && (reportedDate < injury || reportedDate > today)) {
+    notes.push(`It was reported ${reportedDate < injury ? 'before its injury date' : 'in the future'} in 1.0; copied without the reported date.`)
+    reportedDate = null
+  }
+
+  // Status and stage: 2.0's closed cases are in the closed stage, and the other way round.
+  const rawStage = pick(payload.workflowStage, row.workflow_stage)
+  let stage = wcStage(rawStage)
+
+  if (!stage) {
+    notes.push(`Its stage "${rawStage}" isn't one 2.0 has; copied in intake.`)
+    stage = 'intake'
+  }
+
+  const rawStatus = text(row.status).toUpperCase()
+  const closed = rawStatus === 'CLOSED' || stage === 'closed'
+  const archived = Boolean(row.archived_at) || rawStatus === 'ARCHIVED'
+
+  if (closed) stage = 'closed'
+
+  const rawSeverity = pick(row.severity, payload.severity)
+  const severity = WC_SEVERITY_FROM[lowerKey(rawSeverity)] || null
+
+  if (rawSeverity && !severity) notes.push(`Its severity "${rawSeverity}" isn't one 2.0 has; copied without one.`)
+
+  const workerName = cleanName(personName || pick(payload.workerName, employee.employeeName, employee.name))
+
+  if (!workerName) notes.push('It names nobody; copied as "Unknown employee".')
+
+  // Its number. 1.0 kept one number for the case and the claim, so an insurer's number is both.
+  const sourceNumber = pick(row.case_number, saved.claimNumber, claim.claimNumber, payload.caseNumber).slice(0, 80)
+  const claimNumber = [saved.claimNumber, claim.claimNumber, row.case_number].map(text).find(value => value && !OWN_CASE_NUMBER.test(value)) || null
+
+  const carrierName = cleanName(pick(saved.carrierName, claim.carrierName))
+  const place = pick(payload.locationText, intake.exactLocation, payload.site)
+  const priority = lowerKey(next.priority)
+  const label = lines(next.label)
+  const due = asDate(next.dueDate)
+  const days = (column: unknown, value: unknown) => {
+    const count = asInt(column) ?? asInt(value)
+
+    return count !== null && count >= 0 ? count : null
+  }
+
+  const oshaOutcome = lowerKey(payload.oshaCaseOutcome)
+
+  return {
+    wcCase: {
+      employee_name: workerName || 'Unknown employee',
+      injury_date: injury,
+      reported_date: reportedDate,
+      status: archived ? 'archived' : closed ? 'closed' : 'active',
+      stage,
+      severity,
+      claim_number: claimNumber,
+      adjuster_name: pick(saved.adjusterName, saved.adjuster, adjusters[0].name, claim.adjusterName, claim.adjuster, adjusters[1].name) || null,
+      adjuster_phone: pick(saved.adjusterPhone, adjusters[0].phone, claim.adjusterPhone, adjusters[1].phone) || null,
+      adjuster_email: pick(saved.adjusterEmail, adjusters[0].email, claim.adjusterEmail, adjusters[1].email) || null,
+      body_parts: pick(saved.bodyParts, saved.bodyPart, [text(intake.bodyPart), text(intake.bodySide)].filter(Boolean).join(' '), claim.bodyParts, claim.bodyPart) || null,
+      claim_notes: lines(
+        saved.notes,
+        pick(payload.notes, intake.injuryNarrative, claim.notes),
+        place && nameKey(place) !== nameKey(locationName) ? `Place in Forge 1.0: ${place}` : ''
+      ),
+      next_action_label: label ? (text(next.owner) ? `${label} (${text(next.owner)})` : label) : due ? 'Follow up' : null,
+      next_action_due: due,
+      next_action_priority: label || due ? (['high', 'medium', 'low'].includes(priority) ? priority : ['urgent', 'critical'].includes(priority) ? 'high' : 'medium') : null,
+      closed_at: closed ? isoOf(row.updated_at || row.created_at) : null,
+      created_at: isoOf(row.created_at)
+    },
+    archived,
+    sourceNumber,
+    workerName,
+    carrier: { id: pick(saved.carrierId, claim.carrierId), name: SELF_PAY.test(carrierName) ? '' : carrierName, selfPay: SELF_PAY.test(carrierName) && !/^(none|n\/?a)$/i.test(carrierName) },
+    osha: {
+      recordable: asBool(payload.oshaRecordable) === true,
+      privacy: asBool(payload.oshaPrivacyCase) === true || payload.privacyCase === true,
+      caseId: text(payload.oshaCaseId),
+      type: CASE_TYPES[Number(text(payload.oshaIllnessCategory) || 1) - 1] || 'injury',
+      outcome: ['death', 'days_away', 'job_transfer_restriction', 'other_recordable'].includes(oshaOutcome) ? oshaOutcome : null
+    },
+    lostTime: { start: firstDay(saved.lostTimeStart, claim.lostTimeStart), end: firstDay(saved.lostTimeEnd, claim.lostTimeEnd) },
+    typedDays: { away: days(row.days_away, payload.daysAway), restricted: days(row.restricted_days, payload.restrictedDays) },
+    notes
+  }
+}
+
+const WC_WORK_STATUS_FROM: Record<string, string> = {
+  full_duty: 'full_duty',
+  returned: 'full_duty',
+  returned_to_work: 'full_duty',
+  restricted: 'restricted',
+  restricted_duty: 'restricted',
+  light_duty: 'restricted',
+  modified_duty: 'restricted',
+  transitional_duty: 'restricted',
+  lost_time: 'off_work',
+  off_work: 'off_work'
+}
+
+export type WcPeriod = { sourceId: string; work_status: string; start_date: string; end_date: string | null; notes: string | null; created_at: string | null; author: string }
+
+/** A 1.0 work status entry. 1.0 also had "No Change" and "N/A", which say nothing about days: `{ error }`. */
+export const mapWcPeriod = (row: Row, injuryDate: string) => {
+  const notes: string[] = []
+  const status = WC_WORK_STATUS_FROM[lowerKey(row.status)]
+
+  if (!status) return { error: `its status "${text(row.status)}" isn't a work status in 2.0` }
+  let start = asDate(row.start_date)
+
+  if (!start) {
+    start = dayOf(row.created_at) || injuryDate
+    notes.push(`It had no start date; it starts the day it was added (${start}).`)
+  }
+
+  let end = asDate(row.end_date)
+
+  if (end && end < start) {
+    notes.push('Its end was before its start; it ends the day it starts.')
+    end = start
+  }
+
+  if (end && end < injuryDate) return { error: 'it ended before the injury date' }
+
+  if (start < injuryDate) {
+    notes.push('It started before the injury date; it starts on the injury date.')
+    start = injuryDate
+  }
+
+  return {
+    period: { sourceId: String(row.id), work_status: status, start_date: start, end_date: end, notes: text(row.notes) || null, created_at: isoOf(row.created_at), author: authorOf(row) } as WcPeriod,
+    notes
+  }
+}
+
+/** Who wrote a 1.0 work status, visit or weekly note: the column, else what an older one kept in its payload. */
+const authorOf = (row: Row) => text(row.created_by_user_id) || text(unwrapPayload(row.source_payload).createdByUserId)
+
+const laterEnd = (a: string | null, b: string | null) => a === null || (b !== null && a > b)
+
+/**
+ * 1.0 let work statuses overlap; 2.0 has one status a day. The one that starts later (entered later, on the same day)
+ * holds for its days: the earlier one stops the day before and, when it had an end past the later one's, carries on
+ * after it. One with no end is over once a later one starts. `replaced` lists the ones left with no days.
+ */
+export const settleWcPeriods = (periods: WcPeriod[]) => {
+  const ordered = [...periods].sort((a, b) => a.start_date.localeCompare(b.start_date) || String(a.created_at).localeCompare(String(b.created_at)) || a.sourceId.localeCompare(b.sourceId))
+  let settled: WcPeriod[] = []
+  const trimmed = new Set<string>()
+
+  for (const period of ordered) {
+    const kept: WcPeriod[] = []
+
+    for (const earlier of settled) {
+      const apart = (earlier.end_date !== null && earlier.end_date < period.start_date) || (period.end_date !== null && period.end_date < earlier.start_date)
+
+      if (apart) {
+        kept.push(earlier)
+        continue
+      }
+
+      trimmed.add(earlier.sourceId)
+      if (earlier.start_date < period.start_date) kept.push({ ...earlier, end_date: addDaysIso(period.start_date, -1) })
+      if (earlier.end_date !== null && period.end_date !== null && laterEnd(earlier.end_date, period.end_date)) kept.push({ ...earlier, start_date: addDaysIso(period.end_date, 1) })
+    }
+
+    settled = [...kept, period]
+  }
+
+  settled.sort((a, b) => a.start_date.localeCompare(b.start_date))
+  const present = new Set(settled.map(period => period.sourceId))
+  const replaced = periods.filter(period => !present.has(period.sourceId)).map(period => period.sourceId)
+
+  return { periods: settled, trimmed: [...trimmed].filter(id => present.has(id)), replaced }
+}
+
+const pickKnown = (value: unknown, known: readonly string[]) => (known.includes(text(value)) ? text(value) : null)
+const pickKnownList = (value: unknown, known: readonly string[]) => [...new Set(jsonList(value).map(text).filter(item => known.includes(item)))]
+
+/** The accommodations checklist 1.0 kept in a restriction's or visit's payload (older ones at its root), or null. */
+const wcAccommodations = (payload: Row) => record(payload.accommodations) || (['standWalk', 'sit', 'liftingLevel', 'upperExtremities'].some(key => payload[key] != null) ? payload : null)
+
+/** A 1.0 restriction. The parts of 1.0's checklist 2.0 has no field for are added to its description. */
+export const mapWcRestriction = (row: Row, injuryDate: string) => {
+  const notes: string[] = []
+  const list = wcAccommodations(unwrapPayload(row.source_payload)) || {}
+  const start = firstDay(row.start_date, list.transitionalEffectiveDate) || dayOf(row.created_at) || injuryDate
+  let end = asDate(row.end_date)
+
+  if (!asDate(row.start_date)) notes.push(`It had no start date; it starts ${asDate(list.transitionalEffectiveDate) ? 'on its transitional duty date' : 'the day it was added'} (${start}).`)
+
+  if (end && end < start) {
+    notes.push('Its end was before its start; it ends the day it starts.')
+    end = start
+  }
+
+  const rawLimit = text(list.pushPullLimitLbs)
+  const limit = /^\d+(\.\d+)?\s*(lbs?\.?|pounds)?$/i.test(rawLimit) ? Math.round(parseFloat(rawLimit)) : null
+  const keptLimit = limit !== null && limit <= 500 ? limit : null
+  const hours = asInt(list.transitionalHours)
+  const notApplicable = asBool(list.transitionalNotApplicable) === true
+  const injured = [...jsonList(list.injurySides).map(text), ...jsonList(list.injuryParts).map(text), text(list.injuryOther)].filter(Boolean)
+
+  return {
+    restriction: {
+      start_date: start,
+      end_date: end,
+      status: isLiveStatus(row.status) ? 'active' : 'lifted',
+      stand_walk_hours: pickKnown(list.standWalk, WC_STAND_WALK_OPTIONS),
+      sit_hours: pickKnown(list.sit, WC_SIT_OPTIONS),
+      lifting_level: pickKnown(list.liftingLevel, WC_LIFTING_OPTIONS),
+      upper_extremity: pickKnownList(list.upperExtremities, Object.keys(WC_UPPER_EXTREMITY_LABELS)),
+      push_pull_limit_lbs: keptLimit,
+      lower_extremity: pickKnownList(list.lowerExtremities, Object.keys(WC_LOWER_EXTREMITY_LABELS)),
+      transitional_hours_per_day: !notApplicable && hours !== null && [2, 4, 6, 8].includes(hours) ? hours : null,
+      description: lines(
+        row.description,
+        injured.length ? `Injury: ${injured.join(', ')}` : '',
+        rawLimit && keptLimit === null ? `Push/pull limit: ${rawLimit}` : '',
+        notApplicable ? 'Transitional duty: not applicable' : '',
+        text(list.transitionalWeeks) ? `Transitional duty for ${text(list.transitionalWeeks)} week(s)` : '',
+        text(list.transitionalAbleRemaining) ? `Able to work the remaining hours: ${text(list.transitionalAbleRemaining).toLowerCase()}` : '',
+        asDate(list.transitionalEffectiveDate) ? `Transitional duty from ${asDate(list.transitionalEffectiveDate)}` : '',
+        list.notes
+      ),
+      created_at: isoOf(row.created_at)
+    },
+    notes
+  }
+}
+
+/** A 1.0 medical visit. What it says about work, when that isn't kept as its own work status, goes in its notes. */
+export const mapWcEncounter = (row: Row, { hasPeriod }: { hasPeriod: boolean }) => {
+  const notes: string[] = []
+  const payload = unwrapPayload(row.source_payload)
+  const day = asDate(row.appointment_date) || dayOf(row.created_at)
+  const status = record(payload.workStatus) || {}
+  const said = text(status.status)
+
+  if (!asDate(row.appointment_date)) notes.push(`It had no date; copied with the day it was added (${day}).`)
+  const extra = Object.entries(unwrapPayload(row.restricted_payload)).filter(([, value]) => ['string', 'number'].includes(typeof value) && text(value))
+  const held = new Set([row.diagnosis, row.treatment, row.medication, row.exam_findings, row.assessment, row.symptoms, row.notes].map(text))
+
+  return {
+    encounter: {
+      encounter_date: day,
+      provider_name: text(row.provider) || null,
+      provider_specialty: text(row.provider_specialty) || null,
+      facility: text(payload.facility) || null,
+      symptoms: text(row.symptoms) || null,
+      exam_findings: text(row.exam_findings) || null,
+      diagnosis: text(row.diagnosis) || null,
+      assessment: text(row.assessment) || null,
+      treatment: text(row.treatment) || null,
+      medication: text(row.medication) || null,
+      notes: lines(
+        row.notes,
+        said && !hasPeriod ? ['Work status:', said.toLowerCase().replace(/_/g, ' '), asDate(status.startDate) ? `from ${asDate(status.startDate)}` : '', asDate(status.endDate) ? `to ${asDate(status.endDate)}` : '', text(status.notes) ? `(${text(status.notes)})` : ''].filter(Boolean).join(' ') : '',
+        ...extra.filter(([, value]) => !held.has(text(value))).map(([key, value]) => `${key}: ${text(value)}`)
+      ),
+      created_at: isoOf(row.created_at)
+    },
+    author: authorOf(row),
+    notes
+  }
+}
+
+/** A case's 1.0 weekly notes by the Thursday 2.0 keeps them under; two for one week become one note, oldest first. */
+export const wcWeeklyNotes = (rows: Row[]) => {
+  const weeks = new Map<string, { week_of: string; notes: string; created_at: string | null; author: string; rows: Row[] }>()
+
+  for (const row of rows) {
+    const day = asDate(row.week_of) || dayOf(row.created_at)
+
+    if (!day || !text(row.notes)) continue
+    const week = thursdayWeekOf(day)
+    const found = weeks.get(week)
+
+    if (found) {
+      found.notes = lines(...found.notes.split('\n'), row.notes) as string
+      found.rows.push(row)
+    } else weeks.set(week, { week_of: week, notes: text(row.notes), created_at: isoOf(row.created_at), author: authorOf(row), rows: [row] })
+  }
+
+  return [...weeks.values()]
+}
+
+const WC_FORM_KEY_FROM: Record<string, string> = { INJURY_GUIDELINES_ACK: 'injury_guidelines_ack', HIPAA_AUTHORIZATION: 'hipaa_authorization' }
+
+/**
+ * A 1.0 signed form. 2.0 prints the day of signed_at, in the company's time zone, as the date signed; when 1.0's form
+ * shows another day, it is signed at noon that day so the printed form still reads as it was signed.
+ */
+export const mapWcForm = (row: Row, timeZone: string) => {
+  const notes: string[] = []
+  const key = WC_FORM_KEY_FROM[text(row.form_key).toUpperCase()]
+
+  if (!key) return { error: `2.0 has no form "${text(row.form_key)}"` }
+  const data = unwrapPayload(row.form_data)
+  const initials = record(data.initials) || {}
+  const signature = decodePhotoDataUrl(row.signature_data_url)
+
+  if ('error' in signature) return { error: `its signature can't be read (${signature.error})` }
+  if (signature.contentType !== 'image/png' && signature.contentType !== 'image/jpeg') return { error: 'its signature is a kind of image 2.0 can\'t print' }
+  const signer = cleanName(row.signer_name) || cleanName(data.signerName) || cleanName(data.patientName) || cleanName(data.employeeName)
+
+  if (!signer) return { error: "it doesn't say who signed it" }
+  if (signer.length > 120) notes.push("Its signer's name was longer than 2.0's 120 characters; the rest is cut.")
+  let signedAt = new Date(String(row.signed_at || row.created_at))
+  const shown = asDate(data.signedDate)
+
+  if (shown && shown !== calendarDayOf(signedAt, timeZone)) {
+    notes.push(`It was submitted ${calendarDayOf(signedAt, timeZone)} with ${shown} as the date signed; it is copied as signed ${shown}.`)
+    signedAt = new Date(calendarStartOfDay(shown, timeZone).getTime() + 43_200_000)
+  }
+
+  const kept = (fields: Record<string, unknown>) => Object.fromEntries(Object.entries(fields).map(([name, value]) => [name, cleanName(value).slice(0, 120)]).filter(([, value]) => value))
+  const voided = Boolean(row.voided_at) || ['VOID', 'VOIDED'].includes(text(row.status).toUpperCase())
+  const reason = text(row.void_reason)
+
+  return {
+    form: {
+      form_key: key,
+      field_data:
+        key === 'injury_guidelines_ack'
+          ? kept({ employee_name: data.employeeName || signer })
+          : kept({
+              patient_name: data.patientName,
+              date_of_birth: asDate(data.dateOfBirth),
+              provider_name: data.providerName,
+              initial_release_records: initials.releaseRecords,
+              initial_sensitive_info: initials.sensitiveInformation,
+              initial_mail_fax: initials.postalOrFax,
+              initial_unencrypted_email: initials.unencryptedEmail
+            }),
+      signer_name: signer.slice(0, 120).trim(),
+      signer_relationship: key === 'hipaa_authorization' ? cleanName(row.signer_relationship || data.signerRelationship).slice(0, 60) || 'Self' : null,
+      signed_at: signedAt.toISOString(),
+      created_at: isoOf(row.created_at)
+    },
+    signature,
+    voided: voided ? { at: isoOf(row.voided_at || row.updated_at || row.signed_at || row.created_at), reason: reason.length >= 3 ? reason.slice(0, 500) : 'Voided in Forge 1.0.' } : null,
+    // Each time 1.0 emailed it, as 2.0's form history records one.
+    emails: jsonList(row.email_log)
+      .map(entry => record(entry) || {})
+      .filter(entry => asDate(entry.at))
+      .map(entry => ({
+        at: isoOf(entry.at),
+        by: text(entry.byUserId),
+        recipients: jsonList(entry.to).map(item => ({ to: text((record(item) || {}).email), ok: (record(item) || {}).accepted === true }))
+      })),
+    notes
+  }
+}
+
+/** 2.0's case numbers (WC-2026-0007) in use, so its counter for each year carries on after them. */
+export const wcCaseCounters = (numbers: string[]) => {
+  const high = new Map<number, number>()
+
+  for (const value of numbers) {
+    const match = /^WC-(\d{4})-(\d{1,9})$/.exec(text(value))
+
+    if (match) high.set(Number(match[1]), Math.max(high.get(Number(match[1])) || 0, Number(match[2])))
+  }
+
+  return high
+}

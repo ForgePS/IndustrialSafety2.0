@@ -1209,3 +1209,183 @@ test('calendar reminders: before each time, set times, sent, cancelled and late 
   assert.deepEqual([after.reminder.kind, after.reminder.status], ['at', 'pending'])
   assert.match(map.mapCalendarReminder({ remind_at: 'nope' }, { event: null, timeZone: TZ, now, hasTask: false }).error, /no time/)
 })
+
+// ---------------------------------------------------------------------------
+// Workers' comp (port slice 34)
+// ---------------------------------------------------------------------------
+
+const WC_CONTEXT = { today: '2026-03-01', personName: null, incidentDate: null, locationName: 'Main Mill' }
+const PIXEL = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg=='
+
+test("workers' comp cases: what was saved on the case wins over its import, except the stage", () => {
+  const read = map.mapWcCase(
+    {
+      case_number: 'CLM-88',
+      status: 'OPEN',
+      severity: 'Lost Time',
+      workflow_stage: 'INTAKE',
+      reported_at: '2025-07-22T12:00:00+00:00',
+      days_away: 5,
+      claim_summary: { claimNumber: 'CLM-88', adjuster: 'Rae Fox', dateOfInjury: '2025-07-21', bodyParts: 'Left hand', notes: 'Saved note', carrierName: 'Acme Mutual', lostTimeStart: '2025-07-22' },
+      source_payload: JSON.stringify({
+        workerName: 'Pat  Lee',
+        workflowStage: 'Return to work',
+        locationText: 'Bagging line',
+        notes: 'Imported note',
+        oshaRecordable: 'true',
+        oshaCaseOutcome: 'DAYS_AWAY',
+        oshaIllnessCategory: '2',
+        restrictedDays: '3',
+        claim: { claimNumber: 'OLD-1', carrierName: 'Other', adjusters: [{ name: 'Old', phone: '555-0100' }] },
+        intake: { incidentDate: '2025-07-19', bodyPart: 'Foot' },
+        nextAction: { label: 'Call clinic', dueDate: '2025-08-01', owner: 'Dana', priority: 'URGENT' }
+      }),
+      created_at: '2025-07-22T12:00:00Z'
+    },
+    WC_CONTEXT
+  )
+
+  assert.deepEqual(read.notes, [])
+  assert.deepEqual(
+    [read.wcCase.employee_name, read.wcCase.injury_date, read.wcCase.reported_date, read.wcCase.status, read.wcCase.stage, read.wcCase.severity, read.wcCase.claim_number, read.wcCase.adjuster_name, read.wcCase.adjuster_phone, read.wcCase.body_parts],
+    ['Pat Lee', '2025-07-21', '2025-07-22', 'active', 'return_to_work', 'lost_time', 'CLM-88', 'Rae Fox', '555-0100', 'Left hand']
+  )
+  assert.equal(read.wcCase.claim_notes, 'Saved note\nImported note\nPlace in Forge 1.0: Bagging line')
+  assert.deepEqual([read.wcCase.next_action_label, read.wcCase.next_action_due, read.wcCase.next_action_priority], ['Call clinic (Dana)', '2025-08-01', 'high'])
+  assert.deepEqual(read.carrier, { id: '', name: 'Acme Mutual', selfPay: false })
+  assert.deepEqual(read.osha, { recordable: true, privacy: false, caseId: '', type: 'skin_disorder', outcome: 'days_away' })
+  assert.deepEqual([read.lostTime, read.typedDays], [{ start: '2025-07-22', end: null }, { away: 5, restricted: 3 }])
+})
+
+test("workers' comp cases: closed, archived, and fields 2.0 can't take", () => {
+  const base = { created_at: '2025-05-02T12:00:00Z', updated_at: '2025-06-02T12:00:00Z' }
+  const closed = map.mapWcCase({ ...base, status: 'CLOSED', workflow_stage: 'TREATMENT', case_number: 'WC-2025-0004', claim_summary: { dateOfInjury: '2025-05-01', carrierName: 'Self-pay' } }, { ...WC_CONTEXT, personName: 'Sam Ortiz' })
+
+  assert.deepEqual([closed.wcCase.status, closed.wcCase.stage, closed.wcCase.closed_at, closed.wcCase.claim_number, closed.sourceNumber], ['closed', 'closed', '2025-06-02T12:00:00.000Z', null, 'WC-2025-0004'], "2.0's own number isn't a claim number")
+  assert.deepEqual(closed.carrier, { id: '', name: '', selfPay: true })
+  assert.equal(map.mapWcCase({ ...base, status: 'OPEN', workflow_stage: 'Closed' }, WC_CONTEXT).wcCase.status, 'closed', 'a closed stage closes the case, as in 1.0')
+  assert.equal(map.mapWcCase({ ...base, archived_at: '2025-07-01T00:00:00Z' }, WC_CONTEXT).wcCase.status, 'archived')
+
+  const odd = map.mapWcCase({ ...base, severity: 'Severe', workflow_stage: 'Limbo', reported_at: '2025-04-01T12:00:00Z', claim_summary: { dateOfInjury: '2027-01-01' } }, { ...WC_CONTEXT, incidentDate: '2025-05-01' })
+
+  assert.deepEqual([odd.wcCase.injury_date, odd.wcCase.reported_date, odd.wcCase.stage, odd.wcCase.severity, odd.wcCase.employee_name], ['2025-05-01', null, 'intake', null, 'Unknown employee'])
+  assert.equal(odd.notes.length, 5)
+  assert.match(odd.notes[0], /in the future; copied with its incident's date/)
+})
+
+test("workers' comp work status: 1.0's words, dates, and overlaps settled to one status a day", () => {
+  const injury = '2025-07-21'
+  const period = (id, status, start, end, created = '2025-08-01T00:00:00Z') => map.mapWcPeriod({ id, status, start_date: start, end_date: end, created_at: created }, injury).period
+
+  assert.equal(period('a', 'LOST_TIME', '2025-07-22', null).work_status, 'off_work')
+  assert.equal(period('a', 'Returned', '2025-07-22', null).work_status, 'full_duty')
+  assert.match(map.mapWcPeriod({ status: 'No Change' }, injury).error, /isn't a work status/)
+  assert.match(map.mapWcPeriod({ status: 'OFF_WORK', start_date: '2025-01-01', end_date: '2025-01-05' }, injury).error, /before the injury/)
+  assert.equal(period('a', 'OFF_WORK', '2025-07-01', null).start_date, injury)
+
+  const days = settled => settled.periods.map(item => `${item.sourceId}:${item.start_date}..${item.end_date || ''}`)
+
+  // An open one ends when the next starts; a bounded one carries on after a shorter one inside it.
+  assert.deepEqual(days(map.settleWcPeriods([period('b', 'RESTRICTED', '2025-08-01', null), period('a', 'OFF_WORK', '2025-07-22', null)])), ['a:2025-07-22..2025-07-31', 'b:2025-08-01..'])
+  const inside = map.settleWcPeriods([period('a', 'RESTRICTED', '2025-07-22', '2025-08-31'), period('b', 'OFF_WORK', '2025-08-04', '2025-08-06')])
+
+  assert.deepEqual(days(inside), ['a:2025-07-22..2025-08-03', 'b:2025-08-04..2025-08-06', 'a:2025-08-07..2025-08-31'])
+  assert.deepEqual(inside.trimmed, ['a'])
+  // Entered twice for the same days: the later entry holds.
+  const twice = map.settleWcPeriods([period('a', 'OFF_WORK', '2025-07-22', '2025-07-25', '2025-08-01T00:00:00Z'), period('b', 'RESTRICTED', '2025-07-22', '2025-07-25', '2025-08-02T00:00:00Z')])
+
+  assert.deepEqual([days(twice), twice.replaced, twice.trimmed], [['b:2025-07-22..2025-07-25'], ['a'], []])
+  assert.deepEqual(days(map.settleWcPeriods([period('a', 'OFF_WORK', '2025-07-22', '2025-07-25'), period('b', 'RESTRICTED', '2025-07-26', null)])), ['a:2025-07-22..2025-07-25', 'b:2025-07-26..'])
+})
+
+test("workers' comp restrictions: 1.0's checklist, with what 2.0 has no field for in the description", () => {
+  const { restriction, notes } = map.mapWcRestriction(
+    {
+      description: 'Light duty',
+      start_date: '2025-08-01',
+      end_date: '2025-07-01',
+      status: 'ENDED',
+      created_at: '2025-08-01T00:00:00Z',
+      source_payload: {
+        accommodations: { standWalk: '4-6', sit: 'all day', liftingLevel: 'light', upperExtremities: ['no-vibratory', 'no-vibratory', 'juggling'], pushPullLimitLbs: '25 lbs', lowerExtremities: ['no-ladders'], injurySides: ['left'], injuryParts: ['hand'], transitionalHours: '4', transitionalWeeks: '2', transitionalAbleRemaining: 'yes', notes: 'Recheck soon' }
+      }
+    },
+    '2025-07-21'
+  )
+
+  assert.deepEqual(
+    [restriction.status, restriction.end_date, restriction.stand_walk_hours, restriction.sit_hours, restriction.lifting_level, restriction.upper_extremity, restriction.push_pull_limit_lbs, restriction.lower_extremity, restriction.transitional_hours_per_day],
+    ['lifted', '2025-08-01', '4-6', null, 'light', ['no-vibratory'], 25, ['no-ladders'], 4]
+  )
+  assert.equal(restriction.description, 'Light duty\nInjury: left, hand\nTransitional duty for 2 week(s)\nAble to work the remaining hours: yes\nRecheck soon')
+  assert.equal(notes.length, 1)
+
+  const loose = map.mapWcRestriction({ status: 'ACTIVE', created_at: '2025-08-02T00:00:00Z', source_payload: { liftingLevel: 'heavy', pushPullLimitLbs: 'as tolerated', transitionalNotApplicable: true, transitionalHours: '4' } }, '2025-07-21').restriction
+
+  assert.deepEqual([loose.start_date, loose.lifting_level, loose.push_pull_limit_lbs, loose.transitional_hours_per_day], ['2025-08-02', 'heavy', null, null])
+  assert.equal(loose.description, 'Push/pull limit: as tolerated\nTransitional duty: not applicable')
+})
+
+test("workers' comp visits and weekly notes; notes never repeat what a visit says", () => {
+  const row = {
+    appointment_date: null,
+    provider: 'Dr. Yu',
+    diagnosis: 'SECRET-DIAGNOSIS',
+    notes: 'SECRET-NOTE',
+    created_at: '2025-08-02T00:00:00Z',
+    restricted_payload: { diagnosis: 'SECRET-DIAGNOSIS', followUp: 'SECRET-FOLLOWUP' },
+    source_payload: { createdByUserId: 'u1', workStatus: { status: 'OFF_WORK', startDate: '2025-08-02' } }
+  }
+  const read = map.mapWcEncounter(row, { hasPeriod: false })
+
+  assert.equal(read.encounter.notes, 'SECRET-NOTE\nWork status: off work from 2025-08-02\nfollowUp: SECRET-FOLLOWUP')
+  assert.equal(map.mapWcEncounter(row, { hasPeriod: true }).encounter.notes, 'SECRET-NOTE\nfollowUp: SECRET-FOLLOWUP')
+  assert.deepEqual([read.encounter.encounter_date, read.author], ['2025-08-02', 'u1'])
+  assert.equal(read.notes.length, 1)
+  assert.doesNotMatch(read.notes.join(' '), /SECRET/)
+
+  const weeks = map.wcWeeklyNotes([
+    { week_of: '2025-08-07', notes: 'On plan', created_at: '2025-08-07T00:00:00Z' },
+    { week_of: '2025-08-04', notes: 'Saw clinic', created_at: '2025-08-08T00:00:00Z' },
+    { week_of: '2025-08-14', notes: '  ', created_at: '2025-08-14T00:00:00Z' }
+  ])
+
+  assert.deepEqual(weeks.map(week => [week.week_of, week.notes, week.rows.length]), [['2025-08-07', 'On plan\nSaw clinic', 2]])
+})
+
+test("workers' comp forms: fields, the date signed, voiding and emails", () => {
+  const signed = map.mapWcForm(
+    {
+      form_key: 'HIPAA_AUTHORIZATION',
+      status: 'VOID',
+      form_data: { patientName: 'Pat Lee', dateOfBirth: '1988-02-03', providerName: 'Mill Clinic', initials: { releaseRecords: 'PL', postalOrFax: '' }, signerName: 'Chris Lee', signerRelationship: 'Spouse', signedDate: '2025-07-22' },
+      signature_data_url: PIXEL,
+      signer_name: 'Chris Lee',
+      signer_relationship: 'Spouse',
+      signed_at: '2025-07-23T15:00:00Z',
+      created_at: '2025-07-23T15:00:00Z',
+      voided_at: '2025-07-24T15:00:00Z',
+      void_reason: 'x',
+      email_log: [{ at: '2025-07-23T16:00:00Z', byUserId: 'u1', to: [{ email: 'a@b.test', accepted: true }, { email: 'c@d.test', accepted: false }] }]
+    },
+    'America/Chicago'
+  )
+
+  assert.deepEqual(signed.form.field_data, { patient_name: 'Pat Lee', date_of_birth: '1988-02-03', provider_name: 'Mill Clinic', initial_release_records: 'PL' })
+  assert.deepEqual([signed.form.signer_name, signed.form.signer_relationship, signed.form.signed_at], ['Chris Lee', 'Spouse', '2025-07-22T17:00:00.000Z'], 'noon in Chicago on the date the form shows')
+  assert.deepEqual(signed.voided, { at: '2025-07-24T15:00:00.000Z', reason: 'Voided in Forge 1.0.' })
+  assert.deepEqual(signed.emails, [{ at: '2025-07-23T16:00:00.000Z', by: 'u1', recipients: [{ to: 'a@b.test', ok: true }, { to: 'c@d.test', ok: false }] }])
+  assert.match(map.mapWcForm({ form_key: 'OTHER' }, 'UTC').error, /no form/)
+  assert.match(map.mapWcForm({ form_key: 'INJURY_GUIDELINES_ACK', signature_data_url: 'nope' }, 'UTC').error, /signature/)
+  assert.deepEqual([...map.wcCaseCounters(['WC-2025-0004', 'wc-2025-9', 'WC-2025-0011', 'CLM-88'])], [[2025, 11]])
+  assert.deepEqual(map.mapWcCarrier({ name: 'Acme Mutual', status: 'ACTIVE', contact: { phone: '555-0101', adjuster: 'Rae Fox' }, source_payload: { name: 'Acme Mutual' }, created_at: '2025-01-01T00:00:00Z' }), {
+    name: 'Acme Mutual',
+    policy_number: null,
+    contact_name: 'Rae Fox',
+    phone: '555-0101',
+    email: null,
+    claims_address: null,
+    is_active: true,
+    created_at: '2025-01-01T00:00:00.000Z'
+  })
+})
