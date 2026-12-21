@@ -136,6 +136,23 @@ const validateTarget = async ({
     return { target: { type: targetType, id: row.id, label: targetType === 'warehouse_rack' ? row.rack_number + ' · ' + row.label : 'Dock door ' + row.door_number } }
   }
 
+  // Copied from 1.0 (a sticker on one LOTO procedure, or one pointing at nothing): it keeps its target.
+  if (targetType === 'loto_procedure' || targetType === 'unassigned') {
+    if (!targetId || current?.target_type !== targetType || current?.target_id !== targetId) return { error: 'QR codes copied from Forge 1.0 keep what they point at.' }
+
+    const { data: row } =
+      targetType === 'loto_procedure'
+        ? await supabase.from('forge_loto_procedures').select('id, procedure_number, title, forge_assets(location_id)').eq('organization_id', organizationId).eq('id', targetId).maybeSingle()
+        : await supabase.from('locations').select('id, name').eq('organization_id', organizationId).eq('id', targetId).maybeSingle()
+
+    if (!row) return { error: 'What this QR code points at was not found.' }
+    const locationId: string = targetType === 'loto_procedure' ? row.forge_assets?.location_id || '' : row.id
+
+    if (!(await locationWithinScope({ organizationId, userId, scope, locationId }))) return { error: 'This QR code is outside your QR Management scope.' }
+
+    return { target: { type: targetType, id: row.id, label: targetType === 'loto_procedure' ? row.procedure_number + ' · ' + row.title : 'Nothing (Forge 1.0) · ' + row.name } }
+  }
+
   // Port slice 28b: request station QRs are made on the station page; here they keep their target.
   if (targetType === 'supply_station') {
     if (!targetId || current?.target_type !== targetType || current?.target_id !== targetId) return { error: 'Make request station QR codes from the station page.' }
