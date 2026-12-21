@@ -79,7 +79,7 @@ const PREFIXED = /^(appPath\(|`\$\{(basePath|process\.env\.BASEPATH \|\| '')\}\/
 const NOT_APP_PATH = /^['"`](mailto:|tel:|https?:|#|\?)/
 // telHref() (lib/forgeFieldOpsRules.ts) always returns a tel: link. Only a lone call with a plain argument counts.
 const TEL_HREF = /^telHref\([\w.]+\)$/
-const FULL_URLS = new Set(['issue.external_url', 'l.issue.external_url', 'part.href', 'photo.url', 'platformOrigin', '"${escapeHtml(link)}"'])
+const FULL_URLS = new Set(['issue.external_url', 'l.issue.external_url', 'part.href', 'photo.url', 'r.source_url', 'platformOrigin', '"${escapeHtml(link)}"'])
 const anchorOk = href => PREFIXED.test(href) || NOT_APP_PATH.test(href) || TEL_HREF.test(href) || FULL_URLS.has(href)
 
 // Native forms. next/form's <Form> adds the base path itself. Variables that hold a server action or handler, not a URL:
