@@ -5,6 +5,7 @@ import { Card, CardContent } from '@repo/ui/components/ui/card'
 import { createServiceRoleClient } from '@repo/supabase/server'
 
 import { AreaStatusDot } from '@/components/waypoint/AreaBriefing'
+import { appPath } from '@/lib/appPath'
 import { selectInChunks } from '@/lib/forgeInChunks'
 import { requireTenantPermission } from '@/lib/forgeTenantAuth'
 import {
@@ -88,7 +89,7 @@ const WaypointPage = async ({
         ) : null}
       </div>
 
-      <form className='flex flex-wrap items-center gap-3' action='/waypoint'>
+      <form className='flex flex-wrap items-center gap-3' action={appPath('/waypoint')}>
         <select name='location' defaultValue={locationId || ''} className={selectClass} aria-label='Location'>
           <option value=''>All locations</option>
           {locations.map(location => (

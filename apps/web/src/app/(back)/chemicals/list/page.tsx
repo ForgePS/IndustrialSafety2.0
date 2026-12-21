@@ -5,6 +5,7 @@ import { Card, CardContent } from '@repo/ui/components/ui/card'
 
 import { ChemicalStatusBadge, DueBadge, Pictograms, SignalWordBadge } from '@/components/chemicals/ChemicalBadges'
 import ChemicalTabs from '@/components/chemicals/ChemicalTabs'
+import { appPath } from '@/lib/appPath'
 import { chemicalRights, companyTimeZone, currentSdsByChemical, eitherGrant, listChemicals, listContainers, loadChemicalSettings, viewGrant } from '@/lib/forgeChemicalAccess'
 import { CHEMICAL_STATUS_LABELS, dueStanding, todayIn } from '@/lib/forgeChemicalRules'
 import { requireTenantPermission } from '@/lib/forgeTenantAuth'
@@ -125,7 +126,7 @@ const ChemicalListPage = async ({ searchParams }: { searchParams: Promise<Record
                     <td className='px-4 py-2 text-xs'>
                       {current ? (
                         <div className='flex flex-col gap-1'>
-                          <a href={'/chemicals/sds/' + current.id} target='_blank' rel='noreferrer' className='text-primary hover:underline'>
+                          <a href={appPath('/chemicals/sds/' + current.id)} target='_blank' rel='noreferrer' className='text-primary hover:underline'>
                             Revised {current.revision_date}
                           </a>
                           {['approved', 'restricted'].includes(chemical.status) && review.standing !== 'current' ? <DueBadge standing={review.standing} dueOn={chemical.sds_review_due_on} label='Review' /> : null}

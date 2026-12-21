@@ -18,6 +18,9 @@ import { CONCERN_FILTERS, listConcerns, listPestDevices, listSpills, sanitationQ
 import { AREA_TYPES, CONCERN_TYPES, deviceDue, isUuid } from '@/lib/forgeSanitationRules'
 import type { AreaType } from '@/lib/forgeSanitationRules'
 import { sanitationPage } from '@/lib/forgeSanitationServer'
+import RecordLabelButton from '@/components/printing/RecordLabelButton'
+import { SANITATION_AREA_DEFAULTS, sanitationAreaLabel } from '@/lib/forgeModuleLabels'
+import { getForgeQrScanUrl } from '@/lib/forgeQr'
 
 export const metadata: Metadata = { title: 'Sanitation area' }
 
@@ -72,6 +75,20 @@ const AreaPage = async ({ params }: { params: Promise<{ id: string }> }) => {
             {area.archived_at ? null : <AreaQrButton areaId={area.id} hasQr={qrs.length > 0} />}
           </div>
         ) : null}
+        {area.archived_at ? null : (
+          <RecordLabelButton
+            module='sanitation'
+            recordType='sanitation_location'
+            items={[
+              sanitationAreaLabel(
+                { ...area, area_type: AREA_TYPES[area.area_type as AreaType] || area.area_type },
+                { zone: zone ? (zone.code ? zone.code + ': ' : '') + zone.name : null, qr: qrs.find(qr => qr.status === 'active')?.token ? getForgeQrScanUrl(qrs.find(qr => qr.status === 'active')?.token as string) : null }
+              )
+            ]}
+            defaultIncluded={SANITATION_AREA_DEFAULTS}
+            note={qrs.length ? null : 'This area has no QR code yet. Create its QR code to put one on the label.'}
+          />
+        )}
       </SanitationHeader>
       <SanitationTabs active='areas' />
       {area.is_priority ? <p className='text-destructive text-sm'>Priority housekeeping area{area.priority_reason ? `: ${area.priority_reason}` : ''}</p> : null}

@@ -7,6 +7,7 @@ import { Button } from '@repo/ui/components/ui/button'
 import { toast } from '@repo/ui/utils/toast'
 
 import { DOCUMENT_TYPES } from '@/lib/forgeContractorRules'
+import { appPath } from '@/lib/appPath'
 
 const field = 'bg-background w-full rounded-md border px-3 py-2 text-sm'
 
@@ -32,7 +33,7 @@ const DocumentForm = ({ companyId }: { companyId: string }) => {
         setPending(true)
 
         try {
-          const response = await fetch(`/contractors/${companyId}/documents`, { method: 'POST', body: form })
+          const response = await fetch(appPath(`/contractors/${companyId}/documents`), { method: 'POST', body: form })
           const result = await response.json().catch(() => ({}))
 
           if (!response.ok) return void toast('error', result.error || 'Unable to save the document.')

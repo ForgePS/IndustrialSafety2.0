@@ -9,6 +9,8 @@ import { Button } from '@repo/ui/components/ui/button'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@repo/ui/components/ui/card'
 import { toast } from '@repo/ui/utils/toast'
 
+import { appPath } from '@/lib/appPath'
+
 import { createWcCaseForm } from './actions'
 
 type Available = { formKey: string; title: string; description: string; templateId: string; medical: boolean; canStart: boolean }
@@ -53,7 +55,7 @@ const WcFormsPanel = ({ caseId, available, forms }: { caseId: string; available:
               <div className='flex flex-wrap gap-2'>
                 {item.canStart ? <Button size='sm' disabled={pending} onClick={() => start(item.formKey)}>Start {item.title}</Button> : null}
                 <Button size='sm' variant='outline' asChild>
-                  <a href={`/api/workers-comp/forms/templates/${item.templateId}`} target='_blank' rel='noopener'>Print blank form</a>
+                  <a href={appPath(`/api/workers-comp/forms/templates/${item.templateId}`)} target='_blank' rel='noopener'>Print blank form</a>
                 </Button>
               </div>
             </div>

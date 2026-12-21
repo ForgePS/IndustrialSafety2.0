@@ -8,6 +8,7 @@ import { cn } from '@repo/ui/lib/utils'
 import BodyMapCard from '@/components/dashboard/BodyMapCard'
 import { BarList, GRADE_TONE, MonthBars, ScoreTable, StatTile } from '@/components/analytics/AnalyticsParts'
 import PrintButton from '@/components/analytics/PrintButton'
+import { appPath } from '@/lib/appPath'
 import { canAnalytics, loadHotspots, loadOverview } from '@/lib/forgeAnalytics'
 import { ANALYTICS_PERIODS, ANALYTICS_TABS, parseTab, type AnalyticsTab } from '@/lib/forgeAnalyticsRules'
 import { requireTenantPermission } from '@/lib/forgeTenantAuth'
@@ -79,13 +80,13 @@ const AnalyticsPage = async ({ searchParams }: { searchParams: Promise<Record<st
             </Button>
           ) : null}
           <Button asChild size='sm' variant='outline'>
-            <a href={exportLink('xlsx')} data-testid='analytics-export-xlsx'>
+            <a href={appPath(exportLink('xlsx'))} data-testid='analytics-export-xlsx'>
               <TbDownload />
               Excel
             </a>
           </Button>
           <Button asChild size='sm' variant='outline'>
-            <a href={exportLink('csv')} data-testid='analytics-export-csv'>
+            <a href={appPath(exportLink('csv'))} data-testid='analytics-export-csv'>
               <TbDownload />
               CSV
             </a>
@@ -94,7 +95,7 @@ const AnalyticsPage = async ({ searchParams }: { searchParams: Promise<Record<st
         </div>
       </div>
 
-      <form method='get' action='/analytics' className='flex flex-wrap items-end gap-3 print:hidden' data-testid='analytics-filters'>
+      <form method='get' action={appPath('/analytics')} className='flex flex-wrap items-end gap-3 print:hidden' data-testid='analytics-filters'>
         <input type='hidden' name='period' value={period} />
         <input type='hidden' name='tab' value={tab} />
         <label className='flex flex-col gap-1 text-sm'>

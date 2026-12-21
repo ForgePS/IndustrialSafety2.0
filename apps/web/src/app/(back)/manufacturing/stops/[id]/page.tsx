@@ -7,6 +7,7 @@ import { Detail } from '@/components/permits/PermitDetails'
 import { formatWhen } from '@/components/permits/format'
 import { AddStopPhotos, LinkIncidentForm, OpenCapaButton, ResumeStopButton, ReviewStopButton } from '@/components/manufacturing/MfgActionButtons'
 import { LineStatusBadge, MfgTabs, StopStatusBadge } from '@/components/manufacturing/MfgBadges'
+import { appPath } from '@/lib/appPath'
 import { rightsAt } from '@/lib/forgeManufacturingAccess'
 import { formatDate, REPORTED_VIA_LABELS, ROOT_CAUSE_LABELS, STOP_CATEGORY_LABELS, stopReviewDue, todayIn } from '@/lib/forgeManufacturingRules'
 import type { RootCause, StopCategory } from '@/lib/forgeManufacturingRules'
@@ -198,9 +199,9 @@ const StopPage = async ({ params }: { params: Promise<{ id: string }> }) => {
           {stop.photo_paths.length ? (
             <div className='flex flex-wrap gap-3'>
               {stop.photo_paths.map(path => (
-                <a key={path} href={`/manufacturing/lines/${line.id}/photos?path=${encodeURIComponent(path)}`} target='_blank' rel='noreferrer' className='block'>
+                <a key={path} href={appPath(`/manufacturing/lines/${line.id}/photos?path=${encodeURIComponent(path)}`)} target='_blank' rel='noreferrer' className='block'>
                   {/* eslint-disable-next-line @next/next/no-img-element */}
-                  <img src={`/manufacturing/lines/${line.id}/photos?path=${encodeURIComponent(path)}`} alt='Safety stop photo' className='h-32 w-32 rounded-md border object-cover' />
+                  <img src={appPath(`/manufacturing/lines/${line.id}/photos?path=${encodeURIComponent(path)}`)} alt='Safety stop photo' className='h-32 w-32 rounded-md border object-cover' />
                 </a>
               ))}
             </div>

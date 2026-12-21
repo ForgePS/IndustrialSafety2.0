@@ -7,6 +7,7 @@ import { TbTrash, TbUpload } from 'react-icons/tb'
 import { Button } from '@repo/ui/components/ui/button'
 import { Label } from '@repo/ui/components/ui/label'
 import { toast } from '@repo/ui/utils/toast'
+import { appPath } from '@/lib/appPath'
 
 const MAX_BYTES = 25 * 1024 * 1024
 const ACCEPT = '.pdf,.doc,.docx,.xls,.xlsx,.ppt,.pptx,.jpg,.jpeg,.png,.webp,.txt'
@@ -32,7 +33,7 @@ const VersionUploadForm = ({ documentId, nextVersion }: { documentId: string; ne
       body.set('file', file)
       body.set('changeSummary', summary)
 
-      const response = await fetch(`/documents/${documentId}/versions`, { method: 'POST', body })
+      const response = await fetch(appPath(`/documents/${documentId}/versions`), { method: 'POST', body })
       const result = await response.json().catch(() => ({}))
 
       if (!response.ok) return void toast('error', result.error || 'Unable to upload the file.')
@@ -90,7 +91,7 @@ export const DeleteDraftVersionButton = ({ documentId, versionId, versionNumber 
       onClick={() => {
         if (!window.confirm(`Delete draft version ${versionNumber}? The file is removed.`)) return
         startTransition(async () => {
-          const response = await fetch(`/documents/${documentId}/versions/${versionId}`, { method: 'DELETE' })
+          const response = await fetch(appPath(`/documents/${documentId}/versions/${versionId}`), { method: 'DELETE' })
           const result = await response.json().catch(() => ({}))
 
           if (!response.ok) return void toast('error', result.error || 'Unable to delete the version.')

@@ -65,13 +65,17 @@ const LotoIssueLockoutForm = ({
   personnel,
   trainingRequired,
   reviewOverdue,
-  onCancel
+  onCancel,
+  lockoutHref = (id: string) => '/loto/lockouts/' + id
 }: {
   procedureId: string
   personnel: LockHolderOption[]
   trainingRequired: string | null
   reviewOverdue: boolean
   onCancel: () => void
+
+  /** Where the new lockout opens: the desktop runner by default, or the Field app's (field slice F4). */
+  lockoutHref?: (id: string) => string
 }) => {
   const router = useRouter()
   const [pending, startTransition] = useTransition()
@@ -101,7 +105,7 @@ const LotoIssueLockoutForm = ({
       }
 
       toast('success', result.message || 'Lockout issued.')
-      router.push('/loto/lockouts/' + result.id)
+      router.push(lockoutHref(result.id))
     })
 
   return (

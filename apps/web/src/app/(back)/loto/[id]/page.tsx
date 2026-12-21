@@ -36,6 +36,10 @@ import { getEffectiveLookup } from '@/lib/forgeLookups'
 import { requireTenantPermission } from '@/lib/forgeTenantAuth'
 import ForgeAiContextButton from '@/components/forge-ai/ForgeAiContextButton'
 import LotoEnergyBadge from '@/components/loto/LotoEnergyBadge'
+import RecordLabelButton, { canPrintLabels } from '@/components/printing/RecordLabelButton'
+import { findOrCreateLotoQr } from '@/lib/forgeLotoServer'
+import { LOTO_DEFAULTS, lotoLabel } from '@/lib/forgeModuleLabels'
+import { getForgeQrScanUrl } from '@/lib/forgeQr'
 
 export const metadata: Metadata = { title: 'LOTO Procedure' }
 
@@ -166,6 +170,11 @@ const LotoProcedurePage = async ({ params }: { params: Promise<{ id: string }> }
     verification_instructions: step.verification_instructions || ''
   })
 
+  // Slice 32c: the label's QR opens the procedure from its equipment's LOTO QR code (made when the procedure prints).
+  const lotoQr = procedure.forge_assets && (await canPrintLabels())
+    ? await findOrCreateLotoQr({ organizationId, asset: procedure.forge_assets, userId: context.user.id, canCreate: false })
+    : null
+
   return (
     <div className='flex flex-col gap-6'>
       <div className='flex flex-wrap items-end justify-between gap-4'>
@@ -187,7 +196,16 @@ const LotoProcedurePage = async ({ params }: { params: Promise<{ id: string }> }
             {procedure.forge_assets ? ' · ' + procedure.forge_assets.asset_number + ' · ' + procedure.forge_assets.name : ''}
           </p>
         </div>
-        {canUseAi ? <ForgeAiContextButton contextType='loto' recordId={procedure.id} recordLabel={procedure.procedure_number} /> : null}
+        <div className='flex flex-wrap gap-2'>
+          {canUseAi ? <ForgeAiContextButton contextType='loto' recordId={procedure.id} recordLabel={procedure.procedure_number} /> : null}
+          <RecordLabelButton
+            module='loto'
+            recordType='loto_procedure'
+            items={[lotoLabel(procedure, { equipment: procedure.forge_assets?.name, qr: lotoQr ? getForgeQrScanUrl(lotoQr) : null, description: procedure.description })]}
+            defaultIncluded={LOTO_DEFAULTS}
+            note={lotoQr ? null : 'This procedure’s equipment has no LOTO QR code yet; printing the procedure creates one.'}
+          />
+        </div>
       </div>
 
       {latestReturn ? (

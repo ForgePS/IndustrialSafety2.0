@@ -24,6 +24,7 @@ import {
   defaultIssueTitle
 } from '@/lib/forgeScanIssues'
 import type { IssueReportPriority } from '@/lib/forgeScanIssues'
+import { appPath } from '@/lib/appPath'
 
 type Photo = { key: string; name: string; status: 'uploading' | 'ready' | 'failed'; id?: string; error?: string; preview: string }
 
@@ -92,7 +93,7 @@ const ScanIssueForm = ({
 
       body.append('file', file)
 
-      const response = await fetch(`/scan/${encodeURIComponent(token)}/report/photos`, { method: 'POST', body })
+      const response = await fetch(appPath(`/scan/${encodeURIComponent(token)}/report/photos`), { method: 'POST', body })
       const result = await response.json().catch(() => ({}))
 
       setPhotos(list =>

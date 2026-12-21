@@ -7,6 +7,7 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@
 
 import { DocumentPageHeader, DocumentStatusBadge } from '@/components/documents/DocumentPageHeader'
 import FolderPanel from '@/components/documents/FolderPanel'
+import { appPath } from '@/lib/appPath'
 import { grantFor, loadDocumentSettings } from '@/lib/forgeDocumentAccess'
 import { filterLibraryDocuments } from '@/lib/forgeDocumentLibrary'
 import { allowedKeys, loadLibraryDocuments, loadLocations, requireDocumentsAccess , loadFolderInputs } from '@/lib/forgeDocumentLibraryServer'
@@ -84,7 +85,7 @@ const DocumentsLibraryPage = async ({ searchParams }: { searchParams: Promise<Se
         />
 
         <div className='flex min-w-0 flex-col gap-4'>
-          <form className='flex flex-wrap items-center gap-3' action='/documents'>
+          <form className='flex flex-wrap items-center gap-3' action={appPath('/documents')}>
             {params.folder ? <input type='hidden' name='folder' value={params.folder} /> : null}
             <input name='q' defaultValue={params.q || ''} placeholder='Search number, name or description' className='border-input bg-card h-[38px] w-72 rounded-md border px-3 text-sm' />
             {canSeeDrafts ? (

@@ -8,6 +8,7 @@ import { Label } from '@repo/ui/components/ui/label'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@repo/ui/components/ui/table'
 import { createServiceRoleClient } from '@repo/supabase/server'
 
+import { appPath } from '@/lib/appPath'
 import { selectInChunks } from '@/lib/forgeInChunks'
 import { requireTenantPermission } from '@/lib/forgeTenantAuth'
 import { getScopedWcCases, wcTodayIso } from '@/lib/forgeWorkersComp'
@@ -151,7 +152,7 @@ const WorkersCompPage = async ({ searchParams }: { searchParams: Promise<Record<
               ? <Button size='sm' variant='outline' asChild><Link href='/workers-comp'>Back to open cases</Link></Button>
               : <Button size='sm' variant='outline' asChild><Link href='/workers-comp?status=archived' data-testid='wc-archived-link'>Archived</Link></Button>}
           </div>
-          <form method='get' action='/workers-comp' className='grid grid-cols-1 gap-3 md:grid-cols-12' data-testid='wc-case-filters'>
+          <form method='get' action={appPath('/workers-comp')} className='grid grid-cols-1 gap-3 md:grid-cols-12' data-testid='wc-case-filters'>
             <div className='md:col-span-5'>
               <Label htmlFor='wc-filter-q'>Search</Label>
               <Input id='wc-filter-q' name='q' className='mt-2' defaultValue={q} placeholder='Case, employee, claim number or carrier' />
