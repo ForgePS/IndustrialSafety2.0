@@ -2,6 +2,7 @@ import type { Metadata } from 'next'
 import { Button } from '@repo/ui/components/ui/button'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@repo/ui/components/ui/card'
 
+import { appPath } from '@/lib/appPath'
 import { loadJsaOptions, requireJsaPageActor } from '@/lib/forgeJsaPageData'
 
 export const metadata: Metadata = { title: 'JSA reports' }
@@ -22,7 +23,7 @@ return (
           <CardDescription>Every current JSA revision in your scope with status, validation, risk and review dates, plus a steps and hazards sheet.</CardDescription>
         </CardHeader>
         <CardContent>
-          <form action='/api/jsa/export' method='get' className='flex flex-wrap gap-2'>
+          <form action={appPath('/api/jsa/export')} method='get' className='flex flex-wrap gap-2'>
             <input type='hidden' name='type' value='register' />
             <select name='locationId' className={select} defaultValue=''>
               <option value=''>All facilities</option>
@@ -42,7 +43,7 @@ return (
           <CardDescription>PDF of the revisions currently in effect at a facility.</CardDescription>
         </CardHeader>
         <CardContent>
-          <form action='/api/jsa/export' method='get' className='flex flex-wrap gap-2'>
+          <form action={appPath('/api/jsa/export')} method='get' className='flex flex-wrap gap-2'>
             <input type='hidden' name='type' value='manual' />
             <select name='locationId' className={select} required defaultValue=''>
               <option value='' disabled>
@@ -64,7 +65,7 @@ return (
           <CardDescription>PDF of the effective JSAs for one department.</CardDescription>
         </CardHeader>
         <CardContent>
-          <form action='/api/jsa/export' method='get' className='flex flex-wrap gap-2'>
+          <form action={appPath('/api/jsa/export')} method='get' className='flex flex-wrap gap-2'>
             <input type='hidden' name='type' value='department' />
             <select name='departmentId' className={select} required defaultValue=''>
               <option value='' disabled>

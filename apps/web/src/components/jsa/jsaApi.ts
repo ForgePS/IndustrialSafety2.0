@@ -1,9 +1,11 @@
 'use client'
 
+import { appPath } from '@/lib/appPath'
+
 /** Same-origin JSON calls to the JSA API. The server derives the organization from the session. */
 export const callJsaApi = async <T = any>(path: string, method: 'GET' | 'POST' | 'PATCH' | 'PUT' | 'DELETE' = 'POST', body?: unknown) => {
   try {
-    const response = await fetch(path, {
+    const response = await fetch(appPath(path), {
       method,
       headers: body === undefined ? undefined : { 'Content-Type': 'application/json' },
       body: body === undefined ? undefined : JSON.stringify(body),
