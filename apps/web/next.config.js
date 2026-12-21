@@ -3,6 +3,8 @@ const path = require('path')
 /** @type {import("next").NextConfig} */
 module.exports = {
   basePath: process.env.BASEPATH,
+  // The base path for client code that builds URLs itself (src/lib/appPath.ts): fetch does not add basePath.
+  env: { NEXT_PUBLIC_FORGE_BASEPATH: process.env.BASEPATH || '' },
   // A self-contained server for the container image (apps/web/Dockerfile). Tracing starts at the
   // repo root so the workspace packages (@repo/*) are included.
   output: 'standalone',
