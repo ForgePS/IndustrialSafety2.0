@@ -77,8 +77,7 @@ const anchorHrefs = text => attrValues(text, 'a', 'href').map(({ value, line }) 
 // Hrefs that need no base path: already prefixed, not an app path, or a full URL held in a variable.
 const PREFIXED = /^(appPath\(|`\$\{(basePath|process\.env\.BASEPATH \|\| '')\}\/|\(process\.env\.BASEPATH \|\| ''\) \+)/
 const NOT_APP_PATH = /^['"`](mailto:|tel:|https?:|#|\?)/
-// props.exitHref and props.logoSrc (WalkthroughPlayer): presentation/play/page.tsx already puts BASEPATH in front.
-const FULL_URLS = new Set(['issue.external_url', 'l.issue.external_url', 'part.href', 'photo.url', 'platformOrigin', 'props.exitHref', '"${escapeHtml(link)}"'])
+const FULL_URLS = new Set(['issue.external_url', 'l.issue.external_url', 'part.href', 'photo.url', 'platformOrigin', '"${escapeHtml(link)}"'])
 const anchorOk = href => PREFIXED.test(href) || NOT_APP_PATH.test(href) || FULL_URLS.has(href)
 
 // Native forms. next/form's <Form> adds the base path itself. Variables that hold a server action or handler, not a URL:
@@ -87,6 +86,7 @@ const actionOk = value =>
   PREFIXED.test(value) || NOT_APP_PATH.test(value) || ACTION_FUNCTIONS.has(value) || /^\w+(Form|Action)$/.test(value) || /^\w+\.bind\(/.test(value) || /^(async )?\([^)]*\) =>/.test(value)
 
 // Images whose source is held in a variable: data URLs (signatures, logos on print pages), object URLs and signed storage URLs.
+// props.logoSrc (WalkthroughPlayer): presentation/play/page.tsx already puts BASEPATH in front; public links use a data URL.
 const FULL_IMAGE_URLS = new Set([
   'logo', 'logoUrl', 'companyLogoDataUrl(logo)', 'image', 'value', 'value.image', 'field.signed.image', 'src', 'photo.url', 'photo.preview', 'previewUrl',
   'props.logoSrc', 'data.signatureImage', 'row.signatureImage', 'consent.employeeSignature', 'consent.witnessSignature', 'refusal.employeeSignature', 'refusal.witnessSignature',
