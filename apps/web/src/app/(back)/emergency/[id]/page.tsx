@@ -10,6 +10,8 @@ import TeamMembersForm from '@/components/emergency/TeamMembersForm'
 import { activePersonnel, listPlans, loadPlan, teamMembers } from '@/lib/forgeEmergency'
 import { DRILL_STATUSES, PLAN_STATUSES, planKindLabel, reviewState } from '@/lib/forgeEmergencyRules'
 import { requireTenantPermission } from '@/lib/forgeTenantAuth'
+import RecordLabelButton from '@/components/printing/RecordLabelButton'
+import { EMERGENCY_DEFAULTS, emergencyLabel } from '@/lib/forgeModuleLabels'
 
 export const metadata: Metadata = { title: 'Emergency record' }
 
@@ -61,8 +63,10 @@ const EmergencyPlanPage = async ({ params }: { params: Promise<{ id: string }> }
           {plan.archived_at ? <p className='text-warning mt-1 text-sm font-semibold'>Archived</p> : null}
           {plan.summary ? <p className='text-textSecondary mt-2 max-w-3xl'>{plan.summary}</p> : null}
         </div>
+        <div className='flex gap-2'>
+          <RecordLabelButton module='emergency' recordType='emergency_record' items={[emergencyLabel(plan)]} defaultIncluded={EMERGENCY_DEFAULTS} />
         {plan.canEdit ? (
-          <div className='flex gap-2'>
+          <>
             {!plan.archived_at ? (
               <Button asChild variant='outline'>
                 <Link href={'/emergency/' + plan.id + '/edit'}>Edit</Link>
@@ -73,8 +77,9 @@ const EmergencyPlanPage = async ({ params }: { params: Promise<{ id: string }> }
               label={plan.archived_at ? 'Restore' : 'Archive'}
               confirm={plan.archived_at ? undefined : `Archive "${plan.title}"?`}
             />
-          </div>
+          </>
         ) : null}
+        </div>
       </div>
 
       <Card>

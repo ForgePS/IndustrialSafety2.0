@@ -1,9 +1,11 @@
 import type { Metadata } from 'next'
+
 import AssetList from './AssetList'
 import type { AssetListItem } from './AssetList'
 import { requireTenantPermission } from '@/lib/forgeTenantAuth'
 import { getScopedAssets } from '@/lib/forgeAssets'
 import { getEffectiveLookup } from '@/lib/forgeLookups'
+import { canPrintLabels, qrLinks } from '@/components/printing/RecordLabelButton'
 
 export const metadata: Metadata = { title: 'Assets & Equipment' }
 
@@ -45,8 +47,18 @@ const AssetsPage = async () => {
       : null
   }))
 
+  // Slice 32c: batch labels for the assets shown, with their QR codes when the person can see QR codes.
+  const canSeeQr = context.access.effective.some(item => item.permissionKey === 'qr_management.view' && item.allowed)
+
+  const printQr = (await canPrintLabels())
+    ? canSeeQr
+      ? Object.fromEntries(await qrLinks(organizationId, 'asset', assets.map(asset => asset.id)))
+      : {}
+    : null
+
   return (
     <AssetList
+      printQr={printQr}
       assets={assets}
       canCreate={canCreate}
       typeLabels={Object.fromEntries(typeLookup.options.map(option => [option.key, option.label]))}

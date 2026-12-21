@@ -8,6 +8,9 @@ import { companyTimeZone, covers, loadArea, locationNames, rightsAt, userNameMap
 import { listPestChecks, loadPestDevice, sanitationQrCodes } from '@/lib/forgeSanitationField'
 import { DEVICE_TYPES, deviceDue, isUuid, PEST_FREQUENCIES, TARGET_PESTS } from '@/lib/forgeSanitationRules'
 import { sanitationPage } from '@/lib/forgeSanitationServer'
+import RecordLabelButton from '@/components/printing/RecordLabelButton'
+import { PEST_DEVICE_DEFAULTS, pestDeviceLabel } from '@/lib/forgeModuleLabels'
+import { getForgeQrScanUrl } from '@/lib/forgeQr'
 
 export const metadata: Metadata = { title: 'Pest device' }
 
@@ -42,6 +45,20 @@ const PestDevicePage = async ({ params }: { params: Promise<{ id: string }> }) =
             canCheck={covers(page.rights.inspect, device.location_id)}
             canManage={covers(page.rights.manage, device.location_id)}
             hasQr={qrs.length > 0}
+          />
+        ) : null}
+        {active ? (
+          <RecordLabelButton
+            module='sanitation'
+            recordType='pest_device'
+            items={[
+              pestDeviceLabel(
+                { ...device, device_type: DEVICE_TYPES[device.device_type as keyof typeof DEVICE_TYPES] || device.device_type },
+                { location: [locations.get(device.location_id), area?.name].filter(Boolean).join(' · '), qr: qrs.find(qr => qr.status === 'active')?.token ? getForgeQrScanUrl(qrs.find(qr => qr.status === 'active')?.token as string) : null }
+              )
+            ]}
+            defaultIncluded={PEST_DEVICE_DEFAULTS}
+            note={qrs.length ? null : 'This device has no QR code yet. Create its QR code to put one on the label.'}
           />
         ) : null}
       </SanitationHeader>
