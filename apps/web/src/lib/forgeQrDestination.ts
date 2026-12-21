@@ -30,7 +30,9 @@ export const QR_TARGET_TYPE_LABELS: Record<ScanTargetType, string> = {
   mfg_line: 'Production line',
   supply_station: 'Supply request station',
   sanitation_area: 'Sanitation area',
-  pest_device: 'Pest device'
+  pest_device: 'Pest device',
+  loto_procedure: 'LOTO procedure (from Forge 1.0)',
+  unassigned: 'Nothing (from Forge 1.0)'
 }
 
 /** Actions an asset QR can open straight away; location, form and vehicle QRs always open the scan menu. */
@@ -106,6 +108,8 @@ export const scanRecordHref = (recordType: string | null | undefined, recordId: 
       return '/sanitation/areas/' + recordId
     case 'pest_device':
       return '/sanitation/pests/' + recordId
+    case 'loto_procedure':
+      return '/loto/' + recordId
     default:
       return null
   }
@@ -132,7 +136,8 @@ export const SCAN_RECORD_TYPE_LABELS: Record<string, string> = {
   supply_station: 'Supply request station',
   supply_request: 'Supply request',
   sanitation_area: 'Sanitation area',
-  pest_device: 'Pest device'
+  pest_device: 'Pest device',
+  loto_procedure: 'LOTO procedure'
 }
 
 export type QrScanSummary = {
@@ -200,7 +205,10 @@ export const ASSET_STATUS_SOURCE_LABELS: Record<string, string> = {
   qr_issue: 'Issue reported from a QR scan',
   qr_inspection: 'Inspection started from a QR scan',
   inspection: 'Inspection',
-  import: 'Import'
+  import: 'Import',
+
+  // Field slice F2: out of service / return to service on the Field app's equipment page.
+  field_app: 'Field app'
 }
 
 const FALLBACK_STATUS_LABELS: Record<string, string> = { active: 'In service', out_of_service: 'Out of service', retired: 'Retired' }

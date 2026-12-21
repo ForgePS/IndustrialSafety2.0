@@ -340,7 +340,7 @@ const PersonnelDetailPage = async ({ params }: { params: Promise<{ id: string }>
               {events.map(event => {
                 const showValues = !['hired', 'archived', 'restored'].includes(event.event_type)
 
-                
+
 return (
                   <li key={event.id} className='border-b pb-3 last:border-b-0'>
                     <div className='text-textPrimary font-semibold'>{eventLabel[event.event_type] || event.event_type}</div>

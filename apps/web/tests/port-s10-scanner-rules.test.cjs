@@ -247,3 +247,19 @@ test('1.0 sticker tokens: kept as printed, so the scan page can find the QR copi
   assert.equal(rules.extractTokenFromQrText(`https://producersrice.forgeindustrialsafety.com/q/${legacy}`), null, '1.0 printed /scan/ only')
   assert.equal(rules.extractTokenFromQrText(legacy), null, 'a bare word is too ambiguous to be a 1.0 token')
 })
+
+test('1.0 stickers copied from 1.0: one LOTO procedure, or nothing', () => {
+  const config = rules.parseQrActionConfig({})
+  const procedure = menu({ targetType: 'loto_procedure', accessMode: 'public_report', config, lotoAvailable: false, assetStatus: null })
+
+  assert.deepEqual(ids(procedure), ['report_issue', 'view_loto'], 'as 1.0: report a problem and the procedure, nothing on equipment')
+  assert.equal(procedure[1].href, `/q/${TOKEN}/loto`)
+  assert.deepEqual(ids(rules.scanMenuForViewer(procedure, anonymous, 'public_report', config).filter(action => !action.locked)), ['report_issue', 'view_loto'], 'no sign-in needed')
+  assert.deepEqual(ids(menu({ targetType: 'loto_procedure', config: rules.parseQrActionConfig({ lotoView: false, reportIssue: false }) })), [])
+
+  const nothing = menu({ targetType: 'unassigned', accessMode: 'public_report', config, assetStatus: null })
+
+  assert.deepEqual(ids(nothing), ['report_issue'], "its name and 1.0's report a problem")
+  assert.deepEqual(ids(rules.scanMenuForViewer(menu({ targetType: 'unassigned', accessMode: 'signed_in', config }), anonymous, 'signed_in', config)), ['report_issue'])
+  assert.equal(rules.scanMenuForViewer(menu({ targetType: 'unassigned', accessMode: 'signed_in', config }), anonymous, 'signed_in', config)[0].locked, 'sign_in', 'a sign-in sticker asks for a sign-in, as 1.0 did')
+})

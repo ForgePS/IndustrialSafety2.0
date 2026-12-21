@@ -1,5 +1,8 @@
 import Link from 'next/link'
 
+import FieldFrame from '@/components/field/FieldFrame'
+import { fieldSessionForScan } from '@/lib/forgeField'
+
 import { VEHICLE_STATUS_LABELS } from '@/lib/forgeFleetRules'
 import type { ScanQr, ScanTarget } from '@/lib/forgeScanContext'
 import type { ScanViewer } from '@/lib/forgeScanRules'
@@ -22,8 +25,10 @@ const STATUS_LABELS: Record<string, string> = {
 /**
  * Port slice 10: the frame for every public scan page (/scan/<token>/...). Mobile first, no app chrome:
  * company, what was scanned (with the asset's service status), who is using it, then the page.
+ *
+ * Field slice F2: a signed-in member who may use the Field app gets the page inside the Field app's frame instead.
  */
-const ScanPageShell = ({
+const ScanPageShell = async ({
   qr,
   target,
   viewer,
@@ -48,8 +53,13 @@ const ScanPageShell = ({
   const outOfService = hasStatus && (target.status === 'out_of_service' || target.status === 'safety_hold')
   const statusLabels: Record<string, string> = target.type === 'vehicle' ? VEHICLE_STATUS_LABELS : warehouse ? WAREHOUSE_STATUS_LABELS : line ? MFG_STATUS_LABELS : STATUS_LABELS
 
-  return (
-    <main className='bg-background min-h-screen px-4 py-6' data-scan-page={qr.qrNumber}>
+  const field = await fieldSessionForScan(qr.organizationId, viewer.kind)
+
+  // Inside the Field frame, which has its own <main>.
+  const Wrapper = field ? 'div' : 'main'
+
+  const page = (
+    <Wrapper className={field ? undefined : 'bg-background min-h-screen px-4 py-6'} data-scan-page={qr.qrNumber} data-scan-field={field ? 'true' : undefined}>
       <div className='mx-auto flex w-full max-w-xl flex-col gap-4'>
         <header className={'rounded-lg p-4 text-white ' + (outOfService ? 'bg-red-600' : 'bg-slate-800')} data-testid='scan-header'>
           <p className='text-xs font-semibold uppercase tracking-wide opacity-90'>{qr.organizationName}</p>
@@ -73,7 +83,13 @@ const ScanPageShell = ({
                           ? ['Sanitation area', target.zoneName, target.locationName].filter(Boolean).join(' · ')
                           : target.type === 'pest_device'
                             ? ['Pest device ' + target.number, target.locationName].filter(Boolean).join(' · ')
-                            : 'Form'}
+                            : target.type === 'loto_procedure'
+                              ? ['LOTO procedure ' + target.number, target.status === 'approved' ? null : target.status === 'retired' ? 'Retired' : target.status, target.locationName]
+                                  .filter(Boolean)
+                                  .join(' · ')
+                              : target.type === 'unassigned'
+                                ? target.locationName
+                                : 'Form'}
             {' · '}
             {qr.qrNumber}
           </p>
@@ -103,8 +119,10 @@ const ScanPageShell = ({
 
         {children}
       </div>
-    </main>
+    </Wrapper>
   )
+
+  return field ? <FieldFrame session={field}>{page}</FieldFrame> : page
 }
 
 export default ScanPageShell

@@ -40,3 +40,6 @@ next-env.d.ts
 
 # Local off-Supabase stack (scripts/portability/aurora-stack.cjs)
 integration/aurora/stack/.run
+
+# Built at release by scripts/portability/build-manifest.cjs, not committed
+integration/manifest.json

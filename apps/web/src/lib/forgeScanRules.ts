@@ -24,12 +24,20 @@ export const SUPPLY_SCAN_TARGET_TYPES = ['supply_station'] as const
 
 /** Port slice 30c: sanitation area and pest device stickers, made from the area and device pages. */
 export const SANITATION_SCAN_TARGET_TYPES = ['sanitation_area', 'pest_device'] as const
+
+/**
+ * 1.0 stickers 2.0 had no other place for, made only by the copy from 1.0 (scripts/legacy-migration): a sticker on one
+ * LOTO procedure that 1.0 deleted (it still opens that procedure), and a sticker that points at nothing (its name and
+ * "Report an issue", filed at its location).
+ */
+export const LEGACY_SCAN_TARGET_TYPES = ['loto_procedure', 'unassigned'] as const
 export type ScanTargetType =
   | (typeof SCAN_TARGET_TYPES)[number]
   | (typeof WAREHOUSE_SCAN_TARGET_TYPES)[number]
   | (typeof MFG_SCAN_TARGET_TYPES)[number]
   | (typeof SUPPLY_SCAN_TARGET_TYPES)[number]
   | (typeof SANITATION_SCAN_TARGET_TYPES)[number]
+  | (typeof LEGACY_SCAN_TARGET_TYPES)[number]
 
 export const SCAN_ACCESS_MODES = ['signed_in', 'employee_number', 'public_report'] as const
 export type ScanAccessMode = (typeof SCAN_ACCESS_MODES)[number]
@@ -436,8 +444,27 @@ const buildSanitationScanActions = (input: ScanMenuInput): ScanAction[] => {
   ]
 }
 
+/**
+ * 1.0's menu for its stickers on one LOTO procedure (scan-actions.ts): report a problem without signing in, and view
+ * the procedure. A sticker that points at nothing offers only the report.
+ */
+const buildLegacyScanActions = (input: ScanMenuInput): ScanAction[] => {
+  const actions: ScanAction[] = []
+
+  if (input.config.reportIssue) {
+    actions.push({ id: 'report_issue', label: 'Report an issue', description: 'Tell the safety team about a problem here. Creates a Corrective Action.' })
+  }
+
+  if (input.targetType === 'loto_procedure' && input.config.lotoView) {
+    actions.push({ id: 'view_loto', label: 'Lockout / Tagout procedure', description: 'Open the energy control procedure on this sticker.', href: `/q/${input.token}/loto` })
+  }
+
+  return actions
+}
+
 /** Every action this QR offers, before the viewer filter. */
 export const buildScanActions = (input: ScanMenuInput): ScanAction[] => {
+  if (input.targetType === 'loto_procedure' || input.targetType === 'unassigned') return buildLegacyScanActions(input)
   if (input.targetType === 'vehicle') return buildVehicleScanActions(input)
   if (input.targetType === 'warehouse_rack' || input.targetType === 'warehouse_dock') return buildWarehouseScanActions(input)
   if (input.targetType === 'mfg_line') return buildMfgScanActions(input)

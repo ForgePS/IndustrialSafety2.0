@@ -171,7 +171,7 @@ const AssetDetailPage = async ({ params }: { params: Promise<{ id: string }> }) 
       relatedIncidents = links.flatMap((link: any) => {
         const incident = byId.get(link.incident_id) as any
 
-        
+
 return incident ? [{
           id: incident.id, number: incident.incident_number,
           summary: incident.summary, status: incident.status
