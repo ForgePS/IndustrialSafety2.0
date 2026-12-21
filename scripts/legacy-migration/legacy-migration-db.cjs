@@ -218,6 +218,8 @@ const QR_LOTO_DELETED = id()
 const QR_NOTHING = id()
 const QR_NAMED = id()
 const QR_STATION = id()
+const QR_FORM = id()
+const QR_CHOSEN = id()
 const TOKEN_LOTO_DELETED = crypto.randomBytes(24).toString('base64url')
 const TOKEN_NOTHING = crypto.randomBytes(24).toString('base64url')
 const TOKEN_STATION = crypto.randomBytes(24).toString('base64url')
@@ -701,6 +703,8 @@ const seedSource = () => {
       (${q(QR_LOTO_DELETED)}, ${q(T)}, null, 'Screw conveyor lockout', 'ACTIVE', ${q(sha256(TOKEN_LOTO_DELETED))}, 'LOTO_PROCEDURE', ${q(LP_DELETED)}, 'QR-00D1D2', null, 'AUTHENTICATED_ONLY', ${json({ viewLoto: true, reportIssue: true, lotoProcedureId: LP_DELETED })}, null, '2025-08-07 12:00+00', 4, '{}'::jsonb, 'FORGE', '2025-04-02 12:00+00', '2025-08-07 12:00+00', null),
       (${q(QR_NOTHING)}, ${q(T)}, ${q(SITE_MILL)}, 'Screw Conveyor LOTO QR', 'ACTIVE', ${q(sha256(TOKEN_NOTHING))}, 'LOTO_PROCEDURE', null, 'QR-00N1N2', null, 'PUBLIC_ACTION', ${json({ viewLoto: true, reportIssue: true })}, null, null, 0, '{}'::jsonb, 'FORGE', '2025-04-03 12:00+00', '2025-04-03 12:00+00', null),
       (${q(QR_NAMED)}, ${q(T)}, null, 'Press lockout', 'ACTIVE', ${q(sha256('named-token-' + RUN))}, null, null, 'QR-00P1P2', null, 'PUBLIC_ACTION', ${json({ viewLoto: true, lotoProcedureId: LP_PRESS })}, null, null, 0, '{}'::jsonb, 'FORGE', '2025-04-04 12:00+00', '2025-04-04 12:00+00', null),
+      (${q(QR_FORM)}, ${q(T)}, null, 'Toolbox talk sign-off', 'ACTIVE', ${q(sha256('form-token-' + RUN))}, 'EQUIPMENT', null, 'QR-00G1G2', null, 'EMPLOYEE_NUMBER', ${json({ viewLoto: true, formOnly: true, formDefinitionId: F_FIREBASE })}, null, null, 12, '{}'::jsonb, 'FORGE', '2025-04-05 12:00+00', '2025-04-05 12:00+00', null),
+      (${q(QR_CHOSEN)}, ${q(T)}, null, 'Guarding document', 'ACTIVE', ${q(sha256('chosen-token-' + RUN))}, 'FORM', null, 'QR-00H1H2', null, 'PUBLIC_FORM_ONLY', ${json({ documentId: id() })}, null, null, 0, '{}'::jsonb, 'FORGE', '2025-04-06 12:00+00', '2025-04-06 12:00+00', null),
       (${q(QR_STATION)}, ${q(T)}, ${q(SITE_MILL)}, 'Main crib requests', 'ACTIVE', ${q(sha256(TOKEN_STATION))}, 'SUPPLY_REQUEST_STATION', ${q(R_MAIN)}, 'QR-00S1S2', 'Gloves and plugs', 'PUBLIC_ACTION',
        ${json({ supplyRequestStation: { allowAnonymous: true, requireEmployeeId: false, allowUrgent: false, catalogMode: 'ITEMS', itemIds: [IT_GLOVES, id()], inventoryVisibility: 'HIDDEN', notifyUserIds: [U_ADMIN], primaryRecipientUserId: U_ADMIN, workArea: 'Packing' } })}, ${q(U_ADMIN)}, null, 0, ${json({ portalTokenSealed: 'v1:sealed-station' })}, 'FORGE', '2025-04-05 12:00+00', '2025-04-05 12:00+00', null);
     insert into industrial_qr_link_scan_events (id, tenant_id, qr_link_id, scanned_at, action, result, anonymous, personnel_id, metadata, source_system) values
@@ -977,7 +981,7 @@ const main = () => {
 
   // The reviewer puts Milling's log on the Main Mill site and keeps Shipping as a new location. The press isn't a
   // machine 2.0's Machines program inspects: plain equipment.
-  fs.writeFileSync(mapPath, JSON.stringify({ ...draft, oshaDivisions: { Milling: `site:${SITE_MILL}`, Shipping: 'new' }, equipmentTypes: { ...draft.equipmentTypes, Press: 'equipment' } }, null, 2))
+  fs.writeFileSync(mapPath, JSON.stringify({ ...draft, oshaDivisions: { Milling: `site:${SITE_MILL}`, Shipping: 'new' }, equipmentTypes: { ...draft.equipmentTypes, Press: 'equipment' }, scanForms: { [QR_CHOSEN]: F_CHECK } }, null, 2))
 
   // A mapping with a mistake is refused before anything is read into SQL.
   const badPath = path.join(OUT, 'bad-map.json')
@@ -1690,7 +1694,7 @@ const main = () => {
 
   // scan: the Packing QR with its scan log and Sam's issue report. The pump's QR waits for its equipment, the LOTO
   // procedure's for the procedure, the training board's for a decision; the retired kit QR and the deleted one are noted.
-  assert.deepEqual(report.counts.scan, { source: 17, copied: 0, toCopy: 9, skipped: 8 }, '10 QRs, 5 scans, 1 status change, 1 issue')
+  assert.deepEqual(report.counts.scan, { source: 19, copied: 0, toCopy: 11, skipped: 8 }, '12 QRs, 5 scans, 1 status change, 1 issue')
   const packing = linkOf('qr_links', QR_LOC)
   const leakCapa = linkOf('industrial_corrective_actions', CA_QR)
 
@@ -1777,6 +1781,17 @@ const main = () => {
     one(`select concat_ws('|', target_type, target_id = (select asset_id from forge_loto_procedures where id = ${q(pressLoto)}), access_mode) from forge_qr_codes where id = ${q(linkOf('qr_links', QR_NAMED))}`),
     'asset|t|public_report'
   )
+  // A sticker with no target or site whose settings name a form, opened directly: on the copied form.
+  assert.equal(
+    one(`select concat_ws('|', target_type, target_id = ${q(linkOf('industrial_form_definitions', F_FIREBASE))}, status, access_mode, scan_count, action_config->>'formOnly') from forge_qr_codes where id = ${q(linkOf('qr_links', QR_FORM))}`),
+    'form|t|active|employee_number|12|true'
+  )
+  // One the mapping file puts on a form (scanForms): what it opened in 1.0 has no place in 2.0.
+  assert.equal(
+    one(`select concat_ws('|', target_type, target_id = ${q(linkOf('industrial_form_definitions', F_CHECK))}, access_mode, action_config->>'formOnly') from forge_qr_codes where id = ${q(linkOf('qr_links', QR_CHOSEN))}`),
+    'form|t|employee_number|true'
+  )
+  assert.match(notes, /QR "Guarding document": it opens the form the mapping file names \(scanForms\)/)
   // A supply request station: 2.0's station at the copied supply room, offering the items 1.0 offered (one isn't in
   // 2.0), notifying Dana, open to anyone as 1.0 allowed; its QR points at the station.
   const station = linkOf('qr_links', QR_STATION, 'forge_supply_stations')
@@ -1817,7 +1832,7 @@ const main = () => {
 
   assert.match(again, /equipment\s+5\s+3\s+1\s+1/, 'the restored pump')
   assert.match(again, /loto\s+5\s+3\s+1\s+1/, "the pump's procedure")
-  assert.match(again, /scan\s+17\s+9\s+5\s+3/, "the pump's QR and its procedure's, their scans and the status change")
+  assert.match(again, /scan\s+19\s+11\s+5\s+3/, "the pump's QR and its procedure's, their scans and the status change")
   const pump = linkOf('industrial_equipment', EQ_PUMP)
 
   assert.equal(one(`select concat_ws('|', asset_number, status, location_id = ${q(northYard)}, description) from forge_assets where id = ${q(pump)}`), 'P-3|out_of_service|t|Out of service in 1.0: Leaking seal')
@@ -1984,7 +1999,7 @@ const main = () => {
   // location (the training board is at North Yard). The retired kit QR goes on its site too, disabled.
   assert.match(cli(['switch', '--module', 'scan', '--operator', 'Test Operator'], { fail: true }), /scan can't be switched: 1 active 1\.0 QR code/)
   fs.writeFileSync(mapPath, JSON.stringify({ ...JSON.parse(fs.readFileSync(mapPath, 'utf8')), scanUnplaced: 'location' }, null, 2))
-  assert.match(cli(['apply', '--operator', 'Test Operator']), /scan\s+17\s+14\s+2\s+1/)
+  assert.match(cli(['apply', '--operator', 'Test Operator']), /scan\s+19\s+16\s+2\s+1/)
   assert.equal(one(`select concat_ws('|', target_type, target_id = ${q(northYard)}, status, default_action) from forge_qr_codes where id = ${q(linkOf('qr_links', QR_TRAIN))}`), 'location|t|active|scan_menu')
   assert.equal(one(`select concat_ws('|', target_id = ${q(mill)}, status) from forge_qr_codes where id = ${q(linkOf('qr_links', QR_KIT))}`), 't|disabled')
   assert.doesNotMatch(cli(['verify', '--operator', 'Test Operator']), /before switching scan/)
@@ -2011,7 +2026,7 @@ const main = () => {
 
   assert.match(scanned, /\[scan\] 1 record\(s\) still to copy/)
   assert.doesNotMatch(scanned, /changed in 1\.0/, 'a scan is not a change to the QR')
-  assert.match(cli(['apply', '--operator', 'Test Operator']), /scan\s+18\s+16\s+1\s+1/)
+  assert.match(cli(['apply', '--operator', 'Test Operator']), /scan\s+20\s+18\s+1\s+1/)
   assert.equal(one(`select scan_count || '|' || (last_scanned_at at time zone 'UTC') from forge_qr_codes where id = ${q(packing)}`), '4|2025-09-01 12:00:00')
   assert.match(cli(['verify', '--operator', 'Test Operator']), /Verified/)
 

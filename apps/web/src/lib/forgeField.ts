@@ -14,6 +14,8 @@ import {
   dueDay,
   FIELD_ACCESS,
   FIELD_LOCATION_COOKIE,
+  fieldActionPath,
+  fieldInspectionPath,
   inspectionInScope,
   OPEN_ACTION_STATUSES,
   OPEN_INSPECTION_STATUSES,
@@ -24,6 +26,7 @@ import {
   type FieldAccessView,
   type WorkItem
 } from '@/lib/forgeFieldRules'
+import { fieldFormPath, fieldSubmissionPath, fieldTrainingPath } from '@/lib/forgeFieldFormsRules'
 import { listMyFormAssignments } from '@/lib/forgeFormAssignments'
 import { unreadCount } from '@/lib/forgeNotifications'
 import { getTenantScopeAssignments } from '@/lib/forgeScope'
@@ -186,7 +189,7 @@ export const loadMyWork = cache(async (session: FieldSession) => {
         title: row.title || row.action_number || 'Corrective action',
         detail: [row.action_number, row.severity ? `${String(row.severity).replace(/_/g, ' ')} severity` : null].filter(Boolean).join(' · ') || null,
         due: dueDay(row.due_at),
-        href: `/corrective-actions/${row.id}`,
+        href: fieldActionPath(row.id),
         locationId: row.location_id || null,
         locationName: locationName(row)
       })
@@ -221,7 +224,7 @@ export const loadMyWork = cache(async (session: FieldSession) => {
           title: row.template_name_snapshot || 'Inspection',
           detail: [row.inspection_number, row.status === 'returned' ? 'Returned for changes' : row.status === 'in_progress' ? 'In progress' : null].filter(Boolean).join(' · ') || null,
           due: dueDay(row.inspection_date),
-          href: `/inspections/${row.id}`,
+          href: fieldInspectionPath(row.id),
           locationId: row.location_id || null,
           locationName: locationName(row)
         })
@@ -240,7 +243,7 @@ export const loadMyWork = cache(async (session: FieldSession) => {
           title: row.forge_training_courses?.title || 'Training',
           detail: row.forge_training_courses?.course_code || null,
           due: dueDay(row.due_date),
-          href: `/my-training/${row.id}`,
+          href: fieldTrainingPath(row.id),
           locationId: null,
           locationName: null
         })
@@ -259,7 +262,7 @@ export const loadMyWork = cache(async (session: FieldSession) => {
           title: item.templateTitle,
           detail: item.draftSubmissionId ? 'Draft started' : item.note,
           due: dueDay(item.dueDate),
-          href: item.draftSubmissionId ? `/forms/submissions/${item.draftSubmissionId}/edit` : `/forms/fill/${item.templateId}?assignment=${item.id}`,
+          href: item.draftSubmissionId ? fieldSubmissionPath(item.draftSubmissionId) : fieldFormPath(item.templateId, item.id),
           locationId: null,
           locationName: null
         })

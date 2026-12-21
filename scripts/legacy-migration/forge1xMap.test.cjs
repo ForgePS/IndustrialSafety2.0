@@ -1082,6 +1082,15 @@ test('scan: what a 1.0 QR points at, and a supply request station as 2.0 keeps o
   assert.deepEqual(map.scanEffectiveTarget({ target_type: 'loto-procedure', target_id: id }), { type: 'LOTO_PROCEDURE', id })
   assert.deepEqual(map.scanEffectiveTarget({ target_type: 'LOTO_PROCEDURE', target_id: null, action_config: { lotoProcedureId: id } }), { type: 'LOTO_PROCEDURE', id }, 'a LOTO sticker kept without a target opens the procedure its settings name')
   assert.deepEqual(map.scanEffectiveTarget({ target_type: null, target_id: null, action_config: { viewLoto: true } }), { type: '', id: '' }, 'points at nothing')
+  assert.deepEqual(map.scanEffectiveTarget({ target_type: 'EQUIPMENT', target_id: null, action_config: { formOnly: true, formDefinitionId: id } }), { type: 'FORM', id }, 'a sticker for the form its settings name')
+  assert.deepEqual(map.scanEffectiveTarget({ target_type: 'EQUIPMENT', target_id: 'pump', action_config: { formDefinitionId: id } }), { type: 'EQUIPMENT', id: 'pump' }, 'its target comes first')
+  assert.deepEqual(map.scanEffectiveTarget({ target_type: 'EQUIPMENT', target_id: null, action_config: { viewForms: false, formDefinitionId: id } }), { type: 'EQUIPMENT', id: '' }, 'its form is turned off')
+
+  const direct = map.mapScanConfig({ formOnly: true, formDefinitionId: id }, { formCopied: true })
+
+  assert.equal(direct.config.formOnly, true)
+  assert.deepEqual(direct.notes, [])
+  assert.match(map.mapScanConfig({ formDefinitionId: id }).notes.join(), /linked to a form in 1\.0/)
 
   const defaults = map.mapSupplyStation({ label: ' Break  room ', action_config: {} })
 

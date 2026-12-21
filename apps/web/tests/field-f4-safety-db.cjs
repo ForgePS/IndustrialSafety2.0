@@ -173,8 +173,11 @@ async function main() {
   const jsa = await insert('forge_jsas', { organization_id: ORG, jsa_number: `F4-${RUN}`, title: `${TAG} tank cleaning`, location_id: LOCATION, created_by: ADMIN })
 
   created.jsas.push(jsa.id)
+  // Runs only start against an active, site-validated JSA (JSA management guard). The approval
+  // workflow is covered by jsa-management-db.cjs; here the fixture goes straight to that state.
+  psql(`begin; select set_config('forge.jsa_lifecycle_bypass', 'on', true); update public.forge_jsas set status = 'active', validation_status = 'validated' where id = '${jsa.id}'; commit;`)
   const run = async (suffix, status = 'briefing') => {
-    const row = await insert('forge_jsa_executions', { organization_id: ORG, jsa_id: jsa.id, execution_number: `F4-${RUN}-${suffix}`, status, location_id: LOCATION, created_by: ADMIN })
+    const row = await insert('forge_jsa_executions', { organization_id: ORG, jsa_id: jsa.id, execution_number: `F4-${RUN}-${suffix}`, status, authorization_status: 'authorized', location_id: LOCATION, created_by: ADMIN })
 
     created.executions.push(row.id)
 

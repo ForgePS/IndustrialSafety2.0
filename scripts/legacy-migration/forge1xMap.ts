@@ -1015,6 +1015,8 @@ export type MappingFile = {
    * stickers stop working at the switch) or "location" (copied as a scan-menu QR code on their site's location).
    */
   scanUnplaced?: string
+  /** 1.0 QR id → the 1.0 form its sticker opens in 2.0, for a sticker whose own 1.0 page has no place in 2.0. */
+  scanForms?: Record<string, string>
   /** 1.0 let any employee who entered their number return equipment to service. 2.0 makes that a QR setting, off by default. */
   scanEmployeeReturnToService?: boolean
   /**
@@ -1084,6 +1086,8 @@ export const checkMapping = (mapping: MappingFile, known: { locationIds: string[
   if (mapping.scanUnplaced !== undefined && !(SCAN_UNPLACED_CHOICES as readonly string[]).includes(mapping.scanUnplaced)) {
     problems.push(`scanUnplaced: "${mapping.scanUnplaced}" isn't one of ${SCAN_UNPLACED_CHOICES.join(', ')}.`)
   }
+
+  if (mapping.scanForms !== undefined && !record(mapping.scanForms)) problems.push('scanForms: must be an object such as { "<1.0 QR id>": "<1.0 form id>" }.')
 
   if (mapping.scanEmployeeReturnToService !== undefined && typeof mapping.scanEmployeeReturnToService !== 'boolean') {
     problems.push('scanEmployeeReturnToService: must be true or false.')
@@ -2242,6 +2246,10 @@ const SCAN_FLAG_ALIASES: Record<string, string[]> = {
   lotoView: ['viewLoto', 'view_loto', 'loto', 'allowLoto']
 }
 
+const SCAN_FORM_IDS = ['formDefinitionId', 'form_definition_id', 'formId']
+const SCAN_FORM_ONLY = ['formOnly', 'form_only', 'openFormDirectly']
+const SCAN_VIEW_FORMS = ['viewForms', 'view_forms', 'allowForms']
+
 const SCAN_LINKED_IDS: Array<[string[], string]> = [
   [['lotoProcedureId', 'loto_procedure_id', 'lotoId'], 'a LOTO procedure'],
   [['jsaId', 'jsa_id'], 'a JSA'],
@@ -2254,7 +2262,7 @@ const SCAN_LINKED_IDS: Array<[string[], string]> = [
  * A 1.0 action_config as 2.0's (forgeScanRules QrActionConfig). In 1.0 a switch that isn't set is on, as in 2.0.
  * 1.0's inspection checklists and the records a QR linked to aren't copied, so those come back as notes.
  */
-export const mapScanConfig = (raw: unknown, options: { employeeReturnToService?: boolean; lotoCopied?: boolean } = {}) => {
+export const mapScanConfig = (raw: unknown, options: { employeeReturnToService?: boolean; lotoCopied?: boolean; formCopied?: boolean } = {}) => {
   const config = record(raw) || {}
   const flag = (aliases: string[]) => {
     for (const alias of aliases) {
@@ -2277,6 +2285,9 @@ export const mapScanConfig = (raw: unknown, options: { employeeReturnToService?:
     if (aliases.some(alias => text(config[alias]))) notes.push(`It linked to ${what} in 1.0, which 2.0's scan menu doesn't carry.`)
   }
 
+  // The form is on the menu of the sticker that's for it; a sticker for something else doesn't carry it.
+  if (scanFormId(raw) && !options.formCopied) notes.push("It linked to a form in 1.0, which 2.0's scan menu doesn't carry.")
+
   const returnToService = flag(SCAN_FLAG_ALIASES.returnToService)
 
   return {
@@ -2290,7 +2301,9 @@ export const mapScanConfig = (raw: unknown, options: { employeeReturnToService?:
       outOfServiceOnFailedInspection: true,
       history: flag(SCAN_FLAG_ALIASES.history),
       lotoView: flag(SCAN_FLAG_ALIASES.lotoView),
-      formTemplateIds: []
+      formTemplateIds: [],
+      // 1.0's "open the form directly": only the form, straight after the employee number.
+      ...(options.formCopied ? { formOnly: SCAN_FORM_ONLY.some(alias => asBool(config[alias]) === true) } : {})
     },
     notes
   }
@@ -2303,9 +2316,19 @@ export const scanLotoProcedureId = (raw: unknown) => {
   return SCAN_LINKED_IDS[0][0].map(alias => text(config[alias])).find(Boolean) || ''
 }
 
+/** The form a 1.0 QR's settings link to ("Fill out form", unless that is turned off), or ''. */
+export const scanFormId = (raw: unknown) => {
+  const config = record(raw) || {}
+
+  if (SCAN_VIEW_FORMS.map(alias => asBool(config[alias])).find(value => value !== null) === false) return ''
+
+  return SCAN_FORM_IDS.map(alias => text(config[alias])).find(Boolean) || ''
+}
+
 /**
- * What a 1.0 QR points at, as 1.0's scan page reads it: its target, else (a LOTO sticker kept without a target) the
- * LOTO procedure its settings name, which 1.0's menu and LOTO page open (scan-actions.ts addLinkedSafetyActions,
+ * What a 1.0 QR points at, as 1.0's scan page reads it: its target, else (a sticker kept without a target) the form its
+ * settings name (scan-actions.ts open_form; industrial-public-qr.service.ts linkedFormId), else the LOTO procedure they
+ * name, which 1.0's menu and LOTO page open (scan-actions.ts addLinkedSafetyActions,
  * industrial-public-qr.service.ts getPublicLotoProcedure).
  */
 export const scanEffectiveTarget = (row: Row): { type: string; id: string } => {
@@ -2315,6 +2338,9 @@ export const scanEffectiveTarget = (row: Row): { type: string; id: string } => {
   if (id) return { type, id }
 
   const loto = scanLotoProcedureId(row.action_config)
+  const form = scanFormId(row.action_config)
+
+  if (form && (!loto || type === 'FORM')) return { type: 'FORM', id: form }
 
   return loto ? { type: 'LOTO_PROCEDURE', id: loto } : { type, id: '' }
 }

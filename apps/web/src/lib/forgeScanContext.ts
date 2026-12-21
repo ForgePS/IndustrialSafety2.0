@@ -564,15 +564,21 @@ export const identifyScanEmployee = async (qr: ScanQr, employeeNumber: string): 
   return { personnelId: person.id, name }
 }
 
-export const signOutScanEmployee = async (qr: ScanQr) => {
-  const store = await cookies()
-  const raw = store.get(SCAN_SESSION_COOKIE)?.value
+/**
+ * Ends the employee session but leaves its (now useless) cookie. Changing a cookie in a server action makes Next.js
+ * render the page again, which would replace a page still showing the employee what they just did.
+ */
+export const endScanEmployeeSession = async (qr: ScanQr) => {
+  const raw = (await cookies()).get(SCAN_SESSION_COOKIE)?.value
 
   if (raw && /^[a-f0-9]{64}$/.test(raw)) {
     await db().from('forge_qr_scan_sessions').update({ revoked_at: new Date().toISOString() }).eq('session_token_hash', hashScanToken(raw)).eq('qr_code_id', qr.id)
   }
+}
 
-  store.delete({ name: SCAN_SESSION_COOKIE, path: cookiePath(qr) })
+export const signOutScanEmployee = async (qr: ScanQr) => {
+  await endScanEmployeeSession(qr)
+  ;(await cookies()).delete({ name: SCAN_SESSION_COOKIE, path: cookiePath(qr) })
 }
 
 /** One scan-log row. 'open' also bumps the QR's scan count. Never throws. */

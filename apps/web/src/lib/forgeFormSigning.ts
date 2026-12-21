@@ -11,7 +11,8 @@ import {
   isFieldVisible,
   isSignatureAnswerPresent,
   isValidSignatureImage,
-  resolveSubmissionStatus
+  resolveSubmissionStatus,
+  signerCompanionAnswers
 } from '@/lib/forgeFormRules'
 import type { FormField, FormSubmissionStatus, SignatureAnswer } from '@/lib/forgeFormRules'
 import {
@@ -387,8 +388,15 @@ export const signFormField = async ({
       method
     }
 
-    const nextAnswers = { ...answers, [field.id]: signature }
     const fields = loaded.version.schema.fields
+
+    // The signer's own printed name and date fields are filled in with their signature.
+    const nextAnswers = {
+      ...answers,
+      ...signerCompanionAnswers(fields, answers, field.id, { name, date: signature.signedAt.slice(0, 10) }),
+      [field.id]: signature
+    }
+
     const status = current === 'pending_signature' || current === 'submitted' ? resolveSubmissionStatus(fields, nextAnswers, 'submit', current) : current
     const now = signature.signedAt
 

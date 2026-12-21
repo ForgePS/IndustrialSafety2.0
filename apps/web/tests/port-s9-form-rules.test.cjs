@@ -305,3 +305,22 @@ test('employeeSideUserIds: the person the form is about and whoever signed its o
   assert.equal(rules.employeeSideUserIds(fields, {}, null).size, 0)
   assert.match(rules.EMPLOYEE_CANNOT_SIGN_AS_SUPERVISOR, /can’t also sign as the supervisor/)
 })
+
+test("a supervisor's printed name and date are theirs to fill in, not the employee's", () => {
+  const fields = schema([
+    { id: 'employee-name', label: 'Employee Printed Name:', type: 'text', required: true },
+    { id: 'employee-signature', label: 'Employee Signature:', type: 'signature', required: true },
+    { id: 'date-1', label: 'Date:', type: 'date', required: true },
+    { id: 'supervisor-name', label: 'Supervisor Printed Name:', type: 'text', required: true },
+    { id: 'supervisor-signature', label: 'Supervisor Signature:', type: 'signature', required: true },
+    { id: 'date-2', label: 'Date:', type: 'date', required: true }
+  ])
+
+  assert.deepEqual([...rules.signerOnlyFieldIds(fields)], ['supervisor-name', 'date-2'])
+  assert.deepEqual(rules.signerCompanionAnswers(fields, {}, 'supervisor-signature', { name: 'Lee Boss', date: '2026-12-21' }), { 'supervisor-name': 'Lee Boss', 'date-2': '2026-12-21' })
+  assert.deepEqual(rules.signerCompanionAnswers(fields, { 'supervisor-name': 'L. Boss' }, 'supervisor-signature', { name: 'Lee Boss', date: '2026-12-21' }), { 'date-2': '2026-12-21' }, 'what is filled in stays')
+  assert.deepEqual(rules.signerCompanionAnswers(fields, {}, 'employee-signature', { name: 'Pat', date: '2026-12-21' }), {})
+
+  // Nobody signs as supervisor here, so the employee gives the name.
+  assert.equal(rules.signerOnlyFieldIds(schema([{ id: 'boss', label: 'Supervisor name', type: 'text' }])).size, 0)
+})

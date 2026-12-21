@@ -3,7 +3,7 @@ import { createServiceRoleClient } from '@repo/supabase/server'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@repo/ui/components/ui/card'
 
 import { formSubmissionScopeFilter } from '@/lib/forgeFormAccess'
-import { KIOSK_SOURCE_SYSTEM } from '@/lib/forgeFormKiosk'
+import { KIOSK_SOURCE_SYSTEM, SCAN_SOURCE_SYSTEM } from '@/lib/forgeFormKiosk'
 import { FORM_SUBMISSION_STATUS_LABELS, type FormSubmissionStatus } from '@/lib/forgeFormRules'
 
 const usDate = (iso: string | null) => (iso ? new Date(iso).toLocaleDateString('en-US') : '—')
@@ -67,6 +67,7 @@ const PersonnelFormsCard = async ({
                     {row.submission_number}
                     {row.forge_form_template_versions?.version ? ` · version ${row.forge_form_template_versions.version}` : ''}
                     {row.source_system === KIOSK_SOURCE_SYSTEM ? ' · signed at the employee kiosk' : ''}
+                    {row.source_system === SCAN_SOURCE_SYSTEM ? ' · signed from its QR code' : ''}
                   </div>
                 </div>
                 <div className='text-right'>

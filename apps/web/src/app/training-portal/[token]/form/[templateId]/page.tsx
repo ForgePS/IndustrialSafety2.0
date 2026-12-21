@@ -6,7 +6,7 @@ import { Button } from '@repo/ui/components/ui/button'
 import { portalSubmitForm } from '../../../actions'
 import { PortalSignOut } from '../../../PortalControls'
 import { loadPortal } from '../../../portalContext'
-import KioskFormFill from './KioskFormFill'
+import KioskFormFill from '@/components/forms/KioskFormFill'
 import { kioskDisplaySchema, loadKioskForm } from '@/lib/forgeFormKiosk'
 
 export const metadata: Metadata = { title: 'Employee Kiosk', robots: { index: false, follow: false } }
@@ -42,7 +42,7 @@ const PortalFormPage = async ({ params }: { params: Promise<{ token: string; tem
         {loaded.template.description ? <p className='text-textSecondary mt-3 whitespace-pre-line'>{loaded.template.description}</p> : null}
       </div>
       <KioskFormFill
-        token={token}
+        doneHref={`/training-portal/${token}`}
         schema={kioskDisplaySchema(loaded.version.schema)}
         employeeName={name}
         submit={portalSubmitForm.bind(null, token, templateId)}

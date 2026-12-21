@@ -1,0 +1,411 @@
+{
+  "format": "forge-jsa-template-package/v1",
+  "package_key": "forge.rice-processing",
+  "industry_key": "rice-processing",
+  "name": "Rice Storage and Processing",
+  "package_version": "1",
+  "expected_template_count": 70,
+  "expected_step_count": 283,
+  "source_documents": [
+    {
+      "file": "Forge_Rice_JSA_Manual.docx",
+      "role": "Authored template content (steps, hazards, controls, PPE, permits, emergency procedures, stop-work criteria, references)",
+      "status": "not_provided"
+    },
+    {
+      "file": "Forge_Rice_JSA_Master_Register.xlsx",
+      "role": "Master register: template identifiers, step counts and risk ratings",
+      "status": "not_provided"
+    }
+  ],
+  "import_defaults": {
+    "status": "draft",
+    "validation_status": "not_validated",
+    "revision_number": "00",
+    "authorized_for_field_use": false
+  },
+  "categories": [
+    {
+      "key": "grain-receiving",
+      "name": "Grain Receiving and Unloading",
+      "sort_order": 10
+    },
+    {
+      "key": "rice-storage",
+      "name": "Rice Storage and Grain Handling",
+      "sort_order": 20
+    },
+    {
+      "key": "milling-processing",
+      "name": "Rice Milling and Processing",
+      "sort_order": 30
+    },
+    {
+      "key": "packaging-distribution",
+      "name": "Packaging and Distribution",
+      "sort_order": 40
+    },
+    {
+      "key": "maintenance-repair",
+      "name": "Maintenance and Repair",
+      "sort_order": 50
+    },
+    {
+      "key": "sanitation-general",
+      "name": "Sanitation and General Safety",
+      "sort_order": 60
+    }
+  ],
+  "templates": [
+    {
+      "code": "JSA-001",
+      "title": "Truck Receiving and Staging",
+      "category": "grain-receiving"
+    },
+    {
+      "code": "JSA-002",
+      "title": "Truck Scale Operations",
+      "category": "grain-receiving"
+    },
+    {
+      "code": "JSA-003",
+      "title": "Grain Sampling and Probing",
+      "category": "grain-receiving"
+    },
+    {
+      "code": "JSA-004",
+      "title": "Hopper-Bottom Trailer Unloading",
+      "category": "grain-receiving"
+    },
+    {
+      "code": "JSA-005",
+      "title": "Grain Dump Pit Operations",
+      "category": "grain-receiving"
+    },
+    {
+      "code": "JSA-006",
+      "title": "Truck Tarp Removal",
+      "category": "grain-receiving"
+    },
+    {
+      "code": "JSA-007",
+      "title": "Railcar Unloading",
+      "category": "grain-receiving"
+    },
+    {
+      "code": "JSA-008",
+      "title": "Receiving Pit Cleaning",
+      "category": "grain-receiving"
+    },
+    {
+      "code": "JSA-009",
+      "title": "Grain Bin Entry",
+      "category": "rice-storage"
+    },
+    {
+      "code": "JSA-010",
+      "title": "Grain Silo Inspection",
+      "category": "rice-storage"
+    },
+    {
+      "code": "JSA-011",
+      "title": "Grain Bin Loading",
+      "category": "rice-storage"
+    },
+    {
+      "code": "JSA-012",
+      "title": "Grain Bin Unloading",
+      "category": "rice-storage"
+    },
+    {
+      "code": "JSA-013",
+      "title": "Sweep Auger Operations",
+      "category": "rice-storage"
+    },
+    {
+      "code": "JSA-014",
+      "title": "Grain Transfer Operations",
+      "category": "rice-storage"
+    },
+    {
+      "code": "JSA-015",
+      "title": "Grain Temperature Monitoring",
+      "category": "rice-storage"
+    },
+    {
+      "code": "JSA-016",
+      "title": "Grain Aeration System Operations",
+      "category": "rice-storage"
+    },
+    {
+      "code": "JSA-017",
+      "title": "Flat Storage Operations",
+      "category": "rice-storage"
+    },
+    {
+      "code": "JSA-018",
+      "title": "Grain Bin Cleanout",
+      "category": "rice-storage"
+    },
+    {
+      "code": "JSA-019",
+      "title": "Grain Fumigation",
+      "category": "rice-storage"
+    },
+    {
+      "code": "JSA-020",
+      "title": "Grain Dryer Operations",
+      "category": "rice-storage"
+    },
+    {
+      "code": "JSA-021",
+      "title": "Rice Pre-Cleaning Equipment",
+      "category": "milling-processing"
+    },
+    {
+      "code": "JSA-022",
+      "title": "Rice De-Stoner Operations",
+      "category": "milling-processing"
+    },
+    {
+      "code": "JSA-023",
+      "title": "Rice Huller Operations",
+      "category": "milling-processing"
+    },
+    {
+      "code": "JSA-024",
+      "title": "Paddy Separator Operations",
+      "category": "milling-processing"
+    },
+    {
+      "code": "JSA-025",
+      "title": "Rice Whitening Equipment",
+      "category": "milling-processing"
+    },
+    {
+      "code": "JSA-026",
+      "title": "Rice Polishing Equipment",
+      "category": "milling-processing"
+    },
+    {
+      "code": "JSA-027",
+      "title": "Rice Grading and Screening",
+      "category": "milling-processing"
+    },
+    {
+      "code": "JSA-028",
+      "title": "Optical Sorting Equipment",
+      "category": "milling-processing"
+    },
+    {
+      "code": "JSA-029",
+      "title": "Rice Blending Operations",
+      "category": "milling-processing"
+    },
+    {
+      "code": "JSA-030",
+      "title": "Rice Bran Handling",
+      "category": "milling-processing"
+    },
+    {
+      "code": "JSA-031",
+      "title": "Rice Hull Handling",
+      "category": "milling-processing"
+    },
+    {
+      "code": "JSA-032",
+      "title": "Bucket Elevator Operations",
+      "category": "milling-processing"
+    },
+    {
+      "code": "JSA-033",
+      "title": "Conveyor Belt Operations",
+      "category": "milling-processing"
+    },
+    {
+      "code": "JSA-034",
+      "title": "Screw Conveyor Operations",
+      "category": "milling-processing"
+    },
+    {
+      "code": "JSA-035",
+      "title": "Pneumatic Conveying Systems",
+      "category": "milling-processing"
+    },
+    {
+      "code": "JSA-036",
+      "title": "Clearing Equipment Blockages",
+      "category": "milling-processing"
+    },
+    {
+      "code": "JSA-037",
+      "title": "Automated Bagging Operations",
+      "category": "packaging-distribution"
+    },
+    {
+      "code": "JSA-038",
+      "title": "Bulk Bag Filling",
+      "category": "packaging-distribution"
+    },
+    {
+      "code": "JSA-039",
+      "title": "Bag Sewing and Sealing",
+      "category": "packaging-distribution"
+    },
+    {
+      "code": "JSA-040",
+      "title": "Automated Palletizing",
+      "category": "packaging-distribution"
+    },
+    {
+      "code": "JSA-041",
+      "title": "Pallet Wrapping",
+      "category": "packaging-distribution"
+    },
+    {
+      "code": "JSA-042",
+      "title": "Forklift Operations",
+      "category": "packaging-distribution"
+    },
+    {
+      "code": "JSA-043",
+      "title": "Warehouse Stacking",
+      "category": "packaging-distribution"
+    },
+    {
+      "code": "JSA-044",
+      "title": "Loading Dock Operations",
+      "category": "packaging-distribution"
+    },
+    {
+      "code": "JSA-045",
+      "title": "Finished Product Truck Loading",
+      "category": "packaging-distribution"
+    },
+    {
+      "code": "JSA-046",
+      "title": "Bulk Rice Loadout",
+      "category": "packaging-distribution"
+    },
+    {
+      "code": "JSA-047",
+      "title": "Lockout/Tagout",
+      "category": "maintenance-repair"
+    },
+    {
+      "code": "JSA-048",
+      "title": "Welding and Cutting",
+      "category": "maintenance-repair"
+    },
+    {
+      "code": "JSA-049",
+      "title": "Grinding Operations",
+      "category": "maintenance-repair"
+    },
+    {
+      "code": "JSA-050",
+      "title": "Electrical Maintenance",
+      "category": "maintenance-repair"
+    },
+    {
+      "code": "JSA-051",
+      "title": "Conveyor Maintenance",
+      "category": "maintenance-repair"
+    },
+    {
+      "code": "JSA-052",
+      "title": "Bucket Elevator Maintenance",
+      "category": "maintenance-repair"
+    },
+    {
+      "code": "JSA-053",
+      "title": "Bearing Replacement and Lubrication",
+      "category": "maintenance-repair"
+    },
+    {
+      "code": "JSA-054",
+      "title": "Belt and Pulley Replacement",
+      "category": "maintenance-repair"
+    },
+    {
+      "code": "JSA-055",
+      "title": "Compressed Air System Maintenance",
+      "category": "maintenance-repair"
+    },
+    {
+      "code": "JSA-056",
+      "title": "Hydraulic System Maintenance",
+      "category": "maintenance-repair"
+    },
+    {
+      "code": "JSA-057",
+      "title": "Dust Collector Maintenance",
+      "category": "maintenance-repair"
+    },
+    {
+      "code": "JSA-058",
+      "title": "Portable Power Tool Operations",
+      "category": "maintenance-repair"
+    },
+    {
+      "code": "JSA-059",
+      "title": "Crane, Hoist and Rigging Operations",
+      "category": "maintenance-repair"
+    },
+    {
+      "code": "JSA-060",
+      "title": "Ladder and Elevated Platform Work",
+      "category": "maintenance-repair"
+    },
+    {
+      "code": "JSA-061",
+      "title": "Combustible Dust Housekeeping",
+      "category": "sanitation-general"
+    },
+    {
+      "code": "JSA-062",
+      "title": "Industrial Vacuum Operations",
+      "category": "sanitation-general"
+    },
+    {
+      "code": "JSA-063",
+      "title": "Chemical Handling and Sanitation",
+      "category": "sanitation-general"
+    },
+    {
+      "code": "JSA-064",
+      "title": "Pressure Washing",
+      "category": "sanitation-general"
+    },
+    {
+      "code": "JSA-065",
+      "title": "Manual Material Handling",
+      "category": "sanitation-general"
+    },
+    {
+      "code": "JSA-066",
+      "title": "Outdoor Work and Heat Exposure",
+      "category": "sanitation-general"
+    },
+    {
+      "code": "JSA-067",
+      "title": "Laboratory and Quality Control",
+      "category": "sanitation-general"
+    },
+    {
+      "code": "JSA-068",
+      "title": "Boiler and Steam Operations",
+      "category": "sanitation-general"
+    },
+    {
+      "code": "JSA-069",
+      "title": "Emergency Shutdown and Evacuation",
+      "category": "sanitation-general"
+    },
+    {
+      "code": "JSA-070",
+      "title": "Confined Space Entry",
+      "category": "sanitation-general"
+    }
+  ]
+}
