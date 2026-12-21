@@ -2,6 +2,8 @@ import type { Metadata } from 'next'
 import Link from 'next/link'
 import { Button } from '@repo/ui/components/ui/button'
 
+import { appPath } from '@/lib/appPath'
+
 import { calendarHref, CalendarHeader, DayLists, MonthGrid, ViewLinks } from '@/components/calendar/CalendarBits'
 import type { Query } from '@/components/calendar/CalendarBits'
 import { calendarPage, eventsBetween, listCategories, locationNames, locationsFor, tasksDue } from '@/lib/forgeCalendar'
@@ -76,7 +78,7 @@ const CalendarPage = async ({ searchParams }: { searchParams: Promise<Record<str
           <ViewLinks query={query} />
         </div>
       </div>
-      <form method='get' action='/calendar' className='flex flex-wrap items-end gap-2 print:hidden' data-calendar-filters>
+      <form method='get' action={appPath('/calendar')} className='flex flex-wrap items-end gap-2 print:hidden' data-calendar-filters>
         <input type='hidden' name='view' value={query.view} />
         <input type='hidden' name='date' value={query.date} />
         <label className='flex flex-col gap-1 text-sm font-medium'>

@@ -7,6 +7,7 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@
 
 import TrainingRecordManage from '@/components/training/TrainingRecordManage'
 import TrainingReportShell from '@/components/training/TrainingReportShell'
+import { appPath } from '@/lib/appPath'
 import { recordFiltersFrom, queryString } from '@/lib/forgeTrainingReportParams'
 import { TRAINING_SOURCE_LABELS, getActiveCourses, searchTrainingRecords } from '@/lib/forgeTrainingReports'
 import { requireTenantPermission } from '@/lib/forgeTenantAuth'
@@ -41,7 +42,7 @@ const TrainingRecordsPage = async ({ searchParams }: { searchParams: Promise<Rec
       description='Search every training record: online, kiosk, paper and recorded completions.'
       csvHref={searched ? '/api/training/reports/records' + queryString(params, KEYS) : undefined}
     >
-      <form className='flex flex-wrap items-end gap-3' action='/training/reports'>
+      <form className='flex flex-wrap items-end gap-3' action={appPath('/training/reports')}>
         <input name='q' aria-label='Search' defaultValue={filters.q || ''} placeholder='Name, employee #, course or certificate' className={field + ' w-72'} />
         <select name='course' aria-label='Course' defaultValue={filters.courseId || ''} className={field}>
           <option value=''>Any course</option>
@@ -131,7 +132,7 @@ const TrainingRecordsPage = async ({ searchParams }: { searchParams: Promise<Rec
                       <TableCell>{usDate(row.expires_at)}</TableCell>
                       <TableCell>
                         {(result.files.get(row.id) || []).map(file => (
-                          <a key={file.id} className='text-primary block max-w-40 truncate text-xs hover:underline' href={'/api/training/completion-files/' + file.id} target='_blank' rel='noopener'>
+                          <a key={file.id} className='text-primary block max-w-40 truncate text-xs hover:underline' href={appPath('/api/training/completion-files/' + file.id)} target='_blank' rel='noopener'>
                             {file.file_name}
                           </a>
                         ))}

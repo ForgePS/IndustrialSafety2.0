@@ -3,6 +3,7 @@ import { redirect } from 'next/navigation'
 
 import { Pictograms, SignalWordBadge } from '@/components/chemicals/ChemicalBadges'
 import ScanPageShell from '@/components/scan/ScanPageShell'
+import { appPath } from '@/lib/appPath'
 import { formatDate } from '@/lib/forgeChemicalRules'
 import { recordScanEvent, resolveScanViewer } from '@/lib/forgeScanContext'
 
@@ -52,7 +53,7 @@ const ScanSdsPage = async ({ params }: { params: Promise<{ token: string }> }) =
               </div>
               <Pictograms pictograms={entry.pictograms} size={36} />
               {entry.sds ? (
-                <a href={`/scan/${loaded.qr.token}/sds/${entry.sds.id}`} target='_blank' rel='noreferrer' className='text-primary font-semibold underline' data-scan-sds-open>
+                <a href={appPath(`/scan/${loaded.qr.token}/sds/${entry.sds.id}`)} target='_blank' rel='noreferrer' className='text-primary font-semibold underline' data-scan-sds-open>
                   Open the safety data sheet (revised {formatDate(entry.sds.revisionDate)})
                 </a>
               ) : (

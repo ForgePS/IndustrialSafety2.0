@@ -1,7 +1,7 @@
 /**
  * Port slice 32b (Labels & Printing: printers and bridges): database contract checks. Pairing codes work once, before
- * they expire, never for a device another bridge has; one printer per device and one default per location; jobs are
- * claimed once each (two polls at once included), priority first, unpublished printers wait and old jobs expire;
+ * they expire, never for a device another bridge has; one printer per device and one default per location; jobs stay
+ * claimable by their bridge until reported (as in 1.0), priority first, unpublished printers wait and old jobs expire;
  * finished jobs never change (but lose links to deleted rows); events are append-only; no direct access for anon or
  * signed-in users; printing.manage and its grants.
  * Run: node apps/web/tests/port-s32-printers-db.cjs   (needs Docker for the local database)
@@ -153,8 +153,13 @@ async function main() {
     const [a, b] = await Promise.all([rpc('forge_bridge_claim_jobs', { p_bridge_id: bridge.id, p_limit: 1 }), rpc('forge_bridge_claim_jobs', { p_bridge_id: bridge.id, p_limit: 1 })])
     const firstIds = [...a.data, ...b.data].map(row => row.id)
 
-    assert.equal(new Set(firstIds).size, firstIds.length, 'two polls at once never get the same job')
+    // As in 1.0, a job stays claimable by its bridge until the bridge reports on it (the bridge skips ids it already
+    // has), so when one poll waits for the other, it can be handed the job the first just took. Neither poll fails,
+    // and only this bridge's waiting jobs are handed out, each logged as delivering once.
+    assert.ok(!a.error && !b.error, 'two polls at once both succeed')
     assert.equal(firstIds.length, 2)
+    assert.ok(firstIds.every(id => id === low.id || id === high.id), 'only waiting jobs are handed out')
+    assert.ok(firstIds.includes(high.id), 'highest priority first')
     const claimed = await ok(rpc('forge_bridge_claim_jobs', { p_bridge_id: bridge.id, p_limit: 1 }), 'claim again')
 
     assert.equal(claimed[0].id, high.id, 'highest priority first, and handed out again until reported')
@@ -165,7 +170,10 @@ async function main() {
     const expired = await ok(rest('forge_print_jobs', 'id=eq.' + old.id), 'old job')
 
     assert.equal(expired[0].status, 'EXPIRED')
-    assert.ok(firstIds.includes(low.id) && !firstIds.includes(old.id))
+    assert.ok(!firstIds.includes(old.id), 'expired jobs are never handed out')
+    const all = await ok(rpc('forge_bridge_claim_jobs', { p_bridge_id: bridge.id, p_limit: 10 }), 'claim all')
+
+    assert.deepEqual(all.map(row => row.id).sort(), [high.id, low.id].sort(), 'every waiting job is handed out')
     console.log('ok - claiming')
 
     // Finished jobs: never change, except losing links to deleted rows; events append-only

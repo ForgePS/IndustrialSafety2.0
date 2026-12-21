@@ -4,6 +4,7 @@ import { Button } from '@repo/ui/components/ui/button'
 import { Card } from '@repo/ui/components/ui/card'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@repo/ui/components/ui/table'
 
+import { appPath } from '@/lib/appPath'
 import { getTrainingLibrary } from '@/lib/forgeTrainingReports'
 import { MATERIAL_TOPIC_LABELS, MATERIAL_TOPICS, type MaterialTopic } from '@/lib/forgeTrainingReportRules'
 import { requireTenantPermission } from '@/lib/forgeTenantAuth'
@@ -51,7 +52,7 @@ const TrainingLibraryPage = async ({ searchParams }: { searchParams: Promise<{ t
             {MATERIAL_TOPIC_LABELS[key]} ({counts.get(key)})
           </Link>
         ))}
-        <form action='/training/library' className='ml-auto flex gap-2'>
+        <form action={appPath('/training/library')} className='ml-auto flex gap-2'>
           {topic ? <input type='hidden' name='topic' value={topic} /> : null}
           <input name='q' aria-label='Search materials' defaultValue={q || ''} placeholder='Search materials' className='border-input bg-card h-[34px] w-56 rounded-md border px-3 text-sm' />
           <Button size='sm' variant='outline' type='submit'>

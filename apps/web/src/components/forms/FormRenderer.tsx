@@ -10,6 +10,7 @@ import { Textarea } from '@repo/ui/components/ui/textarea'
 import SignaturePad from '@/components/common/SignaturePad'
 import type { FormField, FormSchema, SignatureAnswer } from '@/lib/forgeFormRules'
 import { YES_NO_NA_OPTIONS, formatAnswer, isDeferredSignatureField, isFieldVisible, isSignatureAnswerPresent, yesNoNotesFieldId } from '@/lib/forgeFormRules'
+import { appPath } from '@/lib/appPath'
 
 /**
  * Port slice 9: renders a form for filling, editing or reading (1.0 forms-workspace fill tab and the field
@@ -152,7 +153,7 @@ const PhotoInput = ({
       body.set('submissionId', submissionId)
       body.set('file', file)
 
-      const response = await fetch('/forms/submissions/photos', { method: 'POST', body }).catch(() => null)
+      const response = await fetch(appPath('/forms/submissions/photos'), { method: 'POST', body }).catch(() => null)
       const result = response ? await response.json().catch(() => ({})) : {}
 
       if (!response?.ok || !result.id) {
@@ -174,7 +175,7 @@ const PhotoInput = ({
           {ids.map(id => (
             <div key={id} className='flex flex-col items-start gap-1' data-form-photo={id}>
               {/* eslint-disable-next-line @next/next/no-img-element */}
-              <img src={formPhotoUrl(id)} alt={`${field.label} photo`} className='h-24 w-24 rounded border object-cover' />
+              <img src={appPath(formPhotoUrl(id))} alt={`${field.label} photo`} className='h-24 w-24 rounded border object-cover' />
               <Button type='button' size='sm' variant='outline' onClick={() => onChange(ids.filter(item => item !== id))}>
                 Remove
               </Button>
@@ -223,9 +224,9 @@ const ReadOnlyValue = ({ field, answers }: { field: FormField; answers: Record<s
     return (
       <div className='flex flex-wrap gap-3'>
         {ids.map(id => (
-          <a key={id} href={formPhotoUrl(id)} target='_blank' rel='noreferrer' data-form-photo={id}>
+          <a key={id} href={appPath(formPhotoUrl(id))} target='_blank' rel='noreferrer' data-form-photo={id}>
             {/* eslint-disable-next-line @next/next/no-img-element */}
-            <img src={formPhotoUrl(id)} alt={`${field.label} photo`} className='h-24 w-24 rounded border object-cover' />
+            <img src={appPath(formPhotoUrl(id))} alt={`${field.label} photo`} className='h-24 w-24 rounded border object-cover' />
           </a>
         ))}
       </div>

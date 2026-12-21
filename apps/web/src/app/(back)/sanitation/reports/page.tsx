@@ -1,6 +1,7 @@
 import type { Metadata } from 'next'
 
 import { field, SanitationHeader, SanitationTabs } from '@/components/sanitation/SanitationBits'
+import { appPath } from '@/lib/appPath'
 import { companyLocations, companyTimeZone, locationsIn } from '@/lib/forgeSanitation'
 import { AUDIT_SECTIONS, EXPORT_KINDS, MAX_EXPORT_ROWS, MAX_RANGE_DAYS, parseReportRange, reportDateTime } from '@/lib/forgeSanitationReportRules'
 import type { ExportKind } from '@/lib/forgeSanitationReportRules'
@@ -46,7 +47,7 @@ const ReportsPage = async ({ searchParams }: { searchParams: Promise<Record<stri
 
       <section className='flex flex-col gap-3 rounded-md border p-4'>
         <h2 className='text-lg font-semibold'>Spreadsheet exports (CSV)</h2>
-        <form method='get' action='/sanitation/reports' className='flex flex-wrap items-end gap-3 text-sm' data-export-filters>
+        <form method='get' action={appPath('/sanitation/reports')} className='flex flex-wrap items-end gap-3 text-sm' data-export-filters>
           <label className='flex flex-col gap-1 font-medium'>
             Location
             <select name='location' defaultValue={location} className={field}>
@@ -82,7 +83,7 @@ const ReportsPage = async ({ searchParams }: { searchParams: Promise<Record<stri
         <ul className='grid gap-2 text-sm sm:grid-cols-2 lg:grid-cols-3' data-exports>
           {(Object.entries(EXPORT_KINDS) as [ExportKind, (typeof EXPORT_KINDS)[ExportKind]][]).map(([kind, item]) => (
             <li key={kind}>
-              <a href={`/sanitation/reports/export/${kind}${suffix}`} className='text-primary hover:underline' data-export={kind} download>
+              <a href={appPath(`/sanitation/reports/export/${kind}${suffix}`)} className='text-primary hover:underline' data-export={kind} download>
                 {item.label}
               </a>
               {!item.dated ? <span className='text-textSecondary'> (current list)</span> : null}
@@ -97,7 +98,7 @@ const ReportsPage = async ({ searchParams }: { searchParams: Promise<Record<stri
           One printable report of the period for an auditor or inspector: completed inspections, findings, dust measurements, cleaning tasks, the master
           schedule, spills, concern reports, pest checks, samples, compressed-air requests and chemicals. Up to {MAX_RANGE_DAYS} days.
         </p>
-        <form method='get' action='/sanitation/reports/audit' className='flex flex-col gap-3 text-sm' data-audit-form>
+        <form method='get' action={appPath('/sanitation/reports/audit')} className='flex flex-col gap-3 text-sm' data-audit-form>
           <div className='flex flex-wrap items-end gap-3'>
             <label className='flex flex-col gap-1 font-medium'>
               Location

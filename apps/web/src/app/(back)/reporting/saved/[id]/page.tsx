@@ -8,6 +8,7 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@repo
 import DeleteSavedReportButton from '@/components/reporting/DeleteSavedReportButton'
 import ReportTable from '@/components/reporting/ReportTable'
 import ScheduleForm from '@/components/reporting/ScheduleForm'
+import { appPath } from '@/lib/appPath'
 import { getReportDefinition } from '@/lib/forgeReportCatalog'
 import { can, runReport } from '@/lib/forgeReportRun'
 import { describeSchedule, reportParamsQuery } from '@/lib/forgeReportRules'
@@ -72,13 +73,13 @@ const SavedReportPage = async ({ params }: { params: Promise<{ id: string }> }) 
           <>
             <Button asChild>
               {/* eslint-disable-next-line @next/next/no-html-link-for-pages */}
-              <a href={exportHref('csv')} download data-report-export='csv'>
+              <a href={appPath(exportHref('csv'))} download data-report-export='csv'>
                 Download CSV
               </a>
             </Button>
             <Button asChild variant='outline'>
               {/* eslint-disable-next-line @next/next/no-html-link-for-pages */}
-              <a href={exportHref('pdf')} download data-report-export='pdf'>
+              <a href={appPath(exportHref('pdf'))} download data-report-export='pdf'>
                 Download PDF
               </a>
             </Button>

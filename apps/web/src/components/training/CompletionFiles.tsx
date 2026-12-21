@@ -8,6 +8,7 @@ import { toast } from '@repo/ui/utils/toast'
 
 import { removeCompletionFile } from '@/app/(back)/training/completionFileActions'
 import { ATTACHMENT_MAX_BYTES } from '@/lib/forgeTrainingReportRules'
+import { appPath } from '@/lib/appPath'
 
 export type CompletionFile = { id: string; file_name: string }
 
@@ -32,7 +33,7 @@ const CompletionFiles = ({ completionId, files, canEdit, label }: { completionId
 
         body.set('file', file)
 
-        const response = await fetch(`/api/training/completions/${completionId}/files`, { method: 'POST', body })
+        const response = await fetch(appPath(`/api/training/completions/${completionId}/files`), { method: 'POST', body })
         const result = await response.json().catch(() => ({}))
 
         if (!response.ok) toast('error', result.error || 'Unable to upload the file.')
@@ -49,7 +50,7 @@ const CompletionFiles = ({ completionId, files, canEdit, label }: { completionId
       {files.map(file => (
         <span key={file.id} className='bg-secondary inline-flex items-center gap-1 rounded px-2 py-0.5 text-xs'>
           <TbFileText />
-          <a href={'/api/training/completion-files/' + file.id} target='_blank' rel='noopener' className='text-primary max-w-40 truncate hover:underline'>
+          <a href={appPath('/api/training/completion-files/' + file.id)} target='_blank' rel='noopener' className='text-primary max-w-40 truncate hover:underline'>
             {file.file_name}
           </a>
           {canEdit ? (

@@ -24,6 +24,7 @@ import { useMemo, useState } from 'react'
 import Link from 'next/link'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@repo/ui/components/ui/card'
 
+import { appPath } from '@/lib/appPath'
 import type { BodyMapCardData } from '@/lib/forgeBodyMap'
 import {
   BODY_MAP_IMAGE,
@@ -133,7 +134,7 @@ const BodyMapCard = ({ data, initialPeriod = '12m', title = 'Injury locations' }
                     className='relative w-full'
                     style={{
                       aspectRatio: '288 / 433',
-                      backgroundImage: `url(${BODY_MAP_IMAGE})`,
+                      backgroundImage: `url(${appPath(BODY_MAP_IMAGE)})`,
                       backgroundSize: '200% 100%',
                       backgroundPosition: view.id === 'front' ? '0 0' : '100% 0',
                       backgroundRepeat: 'no-repeat'
