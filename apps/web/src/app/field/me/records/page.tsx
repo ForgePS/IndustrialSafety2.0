@@ -1,4 +1,5 @@
 import type { Metadata } from 'next'
+import Link from 'next/link'
 
 import { FieldEmpty, FieldListLink, FieldListRow, FieldScreenHeader } from '@/components/field/ops/FieldBits'
 import { fieldPage } from '@/lib/forgeField'
@@ -31,14 +32,14 @@ const FieldMyRecords = async ({ searchParams }: { searchParams: Promise<Record<s
             const current = (item || null) === (isKind(kind) ? kind : null)
 
             return (
-              <a
+              <Link
                 key={item || 'all'}
                 href={item ? `/field/me/records?kind=${item}` : '/field/me/records'}
                 aria-current={current ? 'page' : undefined}
                 className={'flex min-h-11 shrink-0 items-center rounded-full border px-4 text-sm font-semibold ' + (current ? 'bg-primary border-transparent text-white' : 'border-divider text-textPrimary')}
               >
                 {item ? RECORD_KIND_LABELS[item] : 'All'}
-              </a>
+              </Link>
             )
           })}
         </nav>

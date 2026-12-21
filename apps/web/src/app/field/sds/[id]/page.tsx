@@ -6,6 +6,7 @@ import { Pictograms, SignalWordBadge } from '@/components/chemicals/ChemicalBadg
 import { FieldEmpty, FieldScreenHeader, FieldSection } from '@/components/field/ops/FieldBits'
 import { chemicalRights, currentSdsByChemical, loadChemical, viewGrant } from '@/lib/forgeChemicalAccess'
 import { labelContent } from '@/lib/forgeChemicalRules'
+import { appPath } from '@/lib/appPath'
 import { fieldPage } from '@/lib/forgeField'
 import { FIELD_SDS_STATUSES, firstAidLines, isFieldId, sdsAllowedHere, telHref } from '@/lib/forgeFieldOpsRules'
 
@@ -56,7 +57,7 @@ const FieldSdsDetail = async ({ params }: { params: Promise<{ id: string }> }) =
       <div className='flex flex-col gap-3'>
         {sds ? (
           <a
-            href={`/chemicals/sds/${sds.id}`}
+            href={appPath(`/chemicals/sds/${sds.id}`)}
             target='_blank'
             rel='noopener noreferrer'
             className='bg-primary flex min-h-14 items-center justify-center gap-2 rounded-lg px-4 font-bold text-white'
