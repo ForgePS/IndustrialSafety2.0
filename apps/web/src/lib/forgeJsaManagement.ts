@@ -1448,3 +1448,146 @@ export const getJsaDashboard = async (actor: JsaActor, filters: JsaDashboardFilt
     byRisk: [...RISK_BAND_ORDER.map(band => ({ band, count: bandCount(band) })), { band: 'not_assessed', count: jsas.filter((j: any) => !bandByJsa.get(j.id)).length }]
   }
 }
+
+// ------------------------------------------------------------------------------------------------ list / create / revise
+
+export const JSA_LIST_COLUMNS =
+  'id, jsa_number, title, status, version, revision_label, validation_status, authorized_for_field_use, location_id, department_id, work_area_id, equipment_id, template_code, parent_jsa_id, effective_at, review_due_at, updated_at, row_version'
+
+export const listJsasForActor = async (
+  actor: JsaActor,
+  filters: { status?: string | null; search?: string | null; locationId?: string | null; departmentId?: string | null; fieldUseOnly?: boolean; from: number; to: number }
+) => {
+  if (!can(actor, 'jsa_jha.view')) return fail('You do not have permission to view JSAs.', 403)
+  let query = db().from('forge_jsas').select(JSA_LIST_COLUMNS, { count: 'exact' }).eq('organization_id', actor.organizationId).is('archived_at', null).eq('is_template', false)
+  if (filters.status) query = query.eq('status', filters.status)
+  if (filters.fieldUseOnly) query = query.eq('authorized_for_field_use', true)
+  if (filters.locationId && isUuid(filters.locationId)) query = query.eq('location_id', filters.locationId)
+  if (filters.departmentId && isUuid(filters.departmentId)) query = query.eq('department_id', filters.departmentId)
+  const search = cleanText(filters.search, 100)?.replace(/[%,()*]/g, ' ')
+  if (search) query = query.or('jsa_number.ilike.%' + search + '%,title.ilike.%' + search + '%,task_name.ilike.%' + search + '%')
+  query = await applyJsaScope(query, actor, 'jsa_jha.view')
+  const { data, error, count } = await query.order('updated_at', { ascending: false }).range(filters.from, filters.to)
+  if (error) return fail(error.message, 500)
+  return { ok: true as const, rows: data || [], total: count ?? 0 }
+}
+
+export const createBlankJsa = async (actor: JsaActor, input: Record<string, unknown>) => {
+  if (!can(actor, 'jsa_jha.create')) return fail('You do not have permission to create JSAs.', 403)
+  const title = cleanText(input.title, 300)
+  if (!title) return fail('Title is required.')
+  const locationId = cleanText(input.location_id)
+  if (locationId && !(await sameTenant(actor, 'locations', [locationId]))) return fail('The selected facility is not in this organization.')
+  const { createJsa } = await import('@/lib/forgeJsa')
+  const created = await createJsa({
+    organizationId: actor.organizationId,
+    userId: actor.userId,
+    input: { title, description: cleanText(input.description), taskName: cleanText(input.task_name, 200), workArea: cleanText(input.work_area, 200), locationId }
+  })
+  if (!created.ok) return fail(created.error, 400)
+  const sections = { ...input }
+  delete sections.title
+  delete sections.description
+  delete sections.task_name
+  delete sections.work_area
+  delete sections.location_id
+  if (Object.keys(sections).length) {
+    const updated = await updateJsaSections(actor, created.jsa.id, sections, Number(created.jsa.row_version))
+    if (!updated.ok) return { ...updated, jsaId: created.jsa.id }
+  }
+  return { ok: true as const, jsaId: created.jsa.id as string, jsaNumber: created.jsa.jsa_number as string }
+}
+
+/** Starts a new draft revision of an approved/active/suspended revision; the approved one stays unchanged. */
+export const reviseJsa = async (actor: JsaActor, jsaId: string, input: { changeSummary?: unknown }) => {
+  const loaded = await loadJsaForActor(actor, jsaId, 'jsa_jha.edit')
+  if (!loaded.ok) return loaded
+  if (!['approved', 'active', 'suspended'].includes(loaded.jsa.status)) return fail('Only an approved, active or suspended revision can be revised.', 409)
+  const summary = cleanText(input.changeSummary, 2000)
+  if (!summary) return fail('Describe what changes in this revision.')
+  const { createRevision } = await import('@/lib/forgeJsa')
+  const result = await createRevision({ organizationId: actor.organizationId, userId: actor.userId, jsaId, changeSummary: summary })
+  if (!result.ok) return fail(result.error, 409)
+  return { ok: true as const, jsaId: (result as any).jsa?.id as string }
+}
+
+export const listJsaRevisions = async (actor: JsaActor, jsaId: string) => {
+  const loaded = await loadJsaForActor(actor, jsaId, 'jsa_jha.view')
+  if (!loaded.ok) return loaded
+  const rootId = loaded.jsa.parent_jsa_id || loaded.jsa.id
+  const { data, error } = await db()
+    .from('forge_jsas')
+    .select('id, version, revision_label, status, validation_status, authorized_for_field_use, effective_at, approved_at, superseded_at, created_at, created_by')
+    .eq('organization_id', actor.organizationId)
+    .or('id.eq.' + rootId + ',parent_jsa_id.eq.' + rootId)
+    .order('version')
+  if (error) return fail(error.message, 500)
+  return { ok: true as const, rootId, revisions: data || [] }
+}
+
+/** The builder's content operations, one dispatcher shared by the API and the server action. */
+export const applyJsaContentOperation = async (actor: JsaActor, jsaId: string, body: any) => {
+  const op = String(body.op || '')
+  switch (op) {
+    case 'update_sections':
+      return updateJsaSections(actor, jsaId, body.values || {}, Number(body.expectedRowVersion))
+    case 'add_step':
+      return addJsaStep(actor, jsaId, body)
+    case 'update_step':
+      return withinJsa(actor, jsaId, 'forge_jsa_steps', body.stepId, () => updateJsaStep(actor, body.stepId, body))
+    case 'delete_step':
+      return withinJsa(actor, jsaId, 'forge_jsa_steps', body.stepId, () => deleteJsaStep(actor, body.stepId))
+    case 'duplicate_step':
+      return withinJsa(actor, jsaId, 'forge_jsa_steps', body.stepId, () => duplicateJsaStep(actor, body.stepId))
+    case 'reorder_steps':
+      return reorderJsaSteps(actor, jsaId, body.stepIds)
+    case 'add_hazard':
+      return withinJsa(actor, jsaId, 'forge_jsa_steps', body.stepId, () => addJsaHazard(actor, body.stepId, body.values || {}))
+    case 'update_hazard':
+      return withinJsa(actor, jsaId, 'forge_jsa_hazards', body.hazardId, () => updateJsaHazard(actor, body.hazardId, body.values || {}))
+    case 'delete_hazard':
+      return withinJsa(actor, jsaId, 'forge_jsa_hazards', body.hazardId, () => deleteJsaHazard(actor, body.hazardId))
+    case 'add_control':
+      return withinJsa(actor, jsaId, 'forge_jsa_hazards', body.hazardId, () => addJsaControl(actor, body.hazardId, body.values || {}))
+    case 'update_control':
+      return withinJsa(actor, jsaId, 'forge_jsa_controls', body.controlId, () => updateJsaControl(actor, body.controlId, body.values || {}))
+    case 'delete_control':
+      return withinJsa(actor, jsaId, 'forge_jsa_controls', body.controlId, () => deleteJsaControl(actor, body.controlId))
+    case 'add_ppe':
+      return addJsaPpe(actor, jsaId, body.values || {})
+    case 'delete_ppe':
+      return withinJsa(actor, jsaId, 'forge_jsa_ppe_items', body.id, () => deleteJsaPpe(actor, body.id))
+    case 'add_permit':
+      return addJsaPermit(actor, jsaId, body.values || {})
+    case 'delete_permit':
+      return withinJsa(actor, jsaId, 'forge_jsa_permit_requirements', body.id, () => deleteJsaPermit(actor, body.id))
+    case 'add_reference':
+      return addJsaReference(actor, jsaId, body.values || {})
+    case 'delete_reference':
+      return withinJsa(actor, jsaId, 'forge_jsa_regulatory_references', body.id, () => deleteJsaReference(actor, body.id))
+    default:
+      return fail('Unknown operation.')
+  }
+}
+
+/** Child ids must belong to the JSA named in the URL. */
+const withinJsa = async <T>(actor: JsaActor, jsaId: string, table: string, childId: unknown, run: () => Promise<T>) => {
+  const row = typeof childId === 'string' ? await childOf(actor, table, childId) : null
+  if (!row || row.jsa_id !== jsaId) return fail('Not found.', 404)
+  return run()
+}
+
+export const applyJsaValidationOperation = async (actor: JsaActor, jsaId: string, body: any) => {
+  switch (String(body.op || '')) {
+    case 'item':
+      return updateValidationItem(actor, jsaId, body)
+    case 'evidence':
+      return updateValidationEvidence(actor, jsaId, body.evidence)
+    case 'risk':
+      return withinJsa(actor, jsaId, 'forge_jsa_hazards', body.hazardId, () => setValidatedRisk(actor, body.hazardId, body.values || {}))
+    case 'control':
+      return withinJsa(actor, jsaId, 'forge_jsa_controls', body.controlId, () => verifyJsaControl(actor, body.controlId, body))
+    default:
+      return fail('Unknown validation operation.')
+  }
+}

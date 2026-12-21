@@ -581,3 +581,19 @@ export const listJsaCorrectiveActions = async (actor: JsaActor, filters: { open?
   const rows = (data || []).filter((r: any) => !filters.open || !['closed', 'canceled', 'verified'].includes(r.forge_corrective_actions?.status))
   return { ok: true as const, rows }
 }
+
+export const completeBriefing = async (actor: JsaActor, executionId: string, input: { notes?: unknown } = {}) => {
+  const loaded = await loadBriefing(actor, executionId, 'jsa_jha.execute')
+  if (!loaded.ok) return loaded
+  if (loaded.execution.status !== 'active') return fail('Only work in progress can be completed.', 409)
+  const { completeExecution } = await import('@/lib/forgeJsa')
+  const result = await completeExecution({
+    organizationId: actor.organizationId,
+    userId: actor.userId,
+    jsaId: loaded.jsa.id,
+    executionId,
+    notes: cleanText(input.notes, 4000)
+  })
+  if (!result.ok) return fail((result as any).error || 'Unable to complete the briefing.', 409)
+  return { ok: true as const }
+}
