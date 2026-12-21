@@ -75,7 +75,7 @@ let templateId = ''
 let capaId = ''
 
 test.beforeAll(() => {
-  const adminPersonnel = first(psql(`select id from public.forge_personnel where organization_id = '${ORG}' and auth_user_id = '${ADMIN}' limit 1;`))
+  const adminPersonnel = first(psql(`select id from public.forge_personnel where organization_id = '${ORG}' and archived_at is null order by (auth_user_id = '${ADMIN}') desc nulls last, created_at limit 1;`))
 
   templateId = first(
     psql(`insert into public.forge_inspection_templates (organization_id, name, inspection_type) values ('${ORG}', '${TAG} forklift daily', 'general') returning id;`)
