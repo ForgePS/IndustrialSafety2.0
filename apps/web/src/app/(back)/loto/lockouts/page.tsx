@@ -8,6 +8,7 @@ import { Input } from '@repo/ui/components/ui/input'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@repo/ui/components/ui/table'
 
 import LotoTabs from '../LotoTabs'
+import { appPath } from '@/lib/appPath'
 import { getLockoutSearchOptions, getScopedLockouts } from '@/lib/forgeLoto'
 import { lockoutSearchQuery, parseLockoutSearch } from '@/lib/forgeLotoList'
 import { LOCKOUT_STATUS_LABELS, type LockoutStatus } from '@/lib/forgeLotoRules'
@@ -50,7 +51,7 @@ const LockoutsPage = async ({ searchParams }: { searchParams: Promise<Record<str
 
       <Card>
         <CardContent className='p-5'>
-          <form method='get' action='/loto/lockouts' className='grid gap-3 md:grid-cols-[1fr_200px_200px_200px_auto]' role='search' aria-label='Search lockouts'>
+          <form method='get' action={appPath('/loto/lockouts')} className='grid gap-3 md:grid-cols-[1fr_200px_200px_200px_auto]' role='search' aria-label='Search lockouts'>
             {view === 'history' ? <input type='hidden' name='view' value='history' /> : null}
             <div className='relative'>
               <TbSearch className='text-textSecondary absolute left-3 top-1/2 -translate-y-1/2' />

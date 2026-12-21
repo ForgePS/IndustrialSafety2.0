@@ -68,7 +68,8 @@ const LotoList = ({
   canCreate,
   canRetire,
   statusLabels,
-  tabs
+  tabs,
+  printLabels = null
 }: {
   procedures: LotoListItem[]
   paging: { page: number; pageCount: number; total: number; from: number; to: number }
@@ -80,6 +81,9 @@ const LotoList = ({
   canRetire: boolean
   statusLabels: Record<string, string>
   tabs: React.ReactNode
+
+  /** Slice 32c: Print labels for the procedures on this page, when the person can print labels. */
+  printLabels?: React.ReactNode
 }) => {
   const router = useRouter()
   const pathname = usePathname()
@@ -159,6 +163,7 @@ const LotoList = ({
               </Link>
             </Button>
           ) : null}
+          {printLabels}
           {canCreate ? <Button asChild><Link href='/loto/create'><TbPlus />Create Procedure</Link></Button> : null}
         </div>
       </div>

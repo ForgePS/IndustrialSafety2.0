@@ -10,6 +10,7 @@ import { toast } from '@repo/ui/utils/toast'
 import { completeInspection, discardInspection, saveAnswers } from '@/app/(back)/sanitation/actions'
 import type { Answers } from '@/app/(back)/sanitation/actions'
 import SignaturePad from '@/components/common/SignaturePad'
+import { appPath } from '@/lib/appPath'
 import type { Section } from '@/lib/forgeSanitationRules'
 import { COMPLIANCE_LABELS, completionProblem, scoreInspection, SEVERITY_LABELS } from '@/lib/forgeSanitationRules'
 
@@ -191,9 +192,9 @@ const InspectionRunner = ({ inspection, inspectorName }: Props) => {
                 <div className='flex flex-wrap items-center gap-2'>
                   {photos.map((path, index) => (
                     <span key={path} className='relative'>
-                      <a href={photoHref(path)} target='_blank' rel='noreferrer'>
+                      <a href={appPath(photoHref(path))} target='_blank' rel='noreferrer'>
                         {/* eslint-disable-next-line @next/next/no-img-element */}
-                        <img src={photoHref(path)} alt={`Photo ${index + 1}`} className='h-16 w-16 rounded-md border object-cover' />
+                        <img src={appPath(photoHref(path))} alt={`Photo ${index + 1}`} className='h-16 w-16 rounded-md border object-cover' />
                       </a>
                       <button
                         type='button'

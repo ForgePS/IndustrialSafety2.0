@@ -5,6 +5,7 @@ import { Button } from '@repo/ui/components/ui/button'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@repo/ui/components/ui/card'
 
 import WeeklyNoteForm from './WeeklyNoteForm'
+import { appPath } from '@/lib/appPath'
 import { requireTenantPermission } from '@/lib/forgeTenantAuth'
 import { getWeeklyStatusReport, wcRecordWithinScope, wcTodayIso } from '@/lib/forgeWorkersComp'
 import { WC_WORK_STATUS_LABELS, addDaysIso, canEditAuthoredNote, thursdayWeekOf, weeklyUpdateStatus } from '@/lib/forgeWorkersCompRules'
@@ -54,7 +55,7 @@ const WeeklyUpdatesPage = async ({ searchParams }: { searchParams: Promise<Recor
         <div className='flex flex-wrap gap-3'>
           <Button variant='outline' asChild><Link href={`/workers-comp/weekly?week=${addDaysIso(weekOf, -7)}`}>Previous Week</Link></Button>
           {weekOf < thursdayWeekOf(today) ? <Button variant='outline' asChild><Link href={`/workers-comp/weekly?week=${addDaysIso(weekOf, 7)}`}>Next Week</Link></Button> : null}
-          {canExport ? <Button variant='outline' asChild><a href={`/api/workers-comp/weekly?week=${weekOf}`}>Download CSV</a></Button> : null}
+          {canExport ? <Button variant='outline' asChild><a href={appPath(`/api/workers-comp/weekly?week=${weekOf}`)}>Download CSV</a></Button> : null}
           <Button variant='tonalDefault' asChild><Link href='/workers-comp'>Back</Link></Button>
         </div>
       </div>

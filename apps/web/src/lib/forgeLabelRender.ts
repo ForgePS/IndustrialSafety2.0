@@ -48,6 +48,10 @@ export type LabelLayout = {
   caption?: string
   footerLines?: string[]
   qrPayload?: string
+
+  /** Standard layout: QR and text size, 0.5 to 1.5 (1.0's sliders). */
+  qrScale?: number
+  textScale?: number
   [key: string]: unknown
 }
 
@@ -180,7 +184,9 @@ export const normalizeLayout = (raw: unknown): LabelLayout => {
     caption: str(row.caption, 300),
     footerLines: lines(row.footerLines, 20),
     qrPayload: str(row.qrPayload, 2000),
-    html: str(row.html, 200_000)
+    html: str(row.html, 200_000),
+    qrScale: row.qrScale == null ? undefined : scaleOf(row.qrScale),
+    textScale: row.textScale == null ? undefined : scaleOf(row.textScale)
   }
 }
 
@@ -517,6 +523,13 @@ const renderElements = (layout: LabelLayout, size: LabelSize, values: Record<str
   return out
 }
 
+/** A size slider's value as a factor: 0.5 to 1.5, 1 when unset. */
+export const scaleOf = (value: unknown) => {
+  const n = Number(value)
+
+  return Number.isFinite(n) && n > 0 ? Math.max(0.5, Math.min(1.5, n)) : 1
+}
+
 /**
  * The standard layout (1.0's field-rendered label): brand, title, subtitle, lines, a QR code, its caption and footer
  * lines, centred. Text shrinks, then detail and footer lines drop, until it fits.
@@ -541,12 +554,15 @@ const renderFields = (layout: LabelLayout, size: LabelSize, values: Record<strin
     qrOk = false
   }
 
-  let brandSize = Math.max(8, Math.round(h * 0.028))
-  let titleSize = Math.max(14, Math.round(h * 0.075))
-  let lineSize = Math.max(10, Math.round(h * 0.042))
-  let footerSize = Math.max(9, Math.round(h * 0.036))
-  let captionSize = Math.max(10, Math.round(h * 0.04))
-  let qr = qrOk ? Math.max(64, Math.min(Math.round(Math.min(w, h) * 0.48), textMaxW, Math.round(h * 0.5))) : 0
+  // 1.0's QR size and text size sliders (50% to 150%); shrinking to fit still applies after.
+  const textScale = scaleOf(layout.textScale)
+  const qrScale = scaleOf(layout.qrScale)
+  let brandSize = Math.max(8, Math.round(h * 0.028 * textScale))
+  let titleSize = Math.max(14, Math.round(h * 0.075 * textScale))
+  let lineSize = Math.max(10, Math.round(h * 0.042 * textScale))
+  let footerSize = Math.max(9, Math.round(h * 0.036 * textScale))
+  let captionSize = Math.max(10, Math.round(h * 0.04 * textScale))
+  let qr = qrOk ? Math.max(64, Math.min(Math.round(Math.min(w, h) * 0.48 * qrScale), textMaxW, Math.round(h * 0.75))) : 0
   const gapSm = Math.round(Math.min(w, h) * 0.02)
   const gapMd = Math.round(Math.min(w, h) * 0.035)
 

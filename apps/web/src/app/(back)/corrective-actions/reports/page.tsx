@@ -4,6 +4,7 @@ import { TbArrowLeft, TbDownload, TbReportAnalytics } from 'react-icons/tb'
 import { Button } from '@repo/ui/components/ui/button'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@repo/ui/components/ui/card'
 
+import { appPath } from '@/lib/appPath'
 import { getCapaReportData } from '@/lib/forgeCapaReport'
 import {
   CAPA_REPORT_BREAKDOWNS,
@@ -73,7 +74,7 @@ const CorrectiveActionReportsPage = async ({ searchParams }: { searchParams: Pro
         <Button asChild>
           {/* A file download, not a page: a plain anchor keeps the browser from client-routing it. */}
           {/* eslint-disable-next-line @next/next/no-html-link-for-pages */}
-          <a href={'/corrective-actions/reports/export?' + capaReportQuery(period)} download>
+          <a href={appPath('/corrective-actions/reports/export?' + capaReportQuery(period))} download>
             <TbDownload />
             Download CSV
           </a>
@@ -91,7 +92,7 @@ const CorrectiveActionReportsPage = async ({ searchParams }: { searchParams: Pro
               </Button>
             ))}
           </nav>
-          <form method='get' action='/corrective-actions/reports' className='flex flex-wrap items-end gap-2'>
+          <form method='get' action={appPath('/corrective-actions/reports')} className='flex flex-wrap items-end gap-2'>
             <input type='hidden' name='preset' value='custom' />
             <label className='flex flex-col gap-1 text-xs'>
               From

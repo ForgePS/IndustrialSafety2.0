@@ -38,6 +38,7 @@ import {
   WAREHOUSE_RACK_CHECKLIST,
   ZONE_TYPE_LABELS
 } from '@/lib/forgeWarehouseRules'
+import { appPath } from '@/lib/appPath'
 import type { Component, DamageCause, MeasurementKind, RackType, ZoneType } from '@/lib/forgeWarehouseRules'
 import { warehousePage } from '@/lib/forgeWarehouseServer'
 
@@ -261,7 +262,7 @@ const RackPage = async ({ params }: { params: Promise<{ id: string }> }) => {
                   {item.photo_paths.length ? (
                     <p className='flex flex-wrap gap-2 text-xs'>
                       {item.photo_paths.map((path, index) => (
-                        <a key={path} href={`/warehouse/racks/${rack.id}/photos?path=${encodeURIComponent(path)}`} target='_blank' rel='noreferrer' className='text-primary hover:underline'>
+                        <a key={path} href={appPath(`/warehouse/racks/${rack.id}/photos?path=${encodeURIComponent(path)}`)} target='_blank' rel='noreferrer' className='text-primary hover:underline'>
                           Photo {index + 1}
                         </a>
                       ))}
