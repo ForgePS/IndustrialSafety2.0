@@ -6,8 +6,8 @@ import LabelPrintSheet from '@/components/printing/LabelPrintSheet'
 import { PrintingHeader } from '@/components/printing/PrintingBits'
 import { isUuid, sizeLabel } from '@/lib/forgeLabelRules'
 import { loadTemplate, pickVersion, printingPage } from '@/lib/forgeLabels'
-import { listPrinters, printGrant, printingRights } from '@/lib/forgePrinting'
-import { printerAvailable } from '@/lib/forgePrintingRules'
+import { printGrant, printingRights } from '@/lib/forgePrinting'
+import { destinations } from '@/lib/forgePrintRouting'
 
 export const metadata: Metadata = { title: 'Print label' }
 
@@ -30,15 +30,9 @@ const PrintLabelPage = async ({ params, searchParams }: { params: Promise<{ id: 
 
   if (!version || loaded.template.archived_at || !loaded.template.enabled) redirect('/printing/templates/' + id)
 
-  // Slice 32b: published printers at the person's locations, default ones first.
+  // Slices 32b and 32d: printers at the person's locations, printer groups and routing rules.
   const who = await printingRights()
-  const grant = who ? printGrant(who) : null
-  const printers = grant && who ? (await listPrinters(who.organizationId, grant, true)).filter(printer => printer.bridge_id) : []
-  const now = Date.now()
-
-  const choices = printers
-    .map(printer => ({ id: printer.id, name: printer.display_name || printer.name, note: printerAvailable(printer, printer.bridge, now).reason, isDefault: printer.is_default }))
-    .sort((a, b) => Number(b.isDefault) - Number(a.isDefault))
+  const places = who && printGrant(who) ? await destinations(who) : null
 
   return (
     <div className='flex flex-col gap-6'>
@@ -58,7 +52,7 @@ const PrintLabelPage = async ({ params, searchParams }: { params: Promise<{ id: 
         fields={version.fields}
         templateId={loaded.template.id}
         version={asked}
-        printers={choices}
+        places={places}
       />
     </div>
   )

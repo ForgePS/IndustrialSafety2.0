@@ -115,11 +115,13 @@ test('standard layout: shrinks to fit a small label and keeps the title', () => 
   for (const [, y] of small.svg.matchAll(/<text x="[^"]+" y="([^"]+)"/g)) assert.ok(Number(y) <= 300, 'every line on the 2x1 label')
 })
 
-test('HTML layouts from 1.0 are kept but not printable yet', () => {
+test('HTML layouts print their text on the standard label, as 1.0 did without a browser (slice 32d)', () => {
   const out = render.renderLabel(render.normalizeLayout({ kind: 'HTML', html: '<b>x</b>' }), SIZE, {})
 
-  assert.equal(out.printable, false)
+  assert.equal(out.printable, true)
   assert.ok(!out.svg.includes('<b>'))
+  assert.ok(out.svg.includes('>x</text>'))
+  assert.ok(out.warnings.some(warning => warning.includes('without its styling')))
 })
 
 test('normalizing: unknown types become text, sizes clamp, fields need valid keys', () => {
