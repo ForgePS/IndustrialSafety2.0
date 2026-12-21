@@ -4,7 +4,9 @@ import { bulkCopyJsaTemplates, listJsaTemplates } from '@/lib/forgeJsaTemplates'
 /** GET: platform and own-organization templates (filters: industry, category, search, source) plus package catalog. */
 export const GET = jsaRoute(async ({ actor, url }) => {
   const source = url.searchParams.get('source')
-  return respond(
+
+  
+return respond(
     await listJsaTemplates(actor, {
       industry: url.searchParams.get('industry'),
       category: url.searchParams.get('category'),

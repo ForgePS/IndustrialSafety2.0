@@ -5,6 +5,7 @@ import { createBlankJsa, listJsasForActor } from '@/lib/forgeJsaManagement'
 /** GET /api/jsas: JSAs in the caller's scope (paged). POST /api/jsas: create a draft, blank or from a template. */
 export const GET = jsaRoute(async ({ actor, url }) => {
   const { page, pageSize, from, to } = pageParams(url)
+
   const result = await listJsasForActor(actor, {
     status: url.searchParams.get('status'),
     search: url.searchParams.get('search'),
@@ -14,10 +15,13 @@ export const GET = jsaRoute(async ({ actor, url }) => {
     from,
     to
   })
-  return respond(result.ok ? { ...result, page, pageSize } : result)
+
+  
+return respond(result.ok ? { ...result, page, pageSize } : result)
 })
 
 export const POST = jsaRoute(async ({ actor, body }) => {
   if (body.templateId) return respond(await copyJsaTemplate(actor, String(body.templateId), body), 201)
-  return respond(await createBlankJsa(actor, body), 201)
+  
+return respond(await createBlankJsa(actor, body), 201)
 })

@@ -12,6 +12,7 @@
  * - Only template tables are written. Tenant JSAs copied from a template are independent records and are not touched.
  */
 import { createHash } from 'node:crypto'
+
 import {
   normalizeTemplate,
   planTemplateImport,
@@ -28,6 +29,7 @@ import {
 export type TemplateImportMode = 'validate' | 'apply'
 
 export type TemplateImportInput = {
+
   // null = platform (global) templates; a uuid = that tenant's own templates.
   organizationId: string | null
   actorUserId: string | null
@@ -66,18 +68,22 @@ export const importTemplatePackage = async (client: any, input: TemplateImportIn
     .from('forge_jsa_template_categories')
     .select('category_key')
     .eq('industry_key', industryKey)
+
   if (catError) throw new Error(catError.message)
   const categoryKeys = new Set<string>((categories || []).map((c: any) => c.category_key))
+
   if (!categoryKeys.size) issues.push({ code: 'unknown_industry', message: 'Industry ' + industryKey + ' has no template categories.' })
 
   for (const doc of templates) {
     const t = doc as Partial<TemplateDocument>
+
     if (t?.category && !categoryKeys.has(t.category)) {
       issues.push({ code: 'unknown_category', template: String(t.code || '?'), message: 'Unknown category ' + t.category + '.' })
     }
   }
 
   let packageValidation: ReturnType<typeof validatePackage> | null = null
+
   if (manifest) {
     if (manifest.industry_key !== industryKey) issues.push({ code: 'industry_mismatch', message: 'Manifest industry differs from the import industry.' })
     packageValidation = validatePackage(manifest, templates)
@@ -86,29 +92,36 @@ export const importTemplatePackage = async (client: any, input: TemplateImportIn
 
   const hashed = templates.map(doc => {
     let hash = ''
+
     try {
       hash = templateContentHash(doc as TemplateDocument)
     } catch {
       hash = ''
     }
-    return { doc, hash }
+
+    
+return { doc, hash }
   })
 
   const codes = [...new Set(templates.map(doc => String((doc as any)?.code || '')).filter(Boolean))]
   let existing: any[] = []
+
   if (codes.length) {
     const { data, error } = await scopeFilter(
       client.from('forge_jsa_templates').select('id, template_code, revision_number, content_hash, status').in('template_code', codes),
       organizationId
     )
+
     if (error) throw new Error(error.message)
     existing = data || []
   }
 
   const plan = planTemplateImport(hashed, existing)
+
   for (const step of plan) if (step.action === 'invalid') issues.push(...step.issues.filter(i => !issues.includes(i)))
 
   const stepCount = templates.reduce<number>((n, doc) => n + (Array.isArray((doc as any)?.steps) ? (doc as any).steps.length : 0), 0)
+
   const report: TemplateImportReport = {
     ok: false,
     mode,
@@ -143,11 +156,15 @@ export const importTemplatePackage = async (client: any, input: TemplateImportIn
 
 const dedupeIssues = (issues: Issue[]) => {
   const seen = new Set<string>()
-  return issues.filter(issue => {
+
+  
+return issues.filter(issue => {
     const key = issue.code + '|' + (issue.template || '') + '|' + issue.message
+
     if (seen.has(key)) return false
     seen.add(key)
-    return true
+    
+return true
   })
 }
 
@@ -162,6 +179,7 @@ const ensurePackage = async (
     client.from('forge_jsa_template_packages').select('id').eq('package_key', manifest.package_key),
     organizationId
   ).maybeSingle()
+
   if (error) throw new Error(error.message)
 
   const row = {
@@ -179,12 +197,17 @@ const ensurePackage = async (
 
   if (existing) {
     const { error: updateError } = await client.from('forge_jsa_template_packages').update(row).eq('id', existing.id)
+
     if (updateError) throw new Error(updateError.message)
-    return existing.id as string
+    
+return existing.id as string
   }
+
   const { data: created, error: insertError } = await client.from('forge_jsa_template_packages').insert(row).select('id').single()
+
   if (insertError) throw new Error(insertError.message)
-  return created.id as string
+  
+return created.id as string
 }
 
 const applyPlan = async (
@@ -212,6 +235,7 @@ const applyPlan = async (
         .from('forge_jsa_templates')
         .update({ status: 'retired', retired_at: new Date().toISOString(), updated_at: new Date().toISOString() })
         .in('id', step.retireIds)
+
       if (error) throw new Error(error.message)
     }
 
@@ -237,6 +261,7 @@ const applyPlan = async (
       control_count: counts.controls,
       created_by: actorUserId
     })
+
     if (error) throw new Error(step.code + ': ' + error.message)
   }
 }
@@ -265,10 +290,12 @@ const recordRun = async (
     error_count: report.issues.length + (report.blocked ? 1 : 0),
     report
   })
+
   if (error) throw new Error(error.message)
 
   if (manifest) {
     const status = report.ok ? 'imported' : report.blocked ? 'awaiting_source' : 'failed'
+
     await ensurePackage(client, organizationId, industryKey, manifest, {
       import_status: status,
       ...(report.ok ? { imported_at: new Date().toISOString() } : {}),

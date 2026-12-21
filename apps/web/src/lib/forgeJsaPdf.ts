@@ -51,30 +51,40 @@ export const pdfText = (value: unknown) =>
 
 const wrap = (text: string, font: PDFFont, size: number, width: number) => {
   const lines: string[] = []
+
   for (const paragraph of pdfText(text).split('\n')) {
     let line = ''
+
     for (const word of paragraph.split(/\s+/).filter(Boolean)) {
       const next = line ? line + ' ' + word : word
+
       if (font.widthOfTextAtSize(next, size) <= width) {
         line = next
         continue
       }
+
       if (line) lines.push(line)
       line = word
+
       while (font.widthOfTextAtSize(line, size) > width) {
         let cut = line.length - 1
+
         while (cut > 1 && font.widthOfTextAtSize(line.slice(0, cut), size) > width) cut -= 1
         lines.push(line.slice(0, cut))
         line = line.slice(cut)
       }
     }
+
     lines.push(line)
   }
-  return lines
+
+  
+return lines
 }
 
 export const renderJsaPdf = async (input: { company: string; documents: JsaPdfDocument[]; generatedAt: string; title?: string }) => {
   const pdf = await PDFDocument.create()
+
   pdf.setTitle(pdfText(input.title || input.documents.map(d => d.number).join(', ') || 'JSA'))
   pdf.setProducer('Forge Industrial Safety')
   const font = await pdf.embedFont(StandardFonts.Helvetica)
@@ -87,13 +97,16 @@ export const renderJsaPdf = async (input: { company: string; documents: JsaPdfDo
   const newPage = () => {
     page = pdf.addPage([PAGE_WIDTH, PAGE_HEIGHT])
     y = PAGE_HEIGHT - MARGIN
+
     if (current?.banner) {
       page.drawRectangle({ x: MARGIN, y: y - 18, width: CONTENT_WIDTH, height: 20, color: rgb(1, 0.93, 0.93), borderColor: RED, borderWidth: 1 })
       const text = pdfText(current.banner)
       const w = bold.widthOfTextAtSize(text, 10)
+
       page.drawText(text, { x: MARGIN + (CONTENT_WIDTH - w) / 2, y: y - 12, size: 10, font: bold, color: RED })
       y -= 30
     }
+
     if (current) {
       page.drawText(pdfText(input.company + '  |  ' + current.number + ' Rev ' + current.revision + '  |  ' + current.status), { x: MARGIN, y, size: 8, font, color: MUTED })
       y -= 14
@@ -108,6 +121,7 @@ export const renderJsaPdf = async (input: { company: string; documents: JsaPdfDo
     const size = opts.size ?? SIZE
     const f = opts.font ?? font
     const indent = opts.indent ?? 0
+
     for (const line of wrap(value, f, size, CONTENT_WIDTH - indent)) {
       ensure(LINE)
       page.drawText(line, { x: MARGIN + indent, y, size, font: f, color: opts.color ?? INK })
@@ -143,11 +157,13 @@ export const renderJsaPdf = async (input: { company: string; documents: JsaPdfDo
 
     heading('Job steps, hazards and controls')
     if (!doc.steps.length) text('No job steps recorded.', { color: MUTED })
+
     for (const step of doc.steps) {
       ensure(40)
       text(step.number + '. ' + step.title, { font: bold, size: 10 })
       if (step.description) text(step.description, { indent: 12, color: MUTED })
       if (!step.hazards.length) text('No hazards recorded for this step.', { indent: 12, color: RED })
+
       for (const hazard of step.hazards) {
         text('Hazard: ' + hazard.description, { indent: 12, font: bold })
         if (hazard.consequence) text('Consequence: ' + hazard.consequence, { indent: 24 })
@@ -156,10 +172,12 @@ export const renderJsaPdf = async (input: { company: string; documents: JsaPdfDo
           { indent: 24, color: MUTED }
         )
         if (!hazard.controls.length) text('No controls recorded.', { indent: 24, color: RED })
+
         for (const c of hazard.controls) {
           text('[' + c.type + '] ' + c.text + (c.mandatory ? ' (mandatory)' : '') + (c.status && c.status !== 'proposed' ? ' - ' + c.status.replace(/_/g, ' ') : ''), { indent: 24 })
         }
       }
+
       y -= 3
     }
 
@@ -176,6 +194,7 @@ export const renderJsaPdf = async (input: { company: string; documents: JsaPdfDo
 
   // Page numbers.
   const pages = pdf.getPages()
+
   pages.forEach((p, i) => {
     p.drawText(pdfText('Generated ' + input.generatedAt + '  -  Page ' + (i + 1) + ' of ' + pages.length), { x: MARGIN, y: 24, size: 7.5, font, color: MUTED })
   })

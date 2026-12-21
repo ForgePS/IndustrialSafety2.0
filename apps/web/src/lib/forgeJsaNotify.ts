@@ -1,4 +1,5 @@
 import { createServiceRoleClient } from '@repo/supabase/server'
+
 import { getEffectiveTenantAccess } from '@/lib/forgeEffectiveAccess'
 import { selectAllPages, selectInChunks } from '@/lib/forgeInChunks'
 import { jsaWithinScope } from '@/lib/forgeJsa'
@@ -20,10 +21,13 @@ type Notice = { userId: string; kind: string; dedupeKey: string; title: string; 
 
 const activeMembers = async (organizationId: string, userIds: string[]) => {
   if (!userIds.length) return new Set<string>()
+
   const { data } = await selectInChunks<any>(userIds, chunk =>
     db().from('organization_memberships').select('user_id').eq('organization_id', organizationId).eq('is_active', true).in('user_id', chunk).order('user_id')
   )
-  return new Set<string>((data || []).map((row: any) => row.user_id))
+
+  
+return new Set<string>((data || []).map((row: any) => row.user_id))
 }
 
 const queueNotices = async (organizationId: string, resourceId: string, notices: Notice[], actorUserId: string) => {
@@ -34,6 +38,7 @@ const queueNotices = async (organizationId: string, resourceId: string, notices:
   for (const notice of notices) {
     if (notice.userId === actorUserId || !members.has(notice.userId)) continue
     const { data: existing } = await supabase.from('forge_notification_events').select('id').eq('source_module', SOURCE).eq('payload->>dedupe_key', notice.dedupeKey).limit(1)
+
     if (existing?.length) continue
 
     const { data: event, error } = await supabase
@@ -52,9 +57,11 @@ const queueNotices = async (organizationId: string, resourceId: string, notices:
       })
       .select('id')
       .single()
+
     if (error || !event) throw new Error('Unable to queue JSA notice: ' + (error?.message || 'no event'))
 
     const now = new Date().toISOString()
+
     const { error: deliveryError } = await supabase.from('forge_notification_deliveries').insert(
       (['in_app', 'email'] as const).map(channel => ({
         event_id: event.id,
@@ -69,13 +76,17 @@ const queueNotices = async (organizationId: string, resourceId: string, notices:
         sent_at: channel === 'in_app' ? now : null
       }))
     )
+
     if (deliveryError) {
       await supabase.from('forge_notification_events').delete().eq('id', event.id)
       throw new Error('Unable to queue JSA notice deliveries: ' + deliveryError.message)
     }
+
     queued++
   }
-  return queued
+
+  
+return queued
 }
 
 /** Active members holding permissionKey whose scope covers the JSA. */
@@ -83,6 +94,7 @@ export const jsaPermissionHolders = async (organizationId: string, permissionKey
   const supabase = db()
   const { data: permissions } = await supabase.from('forge_permission_registry').select('id').eq('permission_key', permissionKey)
   const permissionIds = (permissions || []).map((row: any) => row.id)
+
   if (!permissionIds.length) return []
 
   const [{ data: assigned }, { data: overrides }] = await Promise.all([
@@ -91,11 +103,14 @@ export const jsaPermissionHolders = async (organizationId: string, permissionKey
     ),
     supabase.from('forge_user_permission_overrides').select('user_id').eq('organization_id', organizationId).in('permission_id', permissionIds).eq('override_state', 'allow')
   ])
+
   const { data: grants } = await selectInChunks<any>(
     (assigned || []).map((row: any) => row.role_id),
     chunk => supabase.from('forge_tenant_role_permissions').select('role_id').in('role_id', chunk).in('permission_id', permissionIds).eq('allowed', true).order('role_id').order('permission_id')
   )
+
   const roleIds = new Set<string>((grants || []).map((row: any) => row.role_id))
+
   const candidates = [
     ...(await activeMembers(organizationId, [
       ...new Set<string>([...(assigned || []).filter((row: any) => roleIds.has(row.role_id)), ...(overrides || [])].map((row: any) => row.user_id))
@@ -106,18 +121,24 @@ export const jsaPermissionHolders = async (organizationId: string, permissionKey
     candidates.map(async userId => {
       const access = await getEffectiveTenantAccess({ organizationId, userId })
       const grant = access.effective.find(item => item.permissionKey === permissionKey && item.allowed)
+
       if (!grant) return null
-      return (await jsaWithinScope({ organizationId, userId, scope: grant.scope, jsa })) ? userId : null
+      
+return (await jsaWithinScope({ organizationId, userId, scope: grant.scope, jsa })) ? userId : null
     })
   )
-  return checked.filter((id): id is string => Boolean(id))
+
+  
+return checked.filter((id): id is string => Boolean(id))
 }
 
 const usersOfPersonnel = async (organizationId: string, personnelIds: string[]) => {
   const { data } = await selectInChunks<any>(personnelIds, chunk =>
     db().from('forge_personnel').select('auth_user_id').eq('organization_id', organizationId).in('id', chunk)
   )
-  return (data || []).map((p: any) => p.auth_user_id).filter(Boolean) as string[]
+
+  
+return (data || []).map((p: any) => p.auth_user_id).filter(Boolean) as string[]
 }
 
 const STAGE_NEXT_PERMISSION: Record<string, string> = {
@@ -142,6 +163,7 @@ export type JsaNoticeInput = {
 export const notifyJsaEvent = async (actor: JsaActor, input: JsaNoticeInput) => {
   const { jsa } = input
   const org = actor.organizationId
+
   if (jsa.organization_id !== org) return 0
   const label = jsa.jsa_number + ' ' + jsa.title + ' (Rev ' + (jsa.revision_label ?? '') + ')'
   const link = '/jsas/' + jsa.id
@@ -149,8 +171,10 @@ export const notifyJsaEvent = async (actor: JsaActor, input: JsaNoticeInput) => 
   const key = (suffix: string) => 'jsa:' + jsa.id + ':' + jsa.row_version + ':' + suffix
 
   const nextStatus = input.toStatus || ''
+
   if (STAGE_NEXT_PERMISSION[nextStatus] && (input.event === 'submit' || input.event === 'resubmit' || input.event === 'review_decision' || input.event === 'reinstate')) {
     const holders = await jsaPermissionHolders(org, STAGE_NEXT_PERMISSION[nextStatus], jsa)
+
     for (const userId of holders) {
       notices.push({
         userId,
@@ -191,6 +215,7 @@ export const notifyJsaEvent = async (actor: JsaActor, input: JsaNoticeInput) => 
     // Employees assigned to the lineage must (re)acknowledge a new revision; a suspension stops field use.
     const rootId = jsa.parent_jsa_id || jsa.id
     const { data: assigned } = await db().from('forge_jsa_assignments').select('personnel_id').eq('organization_id', org).eq('root_jsa_id', rootId).eq('completion_status', 'assigned')
+
     for (const userId of await usersOfPersonnel(org, (assigned || []).map((a: any) => a.personnel_id))) {
       notices.push({
         userId,
@@ -220,5 +245,6 @@ export const notifyJsaEvent = async (actor: JsaActor, input: JsaNoticeInput) => 
   }
 
   if (!notices.length) return 0
-  return queueNotices(org, jsa.id, notices, actor.userId)
+  
+return queueNotices(org, jsa.id, notices, actor.userId)
 }

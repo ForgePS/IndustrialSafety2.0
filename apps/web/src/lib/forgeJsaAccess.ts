@@ -1,4 +1,5 @@
 import { createServiceRoleClient } from '@repo/supabase/server'
+
 import { getEffectiveTenantAccess } from '@/lib/forgeEffectiveAccess'
 import { jsaWithinScope } from '@/lib/forgeJsa'
 import { getTenantScopeAssignments } from '@/lib/forgeScope'
@@ -15,6 +16,7 @@ export type JsaActor = {
   organizationId: string
   userId: string
   email: string | null
+
   // permission key -> scope (own / assigned / location / division / organization) for every allowed permission
   permissions: Map<string, string | null>
 }
@@ -29,10 +31,12 @@ export const db = () => createServiceRoleClient() as any
 /** The signed-in user's actor in the active organization, or null when signed out or without an organization. */
 export const getJsaActor = async (): Promise<JsaActor | null> => {
   const context = await getTenantContext()
+
   if (!context.user || !context.activeOrganization) return null
 
   const access = await getEffectiveTenantAccess({ organizationId: context.activeOrganization.id, userId: context.user.id })
   const permissions = new Map<string, string | null>()
+
   for (const item of access.effective) if (item.allowed) permissions.set(item.permissionKey, (item as any).scope ?? null)
 
   return {
@@ -49,8 +53,10 @@ export const scopeOf = (actor: JsaActor, permissionKey: string) => actor.permiss
 /** Actor plus a required permission; null when either is missing. */
 export const requireJsaActor = async (permissionKey: string) => {
   const actor = await getJsaActor()
+
   if (!actor || !can(actor, permissionKey)) return null
-  return actor
+  
+return actor
 }
 
 /**
@@ -77,6 +83,7 @@ export const loadJsaForActor = async (actor: JsaActor, jsaId: string, permission
     scope: scopeOf(actor, permissionKey),
     jsa
   })
+
   if (!allowed) return fail('JSA not found.', 404)
 
   return { ok: true as const, jsa }
@@ -85,6 +92,7 @@ export const loadJsaForActor = async (actor: JsaActor, jsaId: string, permission
 /** Restricts a forge_jsas query to the rows the actor may see for permissionKey. */
 export const applyJsaScope = async (query: any, actor: JsaActor, permissionKey: string, prefix = '') => {
   const scope = scopeOf(actor, permissionKey)
+
   if (scope === 'organization') return query
 
   if (scope === 'location' || scope === 'division') {
@@ -92,8 +100,10 @@ export const applyJsaScope = async (query: any, actor: JsaActor, permissionKey: 
     const ids = scope === 'location' ? assignments.locationIds : assignments.divisionIds
     const column = scope === 'location' ? 'location_id' : 'division_id'
     const clauses = [prefix + 'created_by.eq.' + actor.userId]
+
     if (ids.length) clauses.push(prefix + column + '.in.(' + ids.join(',') + ')')
-    return query.or(clauses.join(','))
+    
+return query.or(clauses.join(','))
   }
 
   return query.eq(prefix + 'created_by', actor.userId)
@@ -105,12 +115,15 @@ export const isUuid = (value: unknown): value is string =>
 export const cleanText = (value: unknown, max = 4000) => {
   if (typeof value !== 'string') return null
   const cleaned = value.trim()
-  return cleaned ? cleaned.slice(0, max) : null
+
+  
+return cleaned ? cleaned.slice(0, max) : null
 }
 
 export const cleanList = (value: unknown, max = 4000) => {
   if (Array.isArray(value)) return cleanText(value.map(v => String(v ?? '').trim()).filter(Boolean).join('\n'), max)
-  return cleanText(value, max)
+  
+return cleanText(value, max)
 }
 
 /** The forge_personnel row of the signed-in user in this organization, if any. */
@@ -121,15 +134,20 @@ export const actorPersonnel = async (actor: JsaActor) => {
     .eq('organization_id', actor.organizationId)
     .eq('auth_user_id', actor.userId)
     .maybeSingle()
-  return data as { id: string; first_name: string | null; last_name: string | null; auth_user_id: string; location_id: string | null } | null
+
+  
+return data as { id: string; first_name: string | null; last_name: string | null; auth_user_id: string; location_id: string | null } | null
 }
 
 /** Checks that each id belongs to a row of `table` in the actor's organization. */
 export const sameTenant = async (actor: JsaActor, table: string, ids: (string | null | undefined)[]) => {
   const wanted = [...new Set(ids.filter((id): id is string => Boolean(id)))]
+
   if (!wanted.length) return true
   if (!wanted.every(isUuid)) return false
   const { data, error } = await db().from(table).select('id').eq('organization_id', actor.organizationId).in('id', wanted)
+
   if (error) return false
-  return (data || []).length === wanted.length
+  
+return (data || []).length === wanted.length
 }

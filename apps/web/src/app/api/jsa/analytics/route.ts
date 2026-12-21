@@ -4,7 +4,9 @@ import { getJsaDashboard } from '@/lib/forgeJsaManagement'
 /** GET: dashboard counts. Filters: locationId, departmentId, workAreaId, equipmentId, category, riskLevel, status, personnelId, from, to. */
 export const GET = jsaRoute(async ({ actor, url }) => {
   const q = (k: string) => url.searchParams.get(k)
-  return respond(
+
+  
+return respond(
     await getJsaDashboard(actor, {
       locationId: q('locationId'),
       departmentId: q('departmentId'),

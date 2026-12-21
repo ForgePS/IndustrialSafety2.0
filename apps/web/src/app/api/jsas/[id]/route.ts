@@ -12,8 +12,11 @@ const ARCHIVE_BY_STATUS: Record<string, string> = { rejected: 'archive_rejected'
 
 export const DELETE = jsaRoute<{ id: string }>(async ({ actor, params, url }) => {
   const loaded = await loadJsaWorkspace(actor, params.id)
+
   if (!loaded.ok) return respond(loaded)
   const key = ARCHIVE_BY_STATUS[loaded.jsa.status]
+
   if (!key) return respond({ ok: false, status: 409, error: 'Only rejected, retired or superseded revisions can be archived. Retire an active revision first.' })
-  return respond(await transitionJsaLifecycle(actor, params.id, key, { comment: url.searchParams.get('reason'), expectedRowVersion: loaded.jsa.row_version }))
+  
+return respond(await transitionJsaLifecycle(actor, params.id, key, { comment: url.searchParams.get('reason'), expectedRowVersion: loaded.jsa.row_version }))
 })

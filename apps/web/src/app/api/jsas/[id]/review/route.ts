@@ -7,6 +7,8 @@ import { loadJsaWorkspace, recordJsaReviewDecision } from '@/lib/forgeJsaManagem
  */
 export const POST = jsaRoute<{ id: string }>(async ({ actor, params, body }) => {
   const loaded = await loadJsaWorkspace(actor, params.id)
+
   if (!loaded.ok) return respond(loaded)
-  return respond(await recordJsaReviewDecision(actor, params.id, { ...body, stage: body.stage || loaded.jsa.status }))
+  
+return respond(await recordJsaReviewDecision(actor, params.id, { ...body, stage: body.stage || loaded.jsa.status }))
 })
