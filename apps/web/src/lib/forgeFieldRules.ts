@@ -1,3 +1,5 @@
+import { fieldFormHrefFor } from './forgeFieldFormsRules.ts'
+
 /**
  * Field slice F1 (docs/PORT_F1_FIELD_SHELL.md): the rules of the Field app's frame, Home and My Work. Pure, so the
  * tests can load them without a server.
@@ -46,11 +48,11 @@ export const FIELD_QUICK_ACTIONS: FieldLink[] = [
   { key: 'scan', label: 'Scan a QR code', description: 'Equipment, location or form', href: '/field/scan', moduleRoute: null },
   { key: 'inspect', label: 'Inspections', description: 'Start, continue or review', href: '/field/inspections', moduleRoute: '/inspections', permission: 'inspections.view' },
   { key: 'actions', label: 'My corrective actions', href: '/field/actions', moduleRoute: '/corrective-actions', permission: 'corrective_actions.view' },
-  { key: 'loto', label: 'LOTO', description: 'Procedures and lockouts', href: '/loto', moduleRoute: '/loto' },
-  { key: 'jsa', label: 'JSAs', href: '/jsas', moduleRoute: '/jsas' },
-  { key: 'forms', label: 'Forms', description: 'Fill out a form', href: '/forms', moduleRoute: '/forms', permission: 'forms.submit' },
-  { key: 'training', label: 'My training', href: '/my-training', moduleRoute: '/my-training' },
-  { key: 'permits', label: 'Permits', href: '/permits', moduleRoute: '/permits' },
+  { key: 'loto', label: 'LOTO', description: 'Procedures and lockouts', href: '/field/loto', moduleRoute: '/loto', permission: 'loto.view' },
+  { key: 'jsa', label: 'JSAs', description: 'Read, sign, stop work', href: '/field/jsa', moduleRoute: '/jsas' },
+  { key: 'forms', label: 'Forms', description: 'Fill out a form', href: '/field/forms', moduleRoute: '/forms', permission: 'forms.submit' },
+  { key: 'training', label: 'My training', href: '/field/training', moduleRoute: '/my-training', permission: 'my_training.view' },
+  { key: 'permits', label: 'Permits', description: "Today's work permits", href: '/field/permits', moduleRoute: '/permits' },
   { key: 'sanitation', label: 'Sanitation', href: '/sanitation', moduleRoute: '/sanitation' },
   { key: 'sds', label: 'SDS / chemicals', href: '/chemicals', moduleRoute: '/chemicals' },
   { key: 'supplies', label: 'Safety supplies', href: '/supplies', moduleRoute: '/supplies', permission: 'supplies.request' },
@@ -275,10 +277,15 @@ export const fieldScanActions = <A extends FieldScanAction>(
 ): A[] => {
   const mayOpenAssets = view.moduleRoutes.has('/assets') && view.permissions.has('assets_equipment.view')
 
+  // F5: a form QR code or a form linked to the code opens the Field form screen.
+  const mayFillForms = view.moduleRoutes.has('/forms') && view.permissions.has('forms.submit')
+
   const rewritten = actions.map(action =>
     action.id === 'open_record' && target.type === 'asset' && mayOpenAssets
       ? { ...action, label: 'Equipment details', description: 'Status, inspections, open issues and service history.', href: fieldEquipmentPath(target.id) }
-      : action
+      : action.id === 'fill_form' && action.href && mayFillForms
+        ? { ...action, description: 'Opens the form here.', href: fieldFormHrefFor(action.href) }
+        : action
   )
 
   if (target.type === 'location' && target.locationId) {

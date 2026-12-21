@@ -26,6 +26,7 @@ import {
   type FieldAccessView,
   type WorkItem
 } from '@/lib/forgeFieldRules'
+import { fieldFormPath, fieldSubmissionPath, fieldTrainingPath } from '@/lib/forgeFieldFormsRules'
 import { listMyFormAssignments } from '@/lib/forgeFormAssignments'
 import { unreadCount } from '@/lib/forgeNotifications'
 import { getTenantScopeAssignments } from '@/lib/forgeScope'
@@ -242,7 +243,7 @@ export const loadMyWork = cache(async (session: FieldSession) => {
           title: row.forge_training_courses?.title || 'Training',
           detail: row.forge_training_courses?.course_code || null,
           due: dueDay(row.due_date),
-          href: `/my-training/${row.id}`,
+          href: fieldTrainingPath(row.id),
           locationId: null,
           locationName: null
         })
@@ -261,7 +262,7 @@ export const loadMyWork = cache(async (session: FieldSession) => {
           title: item.templateTitle,
           detail: item.draftSubmissionId ? 'Draft started' : item.note,
           due: dueDay(item.dueDate),
-          href: item.draftSubmissionId ? `/forms/submissions/${item.draftSubmissionId}/edit` : `/forms/fill/${item.templateId}?assignment=${item.id}`,
+          href: item.draftSubmissionId ? fieldSubmissionPath(item.draftSubmissionId) : fieldFormPath(item.templateId, item.id),
           locationId: null,
           locationName: null
         })
@@ -290,7 +291,7 @@ export const loadMyWork = cache(async (session: FieldSession) => {
         title: execution?.forge_jsas?.title || 'JSA',
         detail: [execution?.execution_number, 'Your sign-off is needed'].filter(Boolean).join(' · '),
         due: dueDay(execution?.started_at),
-        href: `/jsas/${execution?.jsa_id}/executions/${execution?.id}`,
+        href: `/field/jsa/${execution?.id}`,
         locationId: execution?.location_id || null,
         locationName: execution?.locations?.name || null
       }
