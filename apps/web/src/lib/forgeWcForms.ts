@@ -128,7 +128,7 @@ export const renderWcCaseFormPdf = async (organizationId: string, form: any) => 
 
   if (!file) throw new Error('The form template is missing.')
 
-  const signaturePng = form.status !== 'draft' && form.signature_path ? await download(form.signature_path) : null
+  const signature = form.status !== 'draft' && form.signature_path ? await download(form.signature_path) : null
 
   const values = printedValues(form.form_key, form.field_data || {}, {
     name: form.status !== 'draft' ? form.signer_name : null,
@@ -140,7 +140,7 @@ export const renderWcCaseFormPdf = async (organizationId: string, form: any) => 
     templateBytes: file.bytes,
     layout: layoutFor(form.form_key, file.template.layout),
     values,
-    signaturePng
+    signature
   })
 }
 
