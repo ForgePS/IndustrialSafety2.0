@@ -113,6 +113,7 @@ If PRM never used the form in 1.0, skip steps 2 to 5 and create it in 2.0 from [
   "defaultRole": "employee",
   "oshaUnplaced": { "pending": "skip", "recordable": "skip", "notRecordable": "skip" },
   "scanUnplaced": "wait",
+  "scanForms": { "<1.0 QR id>": "<1.0 form id>" },
   "scanEmployeeReturnToService": false,
   "equipmentTypes": { "Forklift": "forklift", "Pump": "equipment" }
 }
@@ -125,6 +126,7 @@ If PRM never used the form in 1.0, skip steps 2 to 5 and create it in 2.0 from [
   - `wait`: not copied. Plan and verify print it under *NEEDS A DECISION*, and `switch --module scan` is refused. Copying what it points at first, then `apply` again, copies it.
   - `leave`: not copied, with a note. Its sticker stops working when scan is switched.
   - `location`: copied as a scan-menu QR on the location of its site (the QR's, or its target's), with a note. Its sticker then opens that location's menu: report an issue and history, but not the equipment's own actions.
+- **scanForms** (optional): puts a sticker on a form, by 1.0 QR id and 1.0 form id, when what it opens in 1.0 has no place in 2.0 (a document, the emergency text sign-up). In 2.0 it opens that form for anyone who enters an employee number. This is the company's decision, because the sticker then does something else than in 1.0.
 
   This is the company's decision. Inactive and lost QRs 2.0 has no place for are only noted, under `wait` and `leave`.
 - **scanEmployeeReturnToService** (optional, default `false`): 1.0 let anyone who entered a valid employee number return equipment to service. 2.0 makes that a setting on each QR, off by default. `true` keeps 1.0's behaviour on every copied QR that allows return to service. This is the company's decision too.
@@ -248,7 +250,7 @@ Each placed case gets a note saying how. What's still unplaced follows the mappi
 - **Stickers keep working.** 1.0 kept only the sha256 of a sticker's token, and the copy keeps it on the QR (`legacy_token_hash`). 2.0's scan page takes a token that isn't one of 2.0's, finds the copied QR by that hash and opens it, and the in-app scanner reads 1.0 sticker links too. Two conditions: the QR is active in 2.0, and 1.0 sends `/scan/<token>` to 2.0's `/v2/scan/<token>` (and a supply request station's `/safety-supplies/request/q/<token>` to `/v2/scan/<token>?next=supply-request`) once scan is switched ([DEPLOY_2X_PRODUCTION_PLAN.md](DEPLOY_2X_PRODUCTION_PLAN.md), "Needed in 1.0"). Nothing is reprinted. The sealed copy of the token that 1.0 kept for reprinting isn't read.
 - **What a QR points at:**
   - a site becomes its location;
-  - a form becomes the copied form;
+  - a form becomes the copied form. So does a QR with no target whose settings name a form (`formDefinitionId`), as 1.0's scan page reads it. Its sticker opens `/scan/<token>/form`, where an employee number is enough to fill in and sign the form; with 1.0's "open the form directly" (`formOnly`) it offers nothing else;
   - equipment (`EQUIPMENT`, `MACHINE`, `TOOL`) becomes the copied asset, and a vehicle the copied fleet vehicle;
   - a LOTO procedure becomes a scan-menu QR on the copied procedure's asset: the sticker opens that equipment's menu, where **View LOTO** shows its approved procedures. A QR on a procedure that isn't approved in 2.0 gets a note. A LOTO sticker kept in 1.0 without a target, whose settings still name its procedure (`lotoProcedureId`), is read as a QR on that procedure, as 1.0's scan page reads it;
   - a LOTO procedure **deleted (archived) in 1.0** whose sticker is still active: 1.0's scan page goes on opening that procedure on scan, signed in or not (its LOTO page doesn't look at `archived_at`, and deleting a procedure in 1.0 keeps its energy sources and steps), with its status and "Report a problem". The `loto` module copies such a procedure, and only such a one, as a **retired** 2.0 procedure (`retirement_reason` says why), on its equipment's asset, or on an asset made for it (retired too when 1.0 deleted the equipment). Its QR points at that procedure (2.0 target `loto_procedure`): the sticker opens it at once at `/q/<token>/loto`, with its status, "Back to actions" and "Report a problem", without a sign-in;

@@ -664,6 +664,10 @@ order by t.at;
 --   J7 Clearing jams on the manual bag sewing line ......... retired
 --   J8 Changing rubber rolls on paddy huskers .............. draft
 -- =============================================================================
+-- Historical demo states are loaded directly, not through the JSA lifecycle gates
+-- (site validation, signed approvals, briefing authorization). See 20270201100000_jsa_management_module.sql.
+select set_config('forge.jsa_lifecycle_bypass', 'on', false);
+
 insert into public.forge_jsas (
   id, organization_id, jsa_number, title, description, location_id, division_id, work_area,
   job_title, task_name, status, version, parent_jsa_id, risk_matrix_id, risk_matrix_version,
@@ -1141,6 +1145,8 @@ where organization_id = '20000000-0000-4000-8000-000000000100' and execution_num
 group by 1, 2
 on conflict (organization_id, execution_year)
 do update set next_value = greatest(public.forge_jsa_execution_sequences.next_value, excluded.next_value);
+
+select set_config('forge.jsa_lifecycle_bypass', 'off', false);
 
 -- ---------------------------------------------------------------------------
 -- Clean up session helpers.

@@ -263,3 +263,21 @@ test('1.0 stickers copied from 1.0: one LOTO procedure, or nothing', () => {
   assert.deepEqual(ids(rules.scanMenuForViewer(menu({ targetType: 'unassigned', accessMode: 'signed_in', config }), anonymous, 'signed_in', config)), ['report_issue'])
   assert.equal(rules.scanMenuForViewer(menu({ targetType: 'unassigned', accessMode: 'signed_in', config }), anonymous, 'signed_in', config)[0].locked, 'sign_in', 'a sign-in sticker asks for a sign-in, as 1.0 did')
 })
+
+test("a form's own sticker: an employee number is enough, and formOnly offers nothing else", () => {
+  const form = (config, employeeFill = true) => menu({ targetType: 'form', targetId: F1, config: rules.parseQrActionConfig(config), forms: [{ id: F1, title: 'LOTO policy', employeeFill }] })
+  const config = rules.parseQrActionConfig({})
+  const view = (actions, viewer) => rules.scanMenuForViewer(actions, viewer, 'employee_number', config).filter(action => action.id === 'fill_form')[0]
+
+  assert.deepEqual(ids(form({ formOnly: true })), ['fill_form'])
+  assert.deepEqual(ids(form({})), ['report_issue', 'fill_form'])
+  assert.equal(view(form({}), anonymous).locked, 'identify')
+  assert.equal(view(form({}), employee).href, `/scan/${TOKEN}/form`)
+  assert.equal(view(form({}), user('forms.submit')).href, `/forms/fill/${F1}`, 'someone who may fill forms in Forge does it there')
+  assert.equal(view(form({}), { ...user(), personnelId: T1 }).href, `/scan/${TOKEN}/form`)
+  assert.equal(view(form({}), user()), undefined)
+
+  // A form that needs Forge (photos), and a form linked to equipment, still ask for a sign-in.
+  assert.equal(view(form({}, false), anonymous).locked, 'sign_in')
+  assert.equal(view(menu({ forms: [{ id: F1, title: 'Pre-use' }] }), employee).locked, 'sign_in')
+})
