@@ -327,6 +327,52 @@ export const isSignatureAnswerPresent = (value: unknown) => {
 export const isDeferredSignatureField = (field: FormField) =>
   field.type === 'signature' && (field.signatory === 'supervisor' || field.signatory === 'ehs_director')
 
+/** 1.0 signatoryNameKind: a "Supervisor Printed Name", not an "Employee and supervisor name". */
+const isSignerNameField = (field: FormField) => {
+  const words = `${blob(field.label)} ${blob(field.id)}`
+
+  return field.type === 'text' && /\b(name|print(ed)?)\b/.test(words) && !/\bemployee\b/.test(words)
+}
+
+/**
+ * The printed name and date fields that go with each supervisor or EHS Director signature (1.0 form-signatory.ts
+ * signerOnlyFieldIds): a name or date labelled for that signer, and a plain date right after their signature. Whoever
+ * signs fills them in, never the employee. Keyed by the signature field's id.
+ */
+export const signerCompanionFields = (fields: FormField[]): Map<string, FormField[]> => {
+  const companions = new Map<string, FormField[]>()
+  const signatures = fields.filter(isDeferredSignatureField)
+
+  for (const [index, field] of fields.entries()) {
+    if (field.type !== 'date' && !isSignerNameField(field)) continue
+
+    const previous = fields[index - 1]
+    const signatory = inferSignatory(field)
+
+    const signature =
+      field.type === 'date' && previous && isDeferredSignatureField(previous)
+        ? previous
+        : signatory === 'any'
+          ? null
+          : signatures.find(item => item.signatory === signatory)
+
+    if (signature) companions.set(signature.id, [...(companions.get(signature.id) || []), field])
+  }
+
+  return companions
+}
+
+/** Ids of the name and date fields only a supervisor or EHS Director fills in. */
+export const signerOnlyFieldIds = (fields: FormField[]) => new Set([...signerCompanionFields(fields).values()].flat().map(field => field.id))
+
+/** The answers a signer's name and date fields get when they sign: only empty ones, so nothing typed is replaced. */
+export const signerCompanionAnswers = (fields: FormField[], answers: Record<string, unknown>, signatureFieldId: string, signer: { name: string; date: string }) =>
+  Object.fromEntries(
+    (signerCompanionFields(fields).get(signatureFieldId) || [])
+      .filter(field => String(answers[field.id] ?? '').trim() === '')
+      .map(field => [field.id, field.type === 'date' ? signer.date : signer.name])
+  )
+
 /**
  * The users on the employee side of a submission, who may not also give its supervisor signature: the user linked
  * to the person the form is about (subjectUserId), and anyone who signed one of its own (not deferred) signatures.

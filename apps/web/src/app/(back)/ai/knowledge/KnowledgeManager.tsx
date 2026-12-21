@@ -179,7 +179,7 @@ const KnowledgeManager = ({ sources, versions }: { sources: Source[]; versions: 
           ? 'Uploaded version ' + result.version + ', but indexing failed: ' + result.indexError
           : 'Uploaded version ' + result.version + (result.index ? ' and indexed ' + result.index.chunkCount + ' chunk(s).' : '.')
       )
-      window.location.assign('/ai/knowledge?source=' + result.sourceId)
+      window.location.assign(appPath('/ai/knowledge?source=' + result.sourceId))
     } finally {
       setUploading(false)
       if (fileInput.current) fileInput.current.value = ''

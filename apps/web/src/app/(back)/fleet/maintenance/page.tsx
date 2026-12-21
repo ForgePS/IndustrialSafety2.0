@@ -6,6 +6,7 @@ import { Card } from '@repo/ui/components/ui/card'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@repo/ui/components/ui/table'
 
 import { FleetPageHeader, MaintenanceDueBadge, allowedKeys } from '@/components/fleet/MaintenanceBadges'
+import { appPath } from '@/lib/appPath'
 import { loadFleetSettings, vehicleScopeFilter } from '@/lib/forgeFleetAccess'
 import { listMaintenance } from '@/lib/forgeFleetMaintenance'
 import { MAINTENANCE_DUE_FILTERS, MAINTENANCE_DUE_LABELS, MAINTENANCE_STATUSES, MAINTENANCE_STATUS_LABELS, centsToDollars } from '@/lib/forgeFleetMaintenanceRules'
@@ -64,7 +65,7 @@ const MaintenancePage = async ({ searchParams }: { searchParams: Promise<{ vehic
         }
       />
 
-      <form className='flex flex-wrap items-end gap-3' action='/fleet/maintenance'>
+      <form className='flex flex-wrap items-end gap-3' action={appPath('/fleet/maintenance')}>
         <label className='flex flex-col gap-1 text-xs'>
           Vehicle
           <select name='vehicle' defaultValue={vehicleId || ''} className={SELECT} aria-label='Vehicle'>

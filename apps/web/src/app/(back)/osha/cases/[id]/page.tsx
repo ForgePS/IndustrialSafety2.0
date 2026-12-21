@@ -10,6 +10,8 @@ import { oshaRecordWithinScope } from '@/lib/forgeOsha'
 import { OSHA_RECORDABILITY_LABELS } from '@/lib/forgeOshaRules'
 import type { OshaRecordability } from '@/lib/forgeOshaRules'
 import { requireTenantPermission } from '@/lib/forgeTenantAuth'
+import RecordLabelButton from '@/components/printing/RecordLabelButton'
+import { OSHA_DEFAULTS, oshaCaseLabel } from '@/lib/forgeModuleLabels'
 
 export const metadata: Metadata = { title: 'OSHA Case' }
 
@@ -72,6 +74,15 @@ const OshaCasePage = async ({ params }: { params: Promise<{ id: string }> }) => 
           </p>
         ) : null}
         {record.status === 'voided' ? <p className='text-destructive mt-2'>Voided: {record.void_reason}</p> : null}
+        <div className='mt-3'>
+          <RecordLabelButton
+            module='osha'
+            recordType='osha_case'
+            items={[oshaCaseLabel(record, { establishment: record.locations?.name })]}
+            defaultIncluded={OSHA_DEFAULTS}
+            note='The employee’s name is never printed.'
+          />
+        </div>
       </div>
 
       <OshaCaseEditor

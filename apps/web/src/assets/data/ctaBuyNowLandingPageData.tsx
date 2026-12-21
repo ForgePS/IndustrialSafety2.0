@@ -9,6 +9,9 @@ import Trans from '@repo/i18n/Trans'
 // SVG Imports
 import Logo from '@/assets/svg/Logo'
 
+// Util Imports
+import { appPath } from '@/lib/appPath'
+
 const data = {
   logo: <Logo className='text-primary text-5xl' />,
   content: (
@@ -38,7 +41,7 @@ const data = {
   ),
   image: (
     <img
-      src='/images/blocks/cta/cta-banner.png'
+      src={appPath('/images/blocks/cta/cta-banner.png')}
       alt='CTA Banner'
       className='lg:-block-end-9 max-lg:-mbe-9 lg:absolute lg:end-0'
     />

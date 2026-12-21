@@ -4,6 +4,8 @@ import { useMutation } from '@tanstack/react-query'
 
 import { useSignOut as useSupabaseSignOut } from '@repo/supabase/hooks'
 
+import { appPath } from '@/lib/appPath'
+
 const cognito = process.env.NEXT_PUBLIC_FORGE_AUTH_PROVIDER === 'cognito'
 
 /**
@@ -21,7 +23,7 @@ export const useSignOut = () => {
 
       // 1.0 clears its session cookie even when this fails, so leave regardless.
       await fetch(logoutUrl, { method: 'POST', credentials: 'include' }).catch(() => null)
-      window.location.assign(process.env.NEXT_PUBLIC_FORGE_PLATFORM_LOGIN_URL || '/')
+      window.location.assign(process.env.NEXT_PUBLIC_FORGE_PLATFORM_LOGIN_URL || appPath('/'))
     }
   })
 

@@ -175,7 +175,7 @@ const PhotoInput = ({
           {ids.map(id => (
             <div key={id} className='flex flex-col items-start gap-1' data-form-photo={id}>
               {/* eslint-disable-next-line @next/next/no-img-element */}
-              <img src={formPhotoUrl(id)} alt={`${field.label} photo`} className='h-24 w-24 rounded border object-cover' />
+              <img src={appPath(formPhotoUrl(id))} alt={`${field.label} photo`} className='h-24 w-24 rounded border object-cover' />
               <Button type='button' size='sm' variant='outline' onClick={() => onChange(ids.filter(item => item !== id))}>
                 Remove
               </Button>
@@ -224,9 +224,9 @@ const ReadOnlyValue = ({ field, answers }: { field: FormField; answers: Record<s
     return (
       <div className='flex flex-wrap gap-3'>
         {ids.map(id => (
-          <a key={id} href={formPhotoUrl(id)} target='_blank' rel='noreferrer' data-form-photo={id}>
+          <a key={id} href={appPath(formPhotoUrl(id))} target='_blank' rel='noreferrer' data-form-photo={id}>
             {/* eslint-disable-next-line @next/next/no-img-element */}
-            <img src={formPhotoUrl(id)} alt={`${field.label} photo`} className='h-24 w-24 rounded border object-cover' />
+            <img src={appPath(formPhotoUrl(id))} alt={`${field.label} photo`} className='h-24 w-24 rounded border object-cover' />
           </a>
         ))}
       </div>

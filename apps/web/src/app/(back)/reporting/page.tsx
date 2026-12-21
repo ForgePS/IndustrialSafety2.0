@@ -4,6 +4,7 @@ import { TbReportAnalytics } from 'react-icons/tb'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@repo/ui/components/ui/card'
 
 import ReportingTabs from '@/components/reporting/ReportingTabs'
+import { appPath } from '@/lib/appPath'
 import { reportsFor } from '@/lib/forgeReportRun'
 import { requireTenantPermission } from '@/lib/forgeTenantAuth'
 
@@ -34,7 +35,7 @@ const ReportingPage = async ({ searchParams }: { searchParams: Promise<Record<st
         <p className='text-textSecondary mt-2'>Run a report, filter and group it, then download it or save it to run again or send on a schedule.</p>
       </div>
       <ReportingTabs current='library' />
-      <form method='get' action='/reporting' className='flex gap-2'>
+      <form method='get' action={appPath('/reporting')} className='flex gap-2'>
         <input
           type='search'
           name='q'
