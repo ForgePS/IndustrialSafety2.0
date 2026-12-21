@@ -304,7 +304,9 @@ How references are handled:
    review decisions and publishes, the same way `jsa-management-db.cjs` does. The suites assert the
    gates: no execution before field authorization, no work before briefing authorization, no bare
    approve, and one open revision per lineage. They are still not in CI. The DB suites pass against
-   a seeded Aurora-shaped database; the specs have not been run in a browser yet.
+   a seeded Aurora-shaped database; the specs have not been run in a browser yet. The Field F4 tests
+   (`field-f4-safety-db.cjs`, `field-f4-safety.spec.cjs`) use the same helper for their JSA fixture
+   instead of the lifecycle bypass, and authorize the run before it goes active.
 6. **Not verified in this sprint:**
    - Supabase `db reset` with seeds (no Docker in the build environment)
    - `next build`
