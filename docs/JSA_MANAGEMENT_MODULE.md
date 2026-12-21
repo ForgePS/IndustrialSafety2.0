@@ -297,12 +297,27 @@ How references are handled:
    - every applicability note
 4. **Master register layout.** The Excel register's column layout is assumed. Align it with
    `Forge_Rice_JSA_Master_Register.xlsx` once that file is available.
-5. **Older NX02 specs.** The NX02 JSA e2e specs (`nx02h`, `nx02r`) and `nx02*-db` tests assume the
-   old submit → in_review flow and ungated executions. They are not in CI but need updating to the
-   new site-validation flow.
+5. **Older NX02 specs.** Updated to the site-validation flow. The `nx02*-db` suites and the
+   `nx02h`/`nx02r` JSA specs now reach approved/active JSAs through
+   `apps/web/tests/nx02-jsa-flow.cjs`. That helper submits to site validation, records the signed
+   review decisions and publishes, the same way `jsa-management-db.cjs` does. The suites assert the
+   gates: no execution before field authorization, no work before briefing authorization, no bare
+   approve, and one open revision per lineage. They are still not in CI. The DB suites pass against
+   a seeded Aurora-shaped database; the specs have not been run in a browser yet.
 6. **Not verified in this sprint:**
    - Supabase `db reset` with seeds (no Docker in the build environment)
    - `next build`
    - Playwright browser runs
 7. **ESLint.** ESLint is not enforced in CI; the new files follow the existing style after
    `eslint --fix`.
+8. **Database gate gaps (service-role writes).** The lifecycle guard gates only moves into
+   `supervisor_review`, `safety_manager_review`, `approved` (from safety manager review) and
+   `active`. With the service role and no bypass flag:
+   - a draft can be set to `validation_status = 'validated'`, moved to `suspended`, then
+     `approved`, then `active`, and ends up authorized for field use without steps, validation or
+     signatures;
+   - the raw `forge_perform_jsa_version_transition` RPC moves a revision between review stages
+     without a signed approval. Final approval still requires both signatures.
+
+   Authenticated users only have SELECT on `forge_jsas`, so this matters for server code, not for
+   end users directly.
