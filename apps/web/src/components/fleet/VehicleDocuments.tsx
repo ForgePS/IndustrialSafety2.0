@@ -100,7 +100,7 @@ const VehicleDocuments = ({
             {documents.map(document => (
               <li key={document.id} className='flex flex-wrap items-center justify-between gap-2 py-2' data-document={document.fileName}>
                 <div>
-                  <a className='text-primary font-semibold hover:underline' href={`/fleet/vehicles/${vehicleId}/documents/${document.id}`}>
+                  <a className='text-primary font-semibold hover:underline' href={appPath(`/fleet/vehicles/${vehicleId}/documents/${document.id}`)}>
                     {document.title || document.fileName}
                   </a>
                   <div className='text-textSecondary text-xs'>

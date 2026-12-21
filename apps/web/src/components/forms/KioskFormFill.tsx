@@ -9,14 +9,16 @@ import FormRenderer from '@/components/forms/FormRenderer'
 import type { KioskSubmitResult } from '@/lib/forgeFormKiosk'
 import type { FormSchema } from '@/lib/forgeFormRules'
 
-/** Fills and submits a kiosk form. Supervisor signatures show as "signed later" and are not drawn here. */
+/** Fills and submits a kiosk form, or a form from its own QR sticker. Supervisor signatures show as "signed later" and are not drawn here. */
 const KioskFormFill = ({
-  token,
+  doneHref,
   schema,
   employeeName,
   submit
 }: {
-  token: string
+
+  /** Where "Done" goes after the form is saved. */
+  doneHref: string
   schema: FormSchema
   employeeName: string
   submit: (answers: Record<string, unknown>) => Promise<KioskSubmitResult>
@@ -80,7 +82,7 @@ const KioskFormFill = ({
           </div>
         </div>
         <Button size='lg' asChild>
-          <Link href={`/training-portal/${token}`}>Done</Link>
+          <Link href={doneHref}>Done</Link>
         </Button>
       </div>
     )

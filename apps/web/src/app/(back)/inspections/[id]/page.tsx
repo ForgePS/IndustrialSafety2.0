@@ -3,6 +3,7 @@ import type { Metadata } from 'next'
 import { Badge } from '@repo/ui/components/ui/badge'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@repo/ui/components/ui/card'
 import { createServiceRoleClient } from '@repo/supabase/server'
+
 import InspectionChecklist from '../InspectionChecklist'
 import InspectionFindings from '../InspectionFindings'
 import InspectionRecordForm from '../InspectionRecordForm'
@@ -17,6 +18,8 @@ import { requireTenantPermission } from '@/lib/forgeTenantAuth'
 import { loadScanInspectionOrigin } from '@/lib/forgeScanInspections'
 import { scanInspectionOriginLabel } from '@/lib/forgeScanInspectionRules'
 import ForgeAiContextButton from '@/components/forge-ai/ForgeAiContextButton'
+import RecordLabelButton, { pageLink } from '@/components/printing/RecordLabelButton'
+import { INSPECTION_DEFAULTS, inspectionLabel } from '@/lib/forgeModuleLabels'
 
 export const metadata: Metadata = { title: 'Inspection' }
 
@@ -151,13 +154,26 @@ const InspectionDetailPage = async ({ params }: { params: Promise<{ id: string }
             </p>
           ) : null}
         </div>
-        {canUseAi ? (
-          <ForgeAiContextButton
-            contextType='inspection'
-            recordId={inspection.id}
-            recordLabel={inspection.inspection_number}
+        <div className='flex flex-wrap gap-2'>
+          {canUseAi ? (
+            <ForgeAiContextButton
+              contextType='inspection'
+              recordId={inspection.id}
+              recordLabel={inspection.inspection_number}
+            />
+          ) : null}
+          <RecordLabelButton
+            module='inspections'
+            recordType='inspection'
+            items={[
+              inspectionLabel(
+                { ...inspection, status: statusLabels[inspection.status] || inspection.status, template_name_snapshot: inspection.template_name_snapshot || inspection.forge_inspection_templates?.name },
+                { location: inspection.locations?.name, url: pageLink('/inspections/' + inspection.id) }
+              )
+            ]}
+            defaultIncluded={INSPECTION_DEFAULTS}
           />
-        ) : null}
+        </div>
       </div>
 
       {inspection.status === 'returned' && inspection.return_reason ? (

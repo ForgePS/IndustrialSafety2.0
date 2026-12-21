@@ -83,6 +83,22 @@ export const JobStatusBadge = ({ status, label }: { status: string; label: strin
   </Badge>
 )
 
+const BATCH_STATUS: Record<string, { label: string; className: string }> = {
+  QUEUED: { label: 'Waiting', className: 'bg-primary/15 text-primary' },
+  PRINTING: { label: 'Printing', className: 'bg-primary/15 text-primary' },
+  COMPLETED: { label: 'Printed', className: 'bg-success/20 text-success' },
+  PARTIAL: { label: 'Partly printed', className: 'bg-amber-100 text-amber-800 dark:bg-amber-900/40 dark:text-amber-200' },
+  FAILED: { label: 'Failed', className: 'bg-destructive text-destructive-foreground' },
+  CANCELLED: { label: 'Cancelled', className: 'bg-muted text-textSecondary' }
+}
+
+/** Slice 32c: a print batch's status. */
+export const BatchStatusBadge = ({ status }: { status: string }) => (
+  <Badge size='sm' className={BATCH_STATUS[status]?.className || 'bg-primary/15 text-primary'} data-batch-status={status}>
+    {BATCH_STATUS[status]?.label || status}
+  </Badge>
+)
+
 export const OnlineBadge = ({ online, label }: { online: boolean; label?: string }) => (
   <Badge size='sm' className={online ? 'bg-success/20 text-success' : 'bg-muted text-textSecondary'} data-online={online ? 'yes' : 'no'}>
     {label || (online ? 'Online' : 'Offline')}

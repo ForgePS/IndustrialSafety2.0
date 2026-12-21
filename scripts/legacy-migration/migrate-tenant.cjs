@@ -4010,6 +4010,13 @@ const buildPlan = ({ source, target, mapping, runId, operator, today }) => {
 
   let lotoQrs = 0
 
+  // Stickers the mapping file puts on a form (scanForms): what they open in 1.0 has no place in 2.0.
+  const scanForms = mapping.scanForms || {}
+
+  for (const id of Object.keys(scanForms)) {
+    if (!source.scanQrs.some(row => String(row.id) === id)) problem('scan', 'qr_links', id, `scanForms names a QR code (${id}) that isn't one of this 1.0 company's.`, { needs_decision: true })
+  }
+
   for (const row of source.scanQrs) {
     counts.scan.source += 1
     const done = existing('qr_links', row.id, 'forge_qr_codes')
@@ -4031,8 +4038,9 @@ const buildPlan = ({ source, target, mapping, runId, operator, today }) => {
     }
 
     // What it points at, in 2.0: the copy of its 1.0 target, else why there's none. A LOTO sticker kept without a
-    // target opens the procedure its settings name, in 1.0 and here.
-    const pointsAt = map.scanEffectiveTarget(row)
+    // target opens the procedure its settings name, in 1.0 and here, and one with a form opens that form.
+    const chosenForm = map.text(scanForms[row.id])
+    const pointsAt = chosenForm ? { type: 'FORM', id: chosenForm } : map.scanEffectiveTarget(row)
     const found = map.scanPlacement(pointsAt.type, pointsAt.id)
     const targetRow = source.scanTargets.get(`${scanTargetTable(row)}|${pointsAt.id}`)
     const siteId = map.text(row.site_id) || map.text(targetRow?.site_id)
@@ -4138,7 +4146,14 @@ const buildPlan = ({ source, target, mapping, runId, operator, today }) => {
     const lotoLinked = map.scanLotoProcedureId(row.action_config) || (pointsAt.type === 'LOTO_PROCEDURE' ? pointsAt.id : '')
     const lotoHere = lotoLinked ? existing('industrial_loto_procedures', lotoLinked, 'forge_loto_procedures') : null
     const lotoCopied = Boolean(lotoHere) && ((place.type === 'asset' && lotoAsset.get(lotoHere) === place.id) || (place.type === 'loto_procedure' && place.id === lotoHere))
-    const { config, notes } = map.mapScanConfig(row.action_config, { employeeReturnToService: mapping.scanEmployeeReturnToService === true, lotoCopied })
+    const { config, notes } = map.mapScanConfig(row.action_config, { employeeReturnToService: mapping.scanEmployeeReturnToService === true, lotoCopied, formCopied: place.type === 'form' })
+
+    if (chosenForm && place.type === 'form') {
+      // Signing a form takes an employee number, and that's all the sticker is for now.
+      accessMode = 'employee_number'
+      config.formOnly = true
+      notes.push('it opens the form the mapping file names (scanForms), not what it opened in 1.0.')
+    }
 
     notes.push(...stationNotes)
     if (place.type === 'loto_procedure') notes.push("its LOTO procedure was deleted in 1.0, where the sticker still opens it: it's retired in 2.0, and the sticker opens it, as in 1.0.")

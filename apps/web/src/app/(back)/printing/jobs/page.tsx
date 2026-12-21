@@ -1,10 +1,10 @@
 import type { Metadata } from 'next'
 import Link from 'next/link'
 
-import { JobStatusBadge, PrintingHeader, PrintingTabs } from '@/components/printing/PrintingBits'
+import { BatchStatusBadge, JobStatusBadge, PrintingHeader, PrintingTabs } from '@/components/printing/PrintingBits'
 import { printingPage } from '@/lib/forgeLabels'
-import type { PrintJob } from '@/lib/forgePrinting'
-import { peopleNames, printingDb, printingRights, visibleJobsQuery } from '@/lib/forgePrinting'
+import type { PrintBatch, PrintJob } from '@/lib/forgePrinting'
+import { peopleNames, printingDb, printingRights, visibleBatchesQuery, visibleJobsQuery } from '@/lib/forgePrinting'
 import type { JobStatus } from '@/lib/forgePrintingRules'
 import { FINAL_STATUSES, STATUS_LABELS } from '@/lib/forgePrintingRules'
 
@@ -30,6 +30,10 @@ const JobsPage = async ({ searchParams }: { searchParams: Promise<Record<string,
   if (filter === 'failed') query = query.in('status', ['FAILED', 'EXPIRED', 'PRINT_RESULT_UNKNOWN'])
   const { data } = await query.order('queued_at', { ascending: false }).limit(200)
   const jobs = (data || []) as PrintJob[]
+
+  // Slice 32c: recent batches (several records' labels sent at once) above the jobs.
+  const { data: batchRows } = filter === 'all' ? await visibleBatchesQuery(who.organizationId, who.userId, who.manage).order('created_at', { ascending: false }).limit(10) : { data: [] }
+  const batches = (batchRows || []) as PrintBatch[]
   const printerIds = [...new Set(jobs.map(job => job.printer_id).filter(Boolean))] as string[]
 
   const [{ data: printers }, people] = await Promise.all([
@@ -58,6 +62,26 @@ const JobsPage = async ({ searchParams }: { searchParams: Promise<Record<string,
           </Link>
         ))}
       </nav>
+      {batches.length ? (
+        <section className='flex flex-col gap-2' data-print-batches>
+          <h2 className='text-sm font-semibold'>Recent batches</h2>
+          <ul className='divide-y rounded-md border text-sm'>
+            {batches.map(batch => (
+              <li key={batch.id} className='flex flex-wrap items-center justify-between gap-2 p-2'>
+                <Link href={'/printing/batches/' + batch.id} className='text-primary font-medium hover:underline'>
+                  {batch.name}
+                </Link>
+                <span className='flex items-center gap-2'>
+                  <span className='text-textSecondary text-xs'>
+                    {batch.completed_jobs} of {batch.total_jobs} printed{batch.failed_jobs ? `, ${batch.failed_jobs} failed` : ''}
+                  </span>
+                  <BatchStatusBadge status={batch.status} />
+                </span>
+              </li>
+            ))}
+          </ul>
+        </section>
+      ) : null}
       {jobs.length ? (
         <div className='overflow-x-auto rounded-md border'>
           <table className='w-full text-sm' data-print-jobs>
