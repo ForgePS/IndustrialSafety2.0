@@ -37,14 +37,15 @@ test('a link shows only with its module and its permission', () => {
   const inspect = rules.FIELD_QUICK_ACTIONS.find(link => link.key === 'inspect')
   const report = rules.FIELD_QUICK_ACTIONS.find(link => link.key === 'report')
 
-  assert.equal(rules.fieldLinkAvailable(inspect, view(['/inspections'], ['inspections.create'])), true)
-  assert.equal(rules.fieldLinkAvailable(inspect, view(['/inspections'], ['inspections.view'])), false, 'needs create')
-  assert.equal(rules.fieldLinkAvailable(inspect, view([], ['inspections.create'])), false, 'module off or menu hidden')
+  // F3: Inspections opens the Field hub, so it needs view (starting one still needs create, on the hub).
+  assert.equal(rules.fieldLinkAvailable(inspect, view(['/inspections'], ['inspections.view'])), true)
+  assert.equal(rules.fieldLinkAvailable(inspect, view(['/inspections'], ['inspections.create'])), false, 'needs view')
+  assert.equal(rules.fieldLinkAvailable(inspect, view([], ['inspections.view'])), false, 'module off or menu hidden')
   assert.equal(rules.fieldLinkAvailable(report, view([], [])), true, 'Report and Scan are always there')
 
   const keys = rules.availableFieldLinks(rules.FIELD_REPORT_TYPES, view(['/incidents', '/observations'], ['incidents.create'])).map(link => link.key)
 
-  assert.deepEqual(keys, ['incident', 'equipment'])
+  assert.deepEqual(keys, ['incident', 'near_miss', 'equipment', 'security'])
 })
 
 const item = (over = {}) => ({ kind: 'task', id: 'a', title: 'A', detail: null, due: null, href: '/tasks/a', locationId: null, locationName: null, ...over })

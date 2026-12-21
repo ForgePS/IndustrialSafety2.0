@@ -47,7 +47,7 @@ const FieldMe = async () => {
             Training
           </h2>
           <div className='border-divider overflow-hidden rounded-lg border'>
-            <Link href='/field/work?kind=training' className={row}>
+            <Link href='/field/training' className={row}>
               <span className='text-textPrimary flex-1 font-semibold'>Assigned to me</span>
               <span className='text-textSecondary text-sm'>{trainingDue} open</span>
               <TbChevronRight className='text-textSecondary text-xl' aria-hidden />

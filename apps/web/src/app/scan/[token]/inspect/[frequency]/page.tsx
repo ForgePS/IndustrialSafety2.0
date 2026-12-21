@@ -1,6 +1,10 @@
 import type { Metadata } from 'next'
 import Link from 'next/link'
+
 import { notFound, redirect } from 'next/navigation'
+
+import { fieldSessionForScan } from '@/lib/forgeField'
+import { fieldInspectionPath } from '@/lib/forgeFieldRules'
 
 import { beginScanInspection } from '../actions'
 import ScanInspectionResult from '@/components/scan/ScanInspectionResult'
@@ -105,7 +109,10 @@ const ScanInspectionPage = async ({
     )
   }
 
-  if (viewer.kind === 'user') redirect(`/inspections/${resumable}`)
+  if (viewer.kind === 'user') {
+    // Field slice F3: Field users continue in the Field runner.
+    redirect((await fieldSessionForScan(qr.organizationId, viewer.kind)) ? fieldInspectionPath(resumable) : `/inspections/${resumable}`)
+  }
 
   const started = { inspectionId: resumable }
 
