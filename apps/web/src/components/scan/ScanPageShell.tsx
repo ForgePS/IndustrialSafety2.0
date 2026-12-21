@@ -83,7 +83,13 @@ const ScanPageShell = async ({
                           ? ['Sanitation area', target.zoneName, target.locationName].filter(Boolean).join(' · ')
                           : target.type === 'pest_device'
                             ? ['Pest device ' + target.number, target.locationName].filter(Boolean).join(' · ')
-                            : 'Form'}
+                            : target.type === 'loto_procedure'
+                              ? ['LOTO procedure ' + target.number, target.status === 'approved' ? null : target.status === 'retired' ? 'Retired' : target.status, target.locationName]
+                                  .filter(Boolean)
+                                  .join(' · ')
+                              : target.type === 'unassigned'
+                                ? target.locationName
+                                : 'Form'}
             {' · '}
             {qr.qrNumber}
           </p>
