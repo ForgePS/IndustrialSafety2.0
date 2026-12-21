@@ -23,7 +23,7 @@ const PlayPage = async () => {
   if (!settings.enabled) redirect('/presentation')
   const logoPath = await companyLogoPathFor(who.organizationId)
 
-  // Plain URLs (frames, images, the exit link) don't get the base path the way <Link> does.
+  // Plain URLs (frames, images) don't get the base path the way <Link> does. The player adds it to exitHref.
   const base = process.env.BASEPATH || ''
 
   const scenes = playedScenes(settings, key => who.granted.includes(key)).map(item => ({
@@ -49,7 +49,7 @@ const PlayPage = async () => {
       speed={settings.narrationSpeed}
       voiceGender={VOICE_PROFILES.find(voice => voice.id === settings.voiceProfile)?.gender || 'male'}
       allowChapters
-      exitHref={base + '/presentation'}
+      exitHref='/presentation'
     />
   )
 }
