@@ -193,11 +193,12 @@ export type JsaUpdateInput = {
   isTemplate?: boolean
 }
 
+// Draft and changes-requested revisions are editable; every other revision is immutable (database-enforced too).
 const assertJsaDraftMutable = (status: string | null | undefined) => {
-  if (status !== 'draft') {
+  if (status !== 'draft' && status !== 'changes_requested') {
     return {
       ok: false as const,
-      error: 'JSA content can only be modified while status is draft.'
+      error: 'JSA content can only be modified while the revision is a draft or has changes requested.'
     }
   }
   return { ok: true as const }
@@ -545,7 +546,7 @@ export const updateJsa = async ({
     .eq('organization_id', organizationId)
     .eq('id', jsaId)
     .eq('row_version', expectedRowVersion)
-    .eq('status', 'draft')
+    .in('status', ['draft', 'changes_requested'])
     .select('*')
     .maybeSingle()
 
