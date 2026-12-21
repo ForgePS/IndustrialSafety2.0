@@ -12,6 +12,8 @@ import { toast } from '@repo/ui/utils/toast'
 
 import { JSA_LIKELIHOOD_LEVELS, JSA_SEVERITY_LEVELS } from '@/lib/forgeJsaRiskRules'
 import { REVIEW_STAGE_LABELS, VALIDATION_CHECKLIST_ITEMS, reviewDecisions, type ReviewStage } from '@/lib/forgeJsaWorkflowRules'
+import { appPath } from '@/lib/appPath'
+
 import { callJsaApi } from './jsaApi'
 import { RiskBadge } from './JsaBadges'
 import SignatureFields, { type SignatureValue } from './SignatureFields'
@@ -984,7 +986,7 @@ const ApprovalSection = ({ workspace, rights, pending, run, base, options }: any
 
                   if (!result.ok) return toast('error', result.error)
                   toast('success', 'Draft revision created.')
-                  window.location.href = '/jsas/' + result.data.jsaId + '/manage'
+                  window.location.href = appPath('/jsas/' + result.data.jsaId + '/manage')
                 }}
               >
                 Create new revision
@@ -993,7 +995,7 @@ const ApprovalSection = ({ workspace, rights, pending, run, base, options }: any
           ) : null}
           {rights.exportPdf ? (
             <Button variant='outline' asChild>
-              <a href={base + '/export'}>Download PDF (this revision)</a>
+              <a href={appPath(base + '/export')}>Download PDF (this revision)</a>
             </Button>
           ) : null}
         </CardContent>

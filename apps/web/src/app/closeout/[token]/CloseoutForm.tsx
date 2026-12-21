@@ -6,6 +6,7 @@ import { Button } from '@repo/ui/components/ui/button'
 import { Input } from '@repo/ui/components/ui/input'
 import { Label } from '@repo/ui/components/ui/label'
 import { Textarea } from '@repo/ui/components/ui/textarea'
+import { appPath } from '@/lib/appPath'
 
 const NOTES_MAX = 5000
 const PHOTOS_MAX = 5
@@ -46,7 +47,7 @@ const CloseoutForm = ({ token }: { token: string }) => {
     for (const photo of photos) body.append('photos', photo)
 
     try {
-      const response = await fetch('/api/closeout/' + encodeURIComponent(token), { method: 'POST', body })
+      const response = await fetch(appPath('/api/closeout/' + encodeURIComponent(token)), { method: 'POST', body })
       const result = await response.json().catch(() => ({}))
 
       if (!response.ok) setError(result.error || 'Unable to submit closeout. Try again.')

@@ -24,6 +24,7 @@ import {
   saveVersionSettings
 } from './actions'
 import type { TrainingQuestionValues, TrainingSectionValues, TrainingVersionSettings } from './actions'
+import { appPath } from '@/lib/appPath'
 
 type Result = { error?: string; message?: string }
 
@@ -99,7 +100,7 @@ const ContentManager = ({
       form.set('courseId', courseId)
       form.set('title', materialTitle)
 
-      const response = await fetch('/api/training/materials', { method: 'POST', body: form })
+      const response = await fetch(appPath('/api/training/materials'), { method: 'POST', body: form })
       const payload = await response.json().catch(() => ({}))
 
       if (!response.ok) {

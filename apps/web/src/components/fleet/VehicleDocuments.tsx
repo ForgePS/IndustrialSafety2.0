@@ -9,6 +9,7 @@ import { Label } from '@repo/ui/components/ui/label'
 import { toast } from '@repo/ui/utils/toast'
 
 import { archiveVehicleDocument } from '@/app/(back)/fleet/vehicleActions'
+import { appPath } from '@/lib/appPath'
 
 export type VehicleDocumentRow = {
   id: string
@@ -69,7 +70,7 @@ const VehicleDocuments = ({
       body.set('title', title)
       body.set('expiresOn', expiresOn)
 
-      const response = await fetch(`/fleet/vehicles/${vehicleId}/documents`, { method: 'POST', body })
+      const response = await fetch(appPath(`/fleet/vehicles/${vehicleId}/documents`), { method: 'POST', body })
       const result = await response.json().catch(() => ({}))
 
       if (!response.ok) {

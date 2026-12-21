@@ -13,6 +13,7 @@ import type { LotoPhoto } from '@/lib/forgeLoto'
 import { LOTO_PHOTO_MAX_BYTES, LOTO_PHOTO_TYPES, LOTO_PHOTOS_PER_SLOT } from '@/lib/forgeLotoRules'
 import { deleteLotoPhoto, updateLotoPhoto } from './content-actions'
 import LotoPhotoAnnotator from './LotoPhotoAnnotator'
+import { appPath } from '@/lib/appPath'
 
 const isPhoto = (file: File) => (LOTO_PHOTO_TYPES as readonly string[]).includes(file.type)
 
@@ -71,7 +72,7 @@ const LotoPhotoSlot = ({
         body.set('procedureId', procedureId)
         if (energySourceId) body.set('energySourceId', energySourceId)
 
-        const response = await fetch('/api/loto/photos', { method: 'POST', body })
+        const response = await fetch(appPath('/api/loto/photos'), { method: 'POST', body })
         const result = await response.json().catch(() => ({}))
 
         if (!response.ok) toast('error', result.error || 'Unable to upload the photo.')

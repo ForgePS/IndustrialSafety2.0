@@ -8,6 +8,7 @@ import { toast } from '@repo/ui/utils/toast'
 import { field } from '@/components/messaging/format'
 import { FILE_ACCEPT, MAX_BODY, MAX_FILE_BYTES, MAX_FILES, MAX_LINKS, messagePreview, safeLink } from '@/lib/forgeMessagingRules'
 import type { ThreadMessage } from '@/lib/forgeMessagingServer'
+import { appPath } from '@/lib/appPath'
 
 export type Draft = { body: string; links: string[]; files: { id: string; name: string }[]; replyTo: ThreadMessage | null }
 
@@ -52,7 +53,7 @@ const ThreadComposer = ({
         const body = new FormData()
 
         body.append('file', file)
-        const response = await fetch(`/messaging/t/${threadId}/files`, { method: 'POST', body })
+        const response = await fetch(appPath(`/messaging/t/${threadId}/files`), { method: 'POST', body })
 
         if (response.status === 404) return onLost()
         const json = await response.json().catch(() => ({}))
