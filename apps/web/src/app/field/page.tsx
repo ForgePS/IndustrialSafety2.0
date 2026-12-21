@@ -29,7 +29,7 @@ const FieldHome = async () => {
       {alerts.emergencies.map(alert => (
         <Link
           key={alert.id}
-          href={`/emergency/alerts/${alert.id}`}
+          href={`/field/emergency/alerts/${alert.id}`}
           className='flex items-center gap-3 rounded-lg bg-red-600 p-4 text-white'
           data-testid='field-emergency'
         >

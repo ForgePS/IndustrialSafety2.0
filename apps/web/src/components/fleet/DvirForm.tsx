@@ -49,7 +49,8 @@ const DvirForm = ({
   today,
   defaultDriverName,
   lockedTrip,
-  menuHref
+  menuHref,
+  menuLabel
 }: {
   mode: 'office' | 'scan'
   submit: (input: DvirFormInput) => Promise<SubmitDvirResult>
@@ -58,6 +59,7 @@ const DvirForm = ({
   defaultDriverName: string
   lockedTrip?: DvirTripType
   menuHref?: string
+  menuLabel?: string
 }) => {
   const router = useRouter()
   const [pending, startTransition] = useTransition()
@@ -149,7 +151,7 @@ const DvirForm = ({
     })
   }
 
-  if (result) return <DvirScanResult result={result} menuHref={menuHref || '/'} />
+  if (result) return <DvirScanResult result={result} menuHref={menuHref || '/'} menuLabel={menuLabel} />
 
   return (
     <form onSubmit={onSubmit} className='flex flex-col gap-4' data-testid='dvir-form' noValidate>

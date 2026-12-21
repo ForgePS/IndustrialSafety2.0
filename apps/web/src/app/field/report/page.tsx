@@ -7,7 +7,7 @@ import { availableFieldLinks, FIELD_REPORT_TYPES } from '@/lib/forgeFieldRules'
 
 export const metadata: Metadata = { title: 'Report' }
 
-/** Field slice F1: the Report tab. Each choice opens its module's form; F3 replaces them with guided Field runners. */
+/** Field slices F1 and F3: the Report tab. Each type opens its guided Field form (F3); equipment goes through a scan. */
 const FieldReport = async () => {
   const session = await fieldPage()
   const types = availableFieldLinks(FIELD_REPORT_TYPES, session.view)
