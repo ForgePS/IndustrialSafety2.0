@@ -10,6 +10,7 @@ import { Textarea } from '@repo/ui/components/ui/textarea'
 import SignaturePad from '@/components/common/SignaturePad'
 import type { FormField, FormSchema, SignatureAnswer } from '@/lib/forgeFormRules'
 import { YES_NO_NA_OPTIONS, formatAnswer, isDeferredSignatureField, isFieldVisible, isSignatureAnswerPresent, yesNoNotesFieldId } from '@/lib/forgeFormRules'
+import { appPath } from '@/lib/appPath'
 
 /**
  * Port slice 9: renders a form for filling, editing or reading (1.0 forms-workspace fill tab and the field
@@ -152,7 +153,7 @@ const PhotoInput = ({
       body.set('submissionId', submissionId)
       body.set('file', file)
 
-      const response = await fetch('/forms/submissions/photos', { method: 'POST', body }).catch(() => null)
+      const response = await fetch(appPath('/forms/submissions/photos'), { method: 'POST', body }).catch(() => null)
       const result = response ? await response.json().catch(() => ({})) : {}
 
       if (!response?.ok || !result.id) {
