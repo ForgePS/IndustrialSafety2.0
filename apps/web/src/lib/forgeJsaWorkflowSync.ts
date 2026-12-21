@@ -44,8 +44,10 @@ const cleanComment = (value: string | null | undefined) => {
   return cleaned ? cleaned : null
 }
 
+// Transitions not listed here move to the workflow transition's own to_state_key.
 const TRANSITION_TO_STATUS: Record<string, string> = {
-  submit: 'in_review',
+  submit: 'site_validation',
+  resubmit: 'site_validation',
   approve: 'approved',
   activate: 'active',
   supersede: 'superseded',
@@ -146,6 +148,12 @@ export const performJsaTransition = async ({
 
   const transition = eligibility.transition
   const cleanedComment = cleanComment(comment)
+
+  // Review decisions carry an electronic signature and an approval record; they go through
+  // recordJsaReviewDecision (forgeJsaManagement), never through a bare status transition.
+  if ((transition.rule_config as { signature?: boolean } | null)?.signature) {
+    return { error: 'This decision requires a signed review. Use the review panel to record it.' }
+  }
 
   if (transition.requires_comment && !cleanedComment) {
     return { error: 'A comment is required for this transition.' }

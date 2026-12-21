@@ -2,6 +2,7 @@
  * Left-menu groups, matching 1.0's Industrial menu (forge-platform
  * packages/contracts/src/industrial.ts, INDUSTRIAL_MODULE_REGISTRY). A menu entry's category names
  * its group; Creator can move an entry by editing that category. Groups appear in 1.0's order;
+ * JSA Management (the JSA module's own menu) sits after Risk & Prevention.
  * Forge AI has no 1.0 counterpart and sits just before System Tools. Any other category comes after
  * the known groups, before System Tools.
  */
@@ -9,6 +10,7 @@ export const NAV_GROUP_ORDER = [
   'People & Training',
   'Incident & Claims',
   'Risk & Prevention',
+  'JSA Management',
   'Compliance Programs',
   'Equipment & Operations',
   'High-Risk Work',

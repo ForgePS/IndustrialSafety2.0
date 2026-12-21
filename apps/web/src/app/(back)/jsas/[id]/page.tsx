@@ -5,6 +5,7 @@ import { Badge } from '@repo/ui/components/ui/badge'
 import { Button } from '@repo/ui/components/ui/button'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@repo/ui/components/ui/card'
 import { createServiceRoleClient } from '@repo/supabase/server'
+
 import JsaControls from '../JsaControls'
 import JsaCrossModuleActions from '../JsaCrossModuleActions'
 import JsaRecordForm from '../JsaRecordForm'
@@ -41,9 +42,12 @@ export const metadata: Metadata = { title: 'JSA' }
 const toDatetimeLocal = (value: string | null | undefined) => {
   if (!value) return ''
   const date = new Date(value)
+
   if (Number.isNaN(date.getTime())) return ''
   const pad = (n: number) => String(n).padStart(2, '0')
-  return (
+
+  
+return (
     date.getFullYear() +
     '-' +
     pad(date.getMonth() + 1) +
@@ -93,6 +97,7 @@ const JsaDetailPage = async ({
   if (!detail || !form) notFound()
 
   const record = detail.jsa
+
   const permissions = new Map(
     context.access.effective
       .filter(item => item.allowed)
@@ -174,10 +179,12 @@ const JsaDetailPage = async ({
     ])
 
   const scope = (assignPermission || editPermission || context.permission).scope
+
   const locations =
     scope === 'organization'
       ? allLocations || []
       : (allLocations || []).filter((item: any) => assignments.locationIds.includes(item.id))
+
   const divisions =
     scope === 'organization'
       ? allDivisions || []
@@ -207,6 +214,7 @@ const JsaDetailPage = async ({
       key: item.level_key,
       label: item.label
     })) || []
+
   const severityOptions =
     activeMatrix?.severityLevels.map(item => ({
       key: item.level_key,
@@ -236,6 +244,7 @@ const JsaDetailPage = async ({
     resourceType,
     resourceId: record.id
   })
+
   if (!workflowInstance) {
     workflowInstance = await ensureWorkflowInstance({
       organizationId,
@@ -291,12 +300,18 @@ const JsaDetailPage = async ({
     })
   ])
 
+  // Signed review decisions (validation, supervisor and safety manager stages) are recorded in the JSA builder's
+  // review panel, never as a bare status change.
+  const lifecycleTransitions = allowedTransitions.filter(item => !(item.rule_config as { signature?: boolean } | null)?.signature)
+
   const canManageLinks = context.access.effective.some(
     item => item.permissionKey === 'records.links.manage' && item.allowed
   )
+
   const canComment = context.access.effective.some(
     item => item.permissionKey === 'records.comments.create' && item.allowed
   )
+
   const canUploadEvidence = context.access.effective.some(
     item => item.permissionKey === 'records.evidence.upload' && item.allowed
   )
@@ -337,6 +352,12 @@ const JsaDetailPage = async ({
             canCreateRisk={canCreateRisk}
             canLinkAsset={canLinkAsset}
           />
+          <Button asChild>
+            <Link href={'/jsas/' + record.id + '/manage'}>Builder &amp; review</Link>
+          </Button>
+          <Button variant='outline' asChild>
+            <Link href={'/jsas/' + record.id + '/field'}>Field view</Link>
+          </Button>
           <Button variant='outline' asChild>
             <Link href='/jsas'>Back to list</Link>
           </Button>
@@ -346,7 +367,7 @@ const JsaDetailPage = async ({
       <div className='flex flex-col gap-4'>
         <JsaControls
           jsaId={record.id}
-          transitions={allowedTransitions.map(item => ({
+          transitions={lifecycleTransitions.map(item => ({
             transition_key: item.transition_key,
             name: item.name,
             requires_comment: Boolean(item.requires_comment)
@@ -371,7 +392,7 @@ const JsaDetailPage = async ({
 
         <WorkflowActionMenu
           currentStateKey={workflowInstance.current_state_key}
-          transitions={allowedTransitions.map(item => ({
+          transitions={lifecycleTransitions.map(item => ({
             transition_key: item.transition_key,
             name: item.name,
             from_state_key: item.from_state_key,
