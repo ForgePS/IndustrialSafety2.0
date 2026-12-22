@@ -32,7 +32,8 @@ export const QR_TARGET_TYPE_LABELS: Record<ScanTargetType, string> = {
   sanitation_area: 'Sanitation area',
   pest_device: 'Pest device',
   loto_procedure: 'LOTO procedure (from Forge 1.0)',
-  unassigned: 'Nothing (from Forge 1.0)'
+  unassigned: 'Nothing (from Forge 1.0)',
+  sms_signup: 'Emergency text alert sign-up (from Forge 1.0)'
 }
 
 /** Actions an asset QR can open straight away; location, form and vehicle QRs always open the scan menu. */
