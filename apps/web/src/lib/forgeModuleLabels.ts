@@ -16,7 +16,14 @@ const put = (out: RecordValues, key: string, value: unknown) => {
   if (v) out[key] = v
 }
 
-const item = (recordId: unknown, title: string, values: RecordValues): PrintItem => ({ recordId: text(recordId) || null, title, values })
+/** The record's own location and division go along (slice 32d), so routing rules can pick the printer near it. */
+const item = (recordId: unknown, title: string, values: RecordValues, record: Row = {}): PrintItem => ({
+  recordId: text(recordId) || null,
+  title,
+  values,
+  ...(record.location_id ? { locationId: text(record.location_id) } : {}),
+  ...(record.division_id ? { divisionId: text(record.division_id) } : {})
+})
 
 /** The QR link, when the record has one. */
 const withQr = (values: RecordValues, qr: string | null | undefined) => {
@@ -38,7 +45,7 @@ export const assetLabel = (asset: Row, opts: { location?: string | null; qr?: st
   put(out, 'model', asset.model)
   put(out, 'serialNumber', asset.serial_number)
 
-  return item(asset.id, out.title, withQr(out, opts.qr))
+  return item(asset.id, out.title, withQr(out, opts.qr), asset)
 }
 
 export const ASSET_DEFAULTS = ['assetTag']
@@ -54,7 +61,7 @@ export const lotoLabel = (procedure: Row, opts: { equipment?: string | null; qr?
   put(out, 'status', procedure.status)
   put(out, 'description', opts.description)
 
-  return item(procedure.id, title, withQr(out, opts.qr))
+  return item(procedure.id, title, withQr(out, opts.qr), { ...procedure.forge_assets, ...(procedure.location_id ? { location_id: procedure.location_id } : {}) })
 }
 
 export const LOTO_DEFAULTS = ['procedure']
@@ -73,7 +80,7 @@ export const personnelLabel = (person: Row, opts: { department?: string | null; 
   put(out, 'department', opts.department)
   put(out, 'site', opts.location)
 
-  return item(person.id, name, withQr(out, opts.url))
+  return item(person.id, name, withQr(out, opts.url), person)
 }
 
 export const PERSONNEL_DEFAULTS = ['employeeNumber']
@@ -88,7 +95,7 @@ export const inspectionLabel = (inspection: Row, opts: { location?: string | nul
   put(out, 'date', inspection.inspection_date)
   put(out, 'location', opts.location)
 
-  return item(inspection.id, title, withQr(out, opts.url))
+  return item(inspection.id, title, withQr(out, opts.url), inspection)
 }
 
 export const INSPECTION_DEFAULTS = ['number']
@@ -104,7 +111,7 @@ export const oshaCaseLabel = (record: Row, opts: { establishment?: string | null
   put(out, 'establishment', opts.establishment)
   put(out, 'status', record.status)
 
-  return item(record.id, title, out)
+  return item(record.id, title, out, record)
 }
 
 export const OSHA_DEFAULTS = ['year']
@@ -120,7 +127,7 @@ export const emergencyLabel = (plan: Row) => {
   put(out, 'eventDate', plan.event_date)
   put(out, 'reviewDue', plan.review_due_on)
 
-  return item(plan.id, title, out)
+  return item(plan.id, title, out, plan)
 }
 
 export const EMERGENCY_DEFAULTS = ['type']
@@ -134,7 +141,7 @@ export const sanitationAreaLabel = (area: Row, opts: { zone?: string | null; qr?
   put(out, 'building', area.building)
   put(out, 'type', area.area_type)
 
-  return item(area.id, name, withQr(out, opts.qr))
+  return item(area.id, name, withQr(out, opts.qr), area)
 }
 
 export const SANITATION_AREA_DEFAULTS = ['zone']
@@ -149,7 +156,7 @@ export const pestDeviceLabel = (device: Row, opts: { location?: string | null; q
   put(out, 'location', opts.location)
   put(out, 'status', device.status)
 
-  return item(device.id, name, withQr(out, opts.qr))
+  return item(device.id, name, withQr(out, opts.qr), device)
 }
 
 export const PEST_DEVICE_DEFAULTS = ['type']
@@ -165,7 +172,7 @@ export const vehicleLabel = (vehicle: Row, opts: { qr?: string | null } = {}) =>
   put(out, 'plate', vehicle.license_plate)
   put(out, 'status', vehicle.status)
 
-  return item(vehicle.id, title, withQr(out, opts.qr))
+  return item(vehicle.id, title, withQr(out, opts.qr), vehicle)
 }
 
 export const VEHICLE_DEFAULTS = ['vin', 'plate']
@@ -180,7 +187,7 @@ export const supplyItemLabel = (supply: Row) => {
   put(out, 'model', supply.model)
   put(out, 'unit', supply.unit_of_measure)
 
-  return item(supply.id, name, out)
+  return item(supply.id, name, out, supply)
 }
 
 export const SUPPLY_ITEM_DEFAULTS = ['itemNumber']
@@ -193,7 +200,7 @@ export const supplyStationLabel = (station: Row, opts: { qr?: string | null } = 
   put(out, 'title', name)
   put(out, 'workArea', station.work_area)
 
-  return item(station.id, name, withQr(out, opts.qr))
+  return item(station.id, name, withQr(out, opts.qr), station)
 }
 
 export const SUPPLY_STATION_DEFAULTS = ['workArea']

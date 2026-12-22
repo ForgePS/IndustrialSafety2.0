@@ -628,6 +628,7 @@ module.exports = {
   addJsaPpeAndTraining,
   activateJsaViaWorkflow,
   jsaReviewFlow,
+  serviceRestEnv,
   expectJsaStatus,
   assertSafeDenial
 }

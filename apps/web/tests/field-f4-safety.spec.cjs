@@ -1,8 +1,10 @@
 /**
  * Field slice F4 browser check: LOTO, JSAs and permits in the Field app, on a phone (390×844) with one tablet check.
  *
- * Seeds by SQL: an approved LOTO procedure (one energy source, two steps), a JSA with an active run that has the
- * employee on its crew, and an active confined space permit with the employee named as entrant. Then:
+ * Seeds by SQL: an approved LOTO procedure (one energy source, two steps) and an active confined space permit with
+ * the employee named as entrant. The JSA goes through the real lifecycle over REST (site validation, signed
+ * supervisor and safety manager reviews, activation; tests/nx02-jsa-flow.cjs), then gets an authorized run with the
+ * employee on its crew. Then:
  * - LOTO: the employee finds the machine, reads the steps and signs the procedure; admin starts a lockout from the
  *   Field app, checks the steps, verifies zero energy, removes the lock and returns the machine to service.
  * - JSA: the employee sees the run waiting for their signature, signs with a drawn signature, then stops the work.
@@ -12,10 +14,15 @@
  *
  * Everything is tagged "PW-F4 <run>"; clean-up removes it.
  *
+ * Needs API_URL / SERVICE_ROLE_KEY (or the NEXT_PUBLIC_SUPABASE_URL / SUPABASE_SERVICE_ROLE_KEY in .env.local) for the
+ * JSA fixture.
+ *
  * Run from apps/web: SMOKE_BASE_URL=http://localhost:3000 npx playwright test tests/field-f4-safety.spec.cjs --reporter=line --workers=1
  */
 const { execSync } = require('child_process')
 const { test, expect: baseExpect } = require('@playwright/test')
+const { createJsaFlow } = require('./nx02-jsa-flow.cjs')
+const { serviceRestEnv } = require('./nx02h-playwright-helpers.cjs')
 
 // The dev server compiles each page on its first visit, which can take longer than the default 5 s.
 const expect = baseExpect.configure({ timeout: 90000 })
@@ -70,7 +77,7 @@ async function sign(page, scope) {
 
 const state = {}
 
-test.beforeAll(() => {
+test.beforeAll(async () => {
   const mePersonnel = psql(`select id from public.forge_personnel where organization_id = '${ORG}' and auth_user_id = '${USER}' and archived_at is null order by created_at limit 1;`)
 
   if (!mePersonnel) throw new Error('The seeded employee has no personnel record.')
@@ -87,12 +94,19 @@ test.beforeAll(() => {
       ('${ORG}', '${state.procedureId}', 'isolate', 'Open the disconnect', 'Turn MCC-3 bucket 4 to OFF.', 1, '${ADMIN}', '${ADMIN}'),
       ('${ORG}', '${state.procedureId}', 'lock_tag', 'Apply your lock', 'Lock and tag the disconnect handle.', 2, '${ADMIN}', '${ADMIN}');`)
 
-  // JSA: an active run with the employee on the crew.
-  state.jsaId = psql(`insert into public.forge_jsas (organization_id, jsa_number, title, location_id, created_by) values ('${ORG}', 'PWF4-${RUN}', '${TAG} Tank cleaning', '${LOCATION}', '${ADMIN}') returning id;`)
-  psql(`insert into public.forge_jsa_steps (organization_id, jsa_id, step_number, title, description, sort_order) values ('${ORG}', '${state.jsaId}', 1, 'Drain the tank', 'Open the bottom valve to the sump.', 1);
+  // JSA: driven to active through the signed reviews (no lifecycle bypass), then an authorized run with the
+  // employee on the crew. A run only starts on an active, site-validated JSA, and only goes active once authorized.
+  const flow = createJsaFlow({ ...serviceRestEnv(), organizationId: ORG, actorUserId: ADMIN, source: 'field_f4_spec' })
+  const draft = await flow.createDraft({ title: `${TAG} Tank cleaning`, locationId: LOCATION, extra: { jsa_number: `PWF4-${RUN}` } })
+
+  state.jsaId = draft.id
+  await flow.seedContent(state.jsaId, { stepTitle: 'Drain the tank', hazard: 'Chemical splash' })
+  psql(`update public.forge_jsa_steps set description = 'Open the bottom valve to the sump.' where jsa_id = '${state.jsaId}' and step_number = 1;
     insert into public.forge_jsa_ppe_items (organization_id, jsa_id, label, required, sort_order) values ('${ORG}', '${state.jsaId}', 'Chemical gloves', true, 1);`)
+  await flow.driveToActive(state.jsaId)
   state.executionId = psql(`insert into public.forge_jsa_executions (organization_id, jsa_id, execution_number, status, location_id, created_by) values ('${ORG}', '${state.jsaId}', 'PWF4-${RUN}', 'briefing', '${LOCATION}', '${ADMIN}') returning id;`)
   psql(`insert into public.forge_jsa_execution_participants (organization_id, execution_id, personnel_id, user_id, role, requires_acknowledgement) values ('${ORG}', '${state.executionId}', '${mePersonnel}', '${USER}', 'crew', true);
+    update public.forge_jsa_executions set authorization_status = 'authorized', authorized_by = '${ADMIN}', authorized_at = now() where id = '${state.executionId}';
     update public.forge_jsa_executions set status = 'active', started_at = now() where id = '${state.executionId}';`)
 
   // Permit: an active confined space permit; the employee is the entrant.
@@ -123,6 +137,14 @@ test.afterAll(() => {
     delete from public.forge_loto_procedures where id = '${state.procedureId}';
     delete from public.forge_assets where id = '${state.assetId}';
     delete from public.forge_jsa_activity where jsa_id = '${state.jsaId}';
+    delete from public.forge_workflow_idempotency_keys where workflow_instance_id in (select id from public.forge_workflow_instances where resource_id = '${state.jsaId}');
+    delete from public.forge_workflow_events where resource_id = '${state.jsaId}';
+    delete from public.forge_workflow_instances where resource_id = '${state.jsaId}';
+    delete from public.forge_jsa_approvals where jsa_id = '${state.jsaId}';
+    delete from public.forge_jsa_controls where jsa_id = '${state.jsaId}';
+    delete from public.forge_jsa_hazards where jsa_id = '${state.jsaId}';
+    delete from public.forge_jsa_revisions where jsa_id = '${state.jsaId}';
+    delete from public.forge_jsa_risk_history where jsa_id = '${state.jsaId}';
     delete from public.forge_jsa_execution_participants where execution_id = '${state.executionId}';
     delete from public.forge_jsa_executions where jsa_id = '${state.jsaId}';
     delete from public.forge_jsa_steps where jsa_id = '${state.jsaId}';
