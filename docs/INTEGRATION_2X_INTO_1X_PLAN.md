@@ -181,13 +181,13 @@ Still failing (4), all stale specs that fail on Supabase too:
 | `port-s13-reporting` | admin runs, downloads, saves and schedules a report | Expects 12 report cards; the catalog has grown to 25 with slices 16, 27 and 28d |
 | `port-s27-analytics` | the monthly safety statistics report runs in Reporting | No "Total incidents" cell in the report output |
 | `s16-food-safety` | employee records a failed CCP check | The reading form has no `select[name="controlId"]` any more |
-| `nx02h-jsa-lifecycle` | execution page has no horizontal overflow at 375x812 | The JSA execution page scrolls sideways at phone width |
+| `nx02h-jsa-lifecycle` | execution page has no horizontal overflow at 375x812 | The JSA execution page scrolls sideways at phone width. **Fixed since:** the crew panel's form and rows no longer widen the page (`ExecutionActions.tsx`) |
 
 Run order matters for three more, on Supabase as well as off it, so the sweep runs them in this order:
 
 - `port-s15-contractors` needs exactly one location in the shared seed company; `port-s1-osha` and `port-review-fixes` add locations and leave them. It passes run first.
 - `nx02h-observation-lifecycle` and `nx02r2-closed-record-locks` need `apps/web/tests/setup-nx02r-playwright.mjs` run just before them; that setup adds a second location, so it cannot run before the rest (`aurora-stack.cjs start` leaves it out).
-- `nx02h-jsa-lifecycle`'s "create JSA" passes on a fresh stack but finds no workflow actions after the whole suite has run first; which earlier spec leaves that state is not yet found.
+- `nx02h-jsa-lifecycle`'s "create JSA" passed on a fresh stack but found no workflow actions after the whole suite had run first. **Fixed since:** no earlier spec was to blame. A record page creates its workflow instance in its first render, and Next.js fetch memoization served that render a stale "no instance", so the page showed no actions, or failed with a duplicate key when loads raced. `getWorkflowInstance` now opts out of memoization; `apps/web/tests/workflow-instance-first-load.spec.cjs` covers it.
 
 
 ## Open items
