@@ -100,6 +100,9 @@ export const qrCodeWithinScope = async ({
   if (!scope) return false
   if (qrCode.target_type === 'form') return true
 
+  // The emergency text sign-up sticker is for the whole company.
+  if (qrCode.target_type === 'sms_signup') return scope === 'organization'
+
   // Waypoint Area Cards follow the area's location.
   if (qrCode.target_type === 'area') {
     const { data: area } = await (createServiceRoleClient() as any)
@@ -124,6 +127,7 @@ export const qrCodeWithinScope = async ({
       .eq('organization_id', organizationId)
       .eq('id', qrCode.target_id)
       .maybeSingle()
+
     const locationId = procedure?.forge_assets?.location_id
 
     return Boolean(locationId) && locationWithinScope({ organizationId, userId, scope, locationId })
@@ -290,6 +294,7 @@ export const getScopedQrCodes = async ({
     if (row.target_type === 'vehicle') return allowedVehicleIds.has(row.target_id)
     if (row.target_type === 'location') return allowedLocationIds.has(row.target_id)
     if (row.target_type === 'form') return Boolean(permission.scope)
+    if (row.target_type === 'sms_signup') return permission.scope === 'organization'
     if (PLACED_QR_TABLES[row.target_type] || row.target_type === 'loto_procedure' || row.target_type === 'unassigned') return warehouseLocationById.has(row.target_id) && allowedLocationIds.has(warehouseLocationById.get(row.target_id) as string)
 
     return false
@@ -358,6 +363,7 @@ export type QrTarget = {
     | 'pest_device'
     | 'loto_procedure'
     | 'unassigned'
+    | 'sms_signup'
   id: string
   name: string
   detail: string | null
@@ -487,6 +493,12 @@ export const getQrTarget = async ({
     const { data } = await supabase.from('forge_loto_procedures').select('id, procedure_number, title').eq('organization_id', organizationId).eq('id', targetId).maybeSingle()
 
     return data ? { type: 'loto_procedure', id: data.id, name: data.title, detail: data.procedure_number, href: '/loto/' + data.id, asset: null } : null
+  }
+
+  if (targetType === 'sms_signup') {
+    return targetId === organizationId
+      ? { type: 'sms_signup', id: organizationId, name: 'Emergency text alert sign-up', detail: 'Employees sign up for emergency texts', href: '/messaging/consents', asset: null }
+      : null
   }
 
   if (targetType === 'unassigned') {

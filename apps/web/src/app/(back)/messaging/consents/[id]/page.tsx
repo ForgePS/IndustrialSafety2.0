@@ -16,7 +16,14 @@ import { companyTimeZone, consentHistory, consentPeople, userNames } from '@/lib
 export const metadata: Metadata = { title: 'Text message consent' }
 
 const PURPOSES = Object.keys(SMS_CONSENTS) as SmsPurpose[]
-const METHODS = { self: 'Signed in Forge', admin: 'Recorded by an administrator', carrier_stop: 'Replied STOP' }
+
+const METHODS = {
+  self: 'Signed in Forge',
+  admin: 'Recorded by an administrator',
+  carrier_stop: 'Replied STOP',
+  qr_self: 'Signed on the sign-up QR code',
+  forge_1x: 'Copied from Forge 1.0'
+}
 
 /** Port slice 26: one employee's consents and their full history (messaging.manage). Records are never changed or deleted. */
 const ConsentPersonPage = async ({ params }: { params: Promise<{ id: string }> }) => {

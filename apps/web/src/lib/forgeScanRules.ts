@@ -31,6 +31,9 @@ export const SANITATION_SCAN_TARGET_TYPES = ['sanitation_area', 'pest_device'] a
  * "Report an issue", filed at its location).
  */
 export const LEGACY_SCAN_TARGET_TYPES = ['loto_procedure', 'unassigned'] as const
+
+/** The company's emergency text alert sign-up sticker (1.0's EMERGENCY_SMS_SIGNUP), copied from 1.0. It opens the sign-up page, not a menu. */
+export const SMS_SIGNUP_SCAN_TARGET_TYPES = ['sms_signup'] as const
 export type ScanTargetType =
   | (typeof SCAN_TARGET_TYPES)[number]
   | (typeof WAREHOUSE_SCAN_TARGET_TYPES)[number]
@@ -38,6 +41,7 @@ export type ScanTargetType =
   | (typeof SUPPLY_SCAN_TARGET_TYPES)[number]
   | (typeof SANITATION_SCAN_TARGET_TYPES)[number]
   | (typeof LEGACY_SCAN_TARGET_TYPES)[number]
+  | (typeof SMS_SIGNUP_SCAN_TARGET_TYPES)[number]
 
 export const SCAN_ACCESS_MODES = ['signed_in', 'employee_number', 'public_report'] as const
 export type ScanAccessMode = (typeof SCAN_ACCESS_MODES)[number]
@@ -71,7 +75,8 @@ export const SCAN_EVENT_ACTIONS = [
   'dvir_submit',
   'view_sds',
   'open_sds',
-  'supply_request'
+  'supply_request',
+  'sms_signup'
 ] as const
 export type ScanEventAction = (typeof SCAN_EVENT_ACTIONS)[number]
 
@@ -88,6 +93,7 @@ export const SCAN_EVENT_LABELS: Record<ScanEventAction, string> = {
   view_loto: 'Viewed LOTO',
   fill_form: 'Opened form',
   form_submit: 'Form submitted',
+  sms_signup: 'Signed up for emergency texts',
   open_record: 'Opened record',
   dvir_submit: 'DVIR submitted',
   view_sds: 'Viewed safety data sheets',
@@ -474,6 +480,7 @@ const buildLegacyScanActions = (input: ScanMenuInput): ScanAction[] => {
 
 /** Every action this QR offers, before the viewer filter. */
 export const buildScanActions = (input: ScanMenuInput): ScanAction[] => {
+  if (input.targetType === 'sms_signup') return []
   if (input.targetType === 'loto_procedure' || input.targetType === 'unassigned') return buildLegacyScanActions(input)
   if (input.targetType === 'vehicle') return buildVehicleScanActions(input)
   if (input.targetType === 'warehouse_rack' || input.targetType === 'warehouse_dock') return buildWarehouseScanActions(input)
