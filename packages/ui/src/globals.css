@@ -60,6 +60,11 @@
   body {
     @apply bg-background text-foreground;
   }
+
+  /* A select is as wide as its longest choice, which can be wider than a phone. */
+  select {
+    max-width: 100%;
+  }
 }
 
 /* Custom Variables */

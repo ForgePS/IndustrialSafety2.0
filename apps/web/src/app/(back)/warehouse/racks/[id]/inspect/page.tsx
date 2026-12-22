@@ -4,6 +4,7 @@ import { notFound } from 'next/navigation'
 
 import RackInspectionForm from '@/components/warehouse/RackInspectionForm'
 import { RackStatusBadge } from '@/components/warehouse/WarehouseBadges'
+import { appPath } from '@/lib/appPath'
 import { companyForklifts, companyTimeZone, loadRack, rightsAt } from '@/lib/forgeWarehouseAccess'
 import { todayIn } from '@/lib/forgeWarehouseRules'
 import { warehousePage } from '@/lib/forgeWarehouseServer'
@@ -40,7 +41,7 @@ const InspectRackPage = async ({ params }: { params: Promise<{ id: string }> }) 
       <RackInspectionForm
         rackId={rack.id}
         today={today}
-        uploadUrl={`/warehouse/racks/${rack.id}/photos`}
+        uploadUrl={appPath(`/warehouse/racks/${rack.id}/photos`)}
         doneHref={'/warehouse/racks/' + rack.id}
         forklifts={await companyForklifts(page.organizationId, rack.location_id)}
       />
