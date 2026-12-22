@@ -125,10 +125,11 @@ const openConnections = async ({ tenantId, sourceDatabase, env = process.env }) 
   if (!target && layout !== LAYOUTS.supabase) throw new Error(`The ${layout.name} layout needs FORGE_2X_DATABASE_URL or FORGE_2X_DATABASE_SECRET_ARN.`)
 
   // 1.0 forces row level security on its tables, scoped by app.current_tenant_id, and on Aurora no login is a true
-  // superuser. Reading as the company being copied lets a plain read-only login see exactly that company.
+  // superuser. Reading as the company being copied lets a plain read-only login see exactly that company. 1.0's printer
+  // groups, routing rules and print supplies (its migrations 0097 and 0098) check app.tenant_id instead, so both name it.
   // 1.0 also hides medical visits and HIPAA forms unless a session asks for them: without that, they'd be left out
   // with nothing said.
-  const sourceDb = connect(psqlRunner({ connection: source, database: sourceDatabase, settings: { 'app.current_tenant_id': tenantId, 'app.industrial_wc_medical_access': 'on' } }))
+  const sourceDb = connect(psqlRunner({ connection: source, database: sourceDatabase, settings: { 'app.current_tenant_id': tenantId, 'app.tenant_id': tenantId, 'app.industrial_wc_medical_access': 'on' } }))
   const targetDb = connect(psqlRunner({ connection: target, settings: { search_path: layout.searchPath, role: env.FORGE_2X_DATABASE_ROLE } }), layout)
   const [shape] = targetDb.rows(`select to_regclass('${layout.schema}.organizations') is not null as ok, to_regclass('${layout.authSchema}.users') is not null as users`)
 
