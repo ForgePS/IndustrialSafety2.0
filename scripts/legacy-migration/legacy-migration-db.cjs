@@ -805,14 +805,14 @@ const seedSanitation = () => {
   `)
 }
 
-// Labels & Printing (port slice 32e): media (one 2.0 already has by name, one too large), a template whose code needs
+// Labels & Printing (port slice 32e): media (two of one name 2.0 already has, one too large), a template whose code needs
 // cleaning (two published versions and a draft, fields on the published one) and one whose code 2.0 already uses, a
 // paired bridge and one that never finished pairing, a printer on the bridge (with a profile: DPI, media, darkness,
-// fallback), a Bluetooth printer and one on the unpaired bridge, a round-robin group, three routing rules (by site, by
+// fallback), a Bluetooth printer listed twice and one on the unpaired bridge, a round-robin group, three routing rules (by site, by
 // department, to a printer not copied), two supplies (one per printer, one for all), and history: a batch with a
 // printed and a failed label, a label still queued, and a reprint.
 const PR = Object.fromEntries(
-  ['M_A', 'M_DUP', 'M_BAD', 'TPL_A', 'TPL_B', 'V1', 'V2', 'V3', 'VB', 'F1', 'F2', 'BR_OK', 'BR_PAIR', 'P_SPOOL', 'P_BT', 'P_LOST', 'PROFILE', 'G1', 'GM1', 'GM2', 'GM3', 'R_SITE', 'R_DEPT', 'R_LOST', 'S_LABELS', 'S_RIBBON', 'B1', 'J1', 'J2', 'J3', 'J4', 'E1', 'E2', 'E3'].map(key => [key, id()])
+  ['M_A', 'M_DUP', 'M_DUP2', 'M_BAD', 'TPL_A', 'TPL_B', 'V1', 'V2', 'V3', 'VB', 'F1', 'F2', 'BR_OK', 'BR_PAIR', 'P_SPOOL', 'P_BT', 'P_BT2', 'P_LOST', 'PROFILE', 'G1', 'GM1', 'GM2', 'GM3', 'R_SITE', 'R_DEPT', 'R_LOST', 'S_LABELS', 'S_RIBBON', 'B1', 'J1', 'J2', 'J3', 'J4', 'E1', 'E2', 'E3'].map(key => [key, id()])
 )
 const BRIDGE_TOKEN = crypto.randomBytes(32).toString('base64url')
 const PRINT_KEY = () => `tenants/${T}/print-jobs/${PR.J1}.png`
@@ -824,6 +824,7 @@ const seedPrinting = () => {
     insert into industrial_printer_media_profiles (id, tenant_id, manufacturer, printer_model, part_number, name, width_inches, height_inches, orientation, created_at) values
       (${q(PR.M_A)}, ${q(T)}, 'Brady', 'i4311', 'B-427', '1.0 Tag 3x1', 3, 1, 'LANDSCAPE', '2025-05-01 12:00+00'),
       (${q(PR.M_DUP)}, ${q(T)}, 'Brady', 'i4311', null, 'Asset Label 2x1', 2, 1, null, '2025-05-01 12:01+00'),
+      (${q(PR.M_DUP2)}, ${q(T)}, 'Brady', 'i4311', null, 'ASSET LABEL 2X1', 2, 1, null, '2025-05-01 12:01:30+00'),
       (${q(PR.M_BAD)}, ${q(T)}, 'Brady', 'i4311', null, 'Banner', 40, 2, null, '2025-05-01 12:02+00');
     insert into industrial_label_templates (id, tenant_id, code, name, category, description, created_at) values
       (${q(PR.TPL_A)}, ${q(T)}, 'ASSET TAG', 'Asset tag', 'Equipment', 'Tag for equipment', '2025-05-02 12:00+00'),
@@ -842,6 +843,7 @@ const seedPrinting = () => {
     insert into industrial_printers (id, tenant_id, bridge_id, name, manufacturer, model, connection_type, transport_type, windows_queue_name, bluetooth_saved_id, dpi, location_id, online, ready, is_default, enabled, created_at) values
       (${q(PR.P_SPOOL)}, ${q(T)}, ${q(PR.BR_OK)}, 'Mill i4311', 'Brady', 'i4311', 'USB', 'WINDOWS_SPOOLER', 'BRADY-I4311', null, 203, ${q(SITE_MILL)}, true, true, true, true, '2025-05-06 12:00+00'),
       (${q(PR.P_BT)}, ${q(T)}, null, 'Yard M211', 'Brady', 'M211', 'BLUETOOTH_BLE', 'BRADY_WEB_BLUETOOTH', null, 'bt-${RUN}', 300, ${q(SITE_YARD)}, false, false, false, true, '2025-05-06 12:01+00'),
+      (${q(PR.P_BT2)}, ${q(T)}, null, 'Yard M211 (again)', 'Brady', 'M211', 'BLUETOOTH_BLE', 'BRADY_WEB_BLUETOOTH', null, 'bt-${RUN}', 300, ${q(SITE_YARD)}, false, false, false, true, '2025-05-06 12:01:30+00'),
       (${q(PR.P_LOST)}, ${q(T)}, ${q(PR.BR_PAIR)}, 'Yard i4311', 'Brady', 'i4311', 'USB', 'WINDOWS_SPOOLER', 'BRADY-YARD', null, 300, ${q(SITE_YARD)}, false, false, false, true, '2025-05-06 12:02+00');
     insert into industrial_printer_profiles (id, tenant_id, printer_id, dpi, default_media_id, darkness, fallback_printer_id) values
       (${q(PR.PROFILE)}, ${q(T)}, ${q(PR.P_SPOOL)}, 300, ${q(PR.M_A)}, 10, ${q(PR.P_BT)});
@@ -1449,7 +1451,7 @@ const main = () => {
   )
   // printing: media and templates as 1.0 had them, bridges still paired, printers offline until reported, routing,
   // supplies at 1.0's level, and history that 2.0 never prints
-  assert.deepEqual(report.counts.printing, { source: 21, copied: 0, toCopy: 17, skipped: 4 })
+  assert.deepEqual(report.counts.printing, { source: 23, copied: 0, toCopy: 19, skipped: 4 })
   for (const expected of [
     /Not copied: its size \(40 × 2 in\)/,
     /2\.0 already has media named "Asset Label 2x1"; that one is kept/,
@@ -1472,6 +1474,9 @@ const main = () => {
 
   assert.equal(one(`select concat_ws('|', name, part_number, width_in, height_in, orientation) from forge_label_media_profiles where id = ${q(mediaA)}`), '1.0 Tag 3x1|B-427|3.000|1.000|landscape')
   assert.equal(linkOf('industrial_printer_media_profiles', PR.M_DUP), one(`select id from forge_label_media_profiles where organization_id = ${q(ORG)} and name = 'Asset Label 2x1'`), "2.0's media of that name")
+  // Two 1.0 rows for one 2.0 record: the second is linked as merged (a real company's rehearsal failed on two media).
+  assert.equal(linkOf('industrial_printer_media_profiles', PR.M_DUP2, 'forge_label_media_profiles.merged'), linkOf('industrial_printer_media_profiles', PR.M_DUP, 'forge_label_media_profiles'))
+  assert.equal(linkOf('industrial_printers', PR.P_BT2, 'forge_printers.merged'), linkOf('industrial_printers', PR.P_BT, 'forge_printers'))
   const assetTag = linkOf('industrial_label_templates', PR.TPL_A)
 
   assert.equal(one(`select concat_ws('|', code, name, category, description, enabled) from forge_label_templates where id = ${q(assetTag)}`), 'ASSET-TAG|Asset tag|Equipment|Tag for equipment|t')
@@ -2125,7 +2130,7 @@ const main = () => {
   assert.match(again, /files\s+7\s+3\s+0\s+4/)
   assert.match(again, /discipline\s+4\s+3\s+0\s+1/)
   assert.match(again, /sanitation\s+26\s+22\s+0\s+4/)
-  assert.match(again, /printing\s+21\s+17\s+0\s+4/)
+  assert.match(again, /printing\s+23\s+19\s+0\s+4/)
   assert.equal(one(`select count(*) || '|' || (select count(*) from forge_print_job_events where organization_id = ${q(ORG)}) from forge_print_jobs where organization_id = ${q(ORG)}`), '4|3', 'print history is copied once')
   assert.match(again, /workers_comp\s+20\s+15\s+0\s+5/)
   assert.match(again, /corrective_actions\s+4\s+4\s+0\s+1/)
