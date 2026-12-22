@@ -16,6 +16,7 @@
 const fs = require('fs')
 const path = require('path')
 const { execSync } = require('child_process')
+const { createJsaFlow } = require('./nx02-jsa-flow.cjs')
 
 for (const name of ['.env.local', '.env']) {
   const envPath = path.join(__dirname, '..', name)
@@ -170,12 +171,22 @@ async function main() {
   assert(nextRevision !== lotoAck, 'a new revision needs (and takes) a new signature')
 
   console.log('JSA: sign a run you are on the crew of')
-  const jsa = await insert('forge_jsas', { organization_id: ORG, jsa_number: `F4-${RUN}`, title: `${TAG} tank cleaning`, location_id: LOCATION, created_by: ADMIN })
+  // Runs only start against an active, site-validated JSA. The fixture goes through the real
+  // lifecycle (site validation, signed supervisor and safety manager reviews, activation) with the
+  // shared helper, as jsa-management-db.cjs does; no lifecycle bypass.
+  const flow = createJsaFlow({ baseUrl: API_URL, serviceKey: SERVICE_ROLE_KEY, organizationId: ORG, actorUserId: ADMIN, source: 'field_f4_db' })
+  const draft = await flow.createDraft({ title: `${TAG} tank cleaning`, locationId: LOCATION })
 
-  created.jsas.push(jsa.id)
-  // Runs only start against an active, site-validated JSA (JSA management guard). The approval
-  // workflow is covered by jsa-management-db.cjs; here the fixture goes straight to that state.
-  psql(`begin; select set_config('forge.jsa_lifecycle_bypass', 'on', true); update public.forge_jsas set status = 'active', validation_status = 'validated' where id = '${jsa.id}'; commit;`)
+  created.jsas.push(draft.id)
+  await flow.seedContent(draft.id, { stepTitle: 'Drain the tank', hazard: 'Chemical splash' })
+  await expectFailure(
+    insert('forge_jsa_executions', { organization_id: ORG, jsa_id: draft.id, execution_number: `F4-${RUN}-DRAFT`, status: 'planned', location_id: LOCATION, created_by: ADMIN }),
+    'a run cannot start on a draft JSA',
+    /active, site-validated/
+  )
+  const jsa = await flow.driveToActive(draft.id)
+
+  assert(jsa.status === 'active' && jsa.authorized_for_field_use === true, 'the JSA is active and authorized for field use after the signed reviews')
   const run = async (suffix, status = 'briefing') => {
     const row = await insert('forge_jsa_executions', { organization_id: ORG, jsa_id: jsa.id, execution_number: `F4-${RUN}-${suffix}`, status, authorization_status: 'authorized', location_id: LOCATION, created_by: ADMIN })
 
@@ -291,8 +302,17 @@ delete from public.forge_permit_activity where permit_id in (${list(created.perm
 delete from public.forge_permit_people where permit_id in (${list(created.permits)});
 delete from public.forge_permits where id in (${list(created.permits)});
 delete from public.forge_jsa_activity where jsa_id in (${list(created.jsas)});
+delete from public.forge_workflow_idempotency_keys where workflow_instance_id in (select id from public.forge_workflow_instances where resource_id in (${list(created.jsas)}));
+delete from public.forge_workflow_events where resource_id in (${list(created.jsas)});
+delete from public.forge_workflow_instances where resource_id in (${list(created.jsas)});
+delete from public.forge_jsa_approvals where jsa_id in (${list(created.jsas)});
+delete from public.forge_jsa_controls where jsa_id in (${list(created.jsas)});
+delete from public.forge_jsa_hazards where jsa_id in (${list(created.jsas)});
+delete from public.forge_jsa_steps where jsa_id in (${list(created.jsas)});
+delete from public.forge_jsa_revisions where jsa_id in (${list(created.jsas)});
+delete from public.forge_jsa_risk_history where jsa_id in (${list(created.jsas)});
 delete from public.forge_jsa_execution_participants where execution_id in (${list(created.executions)});
-delete from public.forge_jsa_executions where id in (${list(created.executions)});
+delete from public.forge_jsa_executions where id in (${list(created.executions)}) or jsa_id in (${list(created.jsas)});
 delete from public.forge_jsas where id in (${list(created.jsas)});
 delete from public.forge_loto_procedures where id in (${list(created.procedures)});
 delete from public.forge_assets where id in (${list(created.assets)});
