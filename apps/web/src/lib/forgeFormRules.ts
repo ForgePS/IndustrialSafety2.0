@@ -78,7 +78,7 @@ export type SignatureAnswer = {
   signedAt: string
   signedByName: string
   signedByUserId: string | null
-  method: 'in_app' | 'remote_link' | 'imported' | 'kiosk'
+  method: 'in_app' | 'remote_link' | 'imported' | 'kiosk' | 'automatic'
 }
 
 export type FormSubmissionStatus = 'draft' | 'pending_signature' | 'submitted' | 'archived'
@@ -411,6 +411,39 @@ export const missingDirectorSignatures = (fields: FormField[], answers: Record<s
  * or 'pending_signature' while a supervisor or EHS Director signature is still missing (1.0
  * resolveFormSubmissionStatus). An archived submission stays archived.
  */
+/**
+ * The fields a form's automatic EHS Director signature signs now (1.0 form-signatory.ts planAutoEhsSignature): its
+ * unsigned EHS Director signatures, and the Supervisor's with includeSupervisor, once every employee-side signature on
+ * the form is signed. Empty when there is nothing to sign or the employee hasn't signed yet. Hidden fields are skipped.
+ */
+export const planAutoSignature = (fields: FormField[], answers: Record<string, unknown>, options: { includeSupervisor: boolean }): string[] => {
+  const shown = fields.filter(field => field.type === 'signature' && isFieldVisible(field, answers))
+
+  if (shown.some(field => !isDeferredSignatureField(field) && !isSignatureAnswerPresent(answers[field.id]))) return []
+
+  return shown
+    .filter(field => (field.signatory === 'ehs_director' || (options.includeSupervisor && field.signatory === 'supervisor')) && !isSignatureAnswerPresent(answers[field.id]))
+    .map(field => field.id)
+}
+
+/** The answers with the automatic signature on those fields, and the signer's printed name and date where the form asks. */
+export const autoSignedAnswers = (
+  fields: FormField[],
+  answers: Record<string, unknown>,
+  fieldIds: string[],
+  signer: { image: string; name: string; userId: string; at: string }
+): Record<string, unknown> => {
+  let next = { ...answers }
+
+  for (const id of fieldIds) {
+    const signature: SignatureAnswer = { image: signer.image, signedAt: signer.at, signedByName: signer.name, signedByUserId: signer.userId, method: 'automatic' }
+
+    next = { ...next, [id]: signature, ...signerCompanionAnswers(fields, next, id, { name: signer.name, date: signer.at.slice(0, 10) }) }
+  }
+
+  return next
+}
+
 export const resolveSubmissionStatus = (
   fields: FormField[],
   answers: Record<string, unknown>,
