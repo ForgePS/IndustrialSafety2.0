@@ -247,7 +247,7 @@ Labels & Printing joins the 1.0 → 2.0 copy as module `printing` (`scripts/lega
 
 ### Where it lives
 
-- Migration: `apps/web/supabase/migrations/20270206100000_s32e_print_1x_copy.sql` (the module for the cutover record, and `forge_print_jobs.legacy_artifact_key`).
+- Migration: `apps/web/supabase/migrations/20270207100000_s32e_print_1x_copy.sql` (the module for the cutover record, and `forge_print_jobs.legacy_artifact_key`).
 - The copy: `PRINT_SOURCE` and the printing section of `scripts/legacy-migration/migrate-tenant.cjs`; the mapping in `scripts/legacy-migration/forge1xMap.ts` (`mapLabelVersion`, `mapPrintBridge`, `mapPrinter`, `mapPrintJob` and the rest).
 - 2.0: `jobLabel` in `apps/web/src/lib/forgePrinting.ts`, used by `/printing/jobs/[id]/label` and reprint.
 
