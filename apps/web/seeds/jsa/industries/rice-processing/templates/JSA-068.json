@@ -1,0 +1,235 @@
+{
+  "code": "JSA-068",
+  "title": "Boiler and Steam Operations",
+  "category": "sanitation-general",
+  "description": "Primary hazards: Pressure rupture, steam burns. Applies only if equipped.",
+  "source_reference": "Forge_Rice_JSA_Manual.docx (FIS-RICE-JSA-MAN-001, Rev 00, prepared 17 December 2026), JSA-068; Forge_Rice_JSA_Master_Register.xlsx",
+  "authorized_personnel": "Qualified boiler operator",
+  "training_requirements": [
+    "Qualified boiler operator",
+    "New assignment and annual grain handling training per 1910.272(e), plus task-specific qualifications and retraining when conditions change. Communicate hazards to contractors. Assess OSHA/state/federal applicability, pesticide label and licensing, boiler/rail requirements, and local fire code."
+  ],
+  "emergency_procedures": "On smoke, fire, explosion or abnormal heat, alarm, evacuate and call emergency services; remotely isolate only if safe. Do not open suspect equipment or fight dust fire unless designated/trained under plan.",
+  "stop_work_criteria": [
+    "Missing guard or dust extraction, abnormal heat/vibration/noise, blockage, pressure/level alarm, smoke or dust release; no bypass."
+  ],
+  "site_validation_requirements": [
+    "Operating limits, inspection certificate and jurisdictional requirements",
+    "Verify actual SOP, equipment and risk scores",
+    "Record equipment/location",
+    "Maximum draft risk: initial 25 (Critical) / residual 10 (High). HOLD: reduce and reassess before work."
+  ],
+  "ppe": [
+    {
+      "type": "safety_glasses",
+      "requirement": "Safety glasses",
+      "mandatory": true
+    },
+    {
+      "type": "safety_footwear",
+      "requirement": "Safety-toe footwear",
+      "mandatory": true
+    },
+    {
+      "type": "heat_resistant_ppe",
+      "requirement": "Heat-resistant PPE appropriate to surface/steam exposure",
+      "mandatory": true
+    },
+    {
+      "type": "task_rated_gloves",
+      "requirement": "Task-rated gloves for stationary work only; no loose gloves near rotation",
+      "mandatory": true
+    }
+  ],
+  "permits": [
+    {
+      "type": "other",
+      "required": true,
+      "verification": "Boiler operating authorization. Permit / authorization per source manual: \"Boiler operating authorization; LOTO/line-break for service\""
+    },
+    {
+      "type": "lockout_tagout",
+      "required": false,
+      "conditional": "LOTO/line-break for service",
+      "verification": "Permit / authorization per source manual: \"Boiler operating authorization; LOTO/line-break for service\""
+    },
+    {
+      "type": "line_break",
+      "required": false,
+      "conditional": "LOTO/line-break for service",
+      "verification": "Permit / authorization per source manual: \"Boiler operating authorization; LOTO/line-break for service\""
+    }
+  ],
+  "permits_note": "Source manual: Boiler operating authorization; LOTO/line-break for service",
+  "regulatory_references": [
+    {
+      "authority": "OSHA",
+      "standard_number": "29 CFR 1910.147",
+      "facility_scope": "all",
+      "applicability": "Verify exact paragraphs and current applicability during site validation.",
+      "source_url": "https://www.osha.gov/laws-regs/regulations/standardnumber/1910/1910.147"
+    },
+    {
+      "authority": "OSHA",
+      "standard_number": "29 CFR 1910.1200",
+      "facility_scope": "all",
+      "applicability": "Verify exact paragraphs and current applicability during site validation."
+    },
+    {
+      "authority": "OSHA",
+      "standard_number": "29 CFR 1910.132",
+      "facility_scope": "all",
+      "applicability": "Verify exact paragraphs and current applicability during site validation."
+    }
+  ],
+  "steps": [
+    {
+      "number": 1,
+      "title": "Pre-start inspection",
+      "hazards": [
+        {
+          "description": "Low water, fuel leak, defective relief",
+          "initial": {
+            "likelihood": 5,
+            "severity": 5
+          },
+          "residual": {
+            "likelihood": 2,
+            "severity": 5
+          },
+          "controls": [
+            {
+              "type": "administrative",
+              "description": "Check validated operating limits, water level, safety controls and inspection status",
+              "mandatory": true,
+              "verification_required": true
+            },
+            {
+              "type": "administrative",
+              "description": "Do not start with faults",
+              "mandatory": true,
+              "verification_required": true
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "number": 2,
+      "title": "Start boiler",
+      "hazards": [
+        {
+          "description": "Fuel ignition, overpressure",
+          "initial": {
+            "likelihood": 5,
+            "severity": 5
+          },
+          "residual": {
+            "likelihood": 2,
+            "severity": 5
+          },
+          "controls": [
+            {
+              "type": "administrative",
+              "description": "Use OEM and jurisdiction-approved startup/purge procedure",
+              "mandatory": true,
+              "verification_required": true
+            },
+            {
+              "type": "administrative",
+              "description": "Never bypass trips",
+              "mandatory": true,
+              "verification_required": true
+            },
+            {
+              "type": "administrative",
+              "description": "Qualified operator only",
+              "mandatory": true,
+              "verification_required": true
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "number": 3,
+      "title": "Monitor operation",
+      "hazards": [
+        {
+          "description": "Steam leak, high pressure or low water",
+          "initial": {
+            "likelihood": 5,
+            "severity": 5
+          },
+          "residual": {
+            "likelihood": 2,
+            "severity": 5
+          },
+          "controls": [
+            {
+              "type": "administrative",
+              "description": "Monitor gauges and alarms",
+              "mandatory": true,
+              "verification_required": true
+            },
+            {
+              "type": "administrative",
+              "description": "Keep people clear of leaks",
+              "mandatory": true,
+              "verification_required": true
+            },
+            {
+              "type": "administrative",
+              "description": "Follow shutdown procedure for abnormal conditions",
+              "mandatory": true,
+              "verification_required": true
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "number": 4,
+      "title": "Shutdown/service",
+      "hazards": [
+        {
+          "description": "Stored heat and pressure",
+          "initial": {
+            "likelihood": 5,
+            "severity": 5
+          },
+          "residual": {
+            "likelihood": 2,
+            "severity": 5
+          },
+          "controls": [
+            {
+              "type": "administrative",
+              "description": "Controlled shutdown/cooldown",
+              "mandatory": true,
+              "verification_required": true
+            },
+            {
+              "type": "administrative",
+              "description": "Lock out fuel, power, water and steam",
+              "mandatory": true,
+              "verification_required": true
+            },
+            {
+              "type": "administrative",
+              "description": "Verify zero pressure before opening",
+              "mandatory": true,
+              "verification_required": true
+            },
+            {
+              "type": "administrative",
+              "description": "Qualified service only",
+              "mandatory": true,
+              "verification_required": true
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

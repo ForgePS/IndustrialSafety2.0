@@ -1,0 +1,239 @@
+{
+  "code": "JSA-064",
+  "title": "Pressure Washing",
+  "category": "sanitation-general",
+  "description": "Primary hazards: Injection, slip, electric shock.",
+  "source_reference": "Forge_Rice_JSA_Manual.docx (FIS-RICE-JSA-MAN-001, Rev 00, prepared 17 December 2026), JSA-064; Forge_Rice_JSA_Master_Register.xlsx",
+  "authorized_personnel": "Trained sanitation employee",
+  "training_requirements": [
+    "Trained sanitation employee",
+    "New assignment and annual grain handling training per 1910.272(e), plus task-specific qualifications and retraining when conditions change. Communicate hazards to contractors. Assess OSHA/state/federal applicability, pesticide label and licensing, boiler/rail requirements, and local fire code."
+  ],
+  "emergency_procedures": "Stop, isolate pressure and summon EMS for injection injury; seek immediate medical evaluation even for a small wound.",
+  "stop_work_criteria": [
+    "Unverified pressure release, hose/fitting damage, pressure alarm, unstable support or leakage."
+  ],
+  "site_validation_requirements": [
+    "Nozzle pressure, electrical area, drain capacity",
+    "Verify actual SOP, equipment and risk scores",
+    "Record equipment/location",
+    "Maximum draft risk: initial 20 (Critical) / residual 5 (Moderate). Verify all controls and ratings before approval."
+  ],
+  "ppe": [
+    {
+      "type": "safety_glasses",
+      "requirement": "Safety glasses",
+      "mandatory": true
+    },
+    {
+      "type": "safety_footwear",
+      "requirement": "Safety-toe footwear",
+      "mandatory": true
+    },
+    {
+      "type": "chemical_gloves",
+      "requirement": "SDS/label-selected chemical gloves",
+      "mandatory": true
+    },
+    {
+      "type": "chemical_goggles",
+      "requirement": "SDS/label-selected goggles",
+      "mandatory": true
+    },
+    {
+      "type": "face_shield",
+      "requirement": "SDS/label-selected face shield; worn over eye protection where flying particles or spray are present",
+      "mandatory": true
+    },
+    {
+      "type": "chemical_apron",
+      "requirement": "SDS/label-selected protective clothing",
+      "mandatory": true
+    },
+    {
+      "type": "air_purifying_respirator",
+      "requirement": "Respirator",
+      "mandatory": false,
+      "conditional": "Only as specified by approved program"
+    }
+  ],
+  "permits": [
+    {
+      "type": "other",
+      "required": true,
+      "verification": "Wet-work authorization. Permit / authorization per source manual: \"Wet-work authorization; LOTO as appropriate\""
+    },
+    {
+      "type": "lockout_tagout",
+      "required": false,
+      "conditional": "LOTO as appropriate",
+      "verification": "Permit / authorization per source manual: \"Wet-work authorization; LOTO as appropriate\""
+    }
+  ],
+  "permits_note": "Source manual: Wet-work authorization; LOTO as appropriate",
+  "regulatory_references": [
+    {
+      "authority": "OSHA",
+      "standard_number": "29 CFR 1910.242",
+      "facility_scope": "verify",
+      "applicability": "Verify exact paragraphs and current applicability during site validation."
+    },
+    {
+      "authority": "OSHA",
+      "standard_number": "29 CFR 1910.147",
+      "facility_scope": "all",
+      "applicability": "Verify exact paragraphs and current applicability during site validation.",
+      "source_url": "https://www.osha.gov/laws-regs/regulations/standardnumber/1910/1910.147"
+    },
+    {
+      "authority": "OSHA",
+      "standard_number": "29 CFR 1910.333",
+      "facility_scope": "verify",
+      "applicability": "Verify exact paragraphs and current applicability during site validation."
+    },
+    {
+      "authority": "OSHA",
+      "standard_number": "29 CFR 1910.132",
+      "facility_scope": "all",
+      "applicability": "Verify exact paragraphs and current applicability during site validation."
+    }
+  ],
+  "steps": [
+    {
+      "number": 1,
+      "title": "Inspect washer and area",
+      "hazards": [
+        {
+          "description": "Damaged hose, electrical hazard",
+          "initial": {
+            "likelihood": 4,
+            "severity": 5
+          },
+          "residual": {
+            "likelihood": 1,
+            "severity": 5
+          },
+          "controls": [
+            {
+              "type": "administrative",
+              "description": "Check rated hose, fittings, trigger and ground-fault protection as applicable",
+              "mandatory": true,
+              "verification_required": true
+            },
+            {
+              "type": "administrative",
+              "description": "Isolate incompatible equipment",
+              "mandatory": true,
+              "verification_required": true
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "number": 2,
+      "title": "Set up exclusion",
+      "hazards": [
+        {
+          "description": "Slip, spray exposure",
+          "initial": {
+            "likelihood": 4,
+            "severity": 4
+          },
+          "residual": {
+            "likelihood": 1,
+            "severity": 4
+          },
+          "controls": [
+            {
+              "type": "administrative",
+              "description": "Barricade area, protect drains and electrical equipment",
+              "mandatory": true,
+              "verification_required": true
+            },
+            {
+              "type": "administrative",
+              "description": "Confirm ventilation and chemical SDS if used",
+              "mandatory": true,
+              "verification_required": true
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "number": 3,
+      "title": "Wash surfaces",
+      "hazards": [
+        {
+          "description": "Injection, kickback, aerosols",
+          "initial": {
+            "likelihood": 4,
+            "severity": 5
+          },
+          "residual": {
+            "likelihood": 1,
+            "severity": 5
+          },
+          "controls": [
+            {
+              "type": "administrative",
+              "description": "Use stable footing and two-hand control",
+              "mandatory": true,
+              "verification_required": true
+            },
+            {
+              "type": "administrative",
+              "description": "Never direct jet at people/equipment not rated for washdown",
+              "mandatory": true,
+              "verification_required": true
+            },
+            {
+              "type": "ppe",
+              "description": "Wear face/eye protection",
+              "mandatory": true,
+              "verification_required": true
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "number": 4,
+      "title": "Shut down and clean",
+      "hazards": [
+        {
+          "description": "Stored pressure, wet floor",
+          "initial": {
+            "likelihood": 4,
+            "severity": 5
+          },
+          "residual": {
+            "likelihood": 1,
+            "severity": 5
+          },
+          "controls": [
+            {
+              "type": "administrative",
+              "description": "Turn off and depressurize before changing nozzle",
+              "mandatory": true,
+              "verification_required": true
+            },
+            {
+              "type": "administrative",
+              "description": "Collect runoff, dry/barricade floor",
+              "mandatory": true,
+              "verification_required": true
+            },
+            {
+              "type": "administrative",
+              "description": "Injection injury needs immediate medical care",
+              "mandatory": true,
+              "verification_required": true
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

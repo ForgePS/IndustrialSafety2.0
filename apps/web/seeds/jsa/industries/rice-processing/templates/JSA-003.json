@@ -1,0 +1,243 @@
+{
+  "code": "JSA-003",
+  "title": "Grain Sampling and Probing",
+  "category": "grain-receiving",
+  "description": "Primary hazards: Probe crush, truck fall, dust.",
+  "source_reference": "Forge_Rice_JSA_Manual.docx (FIS-RICE-JSA-MAN-001, Rev 00, prepared 17 December 2026), JSA-003; Forge_Rice_JSA_Master_Register.xlsx",
+  "authorized_personnel": "Trained sampler; approved probe",
+  "training_requirements": [
+    "Trained sampler; approved probe",
+    "New assignment and annual grain handling training per 1910.272(e), plus task-specific qualifications and retraining when conditions change. Communicate hazards to contractors. Assess OSHA/state/federal applicability, pesticide label and licensing, boiler/rail requirements, and local fire code."
+  ],
+  "emergency_procedures": "Stop activity, protect area below, summon EMS and activate site fall-rescue plan if suspended. No improvised rescue.",
+  "stop_work_criteria": [
+    "Loss of agreed signal/visibility, pedestrian in exclusion zone, restraint/guard failure, unstable load or unexpected movement."
+  ],
+  "site_validation_requirements": [
+    "Probe range, access platform, driver communication",
+    "Verify actual SOP, equipment and risk scores",
+    "Record equipment/location",
+    "Maximum draft risk: initial 20 (Critical) / residual 5 (Moderate). Verify all controls and ratings before approval."
+  ],
+  "ppe": [
+    {
+      "type": "safety_glasses",
+      "requirement": "Safety glasses",
+      "mandatory": true
+    },
+    {
+      "type": "safety_footwear",
+      "requirement": "Safety-toe footwear",
+      "mandatory": true
+    },
+    {
+      "type": "high_visibility_vest",
+      "requirement": "High-visibility apparel",
+      "mandatory": true
+    },
+    {
+      "type": "hard_hat",
+      "requirement": "Hard hat",
+      "mandatory": true
+    },
+    {
+      "type": "full_body_harness",
+      "requirement": "Fall/retrieval harness",
+      "mandatory": false,
+      "conditional": "Applicable fall/retrieval equipment (verify system and rescue)"
+    },
+    {
+      "type": "lifeline_lanyard",
+      "requirement": "Fall/retrieval lifeline or lanyard",
+      "mandatory": false,
+      "conditional": "Applicable fall/retrieval equipment (verify system and rescue)"
+    }
+  ],
+  "permits": [
+    {
+      "type": "working_at_heights",
+      "required": false,
+      "conditional": "Fall protection if exposed",
+      "verification": "Permit / authorization per source manual: \"Fall protection if exposed; LOTO for probe service\""
+    },
+    {
+      "type": "lockout_tagout",
+      "required": false,
+      "conditional": "LOTO for probe service",
+      "verification": "Permit / authorization per source manual: \"Fall protection if exposed; LOTO for probe service\""
+    }
+  ],
+  "permits_note": "Source manual: Fall protection if exposed; LOTO for probe service",
+  "regulatory_references": [
+    {
+      "authority": "OSHA",
+      "standard_number": "29 CFR 1910.28",
+      "facility_scope": "all",
+      "applicability": "Verify exact paragraphs and current applicability during site validation."
+    },
+    {
+      "authority": "OSHA",
+      "standard_number": "29 CFR 1910.147",
+      "facility_scope": "all",
+      "applicability": "Verify exact paragraphs and current applicability during site validation.",
+      "source_url": "https://www.osha.gov/laws-regs/regulations/standardnumber/1910/1910.147"
+    },
+    {
+      "authority": "OSHA",
+      "standard_number": "29 CFR 1910.212",
+      "facility_scope": "all",
+      "applicability": "Verify exact paragraphs and current applicability during site validation."
+    },
+    {
+      "authority": "OSHA",
+      "standard_number": "29 CFR 1910.272",
+      "facility_scope": "grain_handling",
+      "applicability": "1910.272(a)–(n) applies to rice mills; (o)–(q) apply only to grain elevators. Determine whether receiving/storage operations separately qualify as an elevator.",
+      "source_url": "https://www.osha.gov/laws-regs/regulations/standardnumber/1910/1910.272"
+    },
+    {
+      "authority": "OSHA",
+      "standard_number": "29 CFR 1910.132",
+      "facility_scope": "all",
+      "applicability": "Verify exact paragraphs and current applicability during site validation."
+    }
+  ],
+  "steps": [
+    {
+      "number": 1,
+      "title": "Position truck",
+      "hazards": [
+        {
+          "description": "Unexpected vehicle motion",
+          "initial": {
+            "likelihood": 4,
+            "severity": 5
+          },
+          "residual": {
+            "likelihood": 1,
+            "severity": 5
+          },
+          "controls": [
+            {
+              "type": "administrative",
+              "description": "Set brake and use traffic signals",
+              "mandatory": true,
+              "verification_required": true
+            },
+            {
+              "type": "administrative",
+              "description": "Keep driver and pedestrians out of probe envelope",
+              "mandatory": true,
+              "verification_required": true
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "number": 2,
+      "title": "Prepare probe",
+      "hazards": [
+        {
+          "description": "Pinch from powered arm",
+          "initial": {
+            "likelihood": 4,
+            "severity": 4
+          },
+          "residual": {
+            "likelihood": 1,
+            "severity": 4
+          },
+          "controls": [
+            {
+              "type": "engineering",
+              "description": "Inspect guards, travel limit and emergency stop",
+              "mandatory": true,
+              "verification_required": true
+            },
+            {
+              "type": "administrative",
+              "description": "Operate only from designated station",
+              "mandatory": true,
+              "verification_required": true
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "number": 3,
+      "title": "Take sample",
+      "hazards": [
+        {
+          "description": "Falls, dust, moving probe",
+          "initial": {
+            "likelihood": 4,
+            "severity": 5
+          },
+          "residual": {
+            "likelihood": 1,
+            "severity": 5
+          },
+          "controls": [
+            {
+              "type": "elimination",
+              "description": "Prefer ground/remote sampling",
+              "mandatory": true,
+              "verification_required": true
+            },
+            {
+              "type": "engineering",
+              "description": "Use fixed guarded platform if required",
+              "mandatory": true,
+              "verification_required": true
+            },
+            {
+              "type": "administrative",
+              "description": "Never climb unsecured truck or stand under arm",
+              "mandatory": true,
+              "verification_required": true
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "number": 4,
+      "title": "Remove sample and reset",
+      "hazards": [
+        {
+          "description": "Pinch, repetitive motion",
+          "initial": {
+            "likelihood": 3,
+            "severity": 3
+          },
+          "residual": {
+            "likelihood": 1,
+            "severity": 3
+          },
+          "controls": [
+            {
+              "type": "administrative",
+              "description": "Park probe in safe position",
+              "mandatory": true,
+              "verification_required": true
+            },
+            {
+              "type": "administrative",
+              "description": "Isolate before clearing jams",
+              "mandatory": true,
+              "verification_required": true
+            },
+            {
+              "type": "administrative",
+              "description": "Label sample and wipe spills with dust-safe method",
+              "mandatory": true,
+              "verification_required": true
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

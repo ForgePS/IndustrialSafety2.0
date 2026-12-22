@@ -1,0 +1,237 @@
+{
+  "code": "JSA-058",
+  "title": "Portable Power Tool Operations",
+  "category": "maintenance-repair",
+  "description": "Primary hazards: Cuts, shock, ignition.",
+  "source_reference": "Forge_Rice_JSA_Manual.docx (FIS-RICE-JSA-MAN-001, Rev 00, prepared 17 December 2026), JSA-058; Forge_Rice_JSA_Master_Register.xlsx",
+  "authorized_personnel": "Trained tool user",
+  "training_requirements": [
+    "Trained tool user",
+    "New assignment and annual grain handling training per 1910.272(e), plus task-specific qualifications and retraining when conditions change. Communicate hazards to contractors. Assess OSHA/state/federal applicability, pesticide label and licensing, boiler/rail requirements, and local fire code."
+  ],
+  "emergency_procedures": "Stop equipment safely; isolate hazardous energy without creating additional exposure, call supervisor/EMS and provide trained first aid only when safe. For fire or dust alarm evacuate; no unauthorized rescue.",
+  "stop_work_criteria": [
+    "Missing guard or control, unverified isolation, unexpected energy/motion, damaged tools, unsafe access or any change in conditions."
+  ],
+  "site_validation_requirements": [
+    "Tool rating, classified area and electrical protection",
+    "Verify actual SOP, equipment and risk scores",
+    "Record equipment/location",
+    "Maximum draft risk: initial 20 (Critical) / residual 5 (Moderate). Verify all controls and ratings before approval."
+  ],
+  "ppe": [
+    {
+      "type": "safety_glasses",
+      "requirement": "Safety glasses",
+      "mandatory": true
+    },
+    {
+      "type": "safety_footwear",
+      "requirement": "Safety-toe footwear",
+      "mandatory": true
+    },
+    {
+      "type": "task_rated_gloves",
+      "requirement": "Task-rated gloves for stationary work only; no loose gloves near rotation",
+      "mandatory": true
+    },
+    {
+      "type": "face_shield",
+      "requirement": "Face shield over eye protection",
+      "mandatory": false,
+      "conditional": "Where flying particles or spray are present"
+    }
+  ],
+  "permits": [
+    {
+      "type": "hot_work",
+      "required": false,
+      "conditional": "Hot-work authorization if sparks",
+      "verification": "Permit / authorization per source manual: \"Hot-work authorization if sparks; LOTO for servicing\""
+    },
+    {
+      "type": "lockout_tagout",
+      "required": false,
+      "conditional": "LOTO for servicing",
+      "verification": "Permit / authorization per source manual: \"Hot-work authorization if sparks; LOTO for servicing\""
+    }
+  ],
+  "permits_note": "Source manual: Hot-work authorization if sparks; LOTO for servicing",
+  "regulatory_references": [
+    {
+      "authority": "OSHA",
+      "standard_number": "29 CFR 1910.242",
+      "facility_scope": "verify",
+      "applicability": "Verify exact paragraphs and current applicability during site validation."
+    },
+    {
+      "authority": "OSHA",
+      "standard_number": "29 CFR 1910.243",
+      "facility_scope": "verify",
+      "applicability": "Verify exact paragraphs and current applicability during site validation."
+    },
+    {
+      "authority": "OSHA",
+      "standard_number": "29 CFR 1910.272",
+      "facility_scope": "grain_handling",
+      "applicability": "1910.272(a)–(n) applies to rice mills; (o)–(q) apply only to grain elevators. Determine whether receiving/storage operations separately qualify as an elevator.",
+      "source_url": "https://www.osha.gov/laws-regs/regulations/standardnumber/1910/1910.272"
+    },
+    {
+      "authority": "OSHA",
+      "standard_number": "29 CFR 1910.333",
+      "facility_scope": "verify",
+      "applicability": "Verify exact paragraphs and current applicability during site validation."
+    },
+    {
+      "authority": "OSHA",
+      "standard_number": "29 CFR 1910.132",
+      "facility_scope": "all",
+      "applicability": "Verify exact paragraphs and current applicability during site validation."
+    }
+  ],
+  "steps": [
+    {
+      "number": 1,
+      "title": "Select tool",
+      "hazards": [
+        {
+          "description": "Ignition or incompatible tool",
+          "initial": {
+            "likelihood": 4,
+            "severity": 5
+          },
+          "residual": {
+            "likelihood": 1,
+            "severity": 5
+          },
+          "controls": [
+            {
+              "type": "administrative",
+              "description": "Choose suitable tool for location and material",
+              "mandatory": true,
+              "verification_required": true
+            },
+            {
+              "type": "administrative",
+              "description": "Move spark work to safe area",
+              "mandatory": true,
+              "verification_required": true
+            },
+            {
+              "type": "administrative",
+              "description": "Obtain permit if applicable",
+              "mandatory": true,
+              "verification_required": true
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "number": 2,
+      "title": "Inspect and secure work",
+      "hazards": [
+        {
+          "description": "Damaged cable, loose workpiece",
+          "initial": {
+            "likelihood": 4,
+            "severity": 4
+          },
+          "residual": {
+            "likelihood": 1,
+            "severity": 4
+          },
+          "controls": [
+            {
+              "type": "engineering",
+              "description": "Check guard, cord, switch and accessory rating",
+              "mandatory": true,
+              "verification_required": true
+            },
+            {
+              "type": "administrative",
+              "description": "Support/clamp material",
+              "mandatory": true,
+              "verification_required": true
+            },
+            {
+              "type": "administrative",
+              "description": "Use required electrical protection",
+              "mandatory": true,
+              "verification_required": true
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "number": 3,
+      "title": "Use tool",
+      "hazards": [
+        {
+          "description": "Flying debris, entanglement",
+          "initial": {
+            "likelihood": 4,
+            "severity": 4
+          },
+          "residual": {
+            "likelihood": 1,
+            "severity": 4
+          },
+          "controls": [
+            {
+              "type": "ppe",
+              "description": "Maintain stable stance, keep hands clear, wear eye/face and hearing protection",
+              "mandatory": true,
+              "verification_required": true
+            },
+            {
+              "type": "administrative",
+              "description": "Avoid loose clothing",
+              "mandatory": true,
+              "verification_required": true
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "number": 4,
+      "title": "Change accessories/store",
+      "hazards": [
+        {
+          "description": "Unexpected startup",
+          "initial": {
+            "likelihood": 4,
+            "severity": 4
+          },
+          "residual": {
+            "likelihood": 1,
+            "severity": 4
+          },
+          "controls": [
+            {
+              "type": "administrative",
+              "description": "Unplug/remove battery or isolate supply",
+              "mandatory": true,
+              "verification_required": true
+            },
+            {
+              "type": "administrative",
+              "description": "Wait for stop; inspect and store",
+              "mandatory": true,
+              "verification_required": true
+            },
+            {
+              "type": "administrative",
+              "description": "Remove defective tool",
+              "mandatory": true,
+              "verification_required": true
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

@@ -13,25 +13,16 @@ notifications, evidence, PDF (pdf-lib) and Excel (`writeXlsx`) are all reused.
 | Services and REST API | Implemented (`apps/web/src/lib/forgeJsa*.ts`, `apps/web/src/app/api/jsas`, `apps/web/src/app/api/jsa`) |
 | UI (12 pages plus builder, field view and briefing workspace) | Implemented (`apps/web/src/app/(back)/jsas/**`, `apps/web/src/components/jsa`) |
 | Template engine and package importer | Implemented (`forgeJsaTemplateImport.ts`, `scripts/jsa/import-template-package.mjs`) |
-| Rice processing package (70 templates, 283 steps) | **BLOCKED**: source documents not in the repository, 0 templates and 0 steps imported |
+| Rice processing package (70 templates, 283 steps) | Transcribed and validated. Not yet imported into any environment |
 
-### Rice processing package: blocking requirement
+### Rice processing package
 
-The authored content lives in `Forge_Rice_JSA_Manual.docx` and `Forge_Rice_JSA_Master_Register.xlsx`.
-Neither file is in the repository or was supplied with the sprint. The sprint forbids title-only
-templates, generic boilerplate and invented regulatory references, so nothing was fabricated:
+All 70 templates are in `seeds/jsa/industries/rice-processing/templates/`, transcribed from the manual (FIS-RICE-JSA-MAN-001,
+Rev 00) and the master register. The package's `import_status` stays `awaiting_source` in each environment until the
+importer runs there with `--apply`. See `seeds/jsa/industries/rice-processing/README.md` for how the source was mapped.
 
-- `seeds/jsa/industries/rice-processing/manifest.json` lists the 70 expected JSA numbers and 6
-  categories. Its `source_documents` entries have status `not_provided`.
-- The importer refuses partial packages (all-or-nothing). Validating the package today prints `BLOCKED`
-  with 70 missing templates and exits 1.
-- In the catalog, the package's `import_status` stays `awaiting_source`. The Industry Templates page
-  shows that state instead of empty templates.
-
-To complete the import, follow `seeds/jsa/industries/rice-processing/README.md`. In short: transcribe
-each JSA into `templates/JSA-0NN.json` in the documented format, validate, then run the importer with
-`--apply`. The three rice-content tests in `jsa-management-rules.test.cjs` are skipped until those
-files exist, then they assert 70 templates and 283 steps.
+21 templates carry a High provisional residual (10). With the default settings a JSA made from one of them cannot be
+approved until site validation brings every step below 10.
 
 ## Data model (migration summary)
 
@@ -268,7 +259,7 @@ How references are handled:
 
 | Suite | Command | Result |
 | --- | --- | --- |
-| Rules and importer (risk engine, workflow, template planning, importer) | `node --experimental-strip-types --test apps/web/tests/jsa-management-rules.test.cjs` | 37 tests: 34 pass, 0 fail, 3 skipped (rice content BLOCKED). Added to CI. |
+| Rules and importer (risk engine, workflow, template planning, importer) | `node --experimental-strip-types --test apps/web/tests/jsa-management-rules.test.cjs` | 37 / 37 pass. Added to CI. |
 | Database (lifecycle gates, immutability, server scoring, blockers, cross-tenant refusal, template copy independence, briefing guard, stop-work) | Aurora rehearsal, then `JSA_DB_DATABASE=forge2_rehearsal JSA_DB_SCHEMA=forge2 JSA_DB_AUTH_SCHEMA=forge2_auth node --test apps/web/tests/jsa-management-db.cjs` | 12 / 12 pass |
 | Type-check | `pnpm --filter forge-industrial-safety-2.0-web type-check` | Pass |
 | Portability / translation | `node scripts/portability/check-portability.cjs`; `translate-migrations.cjs --check` | Pass |
@@ -283,24 +274,24 @@ How references are handled:
    `stopwork_report`).
 4. Optionally adjust `/jsas/admin`: residual blocking, extra approval stages, review frequency,
    acknowledgment statement.
-5. Once the rice source documents are transcribed, run
+5. To import the rice package, run
    `node --experimental-strip-types apps/web/scripts/jsa/import-template-package.mjs --package=apps/web/seeds/jsa/industries/rice-processing`.
    It validates first. Add `--apply` with `SUPABASE_URL` and `SUPABASE_SERVICE_ROLE_KEY` to import.
    The import is idempotent and never touches tenant JSAs.
 
 ## Outstanding items for human review
 
-1. **Rice package content.** The source DOCX and XLSX are needed; 0 of 70 templates and 0 of 283
-   steps are imported.
-2. **Severity labels.** The sprint names Negligible/Minor/Serious/Major/Catastrophic. The existing core
-   matrix keys are insignificant/minor/moderate/major/catastrophic. The module maps them by position
-   and shows the sprint labels. Confirm this mapping.
+1. **Rice package mapping.** The source has no control types. A person should review the types assigned to the 654
+   controls, and the PPE and permit mapping (see the package README).
+2. **Severity labels.** The manual uses Negligible/Minor/Serious/Major/Catastrophic, which matches the labels the module
+   shows for the core matrix keys (insignificant/minor/moderate/major/catastrophic).
 3. **Regulatory content needs review by a qualified person:**
    - 1910.272 applicability per facility, rice mill vs grain elevator paragraphs
    - NFPA editions adopted by the authority having jurisdiction
    - every applicability note
-4. **Master register layout.** The Excel register's column layout is assumed. Align it with
-   `Forge_Rice_JSA_Master_Register.xlsx` once that file is available.
+4. **Master register layout.** The real register has one row per step ("Step Risk Detail"), not one row per control, so
+   `DEFAULT_REGISTER_COLUMNS` does not match it. The rice templates were transcribed directly. The Excel register the
+   app exports has not been aligned with it.
 5. **Older NX02 specs.** Updated to the site-validation flow. The `nx02*-db` suites and the
    `nx02h`/`nx02r` JSA specs now reach approved/active JSAs through
    `apps/web/tests/nx02-jsa-flow.cjs`. That helper submits to site validation, records the signed

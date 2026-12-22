@@ -1,0 +1,208 @@
+{
+  "code": "JSA-041",
+  "title": "Pallet Wrapping",
+  "category": "packaging-distribution",
+  "description": "Primary hazards: Entanglement, rotating load.",
+  "source_reference": "Forge_Rice_JSA_Manual.docx (FIS-RICE-JSA-MAN-001, Rev 00, prepared 17 December 2026), JSA-041; Forge_Rice_JSA_Master_Register.xlsx",
+  "authorized_personnel": "Trained wrapper operator",
+  "training_requirements": [
+    "Trained wrapper operator",
+    "New assignment and annual grain handling training per 1910.272(e), plus task-specific qualifications and retraining when conditions change. Communicate hazards to contractors. Assess OSHA/state/federal applicability, pesticide label and licensing, boiler/rail requirements, and local fire code."
+  ],
+  "emergency_procedures": "Stop equipment safely; isolate hazardous energy without creating additional exposure, call supervisor/EMS and provide trained first aid only when safe. For fire or dust alarm evacuate; no unauthorized rescue.",
+  "stop_work_criteria": [
+    "Missing guard or control, unverified isolation, unexpected energy/motion, damaged tools, unsafe access or any change in conditions."
+  ],
+  "site_validation_requirements": [
+    "Turntable/arm, clamp and sensing devices",
+    "Verify actual SOP, equipment and risk scores",
+    "Record equipment/location",
+    "Maximum draft risk: initial 20 (Critical) / residual 5 (Moderate). Verify all controls and ratings before approval."
+  ],
+  "ppe": [
+    {
+      "type": "safety_glasses",
+      "requirement": "Safety glasses",
+      "mandatory": true
+    },
+    {
+      "type": "safety_footwear",
+      "requirement": "Safety-toe footwear",
+      "mandatory": true
+    }
+  ],
+  "permits": [
+    {
+      "type": "lockout_tagout",
+      "required": false,
+      "conditional": "LOTO for access/jam",
+      "verification": "Permit / authorization per source manual: \"LOTO for access/jam\""
+    }
+  ],
+  "permits_note": "Source manual: LOTO for access/jam",
+  "regulatory_references": [
+    {
+      "authority": "OSHA",
+      "standard_number": "29 CFR 1910.212",
+      "facility_scope": "all",
+      "applicability": "Verify exact paragraphs and current applicability during site validation."
+    },
+    {
+      "authority": "OSHA",
+      "standard_number": "29 CFR 1910.147",
+      "facility_scope": "all",
+      "applicability": "Verify exact paragraphs and current applicability during site validation.",
+      "source_url": "https://www.osha.gov/laws-regs/regulations/standardnumber/1910/1910.147"
+    },
+    {
+      "authority": "OSHA",
+      "standard_number": "29 CFR 1910.132",
+      "facility_scope": "all",
+      "applicability": "Verify exact paragraphs and current applicability during site validation."
+    }
+  ],
+  "steps": [
+    {
+      "number": 1,
+      "title": "Inspect load and wrapper",
+      "hazards": [
+        {
+          "description": "Unstable load, defective guard",
+          "initial": {
+            "likelihood": 4,
+            "severity": 4
+          },
+          "residual": {
+            "likelihood": 1,
+            "severity": 4
+          },
+          "controls": [
+            {
+              "type": "administrative",
+              "description": "Reject leaning pallets",
+              "mandatory": true,
+              "verification_required": true
+            },
+            {
+              "type": "engineering",
+              "description": "Verify guards and sensing devices",
+              "mandatory": true,
+              "verification_required": true
+            },
+            {
+              "type": "administrative",
+              "description": "Clear perimeter",
+              "mandatory": true,
+              "verification_required": true
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "number": 2,
+      "title": "Place pallet",
+      "hazards": [
+        {
+          "description": "Forklift movement, crush",
+          "initial": {
+            "likelihood": 4,
+            "severity": 5
+          },
+          "residual": {
+            "likelihood": 1,
+            "severity": 5
+          },
+          "controls": [
+            {
+              "type": "administrative",
+              "description": "Use designated positioning method",
+              "mandatory": true,
+              "verification_required": true
+            },
+            {
+              "type": "administrative",
+              "description": "Keep workers clear of forks and turntable",
+              "mandatory": true,
+              "verification_required": true
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "number": 3,
+      "title": "Run wrapping cycle",
+      "hazards": [
+        {
+          "description": "Rotating arm, film entanglement",
+          "initial": {
+            "likelihood": 4,
+            "severity": 5
+          },
+          "residual": {
+            "likelihood": 1,
+            "severity": 5
+          },
+          "controls": [
+            {
+              "type": "administrative",
+              "description": "Remain outside travel zone",
+              "mandatory": true,
+              "verification_required": true
+            },
+            {
+              "type": "administrative",
+              "description": "Use external controls",
+              "mandatory": true,
+              "verification_required": true
+            },
+            {
+              "type": "administrative",
+              "description": "No manual film adjustment during movement",
+              "mandatory": true,
+              "verification_required": true
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "number": 4,
+      "title": "Remove pallet",
+      "hazards": [
+        {
+          "description": "Unexpected restart, shifting load",
+          "initial": {
+            "likelihood": 4,
+            "severity": 4
+          },
+          "residual": {
+            "likelihood": 1,
+            "severity": 4
+          },
+          "controls": [
+            {
+              "type": "administrative",
+              "description": "Wait for full stop and cycle complete",
+              "mandatory": true,
+              "verification_required": true
+            },
+            {
+              "type": "administrative",
+              "description": "Isolate before cutting jammed film",
+              "mandatory": true,
+              "verification_required": true
+            },
+            {
+              "type": "administrative",
+              "description": "Move stable load",
+              "mandatory": true,
+              "verification_required": true
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

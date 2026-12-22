@@ -1,0 +1,244 @@
+{
+  "code": "JSA-047",
+  "title": "Lockout/Tagout",
+  "category": "maintenance-repair",
+  "description": "Primary hazards: Unexpected startup and stored energy.",
+  "source_reference": "Forge_Rice_JSA_Manual.docx (FIS-RICE-JSA-MAN-001, Rev 00, prepared 17 December 2026), JSA-047; Forge_Rice_JSA_Master_Register.xlsx",
+  "authorized_personnel": "Authorized employees; affected employee notification",
+  "training_requirements": [
+    "Authorized employees; affected employee notification",
+    "New assignment and annual grain handling training per 1910.272(e), plus task-specific qualifications and retraining when conditions change. Communicate hazards to contractors. Assess OSHA/state/federal applicability, pesticide label and licensing, boiler/rail requirements, and local fire code."
+  ],
+  "emergency_procedures": "Stop equipment safely; isolate hazardous energy without creating additional exposure, call supervisor/EMS and provide trained first aid only when safe. For fire or dust alarm evacuate; no unauthorized rescue.",
+  "stop_work_criteria": [
+    "Missing guard or control, unverified isolation, unexpected energy/motion, damaged tools, unsafe access or any change in conditions."
+  ],
+  "site_validation_requirements": [
+    "Isolation points, group lockbox and shift transfer",
+    "Verify actual SOP, equipment and risk scores",
+    "Record equipment/location",
+    "Maximum draft risk: initial 25 (Critical) / residual 10 (High). HOLD: reduce and reassess before work."
+  ],
+  "ppe": [
+    {
+      "type": "safety_glasses",
+      "requirement": "Safety glasses",
+      "mandatory": true
+    },
+    {
+      "type": "safety_footwear",
+      "requirement": "Safety-toe footwear",
+      "mandatory": true
+    },
+    {
+      "type": "task_rated_gloves",
+      "requirement": "Task-rated gloves for stationary work only; no loose gloves near rotation",
+      "mandatory": true
+    }
+  ],
+  "permits": [
+    {
+      "type": "lockout_tagout",
+      "required": true,
+      "verification": "Machine-specific energy-control procedure. Permit / authorization per source manual: \"Machine-specific energy-control procedure\""
+    }
+  ],
+  "permits_note": "Source manual: Machine-specific energy-control procedure",
+  "regulatory_references": [
+    {
+      "authority": "OSHA",
+      "standard_number": "29 CFR 1910.147",
+      "facility_scope": "all",
+      "applicability": "Verify exact paragraphs and current applicability during site validation.",
+      "source_url": "https://www.osha.gov/laws-regs/regulations/standardnumber/1910/1910.147"
+    },
+    {
+      "authority": "OSHA",
+      "standard_number": "29 CFR 1910.272",
+      "facility_scope": "grain_handling",
+      "applicability": "1910.272(a)–(n) applies to rice mills; (o)–(q) apply only to grain elevators. Determine whether receiving/storage operations separately qualify as an elevator.",
+      "source_url": "https://www.osha.gov/laws-regs/regulations/standardnumber/1910/1910.272"
+    },
+    {
+      "authority": "OSHA",
+      "standard_number": "29 CFR 1910.333",
+      "facility_scope": "verify",
+      "applicability": "Verify exact paragraphs and current applicability during site validation."
+    },
+    {
+      "authority": "OSHA",
+      "standard_number": "29 CFR 1910.132",
+      "facility_scope": "all",
+      "applicability": "Verify exact paragraphs and current applicability during site validation."
+    }
+  ],
+  "steps": [
+    {
+      "number": 1,
+      "title": "Identify all sources",
+      "hazards": [
+        {
+          "description": "Missed energy or gravity feed",
+          "initial": {
+            "likelihood": 5,
+            "severity": 5
+          },
+          "residual": {
+            "likelihood": 2,
+            "severity": 5
+          },
+          "controls": [
+            {
+              "type": "administrative",
+              "description": "Review machine-specific procedure and trace electrical, mechanical, pneumatic, hydraulic, thermal and gravity/material sources",
+              "mandatory": true,
+              "verification_required": true
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "number": 2,
+      "title": "Notify and shut down",
+      "hazards": [
+        {
+          "description": "Unexpected operation",
+          "initial": {
+            "likelihood": 4,
+            "severity": 5
+          },
+          "residual": {
+            "likelihood": 2,
+            "severity": 5
+          },
+          "controls": [
+            {
+              "type": "administrative",
+              "description": "Notify affected staff",
+              "mandatory": true,
+              "verification_required": true
+            },
+            {
+              "type": "administrative",
+              "description": "Use normal shutdown and identify everyone exposed",
+              "mandatory": true,
+              "verification_required": true
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "number": 3,
+      "title": "Isolate and apply locks",
+      "hazards": [
+        {
+          "description": "Wrong disconnect, stored energy",
+          "initial": {
+            "likelihood": 5,
+            "severity": 5
+          },
+          "residual": {
+            "likelihood": 2,
+            "severity": 5
+          },
+          "controls": [
+            {
+              "type": "administrative",
+              "description": "Operate energy-isolating devices",
+              "mandatory": true,
+              "verification_required": true
+            },
+            {
+              "type": "administrative",
+              "description": "Each authorized worker applies personal lock/tag per procedure",
+              "mandatory": true,
+              "verification_required": true
+            },
+            {
+              "type": "administrative",
+              "description": "Dissipate/block stored energy",
+              "mandatory": true,
+              "verification_required": true
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "number": 4,
+      "title": "Verify and perform work",
+      "hazards": [
+        {
+          "description": "False zero energy",
+          "initial": {
+            "likelihood": 5,
+            "severity": 5
+          },
+          "residual": {
+            "likelihood": 2,
+            "severity": 5
+          },
+          "controls": [
+            {
+              "type": "administrative",
+              "description": "Try controls safely and return to neutral",
+              "mandatory": true,
+              "verification_required": true
+            },
+            {
+              "type": "administrative",
+              "description": "Qualified person verifies electrical absence as applicable",
+              "mandatory": true,
+              "verification_required": true
+            },
+            {
+              "type": "administrative",
+              "description": "Recheck reaccumulation",
+              "mandatory": true,
+              "verification_required": true
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "number": 5,
+      "title": "Restore service",
+      "hazards": [
+        {
+          "description": "Personnel exposed, missing guard",
+          "initial": {
+            "likelihood": 5,
+            "severity": 5
+          },
+          "residual": {
+            "likelihood": 2,
+            "severity": 5
+          },
+          "controls": [
+            {
+              "type": "engineering",
+              "description": "Inspect equipment, replace guards, account for staff",
+              "mandatory": true,
+              "verification_required": true
+            },
+            {
+              "type": "administrative",
+              "description": "Remove own locks under procedure",
+              "mandatory": true,
+              "verification_required": true
+            },
+            {
+              "type": "administrative",
+              "description": "Notify and controlled restart",
+              "mandatory": true,
+              "verification_required": true
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

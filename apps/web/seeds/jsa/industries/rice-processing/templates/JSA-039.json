@@ -1,0 +1,208 @@
+{
+  "code": "JSA-039",
+  "title": "Bag Sewing and Sealing",
+  "category": "packaging-distribution",
+  "description": "Primary hazards: Puncture, burn, pinch.",
+  "source_reference": "Forge_Rice_JSA_Manual.docx (FIS-RICE-JSA-MAN-001, Rev 00, prepared 17 December 2026), JSA-039; Forge_Rice_JSA_Master_Register.xlsx",
+  "authorized_personnel": "Trained packaging operator",
+  "training_requirements": [
+    "Trained packaging operator",
+    "New assignment and annual grain handling training per 1910.272(e), plus task-specific qualifications and retraining when conditions change. Communicate hazards to contractors. Assess OSHA/state/federal applicability, pesticide label and licensing, boiler/rail requirements, and local fire code."
+  ],
+  "emergency_procedures": "Stop equipment safely; isolate hazardous energy without creating additional exposure, call supervisor/EMS and provide trained first aid only when safe. For fire or dust alarm evacuate; no unauthorized rescue.",
+  "stop_work_criteria": [
+    "Missing guard or control, unverified isolation, unexpected energy/motion, damaged tools, unsafe access or any change in conditions."
+  ],
+  "site_validation_requirements": [
+    "Needle guard, hot bar temperature and conveyor",
+    "Verify actual SOP, equipment and risk scores",
+    "Record equipment/location",
+    "Maximum draft risk: initial 16 (High) / residual 4 (Low). Verify all controls and ratings before approval."
+  ],
+  "ppe": [
+    {
+      "type": "safety_glasses",
+      "requirement": "Safety glasses",
+      "mandatory": true
+    },
+    {
+      "type": "safety_footwear",
+      "requirement": "Safety-toe footwear",
+      "mandatory": true
+    },
+    {
+      "type": "task_rated_gloves",
+      "requirement": "Task-rated gloves for stationary work only; no loose gloves near rotation",
+      "mandatory": true
+    },
+    {
+      "type": "face_shield",
+      "requirement": "Face shield over eye protection",
+      "mandatory": false,
+      "conditional": "Where flying particles or spray are present"
+    }
+  ],
+  "permits": [
+    {
+      "type": "lockout_tagout",
+      "required": false,
+      "conditional": "LOTO for needle/heater service",
+      "verification": "Permit / authorization per source manual: \"LOTO for needle/heater service\""
+    }
+  ],
+  "permits_note": "Source manual: LOTO for needle/heater service",
+  "regulatory_references": [
+    {
+      "authority": "OSHA",
+      "standard_number": "29 CFR 1910.212",
+      "facility_scope": "all",
+      "applicability": "Verify exact paragraphs and current applicability during site validation."
+    },
+    {
+      "authority": "OSHA",
+      "standard_number": "29 CFR 1910.147",
+      "facility_scope": "all",
+      "applicability": "Verify exact paragraphs and current applicability during site validation.",
+      "source_url": "https://www.osha.gov/laws-regs/regulations/standardnumber/1910/1910.147"
+    },
+    {
+      "authority": "OSHA",
+      "standard_number": "29 CFR 1910.272",
+      "facility_scope": "grain_handling",
+      "applicability": "1910.272(a)–(n) applies to rice mills; (o)–(q) apply only to grain elevators. Determine whether receiving/storage operations separately qualify as an elevator.",
+      "source_url": "https://www.osha.gov/laws-regs/regulations/standardnumber/1910/1910.272"
+    },
+    {
+      "authority": "OSHA",
+      "standard_number": "29 CFR 1910.132",
+      "facility_scope": "all",
+      "applicability": "Verify exact paragraphs and current applicability during site validation."
+    }
+  ],
+  "steps": [
+    {
+      "number": 1,
+      "title": "Inspect sealer",
+      "hazards": [
+        {
+          "description": "Broken needle, exposed heater",
+          "initial": {
+            "likelihood": 3,
+            "severity": 4
+          },
+          "residual": {
+            "likelihood": 1,
+            "severity": 4
+          },
+          "controls": [
+            {
+              "type": "engineering",
+              "description": "Verify guards and settings externally",
+              "mandatory": true,
+              "verification_required": true
+            },
+            {
+              "type": "administrative",
+              "description": "Check wiring and temperature controls",
+              "mandatory": true,
+              "verification_required": true
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "number": 2,
+      "title": "Feed bag",
+      "hazards": [
+        {
+          "description": "Needle or sealing jaw contact",
+          "initial": {
+            "likelihood": 4,
+            "severity": 4
+          },
+          "residual": {
+            "likelihood": 1,
+            "severity": 4
+          },
+          "controls": [
+            {
+              "type": "administrative",
+              "description": "Use guides and approved feed position",
+              "mandatory": true,
+              "verification_required": true
+            },
+            {
+              "type": "administrative",
+              "description": "Keep hands outside guarded area",
+              "mandatory": true,
+              "verification_required": true
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "number": 3,
+      "title": "Monitor seams",
+      "hazards": [
+        {
+          "description": "Jam, hot surfaces",
+          "initial": {
+            "likelihood": 4,
+            "severity": 4
+          },
+          "residual": {
+            "likelihood": 1,
+            "severity": 4
+          },
+          "controls": [
+            {
+              "type": "administrative",
+              "description": "Inspect finished bag off discharge",
+              "mandatory": true,
+              "verification_required": true
+            },
+            {
+              "type": "administrative",
+              "description": "Stop machine rather than reach into active jaws",
+              "mandatory": true,
+              "verification_required": true
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "number": 4,
+      "title": "Change needle/clean",
+      "hazards": [
+        {
+          "description": "Stored movement, hot bar",
+          "initial": {
+            "likelihood": 4,
+            "severity": 4
+          },
+          "residual": {
+            "likelihood": 1,
+            "severity": 4
+          },
+          "controls": [
+            {
+              "type": "administrative",
+              "description": "Isolate power and cool heater",
+              "mandatory": true,
+              "verification_required": true
+            },
+            {
+              "type": "ppe",
+              "description": "Use tools, cut-resistant gloves as suitable when stationary",
+              "mandatory": true,
+              "verification_required": true
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

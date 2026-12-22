@@ -1,0 +1,251 @@
+{
+  "code": "JSA-067",
+  "title": "Laboratory and Quality Control",
+  "category": "sanitation-general",
+  "description": "Primary hazards: Chemical exposure, heat, moving equipment.",
+  "source_reference": "Forge_Rice_JSA_Manual.docx (FIS-RICE-JSA-MAN-001, Rev 00, prepared 17 December 2026), JSA-067; Forge_Rice_JSA_Master_Register.xlsx",
+  "authorized_personnel": "Trained laboratory technician",
+  "training_requirements": [
+    "Trained laboratory technician",
+    "New assignment and annual grain handling training per 1910.272(e), plus task-specific qualifications and retraining when conditions change. Communicate hazards to contractors. Assess OSHA/state/federal applicability, pesticide label and licensing, boiler/rail requirements, and local fire code."
+  ],
+  "emergency_procedures": "Move away from exposure; use eyewash/shower per SDS and summon medical help. Isolate spill; only trained responders clean hazardous release.",
+  "stop_work_criteria": [
+    "Missing SDS, incompatible product, ventilation/eyewash failure, spill or exposure symptoms."
+  ],
+  "site_validation_requirements": [
+    "Reagents, ovens, sample mills and ventilation",
+    "Verify actual SOP, equipment and risk scores",
+    "Record equipment/location",
+    "Maximum draft risk: initial 16 (High) / residual 4 (Low). Verify all controls and ratings before approval."
+  ],
+  "ppe": [
+    {
+      "type": "safety_glasses",
+      "requirement": "Safety glasses",
+      "mandatory": true
+    },
+    {
+      "type": "safety_footwear",
+      "requirement": "Safety-toe footwear",
+      "mandatory": true
+    },
+    {
+      "type": "hearing_protection",
+      "requirement": "Hearing protection",
+      "mandatory": false,
+      "conditional": "As determined by exposure assessment/program"
+    },
+    {
+      "type": "dust_respirator",
+      "requirement": "Respiratory protection",
+      "mandatory": false,
+      "conditional": "As determined by exposure assessment/program"
+    },
+    {
+      "type": "chemical_gloves",
+      "requirement": "SDS/label-selected chemical gloves",
+      "mandatory": true
+    },
+    {
+      "type": "chemical_goggles",
+      "requirement": "SDS/label-selected goggles",
+      "mandatory": true
+    },
+    {
+      "type": "face_shield",
+      "requirement": "SDS/label-selected face shield",
+      "mandatory": true
+    },
+    {
+      "type": "chemical_apron",
+      "requirement": "SDS/label-selected protective clothing",
+      "mandatory": true
+    },
+    {
+      "type": "air_purifying_respirator",
+      "requirement": "Respirator",
+      "mandatory": false,
+      "conditional": "Only as specified by approved program"
+    }
+  ],
+  "permits": [
+    {
+      "type": "other",
+      "required": true,
+      "verification": "Lab chemical authorization. Permit / authorization per source manual: \"Lab chemical authorization; LOTO for apparatus service\""
+    },
+    {
+      "type": "lockout_tagout",
+      "required": false,
+      "conditional": "LOTO for apparatus service",
+      "verification": "Permit / authorization per source manual: \"Lab chemical authorization; LOTO for apparatus service\""
+    }
+  ],
+  "permits_note": "Source manual: Lab chemical authorization; LOTO for apparatus service",
+  "regulatory_references": [
+    {
+      "authority": "OSHA",
+      "standard_number": "29 CFR 1910.1200",
+      "facility_scope": "all",
+      "applicability": "Verify exact paragraphs and current applicability during site validation."
+    },
+    {
+      "authority": "OSHA",
+      "standard_number": "29 CFR 1910.132",
+      "facility_scope": "all",
+      "applicability": "Verify exact paragraphs and current applicability during site validation."
+    },
+    {
+      "authority": "OSHA",
+      "standard_number": "29 CFR 1910.1450",
+      "facility_scope": "verify",
+      "applicability": "Verify exact paragraphs and current applicability during site validation."
+    },
+    {
+      "authority": "OSHA",
+      "standard_number": "29 CFR 1910.212",
+      "facility_scope": "all",
+      "applicability": "Verify exact paragraphs and current applicability during site validation."
+    },
+    {
+      "authority": "NFPA",
+      "standard_number": "NFPA 660",
+      "edition": "2025",
+      "applicability": "Consensus standard; adoption by jurisdiction, insurer or contract must be verified.",
+      "facility_scope": "verify"
+    }
+  ],
+  "steps": [
+    {
+      "number": 1,
+      "title": "Receive sample",
+      "hazards": [
+        {
+          "description": "Dust, contamination, awkward lift",
+          "initial": {
+            "likelihood": 3,
+            "severity": 3
+          },
+          "residual": {
+            "likelihood": 1,
+            "severity": 3
+          },
+          "controls": [
+            {
+              "type": "administrative",
+              "description": "Use sealed labeled container and suitable sample preparation area",
+              "mandatory": true,
+              "verification_required": true
+            },
+            {
+              "type": "administrative",
+              "description": "Assess dust exposure",
+              "mandatory": true,
+              "verification_required": true
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "number": 2,
+      "title": "Prepare test",
+      "hazards": [
+        {
+          "description": "Reagent splash, sample mill entanglement",
+          "initial": {
+            "likelihood": 4,
+            "severity": 4
+          },
+          "residual": {
+            "likelihood": 1,
+            "severity": 4
+          },
+          "controls": [
+            {
+              "type": "engineering",
+              "description": "Use SDS and approved ventilation",
+              "mandatory": true,
+              "verification_required": true
+            },
+            {
+              "type": "engineering",
+              "description": "Guard mills",
+              "mandatory": true,
+              "verification_required": true
+            },
+            {
+              "type": "ppe",
+              "description": "Select goggles and chemical-specific gloves",
+              "mandatory": true,
+              "verification_required": true
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "number": 3,
+      "title": "Run test",
+      "hazards": [
+        {
+          "description": "Hot oven, electrical apparatus",
+          "initial": {
+            "likelihood": 4,
+            "severity": 4
+          },
+          "residual": {
+            "likelihood": 1,
+            "severity": 4
+          },
+          "controls": [
+            {
+              "type": "administrative",
+              "description": "Use rated lab equipment and heat-resistant tools/gloves when needed",
+              "mandatory": true,
+              "verification_required": true
+            },
+            {
+              "type": "administrative",
+              "description": "Keep combustibles away",
+              "mandatory": true,
+              "verification_required": true
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "number": 4,
+      "title": "Dispose and clean",
+      "hazards": [
+        {
+          "description": "Chemical waste and dust",
+          "initial": {
+            "likelihood": 4,
+            "severity": 4
+          },
+          "residual": {
+            "likelihood": 1,
+            "severity": 4
+          },
+          "controls": [
+            {
+              "type": "administrative",
+              "description": "Segregate waste by compatibility and label",
+              "mandatory": true,
+              "verification_required": true
+            },
+            {
+              "type": "administrative",
+              "description": "Cool apparatus, isolate before service and use suitable vacuum",
+              "mandatory": true,
+              "verification_required": true
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}
