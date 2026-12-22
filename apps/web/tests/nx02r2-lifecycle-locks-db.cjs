@@ -9,11 +9,14 @@
  */
 const fs = require('fs')
 const path = require('path')
+const { createJsaFlow } = require('./nx02-jsa-flow.cjs')
 
 const envPath = path.join(__dirname, '..', '.env.local')
-for (const line of fs.readFileSync(envPath, 'utf8').split(/\r?\n/)) {
-  const m = line.match(/^([A-Z0-9_]+)=(.*)$/)
-  if (m && !process.env[m[1]]) process.env[m[1]] = m[2]
+if (fs.existsSync(envPath)) {
+  for (const line of fs.readFileSync(envPath, 'utf8').split(/\r?\n/)) {
+    const m = line.match(/^([A-Z0-9_]+)=(.*)$/)
+    if (m && !process.env[m[1]]) process.env[m[1]] = m[2]
+  }
 }
 
 const BASE = process.env.NEXT_PUBLIC_SUPABASE_URL || 'http://127.0.0.1:35421'
@@ -229,18 +232,17 @@ async function riskLocks() {
 }
 
 async function crewWindow() {
-  const jsa = await request('POST', '/rest/v1/forge_jsas', {
-    organization_id: ORG_A,
-    jsa_number: 'JSA-NX02R2-' + stamp(),
-    title: 'NX-02R2 crew window',
-    status: 'draft',
-    version: 1,
-    location_id: LOC_A,
-    created_by: USER_A,
-    updated_by: USER_A
+  // Executions need a field-authorized parent: drive the fixture through site validation and the
+  // signed reviews to an active revision (JSA Management workflow).
+  const flow = createJsaFlow({
+    baseUrl: BASE,
+    serviceKey: KEY,
+    organizationId: ORG_A,
+    actorUserId: USER_A,
+    source: 'nx02r2_test'
   })
-  assert(jsa.ok, 'jsa fixture insert failed ' + JSON.stringify(jsa.data))
-  const jsaRow = first(jsa.data)
+  const jsaRow = await flow.createActiveJsa({ title: 'NX-02R2 crew window', locationId: LOC_A })
+  assert(jsaRow.authorized_for_field_use === true, 'crew window fixture must be authorized for field use')
 
   for (const status of ['active', 'completed', 'canceled', 'planned', 'briefing', 'stopped']) {
     const execution = await request('POST', '/rest/v1/forge_jsa_executions', {
