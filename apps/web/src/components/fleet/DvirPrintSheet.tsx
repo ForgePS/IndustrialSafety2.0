@@ -51,7 +51,8 @@ const Box = ({ checked }: { checked: boolean }) => (
   </span>
 )
 
-const safeImage = (value: unknown) => (typeof value === 'string' && /^data:image\/png;base64,/.test(value) ? value : '')
+// 2.0 draws PNG signatures; DVIRs copied from 1.0 keep 1.0's JPEG ones (port slice 37b).
+const safeImage = (value: unknown) => (typeof value === 'string' && /^data:image\/(png|jpeg);base64,[A-Za-z0-9+/=]+$/.test(value) ? value : '')
 
 const day = (value: string | null | undefined) => (value ? new Date(value).toLocaleDateString('en-US') : '')
 
