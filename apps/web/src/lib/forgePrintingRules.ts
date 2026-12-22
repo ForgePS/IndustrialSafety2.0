@@ -111,13 +111,20 @@ export const bridgeOnline = (bridge: { status: string; enabled: boolean; last_se
   Boolean(bridge.last_seen_at) &&
   now - Date.parse(bridge.last_seen_at as string) <= BRIDGE_ONLINE_SECONDS * 1000
 
-/** Whether a printer can take a job now (published, and its bridge on and heard from). */
+/** Slice 32d: a Brady paired straight to a browser over Bluetooth, with no bridge: the browser prints its jobs. */
+export const isDirectPrinter = (printer: { bridge_id: string | null; transport_type: string }) => !printer.bridge_id && printer.transport_type === 'BRADY_WEB_BLUETOOTH'
+
+/** Printers jobs can be sent to: through a bridge, or over Bluetooth. */
+export const takesJobs = (printer: { bridge_id: string | null; transport_type: string }) => Boolean(printer.bridge_id) || isDirectPrinter(printer)
+
+/** Whether a printer can take a job now (published, and its bridge on and heard from). A Bluetooth printer always can. */
 export const printerAvailable = (
-  printer: { enabled: boolean; archived_at: string | null; ready: boolean },
+  printer: { enabled: boolean; archived_at: string | null; ready: boolean; bridge_id?: string | null; transport_type?: string },
   bridge: { status: string; enabled: boolean; last_seen_at: string | null } | null,
   now = Date.now()
 ) => {
   if (!printer.enabled || printer.archived_at) return { ok: false, reason: 'Not published.' }
+  if (isDirectPrinter({ bridge_id: printer.bridge_id ?? (bridge ? 'bridge' : null), transport_type: printer.transport_type || '' })) return { ok: true, reason: null }
   if (!bridge) return { ok: false, reason: 'No bridge.' }
   if (!bridgeOnline(bridge, now)) return { ok: false, reason: 'Its bridge is offline; the job waits until it is back.' }
   if (!printer.ready) return { ok: true, reason: 'The printer reports it is not ready; the job waits for it.' }

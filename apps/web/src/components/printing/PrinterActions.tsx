@@ -7,8 +7,10 @@ import { Button } from '@repo/ui/components/ui/button'
 import { toast } from '@repo/ui/utils/toast'
 
 import { archivePrinter, testPrint, updatePrinter } from '@/app/(back)/printing/printer-actions'
+import type { DirectRun } from '@/lib/forgePrintRoutingRules'
 
 import { field } from './PrintingBits'
+import { useDirectPrint } from './useDirectPrint'
 
 /** Port slice 32b: a printer's settings (publish, name, location, media, default), test print and removal. */
 
@@ -18,12 +20,18 @@ const PrinterActions = ({
   printer,
   locations,
   media,
-  needsLocation
+  needsLocation,
+  others,
+  bluetooth
 }: {
-  printer: { id: string; display_name: string | null; name: string; location_id: string | null; media_profile_id: string | null; enabled: boolean; is_default: boolean }
+  printer: { id: string; display_name: string | null; name: string; location_id: string | null; media_profile_id: string | null; enabled: boolean; is_default: boolean; fallback_printer_id: string | null }
   locations: Option[]
   media: Option[]
   needsLocation: boolean
+
+  /** Slice 32d: printers that can be its fallback, and its saved id when it prints over Bluetooth. */
+  others: Option[]
+  bluetooth: { savedId: string | null } | null
 }) => {
   const router = useRouter()
   const [pending, startTransition] = useTransition()
@@ -33,15 +41,19 @@ const PrinterActions = ({
     displayName: printer.display_name || '',
     locationId: printer.location_id || '',
     mediaProfileId: printer.media_profile_id || '',
+    fallbackPrinterId: printer.fallback_printer_id || '',
     enabled: printer.enabled,
     isDefault: printer.is_default
   })
 
-  const run = (work: () => Promise<{ error?: string; message?: string }>) =>
+  const direct = useDirectPrint(() => router.refresh())
+
+  const run = (work: () => Promise<{ error?: string; message?: string; direct?: DirectRun }>) =>
     startTransition(async () => {
       const result = await work()
 
       if (result.error) return void toast('error', result.error)
+      if (result.direct) return void direct.print(result.direct)
       if (result.message) toast('success', result.message)
       setEditing(false)
       router.refresh()
@@ -53,7 +65,10 @@ const PrinterActions = ({
         <Button type='button' size='sm' variant='outline' disabled={pending} onClick={() => setEditing(!editing)} data-edit-printer>
           {editing ? 'Close' : 'Edit'}
         </Button>
-        <Button type='button' size='sm' variant='outline' disabled={pending} onClick={() => run(() => testPrint(printer.id))} data-test-print>
+        <Button type='button' size='sm' variant='outline' disabled={pending || direct.busy || direct.paused} data-test-print onClick={async () => {
+            if (bluetooth && !(await direct.connect(bluetooth.savedId))) return
+            run(() => testPrint(printer.id))
+          }}>
           Test print
         </Button>
         <Button
@@ -63,13 +78,14 @@ const PrinterActions = ({
           disabled={pending}
           data-remove-printer
           onClick={() => {
-            if (!window.confirm('Remove this printer? If its bridge still sees it, it comes back unpublished.')) return
+            if (!window.confirm(bluetooth ? 'Remove this printer? Pair it again to bring it back.' : 'Remove this printer? If its bridge still sees it, it comes back unpublished.')) return
             run(() => archivePrinter(printer.id))
           }}
         >
           Remove
         </Button>
       </div>
+      {direct.panel}
       {editing ? (
         <form
           className='grid w-full gap-2 text-left sm:grid-cols-3'
@@ -98,6 +114,17 @@ const PrinterActions = ({
             <select className={field} value={form.mediaProfileId} onChange={event => setForm({ ...form, mediaProfileId: event.target.value })} data-printer-media>
               <option value=''>Not set</option>
               {media.map(item => (
+                <option key={item.id} value={item.id}>
+                  {item.name}
+                </option>
+              ))}
+            </select>
+          </label>
+          <label className='flex flex-col gap-1 text-sm'>
+            Fallback printer
+            <select className={field} value={form.fallbackPrinterId} onChange={event => setForm({ ...form, fallbackPrinterId: event.target.value })} data-printer-fallback>
+              <option value=''>None</option>
+              {others.map(item => (
                 <option key={item.id} value={item.id}>
                   {item.name}
                 </option>
