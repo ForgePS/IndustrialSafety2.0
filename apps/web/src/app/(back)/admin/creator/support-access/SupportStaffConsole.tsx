@@ -6,6 +6,7 @@ import { useRouter } from 'next/navigation'
 import { Button } from '@repo/ui/components/ui/button'
 import { toast } from '@repo/ui/utils/toast'
 
+import { appPath } from '@/lib/appPath'
 import { GRANT_HOUR_CHOICES, timeLeft } from '@/lib/forgeSupportAccessRules'
 import { requestSupportAccess, revokeSupportAccessAsForge } from './actions'
 
@@ -62,7 +63,7 @@ const SupportStaffConsole = ({
       ) : null}
 
       {cookieSet ? (
-        <form method='post' action='/api/forge-support/session/end' className='flex flex-wrap items-center gap-3 rounded-lg border p-4 text-sm'>
+        <form method='post' action={appPath('/api/forge-support/session/end')} className='flex flex-wrap items-center gap-3 rounded-lg border p-4 text-sm'>
           <span className='text-textSecondary'>This browser is still marked as being in a support session, which keeps saving turned off.</span>
           <Button type='submit' variant='outline' size='sm'>
             End it
@@ -85,7 +86,7 @@ const SupportStaffConsole = ({
                   <p className='text-textSecondary'>{grant.reason}</p>
                 </div>
                 <div className='flex flex-wrap items-center gap-2'>
-                  <form method='post' action='/api/forge-support/session/start' className='flex flex-wrap items-center gap-2'>
+                  <form method='post' action={appPath('/api/forge-support/session/start')} className='flex flex-wrap items-center gap-2'>
                     <input type='hidden' name='organizationId' value={grant.organizationId} />
                     <select name='viewAsUserId' defaultValue='' className={field} aria-label={`View ${grant.organizationName} as`}>
                       <option value=''>Whole company</option>

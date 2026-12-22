@@ -14,18 +14,18 @@ const UUID = /^[0-9a-f-]{36}$/i
  * The database function checks the staff role, the company's live grant and the view-as member again.
  */
 export async function POST(request: Request) {
-  if (!sameOrigin(request)) return redirectTo(request, CONSOLE)
+  if (!sameOrigin(request)) return redirectTo(CONSOLE)
 
   const user = await currentUser()
 
-  if (!user) return redirectTo(request, '/auth/login')
-  if (!isSupportStaffRole(await getForgePlatformRole(user.id))) return redirectTo(request, '/not-authorized')
+  if (!user) return redirectTo('/auth/login')
+  if (!isSupportStaffRole(await getForgePlatformRole(user.id))) return redirectTo('/not-authorized')
 
   const form = await request.formData().catch(() => null)
   const organizationId = String(form?.get('organizationId') || '')
   const viewAs = String(form?.get('viewAsUserId') || '')
 
-  if (!UUID.test(organizationId) || (viewAs && !UUID.test(viewAs))) return redirectTo(request, CONSOLE)
+  if (!UUID.test(organizationId) || (viewAs && !UUID.test(viewAs))) return redirectTo(CONSOLE)
 
   try {
     const session = await supportRpc<any>('forge_support_access_start_session', {
@@ -36,10 +36,10 @@ export async function POST(request: Request) {
       p_user_agent: request.headers.get('user-agent')
     })
 
-    return setSessionCookie(redirectTo(request, '/dashboard'), session.id, session.expires_at)
+    return setSessionCookie(redirectTo('/dashboard'), session.id, session.expires_at)
   } catch (error) {
     const message = error instanceof SupportAccessError ? error.message : 'The session could not be started.'
 
-    return redirectTo(request, `${CONSOLE}?error=${encodeURIComponent(message)}`)
+    return redirectTo(`${CONSOLE}?error=${encodeURIComponent(message)}`)
   }
 }

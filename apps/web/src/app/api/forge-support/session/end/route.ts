@@ -9,7 +9,7 @@ export const dynamic = 'force-dynamic'
 
 /** Ends the session named by this browser's cookie (if it is still open) and always clears the cookie. */
 export async function POST(request: Request) {
-  if (!sameOrigin(request)) return redirectTo(request, '/dashboard')
+  if (!sameOrigin(request)) return redirectTo('/dashboard')
 
   const user = await currentUser()
   const sessionId = (await cookies()).get(SUPPORT_SESSION_COOKIE)?.value || ''
@@ -22,5 +22,5 @@ export async function POST(request: Request) {
     }
   }
 
-  return clearSessionCookie(redirectTo(request, '/admin/creator/support-access'))
+  return clearSessionCookie(redirectTo('/admin/creator/support-access'))
 }

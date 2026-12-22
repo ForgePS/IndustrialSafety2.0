@@ -5,6 +5,7 @@ import { useEffect, useRef, useState } from 'react'
 import { usePathname, useRouter } from 'next/navigation'
 import { Button } from '@repo/ui/components/ui/button'
 
+import { appPath } from '@/lib/appPath'
 import { timeLeft } from '@/lib/forgeSupportAccessRules'
 
 /**
@@ -36,7 +37,7 @@ const SupportSessionBanner = ({
   useEffect(() => {
     if (!pathname || lastLogged.current === pathname) return
     lastLogged.current = pathname
-    fetch('/api/forge-support/view', {
+    fetch(appPath('/api/forge-support/view'), {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify({ page: pathname })
@@ -68,7 +69,7 @@ const SupportSessionBanner = ({
           open is logged for the company. Saving, uploading and switching companies are turned off.
         </p>
       </div>
-      <form ref={endForm} method='post' action='/api/forge-support/session/end'>
+      <form ref={endForm} method='post' action={appPath('/api/forge-support/session/end')}>
         <Button type='submit' variant='outline' size='sm'>
           End session
         </Button>
