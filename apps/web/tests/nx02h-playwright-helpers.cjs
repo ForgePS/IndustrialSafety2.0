@@ -3,7 +3,10 @@
  * Patterns mirror apps/web/tests/nx02-risk-prevention-smoke.spec.cjs.
  */
 
+const fs = require('fs')
+const path = require('path')
 const { expect } = require('@playwright/test')
+const { createJsaFlow } = require('./nx02-jsa-flow.cjs')
 
 const baseURL = process.env.SMOKE_BASE_URL || 'http://127.0.0.1:3000'
 const password = 'ForgeDev2!'
@@ -329,10 +332,73 @@ async function clickJsaTransitionUntil(page, key, labelRegex, expectedStatus) {
   await expect(page.getByTestId('jsa-status')).toHaveText(expectedStatus, { timeout: 5000 })
 }
 
+// Service-role REST access for JSA review fixtures. The process environment wins over .env.local
+// (absent when a runner such as scripts/portability/aurora-stack.cjs passes everything in the environment).
+function serviceRestEnv() {
+  const env = {}
+  const envPath = path.join(__dirname, '..', '.env.local')
+  for (const line of fs.existsSync(envPath) ? fs.readFileSync(envPath, 'utf8').split(/\r?\n/) : []) {
+    const m = line.match(/^([A-Z0-9_]+)=(.*)$/)
+    if (m) env[m[1]] = m[2]
+  }
+  for (const [name, value] of Object.entries(process.env)) if (value) env[name] = value
+  return {
+    baseUrl: env.API_URL || env.NEXT_PUBLIC_SUPABASE_URL,
+    serviceKey: env.SERVICE_ROLE_KEY || env.SUPABASE_SERVICE_ROLE_KEY
+  }
+}
+
+/** JSA lifecycle fixtures (tests/nx02-jsa-flow.cjs) acting as the user who created the JSA. */
+async function jsaReviewFlow(jsaId) {
+  const { baseUrl, serviceKey } = serviceRestEnv()
+  if (!baseUrl || !serviceKey) throw new Error('JSA review fixtures need API_URL/SERVICE_ROLE_KEY (or NEXT_PUBLIC_SUPABASE_URL/SUPABASE_SERVICE_ROLE_KEY)')
+  const res = await fetch(baseUrl + '/rest/v1/forge_jsas?id=eq.' + jsaId + '&select=organization_id,created_by', {
+    headers: { apikey: serviceKey, Authorization: 'Bearer ' + serviceKey }
+  })
+  const row = (await res.json())?.[0]
+  if (!row?.organization_id) throw new Error('JSA ' + jsaId + ' not found for review fixtures')
+  return createJsaFlow({
+    baseUrl,
+    serviceKey,
+    organizationId: row.organization_id,
+    actorUserId: row.created_by,
+    source: 'nx02_playwright'
+  })
+}
+
+/**
+ * Draft → Active on the JSA Management workflow. Submit and Activate go through the JSA page's
+ * workflow controls; the signed review stages (site validation, supervisor, safety manager) are
+ * not bare transitions in the UI, so they are recorded as a fixture through
+ * forge_jsa_record_review_decision, the same way tests/jsa-management-db.cjs drives a JSA to active.
+ */
 async function activateJsaViaWorkflow(page) {
-  await clickJsaTransitionUntil(page, 'submit', /^Submit$/i, /In Review|Review/i)
-  await clickJsaTransitionUntil(page, 'approve', /^Approve$/i, /Approved/i)
+  const jsaId = new URL(page.url()).pathname.match(/^\/jsas\/([0-9a-f-]+)$/i)?.[1]
+  expect(jsaId, 'activateJsaViaWorkflow must start on a JSA detail page').toBeTruthy()
+  const flow = await jsaReviewFlow(jsaId)
+
+  await flow.prepareDraftForReview(jsaId)
+  await page.reload({ waitUntil: 'networkidle', timeout: 60000 })
+  await clickJsaTransitionUntil(page, 'submit', /^Submit$/i, /Site Validation/i)
+
+  // Review decisions need a signature: the generic workflow controls must not offer them.
+  await expect(
+    page.getByTestId(/^jsa-transition-(complete_validation|return_from_validation|supervisor_[a-z_]+|safety_manager_[a-z_]+|approve)$/)
+  ).toHaveCount(0)
+  await expect(page.getByTestId('jsa-transition-activate')).toHaveCount(0)
+
+  await flow.completeValidationInputs(jsaId)
+  await flow.mustDecide(jsaId, 'site_validation', 'validated')
+  await flow.mustDecide(jsaId, 'supervisor_review', 'approved')
+  await flow.mustDecide(jsaId, 'safety_manager_review', 'approved')
+
+  await page.reload({ waitUntil: 'networkidle', timeout: 60000 })
+  await expectJsaStatus(page, /^Approved$/i)
   await clickJsaTransitionUntil(page, 'activate', /^Activate$/i, /^Active$/i)
+
+  const active = await flow.load(jsaId)
+  expect(active.status).toBe('active')
+  expect(active.authorized_for_field_use, 'active, site-validated JSA must be authorized for field use').toBe(true)
 }
 
 async function addJsaStepHazardControl(page, {
@@ -561,6 +627,7 @@ module.exports = {
   addJsaStepHazardControl,
   addJsaPpeAndTraining,
   activateJsaViaWorkflow,
+  jsaReviewFlow,
   expectJsaStatus,
   assertSafeDenial
 }
