@@ -7,6 +7,7 @@ import { Button } from '@repo/ui/components/ui/button'
 import { Card, CardContent, CardHeader, CardTitle } from '@repo/ui/components/ui/card'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@repo/ui/components/ui/table'
 import { toast } from '@repo/ui/utils/toast'
+import { appPath } from '@/lib/appPath'
 
 type Row = { line: number; label: string; action: 'create' | 'update' | 'unchanged' | 'skip'; vehicleId: string | null; changes: string[]; problems: string[]; warnings: string[] }
 type Summary = { dryRun: boolean; rows: Row[]; created: number; updated: number; unchanged: number; skipped: number; unknownColumns: string[] }
@@ -39,7 +40,7 @@ const FleetImportForm = () => {
       body.set('file', file)
       body.set('dryRun', dryRun ? '1' : '0')
 
-      const response = await fetch('/fleet/import/run', { method: 'POST', body })
+      const response = await fetch(appPath('/fleet/import/run'), { method: 'POST', body })
       const result = await response.json().catch(() => ({ error: 'The import failed.' }))
 
       if (!response.ok) {
@@ -123,7 +124,7 @@ const FleetImportForm = () => {
                     <TableCell>{row.line}</TableCell>
                     <TableCell>
                       {row.vehicleId && !summary.dryRun ? (
-                        <a className='text-primary hover:underline' href={'/fleet/vehicles/' + row.vehicleId}>
+                        <a className='text-primary hover:underline' href={appPath('/fleet/vehicles/' + row.vehicleId)}>
                           {row.label}
                         </a>
                       ) : (

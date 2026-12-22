@@ -120,7 +120,7 @@ const useSubmit = () => {
 // Spills
 // ---------------------------------------------------------------------------
 
-export const SpillForm = ({ initial, locations, areas, assets }: { initial: SpillValues; locations: Choice[]; areas: Located[]; assets: Located[] }) => {
+export const SpillForm = ({ initial, locations, areas, assets, doneHref }: { initial: SpillValues; locations: Choice[]; areas: Located[]; assets: Located[]; doneHref?: string }) => {
   const { pending, submit } = useSubmit()
   const [values, setValues] = useState(initial)
   const set = (key: keyof SpillValues) => (event: { target: { value: string } }) => setValues(current => ({ ...current, [key]: event.target.value }))
@@ -131,7 +131,7 @@ export const SpillForm = ({ initial, locations, areas, assets }: { initial: Spil
       data-spill-form
       onSubmit={event => {
         event.preventDefault()
-        submit(() => reportSpill(values), id => '/sanitation/spills/' + id)
+        submit(() => reportSpill(values), id => (doneHref ? doneHref + (id || '') : '/sanitation/spills/' + id))
       }}
     >
       <div className='grid gap-4 md:grid-cols-2'>
@@ -228,7 +228,7 @@ export const SpillActions = ({ spillId, moves, canFinding }: { spillId: string; 
 // Concern reports
 // ---------------------------------------------------------------------------
 
-export const ConcernForm = ({ initial, locations, areas }: { initial: ConcernValues; locations: Choice[]; areas: Located[] }) => {
+export const ConcernForm = ({ initial, locations, areas, doneHref }: { initial: ConcernValues; locations: Choice[]; areas: Located[]; doneHref?: string }) => {
   const { pending, submit } = useSubmit()
   const [values, setValues] = useState(initial)
 
@@ -238,7 +238,7 @@ export const ConcernForm = ({ initial, locations, areas }: { initial: ConcernVal
       data-concern-form
       onSubmit={event => {
         event.preventDefault()
-        submit(() => reportConcern(values), id => '/sanitation/concerns/' + id)
+        submit(() => reportConcern(values), id => (doneHref ? doneHref + (id || '') : '/sanitation/concerns/' + id))
       }}
     >
       <div className='grid gap-4 md:grid-cols-2'>
@@ -422,12 +422,14 @@ export const PestCheckForm = ({
   initial,
   locations,
   areas,
-  deviceLabel
+  deviceLabel,
+  doneHref
 }: {
   initial: PestCheckValues
   locations: Choice[]
   areas: Located[]
   deviceLabel: string | null
+  doneHref?: string
 }) => {
   const { pending, submit } = useSubmit()
   const [values, setValues] = useState(initial)
@@ -442,7 +444,7 @@ export const PestCheckForm = ({
       data-pest-check-form
       onSubmit={event => {
         event.preventDefault()
-        submit(() => recordPestCheck({ ...values, observed_at: toIso(values.observed_at) }), () => (values.device_id ? '/sanitation/pests/' + values.device_id : '/sanitation/pests?tab=activity'))
+        submit(() => recordPestCheck({ ...values, observed_at: toIso(values.observed_at) }), () => doneHref || (values.device_id ? '/sanitation/pests/' + values.device_id : '/sanitation/pests?tab=activity'))
       }}
     >
       <div className='grid gap-4 md:grid-cols-2'>

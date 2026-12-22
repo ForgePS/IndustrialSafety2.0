@@ -4,6 +4,7 @@ import { Button } from '@repo/ui/components/ui/button'
 import { createServiceRoleClient } from '@repo/supabase/server'
 
 import PortalManager from './PortalManager'
+import { canPrintLabels } from '@/components/printing/RecordLabelButton'
 import { requireTenantPermission } from '@/lib/forgeTenantAuth'
 
 export const metadata: Metadata = { title: 'Training Kiosk Links' }
@@ -30,6 +31,7 @@ const TrainingPortalAdminPage = async () => {
       </div>
 
       <PortalManager
+        canPrintLabels={await canPrintLabels()}
         links={(links || []).map((link: any) => ({
           id: link.id,
           title: link.title,

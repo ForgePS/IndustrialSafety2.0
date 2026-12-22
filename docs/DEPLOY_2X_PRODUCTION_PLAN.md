@@ -161,7 +161,7 @@ New workflow `deploy-2x.yml`, using GitHub OIDC to a deploy role scoped to the V
 
 - **Sign-in must honour `next`,** so `/v2` links survive the login redirect.
 - **Token revocation:** signing out of 1.0 must end the 2.0 session too.
-- **Sticker links, once a company's scan is switched:** 1.0 printed QR stickers as `<1.0 app>/scan/<token>`. Those requests must go to `/v2/scan/<token>` (a redirect in the industrial web app or at the load balancer, for that company's host). 2.0 finds the copied QR by the token's hash (DATA_MIGRATION_1X.md, "Scan").
+- **Sticker links, once a company's scan is switched:** 1.0 printed QR stickers as `<1.0 app>/scan/<token>`. Those requests must go to `/v2/scan/<token>` (a redirect in the industrial web app or at the load balancer, for that company's host). A safety supply request station's sticker is `<1.0 app>/safety-supplies/request/q/<token>`: it goes to `/v2/scan/<token>?next=supply-request`. 2.0 finds the copied QR by the token's hash (DATA_MIGRATION_1X.md, "Scan").
 
 All three are small changes to platform-api and the industrial web app. They ship through 1.0's existing production scripts.
 

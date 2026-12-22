@@ -6,6 +6,7 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@repo
 import { cn } from '@repo/ui/lib/utils'
 
 import PrintButton from '@/components/analytics/PrintButton'
+import { appPath } from '@/lib/appPath'
 import { TOTAL, analyticsToday, listLocations, loadPerformance, parsePerformanceParams, performanceQuery } from '@/lib/forgeAnalytics'
 import { PERF_GROUP_BY, PERF_PRESETS, PERF_SECTIONS, formatMetric } from '@/lib/forgeAnalyticsRules'
 import { requireTenantPermission } from '@/lib/forgeTenantAuth'
@@ -50,13 +51,13 @@ const PerformancePage = async ({ searchParams }: { searchParams: Promise<Record<
         {report ? (
           <div className='flex flex-wrap gap-2 print:hidden'>
             <Button asChild size='sm' variant='outline'>
-              <a href={`/analytics/performance/export?format=xlsx&${query}`} data-testid='performance-export-xlsx'>
+              <a href={appPath(`/analytics/performance/export?format=xlsx&${query}`)} data-testid='performance-export-xlsx'>
                 <TbDownload />
                 Excel
               </a>
             </Button>
             <Button asChild size='sm' variant='outline'>
-              <a href={`/analytics/performance/export?format=csv&${query}`} data-testid='performance-export-csv'>
+              <a href={appPath(`/analytics/performance/export?format=csv&${query}`)} data-testid='performance-export-csv'>
                 <TbDownload />
                 CSV
               </a>
@@ -66,7 +67,7 @@ const PerformancePage = async ({ searchParams }: { searchParams: Promise<Record<
         ) : null}
       </div>
 
-      <form method='get' action='/analytics/performance' className='print:hidden' data-testid='performance-form'>
+      <form method='get' action={appPath('/analytics/performance')} className='print:hidden' data-testid='performance-form'>
         <Card>
           <CardContent className='flex flex-col gap-4 p-4'>
             <div className='grid gap-3 sm:grid-cols-2 lg:grid-cols-5'>

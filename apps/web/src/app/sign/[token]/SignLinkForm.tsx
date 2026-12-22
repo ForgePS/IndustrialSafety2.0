@@ -7,6 +7,7 @@ import { Input } from '@repo/ui/components/ui/input'
 import { Label } from '@repo/ui/components/ui/label'
 
 import SignaturePad from '@/components/common/SignaturePad'
+import { appPath } from '@/lib/appPath'
 
 const SignLinkForm = ({
   token,
@@ -35,7 +36,7 @@ const SignLinkForm = ({
     setError(null)
 
     try {
-      const response = await fetch('/api/forms/sign/' + encodeURIComponent(token), {
+      const response = await fetch(appPath('/api/forms/sign/' + encodeURIComponent(token)), {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
         body: JSON.stringify({ name: name.trim(), image })

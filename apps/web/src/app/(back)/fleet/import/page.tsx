@@ -5,6 +5,7 @@ import { Card, CardContent } from '@repo/ui/components/ui/card'
 
 import FleetImportForm from '@/components/fleet/FleetImportForm'
 import VehiclePageHeader from '@/components/fleet/VehiclePageHeader'
+import { appPath } from '@/lib/appPath'
 import { allowedKeys } from '@/lib/forgeFleetVehicles'
 import { requireTenantPermission } from '@/lib/forgeTenantAuth'
 
@@ -25,7 +26,7 @@ const FleetImportPage = async () => {
           <Button variant='outline' asChild>
             {/* A file download, not a page: a plain anchor keeps the browser from client-routing it. */}
             {/* eslint-disable-next-line @next/next/no-html-link-for-pages */}
-            <a href='/fleet/import/template' download>
+            <a href={appPath('/fleet/import/template')} download>
               <TbDownload />
               Download template
             </a>

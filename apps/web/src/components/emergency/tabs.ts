@@ -3,6 +3,7 @@ import { PLAN_KINDS } from '@/lib/forgeEmergencyRules'
 /** Port slice 14: tab lists for the Emergency Plans and Emergency Alerts sections. */
 export const PLAN_TABS = [
   ...PLAN_KINDS.map(kind => ({ key: kind.key, label: kind.plural, href: '/emergency?kind=' + kind.key })),
+  { key: 'numbers', label: 'Emergency numbers', href: '/emergency/numbers' },
   { key: 'archived', label: 'Archived', href: '/emergency?archived=1' }
 ]
 

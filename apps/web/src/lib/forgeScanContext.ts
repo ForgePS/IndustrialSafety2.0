@@ -99,6 +99,18 @@ export type ScanTarget =
     }
   | { type: 'sanitation_area'; id: string; name: string; zoneName: string | null; locationId: string; locationName: string | null; divisionId: null }
   | { type: 'pest_device'; id: string; name: string; number: string; status: string; locationId: string; locationName: string | null; divisionId: null }
+  | {
+      type: 'loto_procedure'
+      id: string
+      name: string
+      number: string
+      status: string
+      assetId: string
+      locationId: string | null
+      locationName: string | null
+      divisionId: string | null
+    }
+  | { type: 'unassigned'; id: string; name: string; locationId: string; locationName: string | null; divisionId: null }
 
 /** The target fields buildScanActions needs (asset status, or vehicle status and DOT regulation). */
 export const scanMenuTargetInput = (target: ScanTarget) => ({
@@ -307,6 +319,37 @@ export const loadScanTarget = async (qr: ScanQr): Promise<ScanTarget | null> => 
           divisionId: null
         }
       : null
+  }
+
+  // A 1.0 sticker on one LOTO procedure (copied from 1.0): it opens that procedure in any status, as 1.0 did.
+  if (qr.targetType === 'loto_procedure') {
+    const { data } = await supabase
+      .from('forge_loto_procedures')
+      .select('id, procedure_number, title, status, asset_id, forge_assets(location_id, division_id, locations(name))')
+      .eq('organization_id', qr.organizationId)
+      .eq('id', qr.targetId)
+      .maybeSingle()
+
+    return data
+      ? {
+          type: 'loto_procedure',
+          id: data.id,
+          name: data.title,
+          number: data.procedure_number,
+          status: data.status,
+          assetId: data.asset_id,
+          locationId: data.forge_assets?.location_id || null,
+          locationName: data.forge_assets?.locations?.name || null,
+          divisionId: data.forge_assets?.division_id || null
+        }
+      : null
+  }
+
+  // A 1.0 sticker that points at nothing (copied from 1.0): the QR's own name, and the location its reports go to.
+  if (qr.targetType === 'unassigned') {
+    const { data } = await supabase.from('locations').select('id, name').eq('organization_id', qr.organizationId).eq('id', qr.targetId).maybeSingle()
+
+    return data ? { type: 'unassigned', id: data.id, name: qr.name, locationId: data.id, locationName: data.name, divisionId: null } : null
   }
 
   // Port slice 28b: a safety supply request station (archived stations are gone; inactive ones show but take nothing).
@@ -521,15 +564,21 @@ export const identifyScanEmployee = async (qr: ScanQr, employeeNumber: string): 
   return { personnelId: person.id, name }
 }
 
-export const signOutScanEmployee = async (qr: ScanQr) => {
-  const store = await cookies()
-  const raw = store.get(SCAN_SESSION_COOKIE)?.value
+/**
+ * Ends the employee session but leaves its (now useless) cookie. Changing a cookie in a server action makes Next.js
+ * render the page again, which would replace a page still showing the employee what they just did.
+ */
+export const endScanEmployeeSession = async (qr: ScanQr) => {
+  const raw = (await cookies()).get(SCAN_SESSION_COOKIE)?.value
 
   if (raw && /^[a-f0-9]{64}$/.test(raw)) {
     await db().from('forge_qr_scan_sessions').update({ revoked_at: new Date().toISOString() }).eq('session_token_hash', hashScanToken(raw)).eq('qr_code_id', qr.id)
   }
+}
 
-  store.delete({ name: SCAN_SESSION_COOKIE, path: cookiePath(qr) })
+export const signOutScanEmployee = async (qr: ScanQr) => {
+  await endScanEmployeeSession(qr)
+  ;(await cookies()).delete({ name: SCAN_SESSION_COOKIE, path: cookiePath(qr) })
 }
 
 /** One scan-log row. 'open' also bumps the QR's scan count. Never throws. */

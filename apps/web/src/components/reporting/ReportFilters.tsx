@@ -1,6 +1,7 @@
 import { Button } from '@repo/ui/components/ui/button'
 import { Card, CardContent } from '@repo/ui/components/ui/card'
 
+import { appPath } from '@/lib/appPath'
 import { REPORT_PRESETS, type ReportColumn, type ReportDefinitionMeta, type ReportParams, type ReportPeriod } from '@/lib/forgeReportRules'
 
 const field = 'bg-background rounded-md border px-2 py-1 text-sm'
@@ -33,7 +34,7 @@ const ReportFilters = ({
   return (
     <Card>
       <CardContent className='p-5'>
-        <form method='get' action={action} className='flex flex-col gap-4' data-report-filters>
+        <form method='get' action={appPath(action)} className='flex flex-col gap-4' data-report-filters>
           {Object.entries(hidden).map(([name, value]) => (
             <input key={name} type='hidden' name={name} value={value} />
           ))}

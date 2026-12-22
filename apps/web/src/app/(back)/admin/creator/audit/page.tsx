@@ -10,6 +10,7 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@
 import { createServiceRoleClient } from '@repo/supabase/server'
 
 // Lib Imports
+import { appPath } from '@/lib/appPath'
 import { requireForgePlatformRole } from '@/lib/forgeCreatorAuth'
 import { selectInChunks } from '@/lib/forgeInChunks'
 
@@ -112,7 +113,7 @@ const AuditPage = async ({ searchParams }: { searchParams: Promise<Search> }) =>
 
       <Card>
         <CardContent className='pt-6'>
-          <form className='flex flex-wrap items-end gap-3' action='/admin/creator/audit'>
+          <form className='flex flex-wrap items-end gap-3' action={appPath('/admin/creator/audit')}>
             <label className='flex flex-col gap-1 text-sm'>
               <span className='text-textSecondary'>Company</span>
               <select name='company' defaultValue={company} className='border-input bg-card h-[38px] rounded-md border px-3'>

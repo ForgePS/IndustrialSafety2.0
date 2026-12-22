@@ -5,6 +5,7 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@
 import { createServiceRoleClient } from '@repo/supabase/server'
 
 import TrainingReportShell from '@/components/training/TrainingReportShell'
+import { appPath } from '@/lib/appPath'
 import { activityPeriodFrom, queryString } from '@/lib/forgeTrainingReportParams'
 import { getTrainingActivity } from '@/lib/forgeTrainingReports'
 import { requireTenantPermission } from '@/lib/forgeTenantAuth'
@@ -38,7 +39,7 @@ const TrainingActivityPage = async ({ searchParams }: { searchParams: Promise<Re
       description='Who was assigned, started and finished training, by course.'
       csvHref={'/api/training/reports/activity' + queryString(params, ['year', 'month', 'location', 'group'])}
     >
-      <form className='flex flex-wrap items-center gap-3' action='/training/reports/activity'>
+      <form className='flex flex-wrap items-center gap-3' action={appPath('/training/reports/activity')}>
         <select name='year' aria-label='Year' defaultValue={period.year} className={field}>
           {Array.from({ length: 6 }, (_, index) => String(thisYear - index)).map(year => (
             <option key={year} value={year}>

@@ -11,7 +11,7 @@ import { optionalUserId } from '@/lib/platform/identity'
 import { findQrTokenForLegacyToken } from '@/lib/forgeScanContext'
 import { allowsEmployeeIdentification, scanMenuForViewer, scanPath } from '@/lib/forgeScanRules'
 
-import { SCAN_NEXT_PATHS, loadScanMenuContext } from './menuContext'
+import { SCAN_NEXT_PATHS, loadScanMenuContext, scanNextPath } from './menuContext'
 
 export const dynamic = 'force-dynamic'
 export const metadata: Metadata = { title: 'Scan', robots: { index: false, follow: false } }
@@ -22,15 +22,16 @@ export const metadata: Metadata = { title: 'Scan', robots: { index: false, follo
  * (signed-in member, employee identified by number on this QR, or anonymous). The 'open' scan event
  * is logged once per page load by the menu itself, so server-action re-renders do not count again.
  */
-const ScanMenuPage = async ({ params, searchParams }: { params: Promise<{ token: string }>; searchParams: Promise<{ next?: string }> }) => {
-  const [{ token }, { next }] = await Promise.all([params, searchParams])
+const ScanMenuPage = async ({ params, searchParams }: { params: Promise<{ token: string }>; searchParams: Promise<{ next?: string; menu?: string }> }) => {
+  const [{ token }, { next, menu: showMenu }] = await Promise.all([params, searchParams])
   const context = await loadScanMenuContext(token)
 
   if (!context) {
     // A sticker printed by 1.0 carries 1.0's token: open the QR copied from it.
     const copied = await findQrTokenForLegacyToken(token)
 
-    redirect(copied ? scanPath(copied) : '/q/unavailable')
+    // A 1.0 supply request station sticker (/safety-supplies/request/q/<token>) arrives with ?next=supply-request.
+    redirect(copied ? (next && SCAN_NEXT_PATHS[next] ? scanNextPath(copied, next) : scanPath(copied)) : '/q/unavailable')
   }
 
   const { qr, target, viewer, actions } = context
@@ -38,9 +39,15 @@ const ScanMenuPage = async ({ params, searchParams }: { params: Promise<{ token:
   const canIdentify = anonymous && allowsEmployeeIdentification(qr.accessMode)
   const allowed = scanMenuForViewer(actions, viewer, qr.accessMode, qr.config)
 
+  // 1.0 opened the procedure of a LOTO sticker at once (signed in or not); its page links back here with ?menu=1.
+  if (target.type === 'loto_procedure' && !showMenu && !next && allowed.some(action => action.id === 'view_loto')) redirect(`/q/${qr.token}/loto`)
+
   // Field slice F2: in the Field app, equipment and locations open their Field pages.
   const field = await fieldSessionForScan(qr.organizationId, viewer.kind)
   const menu = field ? fieldScanActions(allowed, target, field.view) : allowed
+
+  // A sticker that opens its form directly: the employee number goes straight to the form, as in 1.0.
+  const formDirect = target.type === 'form' && qr.config.formOnly && menu.some(action => action.id === 'fill_form' && action.locked === 'identify')
   const otherCompanyUser = anonymous && Boolean(await optionalUserId())
 
   // Waypoint Area Card: the "Before you enter" brief comes before the menu. Equipment details need an
@@ -61,7 +68,7 @@ const ScanMenuPage = async ({ params, searchParams }: { params: Promise<{ token:
         canIdentify={canIdentify}
         signInRequired={anonymous && !canIdentify}
         otherCompanyUser={otherCompanyUser}
-        initialNext={next && SCAN_NEXT_PATHS[next] ? next : null}
+        initialNext={next && SCAN_NEXT_PATHS[next] ? next : formDirect ? 'form' : null}
       />
     </ScanPageShell>
   )
