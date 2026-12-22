@@ -28,6 +28,8 @@ export const DASHBOARD_SIZE_LABELS: Record<DashboardSize, string> = {
 export const DASHBOARD_BLOCK_IDS = [
   'attention',
   'tasks-due',
+  'calendar',
+  'reminders',
   'safety-index',
   'incident-trend',
   'injury-history',
@@ -47,10 +49,12 @@ export type DashboardBlockDefinition = {
   defaultSize: DashboardSize
 }
 
-/** In default order. 1.0's calendar events and reminders blocks are left out: 2.0 has no calendar or reminders module. */
+/** In default order. Upcoming Events and My Reminders came with the calendar (port slice 31b). */
 export const DASHBOARD_BLOCKS: readonly DashboardBlockDefinition[] = [
   { id: 'attention', label: 'What Needs Your Attention', description: 'Open work across your modules, with quick actions.', sizes: ['wide', 'large', 'full'], defaultSize: 'full' },
   { id: 'tasks-due', label: 'Tasks Due', description: 'Your open tasks, overdue first.', sizes: ['compact', 'medium', 'wide', 'large'], defaultSize: 'medium' },
+  { id: 'calendar', label: 'Upcoming Events', description: 'Calendar events in the next seven days.', sizes: ['compact', 'medium', 'wide', 'large'], defaultSize: 'medium' },
+  { id: 'reminders', label: 'My Reminders', description: 'Your next reminders.', sizes: ['compact', 'medium', 'wide', 'large'], defaultSize: 'medium' },
   { id: 'safety-index', label: 'Safety Index', description: 'A 0–100 score and grade from incidents, inspections and training.', sizes: ['compact', 'medium', 'wide'], defaultSize: 'medium' },
   { id: 'task-scheduler', label: 'Task Scheduler', description: 'Tasks by status and what is due this week.', sizes: ['medium', 'wide', 'large', 'full'], defaultSize: 'medium' },
   { id: 'incident-trend', label: 'Incident Trend', description: 'Incidents per month for the last 12 months.', sizes: ['medium', 'wide', 'large', 'full'], defaultSize: 'wide' },

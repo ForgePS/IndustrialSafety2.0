@@ -27,16 +27,18 @@ export const inspectWcFormTemplate = async (bytes: Uint8Array) => {
   return { pages }
 }
 
+const isJpeg = (bytes: Uint8Array) => bytes[0] === 0xff && bytes[1] === 0xd8
+
 export const renderFilledWcForm = async ({
   templateBytes,
   layout,
   values,
-  signaturePng
+  signature
 }: {
   templateBytes: Uint8Array
   layout: Position[]
   values: Record<string, string>
-  signaturePng: Uint8Array | null
+  signature: Uint8Array | null
 }) => {
   const document = await PDFDocument.load(templateBytes, { updateMetadata: false })
   const page = document.getPage(0)
@@ -46,9 +48,10 @@ export const renderFilledWcForm = async ({
 
   for (const position of layout) {
     if (position.kind === 'signature') {
-      if (!signaturePng) continue
+      if (!signature) continue
 
-      const image = await document.embedPng(signaturePng)
+      // Forms signed in Forge 1.0 can have a JPEG signature.
+      const image = isJpeg(signature) ? await document.embedJpg(signature) : await document.embedPng(signature)
       const boxWidth = position.width * width
       const boxHeight = position.height * height
       const scale = Math.min(boxWidth / image.width, boxHeight / image.height)

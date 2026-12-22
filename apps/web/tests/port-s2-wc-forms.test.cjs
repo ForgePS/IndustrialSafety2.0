@@ -113,7 +113,7 @@ test('the filled PDF keeps the original page and adds the values and signature',
     templateBytes: template,
     layout: rules.layoutFor('hipaa_authorization', null),
     values: rules.printedValues('hipaa_authorization', { patient_name: 'Pat Lee', date_of_birth: '1980-04-12', provider_name: 'Example Clinic' }, { name: 'Pat Lee', relationship: 'Self', signedDate: '2026-10-23' }),
-    signaturePng: signaturePng()
+    signature: signaturePng()
   })
 
   const document = await PDFDocument.load(filled)
@@ -125,8 +125,19 @@ test('the filled PDF keeps the original page and adds the values and signature',
   assert.match(raw, /\/Subtype\s*\/Image/, 'the signature image is embedded')
 
   // Characters outside the standard fonts are replaced instead of failing the whole print.
-  await assert.doesNotReject(pdf.renderFilledWcForm({ templateBytes: template, layout: rules.layoutFor('injury_guidelines_ack', null), values: { employee_name: 'Zoë 李' }, signaturePng: null }))
+  await assert.doesNotReject(pdf.renderFilledWcForm({ templateBytes: template, layout: rules.layoutFor('injury_guidelines_ack', null), values: { employee_name: 'Zoë 李' }, signature: null }))
 
   await assert.rejects(pdf.inspectWcFormTemplate(Buffer.from('not a pdf')))
   assert.deepEqual(await pdf.inspectWcFormTemplate(template), { pages: 1 })
+})
+
+test('a JPEG signature, as Forge 1.0 saved some, is drawn too', async () => {
+  // A baseline JPEG header (2 x 1 pixels, one component) is all pdf-lib reads; the image data is kept as it is.
+  const jpeg = Buffer.from('ffd8ffe000104a46494600010100000100010000ffc0000b080001000201011100ffd9', 'hex')
+  const template = await syntheticTemplate()
+  const render = signature => pdf.renderFilledWcForm({ templateBytes: template, layout: rules.layoutFor('injury_guidelines_ack', null), values: { employee_name: 'Pat Lee' }, signature })
+  const filled = Buffer.from(await render(new Uint8Array(jpeg)))
+
+  assert.ok(filled.includes('/DCTDecode'), 'the JPEG is in the PDF')
+  assert.ok(!Buffer.from(await render(null)).includes('/DCTDecode'))
 })
