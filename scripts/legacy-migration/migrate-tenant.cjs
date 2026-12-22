@@ -19,6 +19,7 @@
  *   --out <dir>         Where reports, SQL and the draft mapping go. Default: .legacy-migration/ (git-ignored)
  *                       Both may be s3://bucket/prefix/ locations (an ECS task's own disk doesn't outlive it).
  *   --operator <name>   Who is running it, recorded on each run (apply, verify, switch).
+ *   --module <name>     For switch: structure, users, personnel, incidents, osha, corrective_actions, forms, supplies, training, equipment, loto, scan, discipline, sanitation or printing.
  *   --module <name>     For switch: structure, users, personnel, incidents, osha, corrective_actions, forms, supplies, training, equipment, loto, scan, discipline, sanitation, calendar or workers_comp.
  *   --accept-changed yes  For verify: accept records changed in 1.0 since they were copied (after bringing the changes across).
  *   --source-db <name>  Local only: the 1.0 database inside the local Supabase container (e.g. forge1x_source).
@@ -53,6 +54,7 @@ const formSchema = require('../../apps/web/src/lib/forgeFormRules.ts')
 // 2.0's own count of days away and restricted, to compare with the days 1.0 had typed in.
 const wcRules = require('../../apps/web/src/lib/forgeWorkersCompRules.ts')
 
+const MODULES = ['structure', 'users', 'personnel', 'incidents', 'osha', 'corrective_actions', 'forms', 'supplies', 'training', 'equipment', 'loto', 'scan', 'discipline', 'sanitation', 'printing']
 const MODULES = ['structure', 'users', 'personnel', 'incidents', 'osha', 'corrective_actions', 'forms', 'supplies', 'training', 'equipment', 'loto', 'scan', 'discipline', 'sanitation', 'calendar', 'workers_comp']
 
 /**
@@ -245,6 +247,8 @@ const loadSource = (db, tenantId) => {
     ...loadScanSource(db, t),
     disciplinaryActions,
     ...sanitation,
+    // Labels & Printing, when this 1.0 has it.
+    ...loadPrintingSource(db, t),
     ...calendar,
     // Workers' comp (port slice 34), when this 1.0 has it.
     ...loadWorkersCompSource(db, t),
@@ -433,6 +437,40 @@ const sanitationPhotoValues = source => [
   ...source.sanTasks.flatMap(row => [...map.jsonList(row.before_photos_json), ...map.jsonList(row.after_photos_json)]),
   ...source.sanSamples.flatMap(row => map.jsonList(row.attachments_json))
 ]
+
+/**
+ * Labels & Printing (port slice 32e), when this 1.0 has it: label templates (with their versions and fields), media,
+ * bridges, printers and their profiles, printer groups, routing rules, supplies, and print history (batches, jobs and
+ * their events). Bridge pairing codes aren't read: they last ten minutes.
+ */
+const PRINT_SOURCE = {
+  printMedia: 'industrial_printer_media_profiles',
+  labelTemplates: 'industrial_label_templates',
+  labelVersions: 'industrial_label_template_versions',
+  labelFields: 'industrial_label_template_fields',
+  printBridges: 'industrial_printer_bridges',
+  printers: 'industrial_printers',
+  printerProfiles: 'industrial_printer_profiles',
+  printerGroups: 'industrial_printer_groups',
+  printerGroupMembers: 'industrial_printer_group_members',
+  printRules: 'industrial_print_routing_rules',
+  printSupplies: 'industrial_print_supplies',
+  printBatches: 'industrial_print_batches',
+  printJobs: 'industrial_print_jobs',
+  printJobEvents: 'industrial_print_job_events'
+}
+
+const loadPrintingSource = (db, t) => {
+  const tables = Object.values(PRINT_SOURCE)
+  const present = new Set(db.rows(`select t from unnest(array[${tables.map(lit).join(', ')}]) t where to_regclass('public.' || t) is not null`).map(row => row.t))
+
+  return Object.fromEntries(
+    Object.entries(PRINT_SOURCE).map(([key, table]) => [
+      key,
+      present.has(table) ? db.rows(`select to_jsonb(x) as row from ${table} x where tenant_id = ${t} order by created_at, id`).map(item => item.row) : []
+    ])
+  )
+}
 
 /**
  * Equipment, when this 1.0 has it: 1.0's equipment records (industrial_equipment). Its links to documents are counted:
@@ -673,6 +711,11 @@ const loadTarget = (db, organizationId) => {
     sanTemplates: db.rows(`select id, organization_id, code, archived_at from forge_sanitation_templates where organization_id = ${o} or organization_id is null`),
     sanChemicals: db.rows(`select id, chemical_id from forge_sanitation_chemicals where organization_id = ${o} and archived_at is null`),
     chemicals: db.rows(`select id, product_name, manufacturer from forge_chemicals where organization_id = ${o}`),
+    // Printing: template codes and media 2.0 has, bridges anywhere in 2.0 (a computer pairs with one company), printers.
+    labelCodes: db.rows(`select lower(code) as code from forge_label_templates where organization_id = ${o}`).map(row => row.code),
+    labelMedia: db.rows(`select id, lower(name) as name from forge_label_media_profiles where organization_id = ${o} and archived_at is null`),
+    printBridges: db.rows('select id, organization_id, device_id from forge_printer_bridges'),
+    printers: db.rows(`select id, bridge_id, location_id, device_identifier, bluetooth_saved_id, is_default, archived_at from forge_printers where organization_id = ${o}`),
     // Calendar: the company's active categories, by name (1.0's are matched to them).
     calCategories: db.rows(`select id, name from forge_calendar_categories where organization_id = ${o} and archived_at is null`),
     // Workers' comp: what 2.0 already has, for its own rules (one live case for a person and injury date, one work status
@@ -5249,6 +5292,67 @@ const buildPlan = ({ source, target, mapping, runId, operator, today }) => {
 
   }
 
+  // ---- printing (port slice 32e): label media and templates, bridges, printers, groups, routing, supplies, history ----
+  // 1.0's sites are 2.0's locations. Bridges stay paired (1.0 kept the plain SHA-256 of each bridge's token, as 2.0 does)
+  // and come across offline until they reach 2.0. Printers come across offline and not ready: their bridge reports
+  // them. A bridge or printer 2.0 already has (paired or reported in 2.0 first) is kept and linked. Print history is
+  // copied as history: 2.0 never prints a copied job, and a job's label is read where 1.0 stored it.
+  {
+    const P = PRINT_SOURCE
+    const anything = Object.keys(PRINT_SOURCE).some(key => source[key].length)
+    const ids = {}
+    const groupBy = (rows, key) => rows.reduce((all, row) => all.set(String(row[key]), [...(all.get(String(row[key])) || []), row]), new Map())
+    const remember = (name, sourceId, id) => (ids[name] || (ids[name] = new Map())).set(String(sourceId), id)
+    const copiedId = (name, table, sourceId, targetTable) => (sourceId ? ids[name]?.get(String(sourceId)) || existing(table, String(sourceId), targetTable) : null)
+    const note = (table, id, message) => problem('printing', table, id, message)
+
+    const skip = (table, row, message) => {
+      note(table, row.id, `Not copied: ${message}.`)
+      counts.printing.skipped += 1
+    }
+
+    // One 1.0 row: counted, and its 2.0 id when it was copied before.
+    const before = (name, table, row, targetTable) => {
+      counts.printing.source += 1
+      const done = existing(table, row.id, targetTable)
+
+      if (done) {
+        counts.printing.copied += 1
+        remember(name, row.id, done)
+      }
+
+      return done
+    }
+
+    const added = (name, table, row, targetTable, id, options) => {
+      remember(name, row.id, id)
+      link(table, row, targetTable, id, options)
+      counts.printing.toCopy += 1
+    }
+
+    const who = id => (id ? userTarget.get(String(id)) || null : null)
+    const actor = id => (who(id) ? raw(who(id)) : null)
+    const locationOfSite = id => (id && siteLocation.get(id)) || null
+
+    if (anything) sql.push("select set_config('forge.label_copy', 'on', true);")
+
+    // Media profiles (label stock): one 2.0 already has by that name is kept and linked.
+    const mediaByName = new Map(target.labelMedia.map(row => [row.name, row.id]))
+
+    for (const row of source.printMedia) {
+      if (before('media', P.printMedia, row, 'forge_label_media_profiles')) continue
+      const mapped = map.mapPrintMedia(row)
+
+      if (mapped.skip) {
+        skip(P.printMedia, row, mapped.skip)
+        continue
+      }
+
+      const same = mediaByName.get(mapped.media.name.toLowerCase())
+
+      if (same) {
+        note(P.printMedia, row.id, `2.0 already has media named "${mapped.media.name}"; that one is kept.`)
+        added('media', P.printMedia, row, 'forge_label_media_profiles', same)
   // ---- calendar (port slice 31): categories, events and reminders ---------------------------------------------------
   // A 1.0 site is a 2.0 location; an event with no site is the whole company's. Archived categories aren't copied (their
   // events keep going without one, as 2.0 does when a category is archived). 1.0's tasks aren't in 2.0 yet, so a link
@@ -5297,6 +5401,410 @@ const buildPlan = ({ source, target, mapping, runId, operator, today }) => {
 
       const id = crypto.randomUUID()
 
+      sql.push(insert('public.forge_label_media_profiles', { id, organization_id: org, ...mapped.media, created_at: row.created_at, updated_at: row.updated_at }))
+      mediaByName.set(mapped.media.name.toLowerCase(), id)
+      added('media', P.printMedia, row, 'forge_label_media_profiles', id)
+    }
+
+    // Label templates, each with its versions and their fields. 2.0 keeps one published version and one draft.
+    const codes = new Set(target.labelCodes)
+    const versionsOf = groupBy(source.labelVersions, 'template_id')
+    const fieldsOf = groupBy(source.labelFields, 'template_version_id')
+    const versionTarget = new Map()
+
+    for (const row of source.labelTemplates) {
+      const versions = [...(versionsOf.get(String(row.id)) || [])].sort((a, b) => Number(a.version) - Number(b.version))
+
+      if (before('templates', P.labelTemplates, row, 'forge_label_templates')) {
+        for (const version of versions) {
+          const done = existing(P.labelVersions, version.id, 'forge_label_template_versions')
+
+          if (done) versionTarget.set(`${row.id}|${version.version}`, done)
+          else note(P.labelVersions, version.id, `Not copied: version ${version.version} was made in 1.0 after its template was copied. Make it again in 2.0 if it's needed.`)
+        }
+
+        continue
+      }
+
+      const code = map.labelTemplateCode(row.code, row.id, codes)
+
+      codes.add(code.code.toLowerCase())
+      if (code.taken) note(P.labelTemplates, row.id, `Its code ${map.text(row.code)} is already used in 2.0; it is ${code.code} there.`)
+      else if (code.changed) note(P.labelTemplates, row.id, `Its code ${map.text(row.code)} has characters 2.0 doesn't take in a code; it is ${code.code}.`)
+      const id = crypto.randomUUID()
+
+      sql.push(
+        insert('public.forge_label_templates', {
+          id,
+          organization_id: org,
+          code: code.code,
+          name: map.cleanName(row.name).slice(0, 300) || code.code,
+          category: map.cleanName(row.category).slice(0, 120) || 'Custom Labels',
+          description: map.text(row.description).slice(0, 2000) || null,
+          enabled: row.enabled !== false,
+          created_at: row.created_at,
+          updated_at: row.updated_at
+        })
+      )
+      added('templates', P.labelTemplates, row, 'forge_label_templates', id)
+
+      const kept = []
+
+      for (const version of versions) {
+        const mapped = Number.isInteger(Number(version.version)) && Number(version.version) > 0 ? map.mapLabelVersion(version, fieldsOf.get(String(version.id)) || []) : { skip: 'it has no version number' }
+
+        if (mapped.skip) note(P.labelVersions, version.id, `Not copied: version ${version.version}: ${mapped.skip}.`)
+        else kept.push({ row: version, mapped })
+      }
+
+      const statuses = map.labelVersionStatuses(kept.map(item => item.row))
+
+      for (const { row: version, mapped } of kept) {
+        const status = statuses.get(String(version.id))
+        const was = map.text(version.status).toLowerCase()
+        const versionId = crypto.randomUUID()
+
+        for (const message of mapped.notes) note(P.labelVersions, version.id, message)
+        if (status !== was) note(P.labelVersions, version.id, `Version ${version.version} was ${was || 'unmarked'} in 1.0; 2.0 keeps one published version and one draft, so it is ${status}.`)
+        sql.push(
+          insert('public.forge_label_template_versions', {
+            id: versionId,
+            organization_id: org,
+            template_id: id,
+            ...mapped.version,
+            status,
+            published_at: status === 'draft' ? null : version.updated_at || version.created_at,
+            created_at: version.created_at,
+            updated_at: version.updated_at
+          })
+        )
+        link(P.labelVersions, version, 'forge_label_template_versions', versionId)
+        versionTarget.set(`${row.id}|${version.version}`, versionId)
+      }
+    }
+
+    // Bridges. A device paired to another 2.0 company isn't copied.
+    const bridgeByDevice = new Map(target.printBridges.map(row => [row.device_id, row]))
+
+    for (const row of source.printBridges) {
+      if (before('bridges', P.printBridges, row, 'forge_printer_bridges')) continue
+      const mapped = map.mapPrintBridge(row)
+
+      if (mapped.skip) {
+        skip(P.printBridges, row, mapped.skip)
+        continue
+      }
+
+      const there = bridgeByDevice.get(mapped.bridge.device_id)
+
+      if (there && there.organization_id !== org) {
+        skip(P.printBridges, row, 'its computer is paired to another 2.0 company')
+        continue
+      }
+
+      if (there) {
+        note(P.printBridges, row.id, 'It is already paired in 2.0; that bridge is kept.')
+        added('bridges', P.printBridges, row, 'forge_printer_bridges', there.id, { untimed: true })
+        continue
+      }
+
+      for (const message of mapped.notes) note(P.printBridges, row.id, message)
+      if (row.location_id && !locationOfSite(row.location_id)) note(P.printBridges, row.id, "Its site isn't in 2.0, so it has no location.")
+      const id = crypto.randomUUID()
+
+      sql.push(
+        insert('public.forge_printer_bridges', {
+          id,
+          organization_id: org,
+          location_id: locationOfSite(row.location_id),
+          ...mapped.bridge,
+          created_by: actor(row.registered_by),
+          created_at: row.created_at,
+          updated_at: row.updated_at
+        })
+      )
+      bridgeByDevice.set(mapped.bridge.device_id, { id, organization_id: org })
+      // A bridge's and printer's updated_at move with every check-in, so verify doesn't go by them.
+      added('bridges', P.printBridges, row, 'forge_printer_bridges', id, { untimed: true })
+    }
+
+    // Printers, with their 1.0 printer profile (DPI, media, fallback printer).
+    const profileOf = new Map(source.printerProfiles.map(row => [String(row.printer_id), row]))
+    const onBridge = new Map(target.printers.filter(row => row.bridge_id).map(row => [`${row.bridge_id}|${row.device_identifier}`, row.id]))
+    const onBluetooth = new Map(target.printers.filter(row => !row.bridge_id && !row.archived_at && row.bluetooth_saved_id).map(row => [row.bluetooth_saved_id, row.id]))
+    const defaults = new Set(target.printers.filter(row => row.is_default && !row.archived_at).map(row => row.location_id || ''))
+    const printerLocation = new Map(target.printers.map(row => [row.id, row.location_id]))
+    const newPrinters = new Set()
+
+    for (const row of source.printers) {
+      if (before('printers', P.printers, row, 'forge_printers')) continue
+      const profile = profileOf.get(String(row.id)) || null
+      const mapped = map.mapPrinter(row, profile)
+      const bridge = row.bridge_id ? copiedId('bridges', P.printBridges, row.bridge_id, 'forge_printer_bridges') : null
+
+      if (row.bridge_id && !bridge) {
+        skip(P.printers, row, "its bridge isn't in 2.0")
+        continue
+      }
+
+      const same = bridge ? onBridge.get(`${bridge}|${mapped.printer.device_identifier}`) : mapped.bluetooth ? onBluetooth.get(mapped.printer.bluetooth_saved_id) : null
+
+      if (same) {
+        note(P.printers, row.id, '2.0 already has this printer; that one is kept.')
+        if (profile) link(P.printerProfiles, profile, 'forge_printers', same, { untimed: true })
+        added('printers', P.printers, row, 'forge_printers', same, { untimed: true })
+        continue
+      }
+
+      for (const message of mapped.notes) note(P.printers, row.id, message)
+      const location = locationOfSite(row.location_id)
+      let isDefault = mapped.printer.is_default
+
+      if (row.location_id && !location) note(P.printers, row.id, "Its site isn't in 2.0, so it has no location.")
+      if (isDefault && defaults.has(location || '')) {
+        isDefault = false
+        note(P.printers, row.id, '2.0 already has a default printer there, which stays the default.')
+      }
+
+      if (isDefault) defaults.add(location || '')
+      const media = profile?.default_media_id ? copiedId('media', P.printMedia, profile.default_media_id, 'forge_label_media_profiles') : null
+      const id = crypto.randomUUID()
+
+      sql.push(
+        insert('public.forge_printers', {
+          id,
+          organization_id: org,
+          bridge_id: bridge,
+          location_id: location,
+          media_profile_id: media,
+          ...mapped.printer,
+          is_default: isDefault,
+          created_at: row.created_at,
+          updated_at: row.updated_at
+        })
+      )
+      if (bridge) onBridge.set(`${bridge}|${mapped.printer.device_identifier}`, id)
+      else if (mapped.bluetooth && mapped.printer.bluetooth_saved_id) onBluetooth.set(mapped.printer.bluetooth_saved_id, id)
+      printerLocation.set(id, location)
+      newPrinters.add(id)
+      if (profile) link(P.printerProfiles, profile, 'forge_printers', id, { untimed: true })
+      added('printers', P.printers, row, 'forge_printers', id, { untimed: true })
+    }
+
+    // Fallback printers, once every printer is there.
+    for (const profile of source.printerProfiles) {
+      const printer = copiedId('printers', P.printers, profile.printer_id, 'forge_printers')
+
+      if (!profile.fallback_printer_id || !newPrinters.has(printer)) continue
+      const fallback = copiedId('printers', P.printers, profile.fallback_printer_id, 'forge_printers')
+
+      if (fallback && fallback !== printer) sql.push(`update public.forge_printers set fallback_printer_id = ${lit(fallback)} where id = ${lit(printer)};`)
+      else note(P.printers, profile.printer_id, "Its fallback printer isn't in 2.0, so it has none.")
+    }
+
+    // Printer groups, with their printers in the order 2.0 tries them.
+    const membersOf = groupBy(source.printerGroupMembers, 'group_id')
+
+    for (const row of source.printerGroups) {
+      if (before('groups', P.printerGroups, row, 'forge_printer_groups')) continue
+      const members = membersOf.get(String(row.id)) || []
+      const printers = [...new Set(map.printerGroupOrder(members).map(id => copiedId('printers', P.printers, id, 'forge_printers')).filter(Boolean))]
+
+      if (!printers.length) {
+        skip(P.printerGroups, row, "none of its printers are in 2.0")
+        continue
+      }
+
+      const strategy = map.printerGroupStrategyNote(row.strategy)
+
+      if (strategy) note(P.printerGroups, row.id, strategy)
+      if (printers.length < members.length) note(P.printerGroups, row.id, `${members.length - printers.length} of its printers aren't in 2.0, so the group has ${printers.length}.`)
+      if (row.division_id) note(P.printerGroups, row.id, "Its department isn't kept: 2.0 places printer groups by location.")
+      if (row.location_id && !locationOfSite(row.location_id)) note(P.printerGroups, row.id, "Its site isn't in 2.0, so it has no location.")
+      const id = crypto.randomUUID()
+
+      sql.push(
+        insert('public.forge_printer_groups', {
+          id,
+          organization_id: org,
+          name: map.cleanName(row.name).slice(0, 200) || 'Printer group',
+          location_id: locationOfSite(row.location_id),
+          enabled: row.enabled !== false,
+          created_at: row.created_at,
+          updated_at: row.updated_at
+        })
+      )
+      sql.push(`insert into public.forge_printer_group_members (group_id, printer_id, position) values ${printers.map((printer, index) => `(${lit(id)}, ${lit(printer)}, ${index + 1})`).join(', ')};`)
+      added('groups', P.printerGroups, row, 'forge_printer_groups', id)
+    }
+
+    // Routing rules. A rule whose site, department, printer or group isn't in 2.0 isn't copied: it would send labels
+    // somewhere else, or apply more widely, than it did in 1.0.
+    for (const row of source.printRules) {
+      if (before('rules', P.printRules, row, 'forge_print_routing_rules')) continue
+      const rule = map.mapPrintRoutingRule(row)
+      const location = rule.siteId ? locationOfSite(rule.siteId) : null
+      const division = rule.departmentId ? departmentDivision.get(rule.departmentId) || null : null
+      const printer = rule.printerId ? copiedId('printers', P.printers, rule.printerId, 'forge_printers') : null
+      const group = !printer && rule.groupId ? copiedId('groups', P.printerGroups, rule.groupId, 'forge_printer_groups') : null
+
+      if (rule.siteId && !location) skip(P.printRules, row, "the site it applies to isn't in 2.0")
+      else if (rule.departmentId && !division) skip(P.printRules, row, 'the department it applies to has no division in 2.0')
+      else if (!printer && !group) skip(P.printRules, row, "the printer or group it sends labels to isn't in 2.0")
+      else {
+        if (division) note(P.printRules, row.id, "It applied to a 1.0 department; in 2.0 it applies to that department's division.")
+        const id = crypto.randomUUID()
+
+        sql.push(
+          insert('public.forge_print_routing_rules', {
+            id,
+            organization_id: org,
+            name: rule.name,
+            priority: rule.priority,
+            enabled: rule.enabled,
+            location_id: location,
+            division_id: division,
+            source_module: rule.module,
+            record_type: rule.recordType,
+            printer_id: printer,
+            group_id: group,
+            created_by: actor(row.created_by),
+            created_at: row.created_at,
+            updated_at: row.updated_at
+          })
+        )
+        added('rules', P.printRules, row, 'forge_print_routing_rules', id)
+      }
+    }
+
+    // Supplies, at the level 1.0 last counted. 1.0 counted one with no printer against every printer's jobs.
+    for (const row of source.printSupplies) {
+      if (before('supplies', P.printSupplies, row, 'forge_print_supplies')) continue
+      const mapped = map.mapPrintSupply(row)
+      const printer = row.printer_id ? copiedId('printers', P.printers, row.printer_id, 'forge_printers') : null
+      const people = mapped.alertUsers.map(who).filter(Boolean)
+
+      for (const message of mapped.notes) note(P.printSupplies, row.id, message)
+      if (row.printer_id && !printer) note(P.printSupplies, row.id, "Its printer isn't in 2.0, so it has none (it counts no labels until it is given one).")
+      if (people.length < mapped.alertUsers.length) note(P.printSupplies, row.id, `${mapped.alertUsers.length - people.length} of the people it alerts aren't 2.0 users, so they aren't alerted.`)
+      const id = crypto.randomUUID()
+
+      sql.push(
+        insert('public.forge_print_supplies', {
+          id,
+          organization_id: org,
+          printer_id: printer,
+          all_printers: !row.printer_id,
+          ...mapped.supply,
+          alert_user_ids: raw(people.length ? `array_remove(array[${people.join(', ')}]::uuid[], null)` : "'{}'::uuid[]"),
+          created_at: row.created_at
+        })
+      )
+      // Each print moves a supply's level (and updated_at) in 1.0, so verify doesn't go by it.
+      added('supplies', P.printSupplies, row, 'forge_print_supplies', id, { untimed: true })
+    }
+
+    // Batches, then jobs (each with its events). A job keeps its place in its batch; 2.0 keeps 200 labels in a batch.
+    const batchJobs = groupBy(source.printJobs.filter(row => row.batch_id), 'batch_id')
+    const batchIndex = new Map([...batchJobs.values()].flatMap(list => list.map((row, index) => [String(row.id), index + 1])))
+
+    for (const row of source.printBatches) {
+      if (before('batches', P.printBatches, row, 'forge_print_batches')) continue
+      const jobs = batchJobs.get(String(row.id)) || []
+      const mapped = map.mapPrintBatch(row)
+      const printer = copiedId('printers', P.printers, row.printer_id, 'forge_printers')
+      const one = key => {
+        const values = [...new Set(jobs.map(job => map.text(job[key]).slice(0, 64)))]
+
+        return values.length === 1 && values[0] ? values[0] : null
+      }
+
+      const id = crypto.randomUUID()
+
+      if (jobs.length > 200) note(P.printBatches, row.id, `It had ${jobs.length} labels; 2.0 keeps 200 in a batch, so the rest are copied on their own.`)
+      sql.push(
+        insert('public.forge_print_batches', {
+          id,
+          organization_id: org,
+          printer_id: printer,
+          location_id: printer ? printerLocation.get(printer) || null : null,
+          name: mapped.name,
+          source_module: one('module'),
+          record_type: one('record_type'),
+          copies_per_item: mapped.copies_per_item,
+          stop_on_fail: mapped.stop_on_fail,
+          // Its counts and status follow its jobs as they are copied.
+          status: jobs.length ? 'QUEUED' : 'CANCELLED',
+          requested_by: actor(row.requested_by),
+          created_at: mapped.created_at,
+          finished_at: mapped.finished_at
+        })
+      )
+      added('batches', P.printBatches, row, 'forge_print_batches', id)
+    }
+
+    // The 2.0 record a job printed the label of, when it was copied (one 2.0 record per 1.0 id).
+    const printTables = new Set(Object.values(PRINT_SOURCE))
+    const recordOf = new Map()
+    const twice = new Set()
+
+    for (const row of [...target.links, ...newLinks]) {
+      if (typeof row.target_id !== 'string' || printTables.has(row.source_table)) continue
+      const key = String(row.source_id)
+
+      if (recordOf.has(key) && recordOf.get(key) !== row.target_id) twice.add(key)
+      else recordOf.set(key, row.target_id)
+    }
+
+    const templateRow = new Map(source.labelTemplates.map(row => [String(row.id), row]))
+    const versionRow = new Map(source.labelVersions.map(row => [`${row.template_id}|${row.version}`, row]))
+    const eventsOf = groupBy(source.printJobEvents, 'print_job_id')
+    const unfinished = new Map()
+
+    for (const row of source.printJobs) {
+      if (before('jobs', P.printJobs, row, 'forge_print_jobs')) continue
+      const mapped = map.mapPrintJob(row, { template: templateRow.get(String(row.template_id)), version: versionRow.get(`${row.template_id}|${row.template_version}`) })
+      const printer = copiedId('printers', P.printers, row.printer_id, 'forge_printers')
+      const batch = copiedId('batches', P.printBatches, row.batch_id, 'forge_print_batches')
+      const index = batch ? batchIndex.get(String(row.id)) : null
+      const record = row.record_id && !twice.has(String(row.record_id)) ? recordOf.get(String(row.record_id)) || null : null
+      const id = crypto.randomUUID()
+
+      if (mapped.unfinished) unfinished.set(mapped.unfinished, (unfinished.get(mapped.unfinished) || 0) + 1)
+      sql.push(
+        insert('public.forge_print_jobs', {
+          id,
+          organization_id: org,
+          printer_id: printer,
+          bridge_id: copiedId('bridges', P.printBridges, row.bridge_id, 'forge_printer_bridges'),
+          location_id: printer ? printerLocation.get(printer) || null : null,
+          template_id: copiedId('templates', P.labelTemplates, row.template_id, 'forge_label_templates'),
+          template_version_id: versionTarget.get(`${row.template_id}|${row.template_version}`) || null,
+          template_version: row.template_version ?? null,
+          ...mapped.job,
+          source_record_id: record,
+          reprint_of_id: copiedId('jobs', P.printJobs, row.parent_job_id, 'forge_print_jobs'),
+          requested_by: actor(row.requested_by),
+          batch_id: index && index <= 200 ? batch : null,
+          batch_index: index && index <= 200 ? index : null
+        })
+      )
+
+      const events = (eventsOf.get(String(row.id)) || []).map(map.mapPrintJobEvent)
+
+      if (events.length) {
+        sql.push(
+          'insert into public.forge_print_job_events (organization_id, job_id, event, status, message, source, metadata, created_at) values ' +
+            events.map(event => `(${[org, id, event.event, event.status, event.message, event.source, event.metadata, event.created_at].map(lit).join(', ')})`).join(', ') +
+            ';'
+        )
+      }
+
+      added('jobs', P.printJobs, row, 'forge_print_jobs', id)
+    }
+
+    for (const [status, n] of unfinished) {
+      note(P.printJobs, `status:${status}`, `${n} print job(s) were ${status.toLowerCase().replace(/_/g, ' ')} in 1.0, not finished: they are copied as expired, so 2.0 never prints them.`)
       sql.push(insert('public.forge_calendar_categories', { id, organization_id: org, ...mapped.category }))
       byName.set(map.nameKey(mapped.category.name), id)
       categoryIds.set(String(row.id), id)
@@ -5991,9 +6499,13 @@ const TARGET_TABLES = {
   'forge_sanitation_zones.merged': 'public.forge_sanitation_zones',
   // A sanitation profile is the location's (it has no id of its own).
   forge_sanitation_profiles: ['public.forge_sanitation_profiles', 'location_id'],
-  ...Object.fromEntries(['zones', 'areas', 'templates', 'inspections', 'dust', 'findings', 'chemicals', 'schedules', 'tasks', 'verifications', 'spills', 'pest_devices', 'pest_checks', 'samples', 'air_requests', 'concerns'].map(table => [`forge_sanitation_${table}`, `public.forge_sanitation_${table}`]))
+  ...Object.fromEntries(['zones', 'areas', 'templates', 'inspections', 'dust', 'findings', 'chemicals', 'schedules', 'tasks', 'verifications', 'spills', 'pest_devices', 'pest_checks', 'samples', 'air_requests', 'concerns'].map(table => [`forge_sanitation_${table}`, `public.forge_sanitation_${table}`])),
+  ...Object.fromEntries(
+    ['forge_label_media_profiles', 'forge_label_templates', 'forge_label_template_versions', 'forge_printer_bridges', 'forge_printers', 'forge_printer_groups', 'forge_print_routing_rules', 'forge_print_supplies', 'forge_print_batches', 'forge_print_jobs'].map(table => [table, `public.${table}`])
+  )
 }
 
+const MODULE_OF = { industrial_sites: 'structure', industrial_departments: 'structure', industrial_positions: 'structure', users: 'users', industrial_personnel: 'personnel', industrial_incidents: 'incidents', industrial_osha_cases: 'osha', osha_form300a: 'osha', forge_documents: 'files', industrial_corrective_actions: 'corrective_actions', industrial_form_definitions: 'forms', industrial_form_submissions: 'forms', inline_photos: 'photos', training_course_name: 'training', training_employee_number: 'training_people', industrial_personnel_disciplinary_actions: 'discipline', ...Object.fromEntries(Object.values(SUPPLY_SOURCE).map(table => [table, 'supplies'])), ...Object.fromEntries(Object.values(TRAINING_SOURCE).map(table => [table, 'training'])), ...Object.fromEntries(Object.values(SCAN_SOURCE).map(table => [table, 'scan'])), qr_issue_reports: 'scan', industrial_equipment: 'equipment', industrial_equipment_document_links: 'equipment', ...Object.fromEntries([...Object.values(LOTO_SOURCE), ...LOTO_COUNTED, 'loto_equipment'].map(table => [table, 'loto'])), ...Object.fromEntries(Object.values(SANITATION_SOURCE).map(table => [table, 'sanitation'])), ...Object.fromEntries(Object.values(PRINT_SOURCE).map(table => [table, 'printing'])) }
 const MODULE_OF = { industrial_sites: 'structure', industrial_departments: 'structure', industrial_positions: 'structure', users: 'users', industrial_personnel: 'personnel', industrial_incidents: 'incidents', industrial_osha_cases: 'osha', osha_form300a: 'osha', forge_documents: 'files', industrial_corrective_actions: 'corrective_actions', industrial_form_definitions: 'forms', industrial_form_submissions: 'forms', inline_photos: 'photos', training_course_name: 'training', training_employee_number: 'training_people', industrial_personnel_disciplinary_actions: 'discipline', ...Object.fromEntries(Object.values(SUPPLY_SOURCE).map(table => [table, 'supplies'])), ...Object.fromEntries(Object.values(TRAINING_SOURCE).map(table => [table, 'training'])), ...Object.fromEntries(Object.values(SCAN_SOURCE).map(table => [table, 'scan'])), qr_issue_reports: 'scan', industrial_equipment: 'equipment', industrial_equipment_document_links: 'equipment', ...Object.fromEntries([...Object.values(LOTO_SOURCE), ...LOTO_COUNTED, 'loto_equipment'].map(table => [table, 'loto'])), ...Object.fromEntries(Object.values(SANITATION_SOURCE).map(table => [table, 'sanitation'])), ...Object.fromEntries(Object.values(CALENDAR_SOURCE).map(table => [table, 'calendar'])), ...Object.fromEntries(Object.values(WORKERS_COMP_SOURCE).map(table => [table, 'workers_comp'])) }
 const MODULE_OF = { industrial_personnel_sms_consents: 'text_consents', industrial_personnel_sms_state: 'text_consents', industrial_sites: 'structure', industrial_departments: 'structure', industrial_positions: 'structure', users: 'users', industrial_personnel: 'personnel', industrial_incidents: 'incidents', industrial_osha_cases: 'osha', osha_form300a: 'osha', forge_documents: 'files', industrial_corrective_actions: 'corrective_actions', industrial_form_definitions: 'forms', industrial_form_submissions: 'forms', inline_photos: 'photos', training_course_name: 'training', training_employee_number: 'training_people', industrial_personnel_disciplinary_actions: 'discipline', ...Object.fromEntries(Object.values(SUPPLY_SOURCE).map(table => [table, 'supplies'])), ...Object.fromEntries(Object.values(TRAINING_SOURCE).map(table => [table, 'training'])), ...Object.fromEntries(Object.values(SCAN_SOURCE).map(table => [table, 'scan'])), qr_issue_reports: 'scan', industrial_equipment: 'equipment', industrial_equipment_document_links: 'equipment', ...Object.fromEntries([...Object.values(LOTO_SOURCE), ...LOTO_COUNTED, 'loto_equipment'].map(table => [table, 'loto'])), ...Object.fromEntries(Object.values(SANITATION_SOURCE).map(table => [table, 'sanitation'])) }
 
@@ -6060,6 +6572,7 @@ const verify = async ({ source, targetDb, organizationId, plan, acceptChanged, e
 
   const current = new Map()
 
+  for (const [table, rows] of [['industrial_sites', source.sites], ['industrial_departments', source.departments], ['industrial_positions', source.positions], ['industrial_personnel', source.personnel], ['industrial_incidents', source.incidents], ['industrial_osha_cases', source.oshaCases], ['users', source.users], ['forge_documents', source.documents], ['industrial_corrective_actions', source.correctiveActions], ['industrial_form_definitions', source.formDefinitions], ['industrial_form_submissions', source.formSubmissions], ...Object.entries(SUPPLY_SOURCE).map(([key, table]) => [table, source[key]]), ...Object.entries(TRAINING_SOURCE).map(([key, table]) => [table, source[key]]), ...Object.entries(EQUIPMENT_SOURCE).map(([key, table]) => [table, source[key]]), [LOTO_SOURCE.lotoProcedures, source.lotoProcedures], ...Object.entries(SCAN_SOURCE).map(([key, table]) => [table, source[key]]), ...Object.entries(SANITATION_SOURCE).map(([key, table]) => [table, source[key]]), ...Object.entries(PRINT_SOURCE).map(([key, table]) => [table, source[key]])]) {
   for (const [table, rows] of [['industrial_sites', source.sites], ['industrial_departments', source.departments], ['industrial_positions', source.positions], ['industrial_personnel', source.personnel], ['industrial_incidents', source.incidents], ['industrial_osha_cases', source.oshaCases], ['users', source.users], ['forge_documents', source.documents], ['industrial_corrective_actions', source.correctiveActions], ['industrial_form_definitions', source.formDefinitions], ['industrial_form_submissions', source.formSubmissions], ...Object.entries(SUPPLY_SOURCE).map(([key, table]) => [table, source[key]]), ...Object.entries(TRAINING_SOURCE).map(([key, table]) => [table, source[key]]), ...Object.entries(EQUIPMENT_SOURCE).map(([key, table]) => [table, source[key]]), [LOTO_SOURCE.lotoProcedures, source.lotoProcedures], ...Object.entries(SCAN_SOURCE).map(([key, table]) => [table, source[key]]), ...Object.entries(SANITATION_SOURCE).map(([key, table]) => [table, source[key]]), ...Object.entries(CALENDAR_SOURCE).map(([key, table]) => [table, source[key]]), ...Object.entries(WORKERS_COMP_SOURCE).map(([key, table]) => [table, source[key]])]) {
     for (const row of rows) current.set(`${table}|${row.id}`, row.updated_at)
   }

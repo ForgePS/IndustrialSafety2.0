@@ -32,6 +32,8 @@ COPY integration/aurora/00_platform_shim.sql integration/aurora/00_platform_shim
 COPY apps/web/supabase/migrations apps/web/supabase/migrations
 # Every forge*Rules.ts, so a rules file the copy starts loading needs no Dockerfile change (tools-image.test.cjs).
 COPY apps/web/src/lib/forge*Rules.ts apps/web/src/lib/
+# The label renderer (and its QR encoder), whose layout and field readers the printing copy uses (port slice 32e).
+COPY apps/web/src/lib/forgeLabelRender.ts apps/web/src/lib/forgeQrSvg.ts apps/web/src/lib/
 COPY scripts/portability/sql.cjs scripts/portability/sql.cjs
 COPY scripts/legacy-migration/migrate-tenant.cjs scripts/legacy-migration/forge1xMap.ts scripts/legacy-migration/evidence-store.cjs scripts/legacy-migration/
 COPY scripts/aurora/connection.cjs scripts/aurora/files.cjs scripts/aurora/migrate-aurora.cjs scripts/aurora/

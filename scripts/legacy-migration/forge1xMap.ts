@@ -53,6 +53,8 @@ import {
   type Section
 } from '../../apps/web/src/lib/forgeSanitationRules.ts'
 
+import { normalizeFields, normalizeLayout } from '../../apps/web/src/lib/forgeLabelRender.ts'
+
 export type Row = Record<string, unknown>
 
 // ---------------------------------------------------------------------------
@@ -3911,6 +3913,155 @@ export const sanitationCounters = (numbers: string[]) => {
 }
 
 // ---------------------------------------------------------------------------
+// Labels & Printing (port slice 32e): label templates and media, bridges, printers, routing, supplies, print history
+// ---------------------------------------------------------------------------
+
+const printText = (value: unknown, max: number) => text(value).slice(0, max) || null
+
+const printInt = (value: unknown, min: number, max: number, fallback: number) => {
+  const n = Number(value)
+
+  return value !== null && value !== '' && Number.isFinite(n) ? Math.min(max, Math.max(min, Math.round(n))) : fallback
+}
+
+/** A size 2.0 keeps (inches, above 0 and up to 24, to the thousandth), else null. */
+const printInches = (value: unknown) => {
+  const n = Number(value)
+
+  return value !== null && value !== '' && Number.isFinite(n) && n > 0 && n <= 24 ? Math.round(n * 1000) / 1000 : null
+}
+
+const printDpi = (value: unknown) => {
+  const n = Number(value)
+
+  return value !== null && value !== '' && Number.isInteger(n) && n >= 72 && n <= 1200 ? n : null
+}
+
+const printFlag = (value: unknown, fallback: boolean) => (typeof value === 'boolean' ? value : fallback)
+
+const shortId = (value: unknown) => text(value).replace(/-/g, '').slice(0, 6).toUpperCase()
+
+/**
+ * A 1.0 template code as 2.0 takes it (letters, digits, dot, dash and underscore, up to 120): kept when 2.0 hasn't
+ * used it, otherwise the same with -1X-<id>.
+ */
+export const labelTemplateCode = (value: unknown, sourceId: unknown, taken: { has: (code: string) => boolean }) => {
+  const original = text(value)
+  const cleaned = original.replace(/[^A-Za-z0-9._-]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 110) || 'LABEL'
+
+  if (!taken.has(cleaned.toLowerCase())) return { code: cleaned, changed: cleaned !== original, taken: false }
+
+  return { code: `${cleaned}-1X-${shortId(sourceId)}`, changed: true, taken: true }
+}
+
+/**
+ * What each of a 1.0 template's versions is in 2.0, which keeps one published version and one draft: the newest
+ * published one stays published and the newest draft a draft; every other version is archived.
+ */
+export const labelVersionStatuses = (versions: Row[]) => {
+  const statuses = new Map<string, 'draft' | 'published' | 'archived'>()
+  let published = false
+  let draft = false
+
+  for (const row of [...versions].sort((a, b) => Number(b.version) - Number(a.version))) {
+    const status = text(row.status).toUpperCase()
+
+    if (status === 'PUBLISHED' && !published) {
+      published = true
+      statuses.set(String(row.id), 'published')
+    } else if (status === 'DRAFT' && !draft) {
+      draft = true
+      statuses.set(String(row.id), 'draft')
+    } else statuses.set(String(row.id), 'archived')
+  }
+
+  return statuses
+}
+
+/**
+ * A 1.0 template version: its size, DPI, layout (1.0's layout_json, which 2.0's renderer reads as it is) and its fields
+ * (1.0 kept them as rows). A size 2.0 can't print (over 24 inches) leaves it out.
+ */
+export const mapLabelVersion = (row: Row, fieldRows: Row[]) => {
+  const width = printInches(row.width_inches)
+  const height = printInches(row.height_inches)
+
+  if (!width || !height) return { skip: `its size (${text(row.width_inches) || '?'} × ${text(row.height_inches) || '?'} in) isn't one 2.0 prints (up to 24 inches)` }
+  const notes: string[] = []
+  const dpi = printDpi(row.dpi)
+
+  if (!dpi) notes.push(`Its DPI (${text(row.dpi) || 'none'}) isn't one 2.0 prints at; it is 300.`)
+  const layout = normalizeLayout(unwrapPayload(row.layout_json))
+
+  if (JSON.stringify(layout).length > 250000) return { skip: 'its layout is larger than 2.0 keeps (250 KB)' }
+  const seen = new Set<string>()
+  const fields = normalizeFields(
+    fieldRows.map(field => ({ key: text(field.field_key), type: field.field_type, label: field.label, required: field.required === true, defaultValue: field.default_value ?? undefined }))
+  ).filter(field => !seen.has(field.key) && seen.add(field.key))
+
+  if (fields.length < fieldRows.length) notes.push(`${fieldRows.length - fields.length} of its fields aren't kept: a key 2.0 doesn't take (letters, digits, . _ -), listed twice, or past 100 fields.`)
+
+  return { version: { version: Number(row.version), width_in: width, height_in: height, dpi: dpi || 300, layout, fields }, notes }
+}
+
+/** A 1.0 media profile (label stock). */
+export const mapPrintMedia = (row: Row) => {
+  const width = printInches(row.width_inches)
+  const height = printInches(row.height_inches)
+  const name = printText(row.name, 300)
+
+  if (!name) return { skip: 'it has no name' }
+  if (!width || !height) return { skip: `its size (${text(row.width_inches) || '?'} × ${text(row.height_inches) || '?'} in) isn't one 2.0 keeps (up to 24 inches)` }
+  const printableWidth = printInches(row.printable_width)
+  const printableHeight = printInches(row.printable_height)
+  const orientation = text(row.orientation).toLowerCase()
+
+  return {
+    media: {
+      name,
+      manufacturer: printText(row.manufacturer, 120) || 'Brady',
+      printer_model: printText(row.printer_model, 120) || 'i4311',
+      part_number: printText(row.part_number, 120),
+      width_in: width,
+      height_in: height,
+      continuous: printFlag(row.continuous, false),
+      die_cut: printFlag(row.die_cut, true),
+      printable_width_in: printableWidth && printableWidth <= width ? printableWidth : null,
+      printable_height_in: printableHeight && printableHeight <= height ? printableHeight : null,
+      orientation: ['portrait', 'landscape'].includes(orientation) ? orientation : null
+    }
+  }
+}
+
+/**
+ * A 1.0 printer bridge. It stays paired: 1.0 kept its access token as the plain SHA-256, as 2.0 does. It is offline
+ * until it reaches 2.0 (its server address is changed to 2.0's). One that never finished pairing isn't copied.
+ */
+export const mapPrintBridge = (row: Row) => {
+  const status = text(row.status).toUpperCase()
+  const deviceId = printText(row.device_id, 300)
+
+  if (status === 'PAIRING') return { skip: 'it never finished pairing in 1.0 (pair it in 2.0)' }
+  if (!deviceId) return { skip: 'it has no device id' }
+  const notes: string[] = []
+  const hash = text(row.access_token_hash).toLowerCase()
+  const paired = /^[0-9a-f]{64}$/.test(hash)
+
+  if (!paired) notes.push("1.0's copy of its access token isn't a SHA-256 2.0 can check: pair it again in 2.0.")
+
+  return {
+    bridge: {
+      name: printText(row.name, 200) || printText(row.computer_name, 200) || 'Printer bridge',
+      device_id: deviceId,
+      status: status === 'DISABLED' ? 'DISABLED' : 'OFFLINE',
+      enabled: printFlag(row.enabled, true),
+      access_token_hash: paired ? hash : null,
+      computer_name: printText(row.computer_name, 300),
+      os_version: printText(row.os_version, 300),
+      bridge_version: printText(row.bridge_version, 64),
+      registered_at: row.registered_at || null,
+      last_seen_at: row.last_seen_at || null
+    },
 // Calendar (port slice 31c): categories, events and reminders
 // ---------------------------------------------------------------------------
 
@@ -4282,6 +4433,63 @@ export const mapWcCase = (row: Row, { today, personName, incidentDate, locationN
   }
 }
 
+/** Printer settings 1.0 kept that 2.0 has no place for (the printer's own driver settings apply). */
+const PRINTER_PROFILE_EXTRAS: [string, string][] = [
+  ['darkness', 'darkness'],
+  ['speed', 'speed'],
+  ['x_offset', 'horizontal offset'],
+  ['y_offset', 'vertical offset'],
+  ['default_cut_mode', 'cut mode'],
+  ['default_orientation', 'orientation'],
+  ['preferred_transport', 'preferred transport']
+]
+
+/**
+ * A 1.0 printer, with its printer profile (1.0 industrial_printer_profiles): the profile's DPI is the printer's. It
+ * comes across offline and not ready: the bridge reports its state when it reaches 2.0.
+ */
+export const mapPrinter = (row: Row, profile: Row | null) => {
+  const notes: string[] = []
+  const bluetooth = text(row.transport_type).toUpperCase() === 'BRADY_WEB_BLUETOOTH'
+  const device = [row.device_identifier, row.windows_queue_name, row.bluetooth_saved_id, row.bluetooth_device_id, row.name].map(value => text(value)).find(Boolean) || text(row.id)
+  const dpi = printDpi(profile?.dpi) || printDpi(row.dpi)
+  const extras = PRINTER_PROFILE_EXTRAS.filter(([key]) => profile && text(profile[key]) !== '').map(([, label]) => label)
+  const copies = profile ? Number(profile.default_copies) : 1
+
+  if (extras.length || (Number.isFinite(copies) && copies > 1)) notes.push(`Its 1.0 print settings aren't kept (2.0 has no place for them): ${[...extras, ...(copies > 1 ? [`${copies} copies by default`] : [])].join(', ')}.`)
+  if (row.division_id || row.department_id) notes.push("Its division or department isn't kept: 2.0 places printers by location.")
+  if (!dpi && (row.dpi != null || profile?.dpi != null)) notes.push('Its DPI isn\'t one 2.0 prints at; it is 300.')
+  const battery = Number(row.battery_percent)
+
+  return {
+    printer: {
+      device_identifier: device.slice(0, 500),
+      name: printText(row.name, 300) || printText(row.display_name, 300) || 'Printer',
+      display_name: printText(row.display_name, 300),
+      manufacturer: printText(row.manufacturer, 120),
+      model: printText(row.model, 200),
+      serial_number: printText(row.serial_number, 120),
+      connection_type: printText(row.connection_type, 32),
+      transport_type: printText(row.transport_type, 64) || (bluetooth ? 'BRADY_WEB_BLUETOOTH' : 'WINDOWS_SPOOLER'),
+      windows_queue_name: printText(row.windows_queue_name, 500),
+      bluetooth_device_id: printText(row.bluetooth_device_id, 500),
+      bluetooth_saved_id: printText(row.bluetooth_saved_id, 500),
+      dpi: dpi || 300,
+      max_print_width_in: Number(row.max_print_width_inches) > 0 ? Math.round(Number(row.max_print_width_inches) * 1000) / 1000 : null,
+      supports_bitmap: printFlag(row.supports_bitmap, true),
+      supports_cut: printFlag(row.supports_cut, false),
+      supports_feed: printFlag(row.supports_feed, true),
+      supports_multiple_copies: printFlag(row.supports_multiple_copies, true),
+      ribbon_ok: typeof row.ribbon_ok === 'boolean' ? row.ribbon_ok : null,
+      media_ok: typeof row.media_ok === 'boolean' ? row.media_ok : null,
+      battery_percent: row.battery_percent != null && Number.isFinite(battery) ? Math.min(100, Math.max(0, Math.round(battery))) : null,
+      supply_name: printText(row.supply_name, 200),
+      last_health_at: row.last_health_at || null,
+      last_seen_at: row.last_seen_at || null,
+      enabled: printFlag(row.enabled, true),
+      is_default: row.is_default === true
+    },
+    bluetooth: bluetooth || (!row.bridge_id && !!text(row.bluetooth_saved_id)),
 const WC_WORK_STATUS_FROM: Record<string, string> = {
   full_duty: 'full_duty',
   returned: 'full_duty',
@@ -4330,6 +4538,80 @@ export const mapWcPeriod = (row: Row, injuryDate: string) => {
   }
 }
 
+/** A 1.0 group's printers in the order 2.0 tries them: the primary first, then by 1.0's order. */
+export const printerGroupOrder = (members: Row[]) =>
+  [...members]
+    .sort(
+      (a, b) =>
+        Number(b.is_primary === true) - Number(a.is_primary === true) ||
+        Number(a.sort_order || 0) - Number(b.sort_order || 0) ||
+        text(a.created_at).localeCompare(text(b.created_at)) ||
+        text(a.id).localeCompare(text(b.id))
+    )
+    .map(row => String(row.printer_id))
+    .filter((id, index, list) => list.indexOf(id) === index)
+    .slice(0, 50)
+
+/** 2.0 tries a group's printers in order and takes the first one available. */
+export const printerGroupStrategyNote = (strategy: unknown) => {
+  const value = text(strategy).toUpperCase()
+
+  return !value || ['PRIMARY_FAILOVER', 'FIRST_AVAILABLE'].includes(value)
+    ? null
+    : `It was ${value.toLowerCase().replace(/_/g, ' ')} in 1.0; 2.0 tries a group's printers in order and uses the first one available.`
+}
+
+const UUID_TEXT = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
+
+/** A 1.0 routing rule: its conditions (site, department, module, record type) and where it sends labels. */
+export const mapPrintRoutingRule = (row: Row) => {
+  const conditions = unwrapPayload(row.conditions_json)
+  const action = unwrapPayload(row.action_json)
+  const id = (value: unknown) => (UUID_TEXT.test(text(value)) ? text(value).toLowerCase() : null)
+
+  return {
+    name: printText(row.name, 200) || 'Routing rule',
+    priority: printInt(row.priority, 0, 1000, 100),
+    enabled: printFlag(row.enabled, true),
+    siteId: id(conditions.locationId),
+    departmentId: id(conditions.divisionId),
+    module: printText(conditions.module, 64),
+    recordType: printText(conditions.recordType, 64),
+    printerId: id(action.printerId),
+    groupId: id(action.printerGroupId)
+  }
+}
+
+export const PRINT_SUPPLY_TYPES = ['PAPER', 'LABELS', 'RIBBON', 'TONER', 'INK', 'CARDS', 'SPECIALTY_MEDIA', 'OTHER']
+
+/** A 1.0 print supply, at the level 1.0 last counted. The people it alerts are 1.0 user ids (alertUsers). */
+export const mapPrintSupply = (row: Row) => {
+  const notes: string[] = []
+  const type = text(row.supply_type).toUpperCase() || 'LABELS'
+  const warning = printInt(row.warning_threshold, 0, 10000000, 50)
+  let critical = printInt(row.critical_threshold, 0, 10000000, 15)
+
+  if (!PRINT_SUPPLY_TYPES.includes(type)) notes.push(`Its type (${text(row.supply_type)}) isn't one 2.0 has; it is "other".`)
+  if (critical > warning) {
+    notes.push(`Its critical level (${critical}) was above its low level (${warning}); 2.0 needs it at or below, so it is ${warning}.`)
+    critical = warning
+  }
+
+  return {
+    supply: {
+      supply_type: PRINT_SUPPLY_TYPES.includes(type) ? type : 'OTHER',
+      name: printText(row.name, 200) || 'Print supply',
+      sku: printText(row.sku, 120),
+      unit: printText(row.unit, 64) || 'labels',
+      starting_quantity: printInt(row.starting_quantity, 0, 10000000, 0),
+      estimated_remaining: printInt(row.estimated_remaining, 0, 10000000, 0),
+      units_consumed: printInt(row.units_consumed, 0, Number.MAX_SAFE_INTEGER, 0),
+      warning_threshold: warning,
+      critical_threshold: critical,
+      enabled: printFlag(row.enabled, true),
+      last_replaced_at: row.last_replaced_at || null
+    },
+    alertUsers: [...new Set(jsonList(row.alert_user_ids).map(value => text(value)).filter(Boolean))].slice(0, 50),
 /** Who wrote a 1.0 work status, visit or weekly note: the column, else what an older one kept in its payload. */
 const authorOf = (row: Row) => text(row.created_by_user_id) || text(unwrapPayload(row.source_payload).createdByUserId)
 
@@ -4426,6 +4708,78 @@ export const mapWcRestriction = (row: Row, injuryDate: string) => {
   }
 }
 
+const PRINT_JOB_FINAL = ['COMPLETED', 'SENT_TO_PRINTER', 'FAILED', 'CANCELLED', 'EXPIRED']
+
+/**
+ * A 1.0 print job, as history. 2.0 never prints a copied job: one 1.0 hadn't finished is expired, saying what it was.
+ * 1.0 didn't keep the values a label was printed with, only its rendered label (legacy_artifact_key, read where 1.0
+ * stored it). Sizes 1.0 left out are its template version's.
+ */
+export const mapPrintJob = (row: Row, { template, version }: { template?: Row | null; version?: Row | null } = {}) => {
+  const status = text(row.status).toUpperCase()
+  const finished = PRINT_JOB_FINAL.includes(status)
+  const created = text(row.created_at)
+  const orientation = text(row.orientation).toUpperCase()
+  const sha = text(row.artifact_sha256).toLowerCase()
+  const moduleKey = printText(row.module, 64)
+  const expires = row.expires_at || (Number.isFinite(Date.parse(created)) ? new Date(Date.parse(created) + 86400000).toISOString() : null)
+
+  return {
+    job: {
+      label_name: printText(template?.name, 300) || (moduleKey ? `${moduleKey} label` : 'Label from Forge 1.0'),
+      width_in: printInches(row.width_inches) || printInches(version?.width_inches) || 4,
+      height_in: printInches(row.height_inches) || printInches(version?.height_inches) || 2,
+      dpi: printDpi(row.dpi) || printDpi(version?.dpi) || 300,
+      copies: printInt(row.copies, 1, 100, 1),
+      orientation: ['PORTRAIT', 'LANDSCAPE'].includes(orientation) ? orientation : 'AUTO',
+      priority: printInt(row.priority, -10, 10, 0),
+      status: finished ? status : 'EXPIRED',
+      artifact_type: text(row.artifact_type).toUpperCase() === 'PDF' ? 'PDF' : 'PNG',
+      artifact_sha256: /^[0-9a-f]{64}$/.test(sha) ? sha : null,
+      legacy_artifact_key: printText(row.artifact_storage_key, 1024),
+      source_module: moduleKey,
+      record_type: printText(row.record_type, 64),
+      reprint_reason: printText(row.reprint_reason, 1000),
+      error_code: finished ? printText(row.error_code, 120) : 'NOT_FINISHED_IN_1X',
+      error_message: finished
+        ? printText(row.error_message, 2000)
+        : `It was ${status ? status.toLowerCase().replace(/_/g, ' ') : 'not finished'} in Forge 1.0 when it was copied to 2.0, so 2.0 doesn't print it.`,
+      created_at: row.created_at || null,
+      queued_at: row.queued_at || row.created_at || null,
+      expires_at: expires,
+      delivered_at: row.delivered_at || null,
+      received_at: row.received_at || null,
+      started_at: row.started_at || null,
+      completed_at: row.completed_at || null,
+      failed_at: row.failed_at || null
+    },
+    unfinished: finished ? null : status || 'UNKNOWN'
+  }
+}
+
+/** One event of a 1.0 print job (2.0's events are append-only, as 1.0's). */
+export const mapPrintJobEvent = (row: Row) => {
+  const source = text(row.source).toLowerCase()
+  const metadata = unwrapPayload(row.metadata_json)
+
+  return {
+    event: printText(row.event, 120) || 'event',
+    status: printText(row.status, 64),
+    message: printText(row.message, 2000),
+    source: ['user', 'bridge', 'system'].includes(source) ? source : 'system',
+    metadata: JSON.stringify(metadata).length <= 12000 ? metadata : { truncated: true },
+    created_at: row.created_at || null
+  }
+}
+
+/** A 1.0 print batch. Its counts and status follow its jobs in 2.0. */
+export const mapPrintBatch = (row: Row) => ({
+  name: printText(row.name, 300) || 'Batch from Forge 1.0',
+  copies_per_item: printInt(row.copies_per_item, 1, 100, 1),
+  stop_on_fail: printFlag(row.stop_on_fail, true),
+  created_at: row.created_at || null,
+  finished_at: row.completed_at || null
+})
 /** A 1.0 medical visit. What it says about work, when that isn't kept as its own work status, goes in its notes. */
 export const mapWcEncounter = (row: Row, { hasPeriod }: { hasPeriod: boolean }) => {
   const notes: string[] = []
