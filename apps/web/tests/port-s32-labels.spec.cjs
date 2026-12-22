@@ -120,7 +120,9 @@ test('a template is designed, published, exported and printed', async ({ page })
   expect(body).toContain('^FDForklift 12^FS')
   expect(body).toContain('^FDProperty of Dock^FS')
 
-  // Print from the browser
+  // Print from the browser. The publish toasts sit over the Print link and don't close while hovered, so wait them out.
+  await page.mouse.move(0, 0)
+  await expect(page.locator('[data-sonner-toast]')).toHaveCount(0, { timeout: 30000 })
   await page.locator('[data-print-label]').click()
   await page.waitForURL(/\/print$/)
   await page.evaluate(() => {
