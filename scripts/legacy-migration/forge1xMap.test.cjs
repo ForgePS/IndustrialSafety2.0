@@ -1694,3 +1694,120 @@ test('JSAs: lists, sign-offs, and a draft for review whatever 1.0 said', () => {
   assert.doesNotMatch(snapshot, /base64/)
   assert.match(snapshot, /typed:Sam/)
 })
+
+test('fleet vehicles: status, type, insurance from the payload, what 2.0 has no field for in the notes', () => {
+  assert.equal(map.vehicleStatus({ status: 'ACTIVE' }), 'active')
+  assert.equal(map.vehicleStatus({ status: 'ACTIVE', out_of_service: true }), 'out_of_service')
+  assert.equal(map.vehicleStatus({ status: 'SOLD' }), 'sold')
+  assert.equal(map.vehicleStatus({ status: 'something' }), 'active')
+  assert.equal(map.vehicleStatus({ status: 'ARCHIVED' }), null)
+  assert.equal(map.vehicleStatus({ status: 'ACTIVE', archived_at: '2025-01-01' }), null)
+
+  const truck = map.mapVehicle({
+    id: 'v1',
+    asset_number: ' T-4 ',
+    asset_type: 'DUMP_TRUCK',
+    year: 2019,
+    make: 'Mack',
+    vin: '1m2 ax04c7km012345',
+    license_plate: 'ABC123',
+    license_state: 'tx',
+    renewal_date: '2026-03-31',
+    registration_renewal_month: 3,
+    location_name: 'North yard',
+    assigned_driver_personnel_id: null,
+    assigned_driver_name: 'Lee  Gone',
+    insured: true,
+    insurance_status: null,
+    county_assessed: '$12,000',
+    commute_use_status: 'OCCASIONAL',
+    form_2290_status: 'FILED',
+    irp_status: 'weird',
+    not_on_vehicle_fringe_ss: true,
+    out_of_service: true,
+    out_of_service_reason: 'Brakes',
+    dot_regulated: true,
+    mileage: 120500,
+    mileage_updated_at: '2025-06-01T12:00:00Z',
+    engine_hours: null,
+    status: 'ACTIVE',
+    notes: 'Spare key in office',
+    created_at: '2024-01-02T00:00:00Z',
+    updated_at: '2025-06-01T12:00:00Z',
+    source_payload: {
+      insuranceCompany: 'Acme Mutual', insurancePolicyNumber: 'P-1', insuranceExpirationDate: '2026-01-01T00:00:00Z',
+      outOfServiceAt: '2025-05-30T15:00:00Z', outOfServiceByName: 'Sam Ortiz', dvirPublicToken: 'SECRETDVIR'
+    }
+  })
+
+  assert.deepEqual(
+    [truck.vehicle.unit_number, truck.vehicle.vehicle_type, truck.vehicle.vin, truck.vehicle.license_state, truck.vehicle.status, truck.vehicle.out_of_service_reason, truck.vehicle.dot_regulated],
+    ['T-4', 'dump_truck', '1M2AX04C7KM012345', 'TX', 'out_of_service', 'Brakes', true]
+  )
+  assert.deepEqual(
+    [truck.vehicle.insurance_status, truck.vehicle.insurance_company, truck.vehicle.insurance_policy_number, truck.vehicle.insurance_expires_on, truck.vehicle.county_assessment_notes, truck.vehicle.commute_use_status, truck.vehicle.form_2290_status, truck.vehicle.irp_status],
+    ['insured', 'Acme Mutual', 'P-1', '2026-01-01', 'Assessed: $12,000', 'occasional', 'filed', 'unknown']
+  )
+  assert.equal(truck.vehicle.notes, 'Spare key in office\n\nFrom Forge 1.0:\nLocation: North yard\nDriver: Lee Gone\nNot on the vehicle fringe social security list')
+  assert.match(truck.notes.join('\n'), /IRP status "weird" isn't one 2\.0 has/)
+  assert.deepEqual(truck.statusEvents, [{ from_status: null, to_status: 'out_of_service', reason: 'Brakes', actor_name: 'Sam Ortiz', changed_at: '2025-05-30T15:00:00.000Z' }])
+  assert.deepEqual(truck.mileage, { value: 120500, at: '2025-06-01T12:00:00.000Z' })
+  assert.equal(truck.engineHours, null)
+  assert.equal(truck.vehicle.source_system, 'forge_1x')
+  assert.doesNotMatch(JSON.stringify(truck.vehicle), /SECRETDVIR/)
+
+  const odd = map.mapVehicle({ id: 'v2', asset_type: 'GOLF_CART', year: 1850, license_state: 'Texas', status: 'ACTIVE', source_payload: { returnedToServiceAt: '2025-02-01T10:00:00Z', returnedToServiceByName: 'Pat Lee' } })
+
+  assert.deepEqual([odd.vehicle.vehicle_type, odd.vehicle.custom_type_label, odd.vehicle.year, odd.vehicle.license_state], ['other', 'GOLF_CART', null, null])
+  assert.equal(odd.notes.length, 3)
+  assert.deepEqual(odd.statusEvents.map(event => [event.from_status, event.to_status, event.actor_name]), [['out_of_service', 'active', 'Pat Lee']])
+  assert.deepEqual(map.mapVehicle({ id: 'v3', status: 'ARCHIVED', source_payload: {} }), { skip: 'deleted (archived) in 1.0' })
+
+  const snapshot = JSON.stringify(map.vehicleSnapshot({ id: 'v1', dvir_public_token_hash: 'HASH', source_payload: JSON.stringify({ dvirPublicToken: 'SECRETDVIR', make: 'Mack' }) }))
+
+  assert.doesNotMatch(snapshot, /SECRETDVIR|HASH/)
+  assert.match(snapshot, /Mack/)
+})
+
+test('fleet meters: oldest first, a drop is a correction, the vehicle figure ends the log', () => {
+  const readings = map.vehicleMeterReadings(
+    [
+      { mileage: 1200, recorded_at: '2025-03-01T00:00:00Z', notes: 'Oil change' },
+      { mileage: 1000, recorded_at: '2025-01-01T00:00:00Z' },
+      { mileage: 900, recorded_at: '2025-04-01T00:00:00Z', notes: 'Odometer replaced' }
+    ],
+    { value: 950, at: '2025-05-01T00:00:00Z' },
+    'mileage'
+  )
+
+  assert.deepEqual(readings.map(reading => [reading.value, reading.at.slice(0, 10), reading.is_correction]), [[1000, '2025-01-01', false], [1200, '2025-03-01', false], [900, '2025-04-01', true], [950, '2025-05-01', false]])
+  assert.deepEqual(map.vehicleMeterReadings([{ mileage: 5, recorded_at: '2025-01-01T00:00:00Z' }], { value: 5, at: null }, 'mileage').length, 1, 'the figure matching the last reading adds nothing')
+  assert.deepEqual(map.vehicleMeterReadings([], { value: 40, at: '2025-01-01T00:00:00Z' }, 'engine_hours'), [{ sourceId: null, value: 40, at: '2025-01-01T00:00:00.000Z', is_correction: false, notes: "The vehicle's figure in Forge 1.0" }])
+  assert.deepEqual(map.vehicleMeterReadings([], null, 'mileage'), [])
+  assert.deepEqual(map.vehicleAssignments([{ action: 'UNASSIGN', personnel_id: 'p1', effective_at: '2025-02-01T00:00:00Z' }, { action: 'ASSIGN', personnel_id: 'p1', driver_name: 'Pat Lee', effective_at: '2025-01-01T00:00:00Z' }]).map(row => [row.action, row.name]), [['assign', 'Pat Lee'], ['unassign', null]])
+})
+
+test('fleet maintenance, documents and inspections', () => {
+  const done = map.mapFleetMaintenance({ id: 'm1', title: 'Oil change', maintenance_type: 'PM', status: 'COMPLETED', completed_at: '2025-03-01T05:00:00Z', cost_cents: 8999, notes: 'Synthetic', created_at: '2025-03-01T05:00:00Z' }, 'America/Chicago')
+
+  assert.deepEqual([done.year, done.maintenance.maintenance_type, done.maintenance.status, done.maintenance.completed_on, done.maintenance.cost_cents], [2025, 'pm', 'completed', '2025-02-28', 8999])
+  assert.equal(map.mapFleetMaintenance({ id: 'm9', title: 'Wash', maintenance_type: 'PM', status: 'OPEN', cost_cents: null, created_at: '2025-05-01T05:00:00Z' }, 'America/Chicago').maintenance.cost_cents, null, 'no cost in 1.0 stays empty, not $0')
+  const open = map.mapFleetMaintenance({ id: 'm2', title: '', maintenance_type: 'WASH', status: 'OPEN', due_date: '2025-09-01', created_at: '2024-12-31T12:00:00Z' }, 'UTC')
+
+  assert.deepEqual([open.year, open.maintenance.title, open.maintenance.maintenance_type, open.maintenance.status, open.maintenance.due_on], [2024, 'Maintenance', 'other', 'open', '2025-09-01'])
+  assert.match(open.notes[0], /maintenance type "WASH"/)
+  assert.deepEqual(map.mapFleetMaintenance({ id: 'm3', archived_at: '2025-01-01' }, 'UTC'), { skip: 'deleted in 1.0' })
+
+  const pdf = `data:application/pdf;base64,${Buffer.from('%PDF-1.4 test').toString('base64')}`
+  const doc = map.mapFleetDocument({ id: 'd1', title: 'Title / 2024', document_type: 'TITLE', storage_key: 'inline:d1', created_at: '2025-01-01T00:00:00Z', source_payload: { fileName: 'title scan?.pdf', dataUrl: pdf } })
+
+  assert.deepEqual([doc.document.document_type, doc.document.file_name, doc.file.contentType, doc.why], ['title', 'title scan_.pdf', 'application/pdf', null])
+  assert.match(map.mapFleetDocument({ id: 'd2', title: 'x', storage_key: 's3://old/key', source_payload: {} }).why, /only a reference/)
+  assert.match(map.mapFleetDocument({ id: 'd3', title: 'x', source_payload: { dataUrl: `data:text/plain;base64,${Buffer.from('hello').toString('base64')}` } }).why, /isn't a PDF/)
+  assert.doesNotMatch(JSON.stringify(map.fleetDocumentSnapshot({ id: 'd1', source_payload: { dataUrl: pdf } })), /base64/)
+
+  const inspection = map.fleetInspectionActivity({ id: 'i1', title: 'Truck 4 walkaround', status: 'OPEN', created_at: '2025-04-01T00:00:00Z', source_payload: { parentEntityType: 'FLEET_ASSET', parentEntityId: 'v1', notes: 'Tires low', defect: 'Left mirror cracked' } })
+
+  assert.deepEqual(inspection, { vehicleId: 'v1', message: 'Inspection in Forge 1.0: Truck 4 walkaround (open)\nTires low\nDefect reported: Left mirror cracked', at: '2025-04-01T00:00:00.000Z', deleted: false })
+  assert.equal(map.fleetInspectionActivity({ id: 'i2', source_payload: {} }), null)
+})

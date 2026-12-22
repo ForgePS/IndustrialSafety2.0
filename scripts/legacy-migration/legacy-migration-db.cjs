@@ -695,6 +695,7 @@ const seedSource = () => {
     insert into qr_links (id, tenant_id, site_id, label, status, token_hash, target_type, target_id, display_code, description, access_mode, action_config, created_by_user_id, last_scanned_at, scan_count, metadata, source_system, created_at, updated_at, archived_at) values
       (${q(QR_LOC)}, ${q(T)}, ${q(SITE_MILL)}, 'Packing  floor', 'ACTIVE', ${q(sha256(TOKEN_LOC))}, 'LOCATION', ${q(SITE_MILL)}, 'QR-00A1B2', 'By the north door', 'EMPLOYEE_NUMBER',
        ${json({ returnToService: true, viewLoto: false, dailyInspection: true, inspectionTemplates: { DAILY: id() }, jsaId: id() })}, ${q(U_ADMIN)}, '2025-08-03 12:00+00', 3, ${json({ portalTokenSealed: 'v1:sealed-token' })}, 'FORGE', '2025-07-01 12:00+00', '2025-08-03 12:00+00', null),
+      (${q(QR_TRUCK)}, ${q(T)}, null, 'Truck T-4', 'ACTIVE', ${q(sha256('truck-token-' + RUN))}, 'VEHICLE', ${q(VEH.TRUCK)}, 'QR-00V1V2', null, 'EMPLOYEE_NUMBER', '{}'::jsonb, null, '2025-08-07 12:00+00', 1, '{}'::jsonb, 'FORGE', '2025-07-01 12:00+00', '2025-08-07 12:00+00', null),
       (${q(QR_PUMP)}, ${q(T)}, null, 'Pump 3', 'ACTIVE', ${q(sha256(TOKEN_PUMP))}, 'EQUIPMENT', ${q(EQ_PUMP)}, 'QR-000001', null, 'PUBLIC_ACTION', '{}'::jsonb, null, '2025-08-05 12:00+00', 1, '{}'::jsonb, 'FORGE', '2025-07-01 12:00+00', '2025-08-05 12:00+00', null),
       (${q(QR_LOTO)}, ${q(T)}, null, 'Pump 3 lockout', 'ACTIVE', ${q(sha256('loto-token-' + RUN))}, 'LOTO_PROCEDURE', ${q(LP_PUMP)}, 'QR-00C3D4', null, 'PUBLIC_ACTION', '{}'::jsonb, null, '2025-08-06 12:00+00', 1, '{}'::jsonb, 'FORGE', '2025-07-01 12:00+00', '2025-08-06 12:00+00', null),
       (${q(QR_TRAIN)}, ${q(T)}, ${q(SITE_YARD)}, 'Training board', 'ACTIVE', ${q(sha256('train-token-' + RUN))}, 'TRAINING', ${q(id())}, 'QR-00T1T2', null, 'EMPLOYEE_NUMBER', '{}'::jsonb, null, null, 0, '{}'::jsonb, 'FORGE', '2025-07-01 12:00+00', '2025-07-01 12:00+00', null),
@@ -714,6 +715,7 @@ const seedSource = () => {
       (${q(EV_PUMP_OUT)}, ${q(T)}, ${q(QR_PUMP)}, '2025-08-05 12:00+00', 'OUT_OF_SERVICE', 'OK', false, ${q(P_SAM)}, '{}'::jsonb, 'FORGE'),
       (${q(EV_LOTO)}, ${q(T)}, ${q(QR_LOTO)}, '2025-08-06 12:00+00', 'VIEW_LOTO', 'OK', true, null, '{}'::jsonb, 'FORGE');
     insert into industrial_qr_link_audit_events (id, tenant_id, qr_link_id, event_type, event_at, actor_user_id, details) values
+      (${q(id())}, ${q(T)}, ${q(QR_TRUCK)}, 'ASSET_MARKED_OUT_OF_SERVICE', '2025-08-07 12:00+00', null, ${json({ reason: 'Brakes', notes: 'Soft pedal', personnelId: P_SAM, personnelName: 'Sam Ortiz', source: 'QR_SCAN' })}),
       (${q(AU_PUMP_OUT)}, ${q(T)}, ${q(QR_PUMP)}, 'ASSET_MARKED_OUT_OF_SERVICE', '2025-08-05 12:00+00', null, ${json({ reason: 'Leaking seal', personnelId: P_SAM, personnelName: 'Sam Ortiz', source: 'QR_SCAN' })}),
       (${q(id())}, ${q(T)}, ${q(QR_LOC)}, 'CREATED', '2025-07-01 12:00+00', ${q(U_ADMIN)}, '{}'::jsonb),
       (${q(id())}, ${q(T)}, ${q(QR_LOC)}, 'TOKEN_ISSUED', '2025-07-01 12:00+00', ${q(U_ADMIN)}, '{}'::jsonb);
@@ -899,7 +901,7 @@ const seedInspections = () =>
       (${q(INS.FIREBASE)}, ${q(T)}, null, null, 'Old walk', 'completed', null, null, null, 'FIREBASE',
        ${json(JSON.stringify({ title: 'Old walk', site: 'Main Mill', completedAt: { type: 'timestamp', value: '2024-05-02T03:30:00Z' }, _import: { disposition: 'TRANSFORM' } }))}, '2024-05-02 03:00+00', '2024-05-02 03:30+00', null),
       (${q(INS.DELETED)}, ${q(T)}, ${q(SITE_MILL)}, null, 'Started twice', 'DELETED', null, 'AREA', null, 'FORGE', ${json({ items: [] })}, '2025-08-05 14:00+00', '2025-08-05 14:00+00', '2025-08-05 15:00+00'),
-      (${q(INS.FLEET)}, ${q(T)}, null, null, 'Truck 4 pre-trip', 'OPEN', null, 'AREA', null, 'FORGE', ${json({ parentEntityType: 'FLEET_ASSET', vehicleId: id(), defect: 'Mirror cracked' })}, '2025-08-06 14:00+00', '2025-08-06 14:00+00', null),
+      (${q(INS.FLEET)}, ${q(T)}, null, null, 'Truck 4 pre-trip', 'OPEN', null, 'AREA', null, 'FORGE', ${json({ parentEntityType: 'FLEET_ASSET', parentEntityId: VEH.TRUCK, vehicleId: VEH.TRUCK, notes: 'Walkaround', defect: 'Mirror cracked' })}, '2025-08-06 14:00+00', '2025-08-06 14:00+00', null),
       (${q(INS.DEMO)}, ${q(T)}, null, null, 'Demo walk', 'COMPLETED', null, 'AREA', '2025-08-07 14:00+00', 'FORGE_DEMO', ${json({ items: [] })}, '2025-08-07 14:00+00', '2025-08-07 14:00+00', null);
   `)
 
@@ -962,6 +964,59 @@ const seedJsas = () =>
       (${q(JSA.DEMO)}, ${q(T)}, null, null, 'Demo JSA', 'ACTIVE', 'FORGE_DEMO', ${json({ title: 'Demo JSA' })}, '2025-02-01 15:00+00', '2025-02-01 15:00+00', null);
   `)
 
+// Fleet (port slice 37a). A dump truck on the mill site with Pat driving (Sam before her), out of service from a scan of
+// its QR, its insurance in the payload, the DVIR sticker's token, mileage readings with a correction and a figure after
+// them, engine hours only as a figure, two maintenance entries (and a deleted one), a PDF title, a photo of the
+// registration and a document 1.0 kept no file for. A truck whose VIN 2.0 already has, one whose unit number 2.0 already
+// uses, a sold trailer with a state that isn't a state, a deleted one and a demo one.
+const VEH = Object.fromEntries(['TRUCK', 'MATCHED', 'UNIT', 'SOLD', 'ARCHIVED', 'DEMO'].map(key => [key, id()]))
+const QR_TRUCK = id()
+const VIN_TRUCK = '1M2AX04C7KM012345'
+const VIN_MATCHED = '1FTFW1E50NFA00001'
+const PDF_URL = `data:application/pdf;base64,${Buffer.from('%PDF-1.4 title').toString('base64')}`
+
+const seedFleet = () =>
+  source(`
+    insert into industrial_fleet_vehicles (id, tenant_id, site_id, asset_number, asset_type, year, make, model, vin, license_plate, license_state, renewal_date, registration_renewal_month,
+                                           location_name, assigned_driver_personnel_id, assigned_driver_name, insured, county_assessed, mileage, mileage_updated_at, engine_hours, engine_hours_updated_at,
+                                           out_of_service, out_of_service_reason, dot_regulated, dvir_public_token_hash, disposition_status, disposition_date, status, source_system, source_payload, created_at, updated_at, archived_at) values
+      (${q(VEH.TRUCK)}, ${q(T)}, ${q(SITE_MILL)}, 'T-4', 'DUMP_TRUCK', 2019, 'Mack', 'Granite', ${q(VIN_TRUCK)}, 'ABC123', 'TX', '2026-03-31', 3,
+       'North yard', ${q(P_PAT)}, 'Pat Lee', true, '$12,000', 120500, '2025-06-01 12:00+00', 300, '2025-06-01 12:00+00',
+       true, 'Brakes', true, 'SECRETDVIRHASH', null, null, 'OUT_OF_SERVICE', 'FORGE',
+       ${json({ insuranceCompany: 'Acme Mutual', insurancePolicyNumber: 'P-1', insuranceExpirationDate: '2026-01-01', dvirPublicToken: 'SECRETDVIRTOKEN', outOfService: true, outOfServiceReason: 'Brakes', outOfServiceAt: '2025-08-07T12:00:00Z', outOfServiceByName: 'Sam Ortiz' })},
+       '2024-01-02 12:00+00', '2025-08-07 12:00+00', null),
+      (${q(VEH.MATCHED)}, ${q(T)}, null, 'P-1', 'PASSENGER_VEHICLE', 2022, 'Ford', 'F-150', ${q(VIN_MATCHED)}, null, null, null, null, null, null, null, null, null, 51000, '2025-07-01 12:00+00', null, null,
+       false, null, false, null, null, null, 'ACTIVE', 'FORGE', '{}'::jsonb, '2024-02-01 12:00+00', '2025-07-01 12:00+00', null),
+      (${q(VEH.UNIT)}, ${q(T)}, null, 'T-9', 'BOB_TRUCK', 2015, 'Isuzu', 'NPR', null, null, null, null, null, null, null, 'Lee Gone', null, null, null, null, null, null,
+       false, null, false, null, null, null, 'INACTIVE', 'FORGE', '{}'::jsonb, '2024-03-01 12:00+00', '2024-03-01 12:00+00', null),
+      (${q(VEH.SOLD)}, ${q(T)}, null, 'TR-2', 'TRAILER', 2010, 'Wabash', null, null, 'TRL1', 'Texas', null, null, null, null, null, null, null, null, null, null, null,
+       false, null, false, null, 'SOLD', '2025-04-15', 'SOLD', 'FORGE', '{}'::jsonb, '2024-04-01 12:00+00', '2025-04-15 12:00+00', null),
+      (${q(VEH.ARCHIVED)}, ${q(T)}, null, 'OLD-1', 'FLEET_VEHICLE', null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null,
+       false, null, false, null, null, null, 'ARCHIVED', 'FORGE', '{}'::jsonb, '2024-05-01 12:00+00', '2024-06-01 12:00+00', '2024-06-01 12:00+00'),
+      (${q(VEH.DEMO)}, ${q(T)}, null, 'DEMO-1', 'FLEET_VEHICLE', null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null,
+       false, null, false, null, null, null, 'ACTIVE', 'FORGE_DEMO', '{}'::jsonb, '2024-05-01 12:00+00', '2024-05-01 12:00+00', null);
+    insert into industrial_fleet_mileage_history (id, tenant_id, vehicle_id, mileage, recorded_at, notes) values
+      (${q(id())}, ${q(T)}, ${q(VEH.TRUCK)}, 118000, '2025-01-10 12:00+00', null),
+      (${q(id())}, ${q(T)}, ${q(VEH.TRUCK)}, 119000, '2025-03-01 12:00+00', 'Oil change'),
+      (${q(id())}, ${q(T)}, ${q(VEH.TRUCK)}, 117500, '2025-04-01 12:00+00', 'Odometer replaced'),
+      (${q(id())}, ${q(T)}, ${q(VEH.MATCHED)}, 49000, '2025-01-01 12:00+00', null),
+      (${q(id())}, ${q(T)}, ${q(VEH.MATCHED)}, 51000, '2025-07-01 12:00+00', null);
+    insert into industrial_fleet_assignment_history (id, tenant_id, vehicle_id, personnel_id, driver_name, action, effective_at, notes) values
+      (${q(id())}, ${q(T)}, ${q(VEH.TRUCK)}, ${q(P_SAM)}, 'Sam Ortiz', 'ASSIGN', '2025-01-01 12:00+00', null),
+      (${q(id())}, ${q(T)}, ${q(VEH.TRUCK)}, ${q(P_SAM)}, 'Sam Ortiz', 'UNASSIGN', '2025-02-01 12:00+00', null),
+      (${q(id())}, ${q(T)}, ${q(VEH.TRUCK)}, ${q(P_PAT)}, 'Pat Lee', 'ASSIGN', '2025-02-01 13:00+00', 'Day shift'),
+      (${q(id())}, ${q(T)}, ${q(VEH.UNIT)}, null, 'Lee Gone', 'ASSIGN', '2024-03-01 12:00+00', null);
+    insert into industrial_fleet_maintenance (id, tenant_id, vehicle_id, title, maintenance_type, status, due_date, completed_at, cost_cents, notes, source_system, source_payload, created_at, updated_at, archived_at) values
+      (${q(id())}, ${q(T)}, ${q(VEH.TRUCK)}, 'Oil change', 'PM', 'COMPLETED', null, '2025-03-01 18:00+00', 8999, 'Synthetic', 'FORGE', '{}'::jsonb, '2025-03-01 18:00+00', '2025-03-01 18:00+00', null),
+      (${q(id())}, ${q(T)}, ${q(VEH.TRUCK)}, 'Wash', 'WASH', 'OPEN', '2025-09-01', null, null, null, 'FORGE', '{}'::jsonb, '2025-05-01 18:00+00', '2025-05-01 18:00+00', null),
+      (${q(id())}, ${q(T)}, ${q(VEH.TRUCK)}, 'Entered twice', 'REPAIR', 'COMPLETED', null, '2025-03-02 18:00+00', null, null, 'FORGE', '{}'::jsonb, '2025-03-02 18:00+00', '2025-03-02 18:00+00', '2025-03-02 19:00+00'),
+      (${q(id())}, ${q(T)}, ${q(VEH.MATCHED)}, 'Tires', 'TIRES', 'COMPLETED', null, '2024-06-01 18:00+00', 60000, null, 'FORGE', '{}'::jsonb, '2024-06-01 18:00+00', '2024-06-01 18:00+00', null);
+    insert into industrial_fleet_documents (id, tenant_id, vehicle_id, title, document_type, storage_key, content_type, source_system, source_payload, created_at, updated_at) values
+      (${q(id())}, ${q(T)}, ${q(VEH.TRUCK)}, 'Title', 'TITLE', 'inline:t', 'application/pdf', 'FORGE', ${json({ fileName: 'title.pdf', contentType: 'application/pdf', dataUrl: PDF_URL })}, '2024-01-03 12:00+00', '2024-01-03 12:00+00'),
+      (${q(id())}, ${q(T)}, ${q(VEH.TRUCK)}, 'Registration 2025', 'REGISTRATION', 'inline:r', 'image/png', 'FORGE', ${json({ fileName: 'reg.png', contentType: 'image/png', dataUrl: PNG_URL })}, '2025-01-03 12:00+00', '2025-01-03 12:00+00'),
+      (${q(id())}, ${q(T)}, ${q(VEH.TRUCK)}, 'Old policy', 'INSURANCE_POLICY', 's3://old-bucket/policy.pdf', 'application/pdf', 'FORGE', '{}'::jsonb, '2024-01-04 12:00+00', '2024-01-04 12:00+00');
+  `)
+
 const wcTemplate = key =>
   `insert into public.forge_wc_form_templates (organization_id, form_key, title, storage_path, file_name, size_bytes, sha256, page_count) values (${q(ORG)}, '${key}', 'Company form', '${ORG}/templates/${key}.pdf', '${key}.pdf', 1000, repeat('a', 64), 1);`
 
@@ -991,6 +1046,10 @@ const seedTarget = () => {
     insert into public.forge_observations (organization_id, observation_number, title, description) values (${q(ORG)}, 'OBS-2025-000002', 'Made in 2.0', 'Made in 2.0');
     -- A JSA number 2.0 already used.
     insert into public.forge_jsas (organization_id, jsa_number, title) values (${q(ORG)}, 'JSA-2025-000002', 'Made in 2.0');
+    -- Two vehicles 2.0 already has: one with the VIN of a 1.0 truck, one with a 1.0 unit number.
+    insert into public.forge_fleet_vehicles (organization_id, vehicle_number, unit_number, vin, make, mileage, mileage_updated_at) values
+      (${q(ORG)}, 'VEH-000007', 'P-100', ${q(VIN_MATCHED)}, 'Made in 2.0', 50000, '2025-05-01 12:00+00'),
+      (${q(ORG)}, 'VEH-000008', 'T-9', null, 'Made in 2.0', null, null);
     ${wcTemplate('injury_guidelines_ack')}
     -- A corrective action 2.0 already has, numbered without the sequence (as an older import might): copies skip it.
     insert into public.forge_corrective_actions (organization_id, action_number, title) values (${q(ORG)}, 'CA-000002', 'Already in 2.0');
@@ -1037,7 +1096,7 @@ const cleanup = () => {
   try {
     asSuperuser(`begin; set local session_replication_role = replica;
       delete from platform_ehs_audit_templates where id in (${q(INS.EHS_USED)}, ${q(INS.EHS_UNUSED)});
-      ${['industrial_jsas', 'industrial_observations', 'industrial_inspections', 'platform_ehs_audit_templates', 'industrial_workers_comp_forms', 'industrial_workers_comp_weekly_updates', 'industrial_workers_comp_medical_encounters', 'industrial_workers_comp_restrictions', 'industrial_workers_comp_work_status_periods', 'industrial_workers_comp_cases', 'industrial_workers_comp_carriers', 'industrial_reminders', 'industrial_calendar_events', 'industrial_calendar_categories', 'industrial_tasks', 'industrial_sanitation_concern_reports', 'industrial_sanitation_compressed_air_requests', 'industrial_sanitation_environmental_samples', 'industrial_sanitation_pest_findings', 'industrial_sanitation_pest_devices', 'industrial_sanitation_spills', 'industrial_sanitation_verifications', 'industrial_sanitation_cleaning_tasks', 'industrial_sanitation_master_schedule', 'industrial_sanitation_chemicals', 'industrial_sanitation_dust_measurements', 'industrial_sanitation_findings', 'industrial_sanitation_inspections', 'industrial_sanitation_templates', 'industrial_sanitation_locations', 'industrial_sanitation_zones', 'industrial_sanitation_facility_profiles', 'industrial_qr_link_audit_events', 'industrial_qr_link_scan_events', 'qr_link_versions', 'qr_links', 'industrial_scan_qr_codes', 'industrial_loto_records', 'industrial_loto_procedure_revisions', 'industrial_loto_steps', 'industrial_loto_isolation_points', 'industrial_loto_energy_sources', 'industrial_loto_procedures', 'industrial_equipment', 'industrial_personnel_disciplinary_actions', 'industrial_training_completions', 'industrial_training_assignment_assignees', 'industrial_training_assignments', 'industrial_training_sources', 'industrial_training_records', 'industrial_supply_audit_log', 'industrial_supply_recall_events', 'industrial_supply_settings', 'industrial_supply_inspections', 'industrial_supply_kit_items', 'industrial_supply_kits', 'industrial_supply_request_events', 'industrial_supply_request_items', 'industrial_supply_requests', 'industrial_supply_count_items', 'industrial_supply_counts', 'industrial_supply_receipts', 'industrial_supply_purchase_order_items', 'industrial_supply_purchase_orders', 'industrial_supply_transfers', 'industrial_supply_transactions', 'industrial_supply_employee_assignments', 'industrial_supply_serials', 'industrial_supply_lots', 'industrial_supply_location_inventory', 'industrial_supply_item_variants', 'industrial_supply_items', 'industrial_supply_vendors', 'industrial_supply_locations', 'industrial_supply_categories', 'industrial_form_submissions', 'industrial_form_definitions', 'industrial_corrective_actions', 'forge_documents', 'industrial_osha_cases', 'industrial_incidents', 'industrial_personnel', 'industrial_positions', 'industrial_employment_types', 'industrial_departments', 'industrial_sites', 'membership_role_assignments', 'roles', 'user_tenant_memberships', 'authentication_identities', 'users', 'persons', 'tenant_settings']
+      ${['industrial_fleet_documents', 'industrial_fleet_maintenance', 'industrial_fleet_mileage_history', 'industrial_fleet_engine_hours_history', 'industrial_fleet_assignment_history', 'industrial_fleet_vehicles', 'industrial_jsas', 'industrial_observations', 'industrial_inspections', 'platform_ehs_audit_templates', 'industrial_workers_comp_forms', 'industrial_workers_comp_weekly_updates', 'industrial_workers_comp_medical_encounters', 'industrial_workers_comp_restrictions', 'industrial_workers_comp_work_status_periods', 'industrial_workers_comp_cases', 'industrial_workers_comp_carriers', 'industrial_reminders', 'industrial_calendar_events', 'industrial_calendar_categories', 'industrial_tasks', 'industrial_sanitation_concern_reports', 'industrial_sanitation_compressed_air_requests', 'industrial_sanitation_environmental_samples', 'industrial_sanitation_pest_findings', 'industrial_sanitation_pest_devices', 'industrial_sanitation_spills', 'industrial_sanitation_verifications', 'industrial_sanitation_cleaning_tasks', 'industrial_sanitation_master_schedule', 'industrial_sanitation_chemicals', 'industrial_sanitation_dust_measurements', 'industrial_sanitation_findings', 'industrial_sanitation_inspections', 'industrial_sanitation_templates', 'industrial_sanitation_locations', 'industrial_sanitation_zones', 'industrial_sanitation_facility_profiles', 'industrial_qr_link_audit_events', 'industrial_qr_link_scan_events', 'qr_link_versions', 'qr_links', 'industrial_scan_qr_codes', 'industrial_loto_records', 'industrial_loto_procedure_revisions', 'industrial_loto_steps', 'industrial_loto_isolation_points', 'industrial_loto_energy_sources', 'industrial_loto_procedures', 'industrial_equipment', 'industrial_personnel_disciplinary_actions', 'industrial_training_completions', 'industrial_training_assignment_assignees', 'industrial_training_assignments', 'industrial_training_sources', 'industrial_training_records', 'industrial_supply_audit_log', 'industrial_supply_recall_events', 'industrial_supply_settings', 'industrial_supply_inspections', 'industrial_supply_kit_items', 'industrial_supply_kits', 'industrial_supply_request_events', 'industrial_supply_request_items', 'industrial_supply_requests', 'industrial_supply_count_items', 'industrial_supply_counts', 'industrial_supply_receipts', 'industrial_supply_purchase_order_items', 'industrial_supply_purchase_orders', 'industrial_supply_transfers', 'industrial_supply_transactions', 'industrial_supply_employee_assignments', 'industrial_supply_serials', 'industrial_supply_lots', 'industrial_supply_location_inventory', 'industrial_supply_item_variants', 'industrial_supply_items', 'industrial_supply_vendors', 'industrial_supply_locations', 'industrial_supply_categories', 'industrial_form_submissions', 'industrial_form_definitions', 'industrial_corrective_actions', 'forge_documents', 'industrial_osha_cases', 'industrial_incidents', 'industrial_personnel', 'industrial_positions', 'industrial_employment_types', 'industrial_departments', 'industrial_sites', 'membership_role_assignments', 'roles', 'user_tenant_memberships', 'authentication_identities', 'users', 'persons', 'tenant_settings']
         .map(table => `delete from ${table} where tenant_id in (${q(T)}, ${q(OTHER_T)});`)
         .join('\n')}
       delete from tenants where id in (${q(T)}, ${q(OTHER_T)});
@@ -1071,6 +1130,7 @@ const main = () => {
   seedInspections()
   seedObservations()
   seedJsas()
+  seedFleet()
   seedTarget()
 
   // inventory: a draft mapping to review
@@ -1535,6 +1595,58 @@ const main = () => {
   assert.equal(jsaOf('DEMO'), '', "1.0's demo data isn't copied")
   assert.deepEqual(rows(`select concat_ws('|', jsa_year, next_value) from forge_jsa_sequences where organization_id = ${q(ORG)} order by jsa_year`), ['2024|2', '2025|5'])
   assert.equal(one(`select count(*) from forge_legacy_links where organization_id = ${q(ORG)} and source_table = 'industrial_jsas' and snapshot::text ~ 'base64'`), '0', 'the links keep no drawn signature')
+
+  // fleet: vehicles numbered after 2.0's, the truck with its driver, insurance, meters replayed, status from its scan,
+  // maintenance, documents in forge-fleet storage, its 1.0 inspection in its activity and its QR on it; the VIN 2.0 has
+  // is that vehicle; a unit number 2.0 uses isn't repeated.
+  assert.deepEqual(report.counts.fleet, { source: 5, copied: 0, toCopy: 4, skipped: 1 })
+  const fleetNotes = report.problems.filter(item => item.module === 'fleet').map(item => item.message).join('\n')
+
+  for (const expected of [/deleted \(archived\) in 1\.0/, /2\.0 already has VEH-000007 with VIN 1FTFW1E50NFA00001/, /2\.0 already has unit number T-9/, /plate state "Texas"/, /maintenance type "WASH"/, /Document "Old policy" not copied: 1\.0 kept only a reference/, /Maintenance "Entered twice" not copied: deleted in 1\.0/, /1 mileage reading\(s\) from 1\.0 not copied/]) {
+    assert.match(fleetNotes, expected)
+  }
+  assert.doesNotMatch(fleetNotes, /DEMO-1/)
+  const truck = linkOf('industrial_fleet_vehicles', VEH.TRUCK)
+  const vehicleRow = (key, columns) => one(`select concat_ws('|', ${columns}) from forge_fleet_vehicles v where v.id = ${q(linkOf('industrial_fleet_vehicles', VEH[key]))}`)
+
+  assert.equal(
+    vehicleRow('TRUCK', `vehicle_number, unit_number, vehicle_type, vin, status, out_of_service_reason, location_id = ${q(mill)}, assigned_driver_personnel_id = ${q(pat)}, mileage, mileage_updated_at at time zone 'UTC', engine_hours, insurance_status, insurance_company, insurance_expires_on, county_assessment_notes, dot_regulated, source_system`),
+    'VEH-000009|T-4|dump_truck|1M2AX04C7KM012345|out_of_service|Brakes|t|t|120500|2025-06-01 12:00:00|300.0|insured|Acme Mutual|2026-01-01|Assessed: $12,000|t|forge_1x'
+  )
+  assert.match(vehicleRow('TRUCK', 'notes'), /From Forge 1\.0:\nLocation: North yard/)
+  assert.deepEqual(rows(`select concat_ws('|', meter, value::int, is_correction, source, recorded_at at time zone 'UTC') from forge_fleet_meter_readings where vehicle_id = ${q(truck)} order by meter desc, recorded_at`), [
+    'mileage|118000|f|import|2025-01-10 12:00:00',
+    'mileage|119000|f|import|2025-03-01 12:00:00',
+    'mileage|117500|t|import|2025-04-01 12:00:00',
+    'mileage|120500|f|import|2025-06-01 12:00:00',
+    'engine_hours|300|f|import|2025-06-01 12:00:00'
+  ])
+  assert.deepEqual(rows(`select concat_ws('|', action, coalesce((select first_name from forge_personnel p where p.id = h.personnel_id), '-'), effective_at at time zone 'UTC', notes) from forge_fleet_assignment_history h where vehicle_id = ${q(truck)} order by effective_at, action desc`), [
+    'assign|Sam|2025-01-01 12:00:00',
+    'unassign|Sam|2025-02-01 12:00:00',
+    'assign|Pat|2025-02-01 13:00:00|Day shift'
+  ])
+  assert.deepEqual(rows(`select concat_ws('|', from_status, to_status, replace(reason, E'\n', ' / '), source, actor_name, qr_code_id is not null, changed_at at time zone 'UTC') from forge_fleet_status_history where vehicle_id = ${q(truck)}`), ['active|out_of_service|Brakes / Soft pedal|qr_scan|Sam Ortiz|t|2025-08-07 12:00:00'], "one change, from the scan (the payload's copy of it isn't added)")
+  assert.equal(one(`select concat_ws('|', target_type, target_id = ${q(truck)}) from forge_qr_codes where id = ${q(linkOf('qr_links', QR_TRUCK))}`), 'vehicle|t')
+  assert.deepEqual(rows(`select concat_ws('|', maintenance_number, maintenance_type, status, coalesce(completed_on::text, '-'), coalesce(due_on::text, '-'), coalesce(cost_cents::text, '-'), (select vehicle_number from forge_fleet_vehicles v where v.id = m.vehicle_id)) from forge_fleet_maintenance m where organization_id = ${q(ORG)} order by maintenance_number`), [
+    'FM-2024-000001|tires|completed|2024-06-01|-|60000|VEH-000007',
+    'FM-2025-000001|pm|completed|2025-03-01|-|8999|VEH-000009',
+    'FM-2025-000002|other|open|-|2025-09-01|-|VEH-000009'
+  ])
+  const fleetDocs = rows(`select concat_ws('|', document_type, title, file_name, content_type, storage_path) from forge_fleet_documents where vehicle_id = ${q(truck)} order by document_type`)
+
+  assert.deepEqual(fleetDocs.map(row => row.split('|').slice(0, 4).join('|')), ['registration|Registration 2025|reg.png|image/png', 'title|Title|title.pdf|application/pdf'])
+  for (const row of fleetDocs) assert.ok(fs.existsSync(path.join(EVIDENCE, 'forge-fleet', ...row.split('|')[4].split('/'))), `uploaded: ${row}`)
+  assert.deepEqual(rows(`select concat_ws('|', activity_type, replace(message, E'\n', ' / ')) from forge_fleet_activity where vehicle_id = ${q(truck)} order by created_at`), [
+    'copied|Copied from Forge 1.0.',
+    'inspection_1x|Inspection in Forge 1.0: Truck 4 pre-trip (open) / Walkaround / Defect reported: Mirror cracked'
+  ])
+  assert.equal(one(`select concat_ws('|', v.vehicle_number, v.make, v.mileage, l.target_table) from forge_fleet_vehicles v join forge_legacy_links l on l.target_id = v.id and l.source_table = 'industrial_fleet_vehicles' where l.source_id = ${q(VEH.MATCHED)}`), 'VEH-000007|Made in 2.0|51000|forge_fleet_vehicles.merged', "2.0's own vehicle keeps its details and gets 1.0's newer reading")
+  assert.equal(vehicleRow('UNIT', `vehicle_number, unit_number is null, status, vehicle_type, notes`), 'VEH-000010|t|inactive|bob_truck|From Forge 1.0:\nDriver: Lee Gone')
+  assert.equal(vehicleRow('SOLD', `vehicle_number, status, vehicle_type, license_state is null, disposition_date`), 'VEH-000011|sold|trailer|t|2025-04-15')
+  assert.equal(linkOf('industrial_fleet_vehicles', VEH.DEMO), '', "1.0's demo data isn't copied")
+  assert.deepEqual(rows(`select concat_ws('|', kind, year, next_value) from forge_fleet_sequences where organization_id = ${q(ORG)} order by kind, year`), ['maintenance|2024|2', 'maintenance|2025|3', 'vehicle|0|12'])
+  assert.equal(one(`select count(*) from forge_legacy_links where organization_id = ${q(ORG)} and source_table like 'industrial_fleet%' and snapshot::text ~ 'SECRETDVIR|base64'`), '0', 'the links keep no DVIR sticker token or document file')
   assert.equal(calLink('reminders', CAL.R_NOBODY), '')
 
   const sanLink = (table, sourceId) => linkOf(`industrial_sanitation_${table}`, sourceId)
@@ -1934,7 +2046,7 @@ const main = () => {
 
   // scan: the Packing QR with its scan log and Sam's issue report. The pump's QR waits for its equipment, the LOTO
   // procedure's for the procedure, the training board's for a decision; the retired kit QR and the deleted one are noted.
-  assert.deepEqual(report.counts.scan, { source: 19, copied: 0, toCopy: 11, skipped: 8 }, '12 QRs, 5 scans, 1 status change, 1 issue')
+  assert.deepEqual(report.counts.scan, { source: 21, copied: 0, toCopy: 13, skipped: 8 }, '13 QRs (one on a vehicle), 5 scans, 2 status changes, 1 issue')
   const packing = linkOf('qr_links', QR_LOC)
   const leakCapa = linkOf('industrial_corrective_actions', CA_QR)
 
@@ -2072,7 +2184,7 @@ const main = () => {
 
   assert.match(again, /equipment\s+5\s+3\s+1\s+1/, 'the restored pump')
   assert.match(again, /loto\s+5\s+3\s+1\s+1/, "the pump's procedure")
-  assert.match(again, /scan\s+19\s+11\s+5\s+3/, "the pump's QR and its procedure's, their scans and the status change")
+  assert.match(again, /scan\s+21\s+13\s+5\s+3/, "the pump's QR and its procedure's, their scans and the status change")
   const pump = linkOf('industrial_equipment', EQ_PUMP)
 
   assert.equal(one(`select concat_ws('|', asset_number, status, location_id = ${q(northYard)}, description) from forge_assets where id = ${q(pump)}`), 'P-3|out_of_service|t|Out of service in 1.0: Leaking seal')
@@ -2169,6 +2281,7 @@ const main = () => {
   assert.match(again, /inspections\s+9\s+6\s+0\s+3/)
   assert.match(again, /observations\s+9\s+7\s+0\s+2/)
   assert.match(again, /jsas\s+4\s+3\s+0\s+1/)
+  assert.match(again, /fleet\s+5\s+4\s+0\s+1/)
   assert.match(again, /corrective_actions\s+4\s+4\s+0\s+1/)
   assert.equal(one(`select count(*) from forge_corrective_actions where organization_id = ${q(ORG)}`), '5')
   assert.match(again, /forms\s+8\s+8\s+0\s+2/)
@@ -2206,6 +2319,7 @@ const main = () => {
   assert.match(cli(['switch', '--module', 'inspections', '--operator', 'Test Operator']), /moved to 2\.0/)
   assert.match(cli(['switch', '--module', 'observations', '--operator', 'Test Operator']), /moved to 2\.0/)
   assert.match(cli(['switch', '--module', 'jsas', '--operator', 'Test Operator']), /moved to 2\.0/)
+  assert.match(cli(['switch', '--module', 'fleet', '--operator', 'Test Operator']), /moved to 2\.0/)
   // A signed form with no company PDF in 2.0 blocks switching workers' comp. Once the PDF is there, the next apply copies
   // the form, voided as it was, onto its case, which is archived.
   assert.match(cli(['switch', '--module', 'workers_comp', '--operator', 'Test Operator'], { fail: true }), /workers_comp can't be switched: 1 signed workers' comp form/)
@@ -2246,7 +2360,7 @@ const main = () => {
   // location (the training board is at North Yard). The retired kit QR goes on its site too, disabled.
   assert.match(cli(['switch', '--module', 'scan', '--operator', 'Test Operator'], { fail: true }), /scan can't be switched: 1 active 1\.0 QR code/)
   fs.writeFileSync(mapPath, JSON.stringify({ ...JSON.parse(fs.readFileSync(mapPath, 'utf8')), scanUnplaced: 'location' }, null, 2))
-  assert.match(cli(['apply', '--operator', 'Test Operator']), /scan\s+19\s+16\s+2\s+1/)
+  assert.match(cli(['apply', '--operator', 'Test Operator']), /scan\s+21\s+18\s+2\s+1/)
   assert.equal(one(`select concat_ws('|', target_type, target_id = ${q(northYard)}, status, default_action) from forge_qr_codes where id = ${q(linkOf('qr_links', QR_TRAIN))}`), 'location|t|active|scan_menu')
   assert.equal(one(`select concat_ws('|', target_id = ${q(mill)}, status) from forge_qr_codes where id = ${q(linkOf('qr_links', QR_KIT))}`), 't|disabled')
   assert.doesNotMatch(cli(['verify', '--operator', 'Test Operator']), /before switching scan/)
@@ -2273,7 +2387,7 @@ const main = () => {
 
   assert.match(scanned, /\[scan\] 1 record\(s\) still to copy/)
   assert.doesNotMatch(scanned, /changed in 1\.0/, 'a scan is not a change to the QR')
-  assert.match(cli(['apply', '--operator', 'Test Operator']), /scan\s+20\s+18\s+1\s+1/)
+  assert.match(cli(['apply', '--operator', 'Test Operator']), /scan\s+22\s+20\s+1\s+1/)
   assert.equal(one(`select scan_count || '|' || (last_scanned_at at time zone 'UTC') from forge_qr_codes where id = ${q(packing)}`), '4|2025-09-01 12:00:00')
   assert.match(cli(['verify', '--operator', 'Test Operator']), /Verified/)
 

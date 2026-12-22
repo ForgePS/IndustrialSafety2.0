@@ -4557,7 +4557,7 @@ export const mapInspection = (row: Row, timeZone: string) => {
   const status = word(row.status) || word(payload.status)
 
   if (row.archived_at || ['DELETED', 'ARCHIVED'].includes(status)) return { skip: 'deleted in 1.0' }
-  if (text(payload.parentEntityType).toUpperCase() === 'FLEET_ASSET') return { skip: "it's a fleet vehicle inspection; those come across with fleet, which isn't copied yet" }
+  if (text(payload.parentEntityType).toUpperCase() === 'FLEET_ASSET') return { skip: "it's a fleet vehicle inspection; it is copied to its vehicle's activity with fleet" }
   const notes: string[] = []
   const mapped = INSPECTION_STATUS[status]
 
@@ -5019,4 +5019,290 @@ export const jsaSnapshot = (row: Row) => {
       ...(record(payload.acknowledgment) ? { acknowledgment: strip(payload.acknowledgment) } : {})
     }
   }
+}
+
+// ---------------------------------------------------------------------------
+// Fleet: vehicles and their history (port slice 37a)
+// ---------------------------------------------------------------------------
+//
+// 1.0 (legacy/forge-platform/apps/platform-api/src/modules/industrial/industrial-fleet.service.ts): vehicles in
+// industrial_fleet_vehicles, insurance details only in the vehicle's payload, mileage and engine-hour readings, driver
+// assignments, a completed-work maintenance log and documents kept inline (payload.dataUrl). 1.0 has no status history:
+// only the latest out-of-service or return-to-service note survives, in the payload. Archive is its only delete.
+
+const FLEET_VEHICLE_TYPES = ['passenger_vehicle', 'fleet_vehicle', 'bob_truck', 'trash_truck', 'tractor_truck', 'dump_truck', 'construction_equipment', 'trailer', 'other']
+const FLEET_STATUSES: Row = { ACTIVE: 'active', INACTIVE: 'inactive', OUT_OF_SERVICE: 'out_of_service', REMOVED: 'removed', SOLD: 'sold', DISPOSED: 'disposed' }
+const FLEET_INSURANCE = ['unknown', 'insured', 'not_insured', 'pending', 'lapsed']
+const FLEET_ASSESSMENT = ['unknown', 'assessed', 'not_assessed', 'exempt', 'pending']
+const FLEET_COMMUTE = ['unknown', 'yes', 'no', 'occasional']
+const FLEET_FILING = ['unknown', 'required', 'filed', 'not_required', 'overdue']
+const FLEET_MAINTENANCE_TYPES = ['pm', 'repair', 'recall', 'tires', 'inspection_followup', 'annual_inspection', 'other']
+const FLEET_DOCUMENT_TYPES = ['title', 'registration', 'insurance_card', 'insurance_policy', 'inspection', 'maintenance', 'other']
+export const FLEET_DOCUMENT_MAX_BYTES = 12582912
+
+const fleetKey = (value: unknown) => text(value).toLowerCase().replace(/[\s-]+/g, '_')
+const fleetDate = (value: unknown) => {
+  const raw = text(firestoreValue(value))
+
+  return /^\d{4}-\d{2}-\d{2}/.test(raw) ? raw.slice(0, 10) : null
+}
+const fleetYesNo = (value: unknown) => (value === true || /^(true|yes|y)$/i.test(text(value)) ? true : value === false || /^(false|no|n)$/i.test(text(value)) ? false : null)
+
+/** One of 2.0's values for a 1.0 option, else `fallback` with a note naming 1.0's value. */
+const fleetOption = (value: unknown, allowed: string[], fallback: string, label: string, notes: string[]) => {
+  const key = fleetKey(value)
+
+  if (!key) return fallback
+  if (allowed.includes(key)) return key
+  notes.push(`1.0's ${label} "${text(value)}" isn't one 2.0 has; it is copied as ${fallback.replace(/_/g, ' ')}.`)
+
+  return fallback
+}
+
+/** A 1.0 vehicle's 2.0 status: 1.0's status, out of service when 1.0's flag says so. Null when it was deleted (archived). */
+export const vehicleStatus = (row: Row) => {
+  const status = text(row.status).toUpperCase()
+
+  if (row.archived_at || status === 'ARCHIVED') return null
+  if (row.out_of_service === true && (!status || status === 'ACTIVE')) return 'out_of_service'
+
+  return FLEET_STATUSES[status] || 'active'
+}
+
+/**
+ * A 1.0 vehicle as a 2.0 vehicle. The number is 2.0's (the copy gives it); 1.0's asset number is the unit number.
+ * Insurance comes from the payload, where 1.0 kept it. What 2.0 has no field for (1.0's location text, a driver known
+ * only by name, the fringe social security flag) goes into the vehicle's notes under "From Forge 1.0". Mileage and
+ * engine hours aren't set here: the copy replays 1.0's readings (vehicleMeterReadings), which set them.
+ */
+export const mapVehicle = (row: Row) => {
+  const status = vehicleStatus(row)
+
+  if (!status) return { skip: 'deleted (archived) in 1.0' }
+  const payload = unwrapPayload(row.source_payload)
+  const notes: string[] = []
+  const fromForge1x: string[] = []
+  const typeKey = fleetKey(row.asset_type) || 'fleet_vehicle'
+  const vehicleType = FLEET_VEHICLE_TYPES.includes(typeKey) ? typeKey : 'other'
+  const year = Number(row.year)
+  const state = text(row.license_state).toUpperCase()
+  const month = Number(row.registration_renewal_month)
+  const insured = fleetYesNo(row.insured)
+  const insuranceStatus = text(row.insurance_status) ? fleetOption(row.insurance_status, FLEET_INSURANCE, 'unknown', 'insurance status', notes) : insured === true ? 'insured' : insured === false ? 'not_insured' : 'unknown'
+  const driverName = cleanName(row.assigned_driver_name)
+  const outOfService = status === 'out_of_service'
+  const outReason = cleanName(row.out_of_service_reason || payload.outOfServiceReason || payload.out_of_service_reason) || null
+
+  if (text(row.year) && !(Number.isInteger(year) && year >= 1900 && year <= 2100)) notes.push(`Its year "${text(row.year)}" isn't a year 2.0 accepts; it is left blank.`)
+  if (state && !/^[A-Z]{2}$/.test(state)) notes.push(`Its plate state "${text(row.license_state)}" isn't a two-letter state; it is left blank.`)
+  if (text(row.location_name)) fromForge1x.push(`Location: ${cleanName(row.location_name)}`)
+  if (driverName && !text(row.assigned_driver_personnel_id)) fromForge1x.push(`Driver: ${driverName}`)
+  if (row.not_on_vehicle_fringe_ss === true) fromForge1x.push('Not on the vehicle fringe social security list')
+  if (vehicleType === 'other' && typeKey !== 'other' && !text(row.custom_asset_type_label)) notes.push(`1.0's type "${text(row.asset_type)}" isn't one 2.0 has; it is copied as other, named "${text(row.asset_type)}".`)
+
+  return {
+    vin: text(row.vin).replace(/\s/g, '').toUpperCase() || null,
+    unit: cleanName(row.asset_number) || null,
+    driverPersonnelId: text(row.assigned_driver_personnel_id) || null,
+    vehicle: {
+      unit_number: cleanName(row.asset_number) || null,
+      vehicle_type: vehicleType,
+      custom_type_label: vehicleType === 'other' ? cleanName(row.custom_asset_type_label) || (typeKey !== 'other' ? text(row.asset_type) : null) : null,
+      year: Number.isInteger(year) && year >= 1900 && year <= 2100 ? year : null,
+      make: cleanName(row.make) || null,
+      model: cleanName(row.model) || null,
+      trim: cleanName(row.trim) || null,
+      color: cleanName(row.color) || null,
+      vin: text(row.vin).replace(/\s/g, '').toUpperCase() || null,
+      serial_number: cleanName(row.serial_number) || null,
+      license_plate: cleanName(row.license_plate) || null,
+      license_state: /^[A-Z]{2}$/.test(state) ? state : null,
+      registration_renewal_date: fleetDate(row.renewal_date),
+      registration_renewal_month: Number.isInteger(month) && month >= 1 && month <= 12 ? month : null,
+      dot_regulated: row.dot_regulated === true,
+      status,
+      out_of_service_reason: outOfService ? outReason || 'Out of service in Forge 1.0' : null,
+      insurance_status: insuranceStatus,
+      insurance_company: cleanName(payload.insuranceCompany) || null,
+      insurance_policy_number: cleanName(payload.insurancePolicyNumber) || null,
+      insurance_phone: cleanName(payload.insurancePhone) || null,
+      insurance_agent_name: cleanName(payload.insuranceAgentName) || null,
+      insurance_agent_phone: cleanName(payload.insuranceAgentPhone) || null,
+      insurance_agent_email: cleanName(payload.insuranceAgentEmail) || null,
+      insurance_effective_on: fleetDate(payload.insuranceEffectiveDate),
+      insurance_expires_on: fleetDate(payload.insuranceExpirationDate),
+      county_assessment_status: fleetOption(row.county_assessment_status, FLEET_ASSESSMENT, 'unknown', 'county assessment status', notes),
+      county_assessment_notes: [text(row.county_assessed) ? `Assessed: ${text(row.county_assessed)}` : '', text(row.county_assessment_notes)].filter(Boolean).join('\n') || null,
+      commute_use_status: fleetOption(row.commute_use_status, FLEET_COMMUTE, 'unknown', 'commute use', notes),
+      commute_use_notes: text(row.commute_use_notes) || null,
+      vehicle_fringe: row.vehicle_fringe === true,
+      form_2290_status: fleetOption(row.form_2290_status, FLEET_FILING, 'unknown', 'Form 2290 status', notes),
+      form_2290_notes: text(row.form_2290_notes) || null,
+      irp_status: fleetOption(row.irp_status, FLEET_FILING, 'unknown', 'IRP status', notes),
+      irp_notes: text(row.irp_notes) || null,
+      disposition_date: fleetDate(row.disposition_date),
+      disposition_notes: text(row.disposition_notes) || null,
+      notes: [text(row.notes), fromForge1x.length ? `From Forge 1.0:\n${fromForge1x.join('\n')}` : ''].filter(Boolean).join('\n\n') || null,
+      source_system: 'forge_1x',
+      source_id: String(row.id),
+      created_at: isoOf(row.created_at)
+    },
+    // 1.0's last out-of-service or return-to-service, the only status history it kept.
+    statusEvents: [
+      ...(outOfService
+        ? [{ from_status: null, to_status: 'out_of_service', reason: outReason, actor_name: cleanName(payload.outOfServiceByName) || null, changed_at: isoOf(text(payload.outOfServiceAt) || null) || isoOf(row.updated_at) }]
+        : []),
+      ...(!outOfService && text(payload.returnedToServiceAt)
+        ? [{ from_status: 'out_of_service', to_status: 'active', reason: cleanName(payload.returnedToServiceNotes) || null, actor_name: cleanName(payload.returnedToServiceByName) || null, changed_at: isoOf(payload.returnedToServiceAt) }]
+        : [])
+    ],
+    mileage: row.mileage == null || text(row.mileage) === '' ? null : { value: Math.trunc(Number(row.mileage)), at: isoOf(row.mileage_updated_at) || isoOf(row.updated_at) || isoOf(row.created_at) },
+    engineHours: row.engine_hours == null || text(row.engine_hours) === '' ? null : { value: Number(row.engine_hours), at: isoOf(row.engine_hours_updated_at) || isoOf(row.updated_at) || isoOf(row.created_at) },
+    notes
+  }
+}
+
+/**
+ * 1.0's readings of one meter, oldest first, for 2.0's meter log: a reading lower than the one before is a correction
+ * (2.0 refuses a lower reading otherwise), and the vehicle's own figure in 1.0 ends the list when it isn't the last
+ * reading (1.0 changed it without a reading when it was typed on the vehicle or imported).
+ */
+export const vehicleMeterReadings = (history: Row[], current: { value: number; at: string | null } | null, column: 'mileage' | 'engine_hours') => {
+  const readings = history
+    .map(row => ({ sourceId: text(row.id) || null, value: Number(row[column]), at: isoOf(row.recorded_at), notes: text(row.notes) || null }))
+    .filter(reading => Number.isFinite(reading.value) && reading.value >= 0 && reading.at)
+    .sort((a, b) => String(a.at).localeCompare(String(b.at)))
+  const out: { sourceId: string | null; value: number; at: string; is_correction: boolean; notes: string | null }[] = []
+  let last: number | null = null
+
+  for (const reading of readings) {
+    out.push({ sourceId: reading.sourceId, value: reading.value, at: reading.at as string, is_correction: last != null && reading.value < last, notes: reading.notes })
+    last = reading.value
+  }
+  if (current && Number.isFinite(current.value) && current.value >= 0 && current.value !== last) {
+    const currentAt = isoOf(current.at)
+    const at = currentAt && (!out.length || currentAt >= out[out.length - 1].at) ? currentAt : out.length ? out[out.length - 1].at : currentAt
+
+    out.push({ sourceId: null, value: current.value, at: at as string, is_correction: last != null && current.value < last, notes: "The vehicle's figure in Forge 1.0" })
+  }
+
+  return out
+}
+
+/** 1.0's driver assignment log, oldest first. */
+export const vehicleAssignments = (rows: Row[]) =>
+  rows
+    .map(row => ({
+      sourceId: text(row.id) || null,
+      action: text(row.action).toUpperCase() === 'UNASSIGN' ? 'unassign' : 'assign',
+      personnelId: text(row.personnel_id) || null,
+      name: cleanName(row.driver_name) || null,
+      at: isoOf(row.effective_at || row.created_at),
+      notes: text(row.notes) || null
+    }))
+    .filter(row => row.at)
+    .sort((a, b) => String(a.at).localeCompare(String(b.at)))
+
+/** A 1.0 maintenance entry as a 2.0 one (1.0's web form logged completed work). */
+export const mapFleetMaintenance = (row: Row, timeZone: string) => {
+  if (row.archived_at) return { skip: 'deleted in 1.0' }
+  const notes: string[] = []
+  const status = /^CANCEL/i.test(text(row.status)) ? 'canceled' : /^COMPLETE/i.test(text(row.status)) || (!text(row.status) && row.completed_at) ? 'completed' : 'open'
+  const completedOn = status === 'completed' ? localDate(row.completed_at || row.updated_at || row.created_at, timeZone) : null
+  const cost = row.cost_cents == null || row.cost_cents === '' ? NaN : Number(row.cost_cents)
+
+  return {
+    year: Number(String(completedOn || localDate(row.created_at, timeZone) || '').slice(0, 4)),
+    maintenance: {
+      title: (cleanName(row.title) || 'Maintenance').slice(0, 200),
+      maintenance_type: fleetOption(row.maintenance_type || 'REPAIR', FLEET_MAINTENANCE_TYPES, 'other', 'maintenance type', notes),
+      status,
+      due_on: fleetDate(row.due_date),
+      completed_on: completedOn,
+      cost_cents: Number.isInteger(cost) && cost >= 0 ? cost : null,
+      notes: text(row.notes) || null,
+      source_system: 'forge_1x',
+      source_id: String(row.id),
+      created_at: isoOf(row.created_at)
+    },
+    notes
+  }
+}
+
+/** What a file's bytes are, as 2.0's own vehicle document upload checks: a PDF or a JPG, PNG or WebP photo. */
+export const sniffFleetDocument = (bytes: Uint8Array) => {
+  const head = String.fromCharCode(...bytes.slice(0, 12))
+
+  if (head.startsWith('%PDF')) return 'application/pdf'
+  if (bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff) return 'image/jpeg'
+  if (bytes[0] === 0x89 && head.slice(1, 4) === 'PNG') return 'image/png'
+  if (head.startsWith('RIFF') && head.slice(8, 12) === 'WEBP') return 'image/webp'
+
+  return null
+}
+
+/**
+ * A 1.0 vehicle document as a 2.0 one, with its file from the payload's data URL, or why it can't be copied: 1.0 had no
+ * file for it (only a storage key nothing stored), or the file isn't one 2.0 keeps.
+ */
+export const mapFleetDocument = (row: Row) => {
+  if (row.archived_at) return { skip: 'deleted in 1.0' }
+  const payload = unwrapPayload(row.source_payload)
+  const notes: string[] = []
+  const documentType = fleetOption(row.document_type || payload.documentType || 'OTHER', FLEET_DOCUMENT_TYPES, 'other', 'document type', notes)
+  const fileName = (text(payload.fileName).replace(/[^a-zA-Z0-9._ -]/g, '_').slice(0, 200) || cleanName(row.title).replace(/[^a-zA-Z0-9._ -]/g, '_').slice(0, 200) || 'document')
+  const match = /^data:[^,]*;base64,(.*)$/is.exec(text(payload.dataUrl))
+  let file: { contentType: string; bytes: Uint8Array } | null = null
+  let why: string | null = null
+
+  if (!match) why = text(row.storage_key) && !text(row.storage_key).startsWith('inline:') ? `1.0 kept only a reference to it ("${text(row.storage_key)}"), not the file` : '1.0 kept no file for it'
+  else {
+    const bytes = new Uint8Array(Buffer.from(match[1].replace(/\s+/g, ''), 'base64'))
+    const contentType = bytes.length ? sniffFleetDocument(bytes) : null
+
+    if (!bytes.length) why = 'its file is empty'
+    else if (bytes.length > FLEET_DOCUMENT_MAX_BYTES) why = `its file is ${bytes.length} bytes, over 2.0's 12 MB`
+    else if (!contentType) why = "its file isn't a PDF or a JPG, PNG or WebP photo"
+    else file = { contentType, bytes }
+  }
+
+  return {
+    document: { document_type: documentType, title: (cleanName(row.title) || null)?.slice(0, 200) || null, file_name: fileName, uploaded_at: isoOf(row.created_at) },
+    file,
+    why,
+    notes
+  }
+}
+
+/** A 1.0 vehicle inspection (an inspection on a fleet asset: a title and notes) as an entry in the vehicle's activity. */
+export const fleetInspectionActivity = (row: Row) => {
+  const payload = unwrapPayload(row.source_payload)
+
+  if (text(payload.parentEntityType).toUpperCase() !== 'FLEET_ASSET') return null
+  const defect = cleanName(payload.defect)
+  const lines = [
+    `Inspection in Forge 1.0: ${cleanName(row.title || payload.title) || 'Vehicle inspection'}${text(row.status) ? ` (${text(row.status).toLowerCase().replace(/_/g, ' ')})` : ''}`,
+    text(payload.notes),
+    defect ? `Defect reported: ${defect}` : ''
+  ].filter(Boolean)
+
+  return { vehicleId: text(payload.parentEntityId || payload.vehicleId) || null, message: lines.join('\n'), at: isoOf(row.created_at), deleted: Boolean(row.archived_at) }
+}
+
+/** The 1.0 vehicle a link keeps: without the DVIR sticker's token (a credential) or its hash. */
+export const vehicleSnapshot = (row: Row) => {
+  const { dvirPublicToken, ...payload } = unwrapPayload(row.source_payload)
+  const { dvir_public_token_hash, ...rest } = row
+
+  void dvirPublicToken
+  void dvir_public_token_hash
+
+  return { ...rest, source_payload: payload }
+}
+
+/** The 1.0 document a link keeps: without its file (copied to 2.0's storage). */
+export const fleetDocumentSnapshot = (row: Row) => {
+  const { dataUrl, ...payload } = unwrapPayload(row.source_payload)
+
+  return { ...row, source_payload: { ...payload, ...(dataUrl ? { dataUrl: 'copied to 2.0 storage' } : {}) } }
 }
