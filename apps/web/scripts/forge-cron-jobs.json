@@ -118,5 +118,11 @@
     "path": "/api/sanitation/cron",
     "cadence": "hourly",
     "secret": "FORGE_CRON_SECRET"
+  },
+  {
+    "name": "calendar",
+    "path": "/api/calendar/cron",
+    "cadence": "frequent",
+    "secret": "FORGE_CRON_SECRET"
   }
 ]

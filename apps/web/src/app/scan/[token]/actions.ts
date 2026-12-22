@@ -3,6 +3,7 @@
 import { setVehicleServiceStatus } from '@/lib/forgeFleetAccess'
 import { identifyScanEmployee, loadScanQr, recordScanEvent, resolveScanViewer, scanActor, setAssetServiceStatus, signOutScanEmployee } from '@/lib/forgeScanContext'
 import { canUseScanAction } from '@/lib/forgeScanRules'
+import { signUpForEmergencyTexts, type SmsSignupResult } from '@/lib/forgeSmsSignup'
 
 import { findScanAction, loadScanMenuContext, scanNextPath } from './menuContext'
 
@@ -14,6 +15,15 @@ import { findScanAction, loadScanMenuContext, scanNextPath } from './menuContext
 type Result = { error?: string; message?: string; redirectTo?: string; status?: string }
 
 const UNAVAILABLE = 'This QR code is no longer active.'
+
+/** The emergency text alert sign-up of the company's sign-up sticker. Only the token and what was typed come from the browser. */
+export const submitSmsSignupAction = async (token: string, raw: Record<string, unknown>): Promise<SmsSignupResult> => {
+  const qr = await loadScanQr(token)
+
+  if (!qr) return { ok: false, error: UNAVAILABLE }
+
+  return signUpForEmergencyTexts(qr, raw && typeof raw === 'object' ? raw : {})
+}
 
 /** Logs one 'open' per page load (called once from the browser, not on re-renders). */
 export const recordScanOpen = async (token: string): Promise<void> => {
