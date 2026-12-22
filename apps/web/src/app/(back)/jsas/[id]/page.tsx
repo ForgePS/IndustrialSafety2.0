@@ -11,6 +11,7 @@ import JsaCrossModuleActions from '../JsaCrossModuleActions'
 import JsaRecordForm from '../JsaRecordForm'
 import { JsaActionsPanel, JsaRequirementsPanel, JsaStepsHazardsPanel, CreateJsaFromTemplateButton } from '../JsaDetailPanels'
 import type { JsaFormValues } from '../actions'
+import FromForge1xCard from '@/components/workflow/FromForge1xCard'
 import RecordActivityTimeline from '@/components/workflow/RecordActivityTimeline'
 import RecordCommentsPanel from '@/components/workflow/RecordCommentsPanel'
 import RecordEvidencePanel from '@/components/workflow/RecordEvidencePanel'
@@ -97,6 +98,7 @@ const JsaDetailPage = async ({
   if (!detail || !form) notFound()
 
   const record = detail.jsa
+  const legacy1x = ((record as { custom_data?: unknown }).custom_data || {}) as Record<string, any>
 
   const permissions = new Map(
     context.access.effective
@@ -429,6 +431,24 @@ const JsaDetailPage = async ({
           outbound={recordLinks.outbound}
           inbound={recordLinks.inbound}
           canManage={canManageLinks}
+        />
+
+        <FromForge1xCard
+          testId='jsa-forge-1x'
+          customData={legacy1x}
+          fields={[
+            ['Status in Forge 1.0', legacy1x.status_in_1x ? `${legacy1x.status_in_1x}. Copied as a draft for review and approval in 2.0.` : null],
+            ['Location in Forge 1.0', legacy1x.location_in_1x],
+            ['Department in Forge 1.0', legacy1x.department_in_1x],
+            [
+              'Crew sign-offs in Forge 1.0',
+              Array.isArray(legacy1x.crew_sign_offs_1x)
+                ? legacy1x.crew_sign_offs_1x
+                    .map((sign: any) => `${sign?.name || 'A crew member'}${sign?.at ? `, ${String(sign.at).slice(0, 10)}` : ''}${sign?.signed === 'drawn' ? ' (signature in evidence)' : sign?.signed === 'typed' ? ' (typed name)' : ''}`)
+                    .join('\n')
+                : null
+            ]
+          ]}
         />
 
         <RecordEvidencePanel

@@ -9,6 +9,7 @@
  * - OSHA cases and 300A: legacy/forge-platform/apps/platform-api/src/modules/industrial/osha-helpers.ts
  */
 
+import { DVIR_ITEMS } from '../../apps/web/src/lib/forgeFleetRules.ts'
 import {
   MEDICAL_REFUSAL_INCIDENT_TYPE,
   isMedicalRefusalSignature,
@@ -4930,3 +4931,1142 @@ export const wcCaseCounters = (numbers: string[]) => {
 
   return high
 }
+
+// ---------------------------------------------------------------------------
+// Inspections (port slice 35a)
+// ---------------------------------------------------------------------------
+
+/** A Firestore value kept wrapped by the Firebase import ({ type: 'timestamp', value }), unwrapped. */
+export const firestoreValue = (value: unknown): unknown => {
+  const wrapped = record(value)
+
+  return wrapped && typeof wrapped.type === 'string' && 'value' in wrapped && Object.keys(wrapped).length <= 3 ? wrapped.value : value
+}
+
+/** 1.0 kept its own templates as industrial_inspections rows (inspectionTemplates, type or status TEMPLATE, isTemplate). */
+export const isInspectionTemplate = (row: Row, payload: Row = unwrapPayload(row.source_payload)) =>
+  text(row.source_collection) === 'inspectionTemplates' || word(row.inspection_type) === 'TEMPLATE' || word(row.status) === 'TEMPLATE' || asBool(payload.isTemplate) === true
+
+const ITEM_LISTS = ['items', 'questions', 'checks', 'checklist', 'fields', 'templateItems', 'inspectionItems'] as const
+const ITEM_LABELS = ['label', 'text', 'question', 'prompt', 'title', 'name', 'description'] as const
+const ITEM_IDS = ['id', 'key', 'code'] as const
+
+export type InspectionItem = {
+  item_key: string
+  section_key: string
+  section_label: string
+  prompt: string
+  is_required: boolean
+  sort_order: number
+  answer: Row | null
+}
+
+const slugOf = (value: unknown, fallback: string) =>
+  text(value)
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '_')
+    .replace(/^_+|_+$/g, '')
+    .slice(0, 60) || fallback
+
+/**
+ * A 1.0 checklist as 1.0's inspection-helpers read it: items under any of its list names (or in sections, or a
+ * schemaJson / templateJson), labels and ids from the first field that has one. Keys are made unique.
+ */
+export const inspectionChecklist = (source: Row): InspectionItem[] => {
+  const found: { item: Row; section: string }[] = []
+  const walk = (value: unknown, section: string, depth: number) => {
+    if (depth > 6) return
+    if (Array.isArray(value)) {
+      for (const entry of value) {
+        const item = record(entry)
+
+        if (typeof entry === 'string' && entry.trim()) found.push({ item: { label: entry }, section })
+        else if (item) {
+          const nested = ITEM_LISTS.find(key => Array.isArray(item[key]))
+
+          if (nested && !firstText(item, ['question', 'prompt'])) walk(item[nested], firstText(item, ['section', 'title', 'name', 'label']) || section, depth + 1)
+          else found.push({ item, section: text(item.section) || section })
+        }
+      }
+
+      return
+    }
+
+    const object = record(value)
+
+    if (!object) return
+    const list = ITEM_LISTS.find(key => Array.isArray(object[key]))
+
+    if (list) walk(object[list], section, depth + 1)
+    else if (Array.isArray(object.sections)) walk(object.sections, section, depth + 1)
+    else for (const key of ['schemaJson', 'templateJson', 'schema_json', 'template_json']) if (object[key]) walk(unwrapPayload(object[key]), section, depth + 1)
+  }
+
+  walk(source, '', 0)
+  const keys = new Set<string>()
+
+  return found
+    .map(({ item, section }, index) => {
+      const prompt = cleanName(firstText(item, ITEM_LABELS)).slice(0, 500)
+
+      if (!prompt) return null
+      let key = slugOf(firstText(item, ITEM_IDS) || item.id, `q_${slugOf(prompt, 'item')}_${index + 1}`).slice(0, 80)
+
+      for (let n = 2; keys.has(key); n += 1) key = `${key.slice(0, 74)}_${n}`
+      keys.add(key)
+      const sectionLabel = cleanName(section).slice(0, 120) || 'General'
+
+      return {
+        item_key: key,
+        section_key: section ? slugOf(section, 'general') : 'general',
+        section_label: sectionLabel,
+        prompt,
+        is_required: asBool(item.required) !== false,
+        sort_order: (index + 1) * 10,
+        answer: 'answer' in item || 'notes' in item || 'photos' in item ? item : null
+      }
+    })
+    .filter((item): item is InspectionItem => item !== null)
+}
+
+/** 2.0 asks every copied question as yes / no / N/A, as 1.0 did; a "no" is a finding. */
+export const INSPECTION_RESPONSE_TYPE = 'yes_no_na'
+
+const ANSWERS: Record<string, string> = { YES: 'yes', Y: 'yes', PASS: 'yes', OK: 'yes', TRUE: 'yes', NO: 'no', N: 'no', FAIL: 'no', FALSE: 'no', NA: 'na', N_A: 'na', NOT_APPLICABLE: 'na' }
+
+export const inspectionAnswer = (value: unknown) => {
+  const key = word(value).replace(/_+$/, '')
+
+  return key ? ANSWERS[key] || null : null
+}
+
+/** A 1.0 template (one of its own rows, or an EHS audit template) as a 2.0 template with its questions. */
+export const mapInspectionTemplate = (name: unknown, json: Row, active: boolean) => {
+  const title = cleanName(name).slice(0, 200)
+
+  if (!title) return { error: 'it has no name' }
+  const items = inspectionChecklist(json)
+
+  if (!items.length) return { error: 'it has no questions' }
+
+  return {
+    template: { name: title, description: clip(json.description, 2000), inspection_type: 'general', version: 1, is_active: active, settings: { source: 'forge_1x' } },
+    items: items.map(({ answer: _answer, ...item }) => ({ ...item, response_type: INSPECTION_RESPONSE_TYPE, finding_on: ['no'], guidance: null }))
+  }
+}
+
+const INSPECTION_STATUS: Record<string, string> = {
+  IN_PROGRESS: 'in_progress',
+  INPROGRESS: 'in_progress',
+  OPEN: 'in_progress',
+  ACTIVE: 'in_progress',
+  DUE: 'in_progress',
+  DRAFT: 'draft',
+  SUBMITTED: 'submitted',
+  APPROVED: 'approved',
+  COMPLETED: 'closed',
+  COMPLETE: 'closed',
+  CLOSED: 'closed',
+  ACKNOWLEDGED: 'closed'
+}
+
+/**
+ * A 1.0 inspection: its 2.0 record, its checklist with the answers, and a finding for each "no". 1.0 completed an
+ * inspection in one step, so a completed one is closed in 2.0; its result is worked out as 2.0's submit does.
+ */
+export const mapInspection = (row: Row, timeZone: string) => {
+  const payload = unwrapPayload(row.source_payload)
+  const status = word(row.status) || word(payload.status)
+
+  if (row.archived_at || ['DELETED', 'ARCHIVED'].includes(status)) return { skip: 'deleted in 1.0' }
+  if (text(payload.parentEntityType).toUpperCase() === 'FLEET_ASSET') return { skip: "it's a fleet vehicle inspection; it is copied to its vehicle's activity with fleet" }
+  const notes: string[] = []
+  const mapped = INSPECTION_STATUS[status]
+
+  if (!mapped) notes.push(`Its status "${text(row.status)}" isn't one 2.0 has; it is copied as in progress.`)
+  const done = ['submitted', 'approved', 'closed'].includes(mapped || '') || Boolean(row.completed_at)
+  const completedRaw = row.completed_at || firestoreValue(payload.completedAt)
+  const completedAt = done ? isoOf(completedRaw || row.updated_at || row.created_at) : null
+  const dated = asDate(firestoreValue(payload.inspectionDate)) || (completedAt ? calendarDayOf(new Date(completedAt), timeZone) : null) || calendarDayOf(new Date(String(row.created_at)), timeZone)
+  const items = inspectionChecklist(payload).map(({ answer: raw, ...item }) => {
+    const answer = raw || {}
+    const value = inspectionAnswer(answer.answer)
+
+    if (text(answer.answer) && !value) notes.push(`"${item.prompt}" was answered "${text(answer.answer)}", which isn't yes, no or N/A; it is copied unanswered, with the answer in its notes.`)
+
+    return {
+      ...item,
+      value,
+      notes: clip(lines(text(answer.answer) && !value ? `Answered in 1.0: ${text(answer.answer)}` : '', answer.notes), 4000),
+      photos: Array.isArray(answer.photos) ? answer.photos : [],
+      correctiveActionId: text(answer.correctiveActionId) || null
+    }
+  })
+
+  if (!items.length) notes.push('1.0 kept no checklist for it; it is copied without questions.')
+  const failed = items.filter(item => item.value === 'no')
+  const signature = text(payload.signature)
+  const typedSignature = signature.toLowerCase().startsWith('typed:') ? cleanName(signature.slice(6)) : ''
+  const frequency = text(payload.inspectionFrequency).toLowerCase()
+
+  return {
+    year: Number(dated.slice(0, 4)),
+    status: done ? mapped && mapped !== 'in_progress' && mapped !== 'draft' ? mapped : 'closed' : mapped || 'in_progress',
+    inspection: {
+      inspection_date: dated,
+      template_name_snapshot: clip(payload.templateName, 200),
+      result: done ? (failed.length ? 'fail' : 'pass') : null,
+      started_at: isoOf(row.created_at),
+      completed_at: completedAt,
+      submitted_at: completedAt,
+      closed_at: done && (mapped || 'closed') === 'closed' ? completedAt : null,
+      inspection_frequency: ['daily', 'weekly', 'monthly', 'quarterly', 'annual'].includes(frequency) ? frequency : null,
+      notes: clip(lines(text(payload.title) && text(payload.title) !== text(row.title) ? text(payload.title) : '', payload.assetOutOfService === true ? `Took the asset out of service in 1.0${text(payload.outOfServiceReason) ? `: ${text(payload.outOfServiceReason)}` : '.'}` : ''), 4000),
+      created_at: isoOf(row.created_at),
+      updated_at: isoOf(row.updated_at || row.created_at)
+    },
+    title: cleanName(row.title || payload.title).slice(0, 300) || null,
+    items,
+    findings: failed.map(item => ({
+      itemKey: item.item_key,
+      title: item.prompt.slice(0, 300),
+      description: item.notes,
+      correctiveActionId: item.correctiveActionId
+    })),
+    people: { performer: text(payload.performerPersonnelId) || null, responsible: text(payload.responsiblePersonnelId) || null, signer: cleanName(payload.signatureName) || typedSignature || cleanName(payload.performerName) || null },
+    signature: signature && !typedSignature ? signature : null,
+    templateId: text(row.template_id || payload.templateId) || null,
+    target: { type: text(payload.targetType).toUpperCase() || null, id: text(payload.targetId) || null, qrLinkId: text(payload.qrLinkId) || null },
+    custom: {
+      ...(typedSignature || text(payload.signatureName) ? { signed_by_name: cleanName(payload.signatureName) || typedSignature } : {}),
+      ...(text(payload.responsibleName) ? { responsible_name: cleanName(payload.responsibleName) } : {}),
+      ...(text(payload.performerName) ? { performed_by_name: cleanName(payload.performerName) } : {}),
+      ...(payload.assetOutOfService === true ? { asset_out_of_service: true } : {})
+    },
+    notes
+  }
+}
+
+/**
+ * The 1.0 inspection a link keeps: everything but its photos and signature (copied as evidence) and the close-out
+ * links on its items, which carry a token that signs anyone in to close the corrective action.
+ */
+export const inspectionSnapshot = (row: Row) => {
+  const payload = unwrapPayload(row.source_payload)
+  const strip = (item: unknown) => {
+    const object = record(item)
+
+    if (!object) return item
+    const { photos, closeoutToken: _token, closeoutUrl: _url, ...rest } = object
+
+    return { ...rest, ...(Array.isArray(photos) ? { photos: `${photos.length} photo(s), copied as evidence` } : {}) }
+  }
+  const { signature, items, closeoutToken: _token, ...rest } = payload
+
+  return {
+    ...row,
+    source_payload: { ...rest, ...(signature ? { signature: text(signature).startsWith('typed:') ? signature : 'drawn, copied as evidence' } : {}), ...(Array.isArray(items) ? { items: items.map(strip) } : {}) }
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Observations and the risk register (port slice 35b)
+// ---------------------------------------------------------------------------
+
+/**
+ * 1.0's risk register has no table of its own: "Add risk" saves an observation with a title, an owner and empty
+ * details, and no observation type. Those rows become 2.0 risks; every other row is an observation.
+ */
+export const isRiskRegisterRow = (row: Row, payload: Row) =>
+  !text(payload.observationType) && !text(row.observation_type) && ('details' in payload || 'ownerName' in payload) && !text(payload.description)
+
+const OBSERVATION_TYPE_ALIASES: Record<string, string> = { SAFE: 'SAFE_BEHAVIOR', UNSAFE: 'UNSAFE_BEHAVIOR', POSITIVE: 'GOOD_CATCH' }
+const OBSERVATION_TYPES_1X = ['SAFE_BEHAVIOR', 'UNSAFE_BEHAVIOR', 'UNSAFE_CONDITION', 'HAZARD', 'NEAR_MISS', 'GOOD_CATCH', 'ENVIRONMENTAL']
+
+/** 1.0's observation type as 1.0 reads it (its aliases, spaces and dashes), or ''. */
+export const observationType1x = (raw: unknown) => {
+  const key = text(raw).toUpperCase().replace(/[\s/-]+/g, '_')
+  const mapped = OBSERVATION_TYPE_ALIASES[key] || key
+
+  return OBSERVATION_TYPES_1X.includes(mapped) ? mapped : key === 'GOOD_CATCH_POSITIVE_OBSERVATION' ? 'GOOD_CATCH' : ''
+}
+
+/** 2.0's four types: safe behavior and good catches are safe, near misses stay near misses, the rest are unsafe. */
+export const OBSERVATION_TYPE_2X: Record<string, string> = {
+  SAFE_BEHAVIOR: 'SAFE',
+  GOOD_CATCH: 'SAFE',
+  NEAR_MISS: 'NEAR_MISS',
+  UNSAFE_BEHAVIOR: 'UNSAFE',
+  UNSAFE_CONDITION: 'UNSAFE',
+  HAZARD: 'UNSAFE',
+  ENVIRONMENTAL: 'UNSAFE'
+}
+
+/** 2.0's core observation categories, by the 1.0 words that mean them. */
+const OBSERVATION_CATEGORY_WORDS: Record<string, string> = {
+  ppe: 'ppe',
+  'personal protective equipment': 'ppe',
+  housekeeping: 'housekeeping',
+  environmental: 'environmental',
+  'environmental / housekeeping': 'housekeeping',
+  'process safety': 'process_safety',
+  'unsafe act': 'unsafe_act',
+  'unsafe behavior': 'unsafe_act',
+  'unsafe condition': 'unsafe_condition',
+  'near miss': 'near_miss',
+  'positive recognition': 'positive_recognition',
+  other: 'other'
+}
+const OBSERVATION_CATEGORY_BY_TYPE: Record<string, string> = {
+  UNSAFE_BEHAVIOR: 'unsafe_act',
+  UNSAFE_CONDITION: 'unsafe_condition',
+  HAZARD: 'unsafe_condition',
+  NEAR_MISS: 'near_miss',
+  SAFE_BEHAVIOR: 'positive_recognition',
+  GOOD_CATCH: 'positive_recognition',
+  ENVIRONMENTAL: 'environmental'
+}
+
+/**
+ * 2.0's category for a 1.0 observation: the one its 1.0 category names (PPE, Housekeeping, ...), else the one its type
+ * means. `kept`: 1.0's own word when 2.0 has no category of that name (Ergonomics, LOTO, ...), kept on the record.
+ */
+export const observationCategory = (category: unknown, type1x: string) => {
+  const word = cleanName(category)
+  const named = OBSERVATION_CATEGORY_WORDS[nameKey(word)]
+
+  return { key: named || OBSERVATION_CATEGORY_BY_TYPE[type1x] || 'other', kept: word && !named ? word : null }
+}
+
+/** 1.0's risk levels are 2.0's risk bands (2.0 says moderate for medium). */
+export const observationRiskBand = (raw: unknown) => {
+  const key = text(raw).toLowerCase()
+  const level = key === 'moderate' ? 'medium' : key === 'severe' || key === 'extreme' ? 'critical' : key
+
+  return ({ low: 'low', medium: 'moderate', high: 'high', critical: 'critical' } as Record<string, string>)[level] || null
+}
+
+const OBSERVATION_STATUS_1X: Record<string, string> = { ACTIVE: 'OPEN', AT_RISK: 'OPEN', NEW: 'OPEN', INPROGRESS: 'IN_PROGRESS', COMPLETED: 'CLOSED', RESOLVED: 'CLOSED' }
+
+/** 1.0's status as 1.0 reads it: OPEN, IN_PROGRESS, CLOSED or ARCHIVED (anything else is open). */
+export const observationStatus1x = (raw: unknown) => {
+  const key = text(raw).toUpperCase().replace(/[\s-]+/g, '_')
+  const mapped = OBSERVATION_STATUS_1X[key] || key
+
+  return ['OPEN', 'IN_PROGRESS', 'CLOSED', 'ARCHIVED'].includes(mapped) ? mapped : 'OPEN'
+}
+
+const COACHED: Record<string, string> = { yes: 'Yes', no: 'No', na: 'N/A' }
+
+/** 1.0's follow-up (the supervisor's close-out) as 2.0's closure summary, and what it keeps of it. */
+export const observationFollowUp = (raw: unknown) => {
+  const followUp = record(raw) || {}
+  const line = (label: string, value: unknown) => (text(value) ? `${label}: ${text(value)}` : null)
+  const rootCause = text(followUp.rootCause)
+  const lines = [
+    line('Root cause', rootCause),
+    line('Root cause detail', followUp.rootCauseDetail),
+    line('Corrective action', followUp.correctiveAction),
+    line('Preventive action', followUp.preventiveAction),
+    line('Employee coached', COACHED[text(followUp.employeeCoached).toLowerCase()]),
+    line('Notes', followUp.notes),
+    line('Completed by', followUp.completedByName),
+    line('Completed', followUp.completedDate)
+  ].filter(Boolean)
+  const signature = text(followUp.signatureDataUrl)
+
+  return {
+    summary: lines.length ? lines.join('\n').slice(0, 8000) : null,
+    completedAt: text(followUp.completedAt) || null,
+    completedByName: cleanName(followUp.completedByName) || null,
+    completedVia: text(followUp.completedVia) || null,
+    afterPhotos: Array.isArray(followUp.afterPhotos) ? followUp.afterPhotos : [],
+    signature: signature.startsWith('data:image/') ? signature : null
+  }
+}
+
+/** The people 1.0 named on an observation, and whether each was at fault (1.0: unsafe behavior means yes). */
+export const observedPeople = (raw: unknown, type1x: string) =>
+  (Array.isArray(raw) ? raw : [])
+    .map(item => {
+      const person = record(item) || { name: item }
+      const name = cleanName(person.name || person.displayName)
+
+      if (!name && !text(person.personnelId)) return null
+      const atFault = type1x === 'SAFE_BEHAVIOR' || type1x === 'GOOD_CATCH' ? false : typeof person.atFault === 'boolean' ? person.atFault : type1x === 'UNSAFE_BEHAVIOR'
+
+      return { name: name || null, personnelId: text(person.personnelId) || null, atFault }
+    })
+    .filter((person): person is { name: string | null; personnelId: string | null; atFault: boolean } => Boolean(person))
+
+/**
+ * A 1.0 observation as 2.0's. Deleted ones (archived in 1.0) aren't copied. 1.0's ARCHIVED status (closed and put
+ * away) is closed and archived. Open is submitted, in progress is action required.
+ */
+export const mapObservation = (row: Row, timeZone: string) => {
+  const payload = unwrapPayload(row.source_payload)
+
+  if (row.archived_at) return { skip: 'deleted in 1.0' }
+  const notes: string[] = []
+  const rawType = text(payload.observationType) || text(row.observation_type)
+  const type1x = observationType1x(rawType)
+
+  if (!type1x) notes.push(rawType ? `1.0's type "${rawType}" isn't one 2.0 has; it is copied as unsafe.` : '1.0 kept no type for it; it is copied as unsafe.')
+  const status1x = observationStatus1x(payload.status || row.status)
+  const followUp = observationFollowUp(payload.followUp)
+  const category = observationCategory(payload.category, type1x)
+  const band = observationRiskBand(payload.riskLevel)
+
+  if (text(payload.riskLevel) && !band) notes.push(`1.0's risk level "${text(payload.riskLevel)}" isn't one 2.0 has; it is copied without one.`)
+  const observedRaw = text(payload.observedAt) || text(row.observed_at)
+  const observed = observedRaw && /[zZ]|[+-]\d{2}:?\d{2}$/.test(observedRaw) ? isoOf(observedRaw) : observedRaw ? toInstant(parseDateTime(observedRaw), timeZone) : null
+  const closed = status1x === 'CLOSED' || status1x === 'ARCHIVED'
+  const closedAt = closed ? isoOf(followUp.completedAt || text(payload.closedAt) || row.updated_at) : null
+  const title = cleanName(row.title) || cleanName(payload.title) || [category.kept, cleanName(payload.description).split('\n')[0]].filter(Boolean).join(': ') || 'Observation'
+  const people = observedPeople(payload.peopleObserved, type1x)
+  const photos = Array.isArray(payload.photos) ? payload.photos : []
+
+  return {
+    year: Number((observed || isoOf(row.created_at) || '').slice(0, 4)),
+    observation: {
+      status: closed ? 'closed' : status1x === 'IN_PROGRESS' ? 'action_required' : 'submitted',
+      observation_type: OBSERVATION_TYPE_2X[type1x] || 'UNSAFE',
+      category_key: category.key,
+      work_area: cleanName(payload.area) || null,
+      title: title.slice(0, 500),
+      description: text(payload.description) || title,
+      occurred_at: observed || isoOf(row.created_at),
+      submitted_at: isoOf(row.created_at),
+      reporting_mode: payload.anonymous === true ? 'anonymous' : 'named',
+      immediate_action: text(payload.immediateActions) || null,
+      initial_risk_band_key: band,
+      closure_summary: closed ? followUp.summary || 'Closed in Forge 1.0.' : followUp.summary,
+      closed_at: closedAt,
+      archived_at: status1x === 'ARCHIVED' ? isoOf(row.updated_at) : null,
+      created_at: isoOf(row.created_at),
+      updated_at: isoOf(row.updated_at || row.created_at)
+    },
+    anonymous: payload.anonymous === true,
+    reporterUserId: text(payload.createdByUserId) || null,
+    reporterPersonnelId: text(row.observer_personnel_id) || text(payload.reportedByPersonnelId) || text(payload.observerPersonnelId) || null,
+    assigneePersonnelId: text(payload.assignedToPersonnelId) || null,
+    custom: {
+      source: 'forge_1x',
+      ...(type1x ? { type_in_1x: type1x } : {}),
+      ...(category.kept ? { category_in_1x: category.kept } : {}),
+      ...(payload.anonymous === true ? {} : cleanName(payload.reportedBy) ? { reported_by_name: cleanName(payload.reportedBy) } : {}),
+      ...(cleanName(payload.assignedToName) ? { assigned_to_name: cleanName(payload.assignedToName) } : {}),
+      ...(people.length ? { people_observed: people.map(person => ({ name: person.name, at_fault: person.atFault })) } : {}),
+      ...(cleanName(payload.siteName || payload.location) ? { place_in_1x: cleanName(payload.siteName || payload.location) } : {}),
+      ...(followUp.completedByName ? { follow_up_by: followUp.completedByName } : {}),
+      ...(followUp.completedVia ? { follow_up_via: followUp.completedVia } : {})
+    },
+    people,
+    photos,
+    afterPhotos: followUp.afterPhotos,
+    signature: followUp.signature,
+    signer: followUp.completedByName,
+    notes
+  }
+}
+
+/** A 1.0 risk register row as a 2.0 risk. Open is active; closed keeps its date; a draft stays a draft. */
+export const mapRisk = (row: Row) => {
+  const payload = unwrapPayload(row.source_payload)
+
+  if (row.archived_at) return { skip: 'deleted in 1.0' }
+  const status = text(payload.status || row.status).toUpperCase()
+  const closed = ['CLOSED', 'COMPLETED', 'RESOLVED', 'ARCHIVED'].includes(status)
+  const title = cleanName(row.title) || cleanName(payload.title) || 'Risk'
+  const details = record(payload.details)
+  const described = details ? Object.entries(details).filter(([, value]) => text(value)).map(([key, value]) => `${key}: ${text(value)}`) : []
+
+  return {
+    year: Number((isoOf(row.created_at) || '').slice(0, 4)),
+    risk: {
+      title: title.slice(0, 500),
+      description: described.length ? described.join('\n') : title,
+      status: closed ? 'closed' : status === 'DRAFT' ? 'draft' : 'active',
+      source_type: 'forge_1x',
+      source_reference: 'Risk register in Forge 1.0',
+      closed_at: closed ? isoOf(row.updated_at) : null,
+      closure_summary: closed ? 'Closed in Forge 1.0.' : null,
+      created_at: isoOf(row.created_at),
+      updated_at: isoOf(row.updated_at || row.created_at)
+    },
+    ownerName: cleanName(payload.ownerName) || null
+  }
+}
+
+/** The 1.0 observation a link keeps: without its photos and signature (copied as evidence) or follow-up link hashes. */
+export const observationSnapshot = (row: Row) => {
+  const payload = unwrapPayload(row.source_payload)
+  const { photos, followUp, followUpTokens: _tokens, ...rest } = payload
+  const follow = record(followUp)
+  const count = (list: unknown) => (Array.isArray(list) && list.length ? `${list.length} photo(s), copied as evidence` : undefined)
+  const { afterPhotos, signatureDataUrl, ...followRest } = follow || {}
+
+  return {
+    ...row,
+    source_payload: {
+      ...rest,
+      ...(count(photos) ? { photos: count(photos) } : {}),
+      ...(follow ? { followUp: { ...followRest, ...(count(afterPhotos) ? { afterPhotos: count(afterPhotos) } : {}), ...(text(signatureDataUrl) ? { signatureDataUrl: 'drawn, copied as evidence' } : {}) } } : {})
+    }
+  }
+}
+
+// ---------------------------------------------------------------------------
+// JSAs (port slice 35c)
+// ---------------------------------------------------------------------------
+
+/**
+ * One of 1.0's JSA lists (steps, hazards, controls, PPE): an array of strings or `{label|text|step|name}` objects, or a
+ * newline- or semicolon-separated string, as 1.0's Field app reads them.
+ */
+export const jsaList = (raw: unknown): string[] => {
+  const items = Array.isArray(raw) ? raw : typeof raw === 'string' ? raw.split(/\r?\n|;/) : []
+
+  return items
+    .map(item => {
+      const object = record(item)
+
+      return cleanName(object ? object.label || object.text || object.step || object.name || object.title || object.description : item)
+    })
+    .filter(Boolean)
+}
+
+/** 1.0's crew sign-offs: who, when, and how they signed (a drawn signature is copied as evidence, a typed one is a name). */
+export const jsaSignOffs = (raw: unknown) =>
+  (Array.isArray(raw) ? raw : [])
+    .map(item => {
+      const sign = record(item)
+
+      if (!sign) return null
+      const signature = text(sign.signature)
+      const name = cleanName(sign.name) || (signature.startsWith('typed:') ? cleanName(signature.slice(6)) : '')
+
+      if (!name && !text(sign.personnelId)) return null
+
+      return {
+        name: name || null,
+        personnelId: text(sign.personnelId) || null,
+        at: text(firestoreValue(sign.acknowledgedAt)) ? isoOf(firestoreValue(sign.acknowledgedAt)) : null,
+        signedBy: signature.startsWith('data:image/') ? 'drawn' : signature.startsWith('typed:') ? 'typed' : 'confirmed',
+        drawing: signature.startsWith('data:image/') ? signature : null
+      }
+    })
+    .filter((sign): sign is { name: string | null; personnelId: string | null; at: string | null; signedBy: string; drawing: string | null } => Boolean(sign))
+
+/** Where a hazard 1.0 didn't tie to a step goes: one step for the reviewer to share out. */
+export const JSA_UNASSIGNED_STEP = 'Hazards and controls from Forge 1.0 (move each to its step)'
+
+/**
+ * A 1.0 JSA as a 2.0 draft for review. 1.0 kept steps, hazards, controls and PPE as four separate lists, while 2.0 puts
+ * each hazard under a step and each control under a hazard. So 1.0's steps become steps; its hazards go under one more
+ * step for the reviewer to share out; and its controls go under the first hazard, each saying 1.0 didn't say which
+ * hazard it controls. Hazards come unscored (1.0 had no ratings). Whatever 1.0's status, the copy is a draft: it goes
+ * through 2.0's review and approval before anyone works to it. Crew sign-offs are kept as a record of who signed the
+ * 1.0 JSA; they aren't 2.0 acknowledgments, which are of the approved 2.0 revision.
+ */
+export const mapJsa = (row: Row) => {
+  const payload = unwrapPayload(row.source_payload)
+
+  if (row.archived_at) return { skip: 'deleted in 1.0' }
+  const status = text(payload.status || row.status).toUpperCase() || 'ACTIVE'
+  const title = cleanName(row.title) || cleanName(payload.title) || cleanName(payload.task) || 'Job safety analysis'
+  const steps = jsaList(payload.steps)
+  const hazards = jsaList(payload.hazards)
+  const controls = jsaList(payload.controls)
+  const ppe = jsaList(payload.ppe)
+  const signOffs = jsaSignOffs(payload.acknowledgments)
+  const task = cleanName(payload.task) || null
+  const place = cleanName(payload.location || payload.locationName) || null
+  const notes: string[] = []
+
+  if (!steps.length && !hazards.length) notes.push('1.0 kept no steps or hazards for it; it is copied as a draft to fill in.')
+  if (controls.length && hazards.length > 1) notes.push(`1.0 didn't say which hazard each of its ${controls.length} control(s) is for; they are under the first hazard for the reviewer to move.`)
+  const hazardRows = hazards.length ? hazards : controls.length ? ['Hazards not listed in Forge 1.0 (1.0 listed only controls)'] : []
+
+  return {
+    year: Number((isoOf(row.created_at) || '').slice(0, 4)),
+    jsa: {
+      title: title.slice(0, 500),
+      description: cleanName(payload.description) || task,
+      task_name: task,
+      job_title: cleanName(row.job_title || payload.jobTitle) || null,
+      work_area: place,
+      status: 'draft',
+      version: 1,
+      source_type: 'custom',
+      is_template: false,
+      archived_at: status === 'ARCHIVED' ? isoOf(row.updated_at) : null,
+      created_at: isoOf(row.created_at),
+      updated_at: isoOf(row.updated_at || row.created_at)
+    },
+    steps: [...steps, ...(hazardRows.length ? [JSA_UNASSIGNED_STEP] : [])].map((stepTitle, index) => ({ step_number: index + 1, title: stepTitle.slice(0, 500), sort_order: (index + 1) * 10 })),
+    hazards: hazardRows.map((hazard, index) => ({ hazard_description: hazard, sort_order: (index + 1) * 10 })),
+    controls: controls.map((control, index) => ({
+      title: control.slice(0, 500),
+      description: hazards.length <= 1 ? null : "Forge 1.0 didn't say which hazard this controls; move it to the right one.",
+      sort_order: (index + 1) * 10
+    })),
+    ppe: ppe.map((label, index) => ({ label: label.slice(0, 200), required: true, sort_order: (index + 1) * 10 })),
+    signOffs,
+    custom: {
+      source: 'forge_1x',
+      status_in_1x: status,
+      ...(place ? { location_in_1x: place } : {}),
+      ...(cleanName(payload.departmentName || payload.department) ? { department_in_1x: cleanName(payload.departmentName || payload.department) } : {}),
+      ...(signOffs.length ? { crew_sign_offs_1x: signOffs.map(sign => ({ name: sign.name, at: sign.at, signed: sign.signedBy })) } : {})
+    },
+    notes
+  }
+}
+
+/** The 1.0 JSA a link keeps: without drawn signatures (copied as evidence). */
+export const jsaSnapshot = (row: Row) => {
+  const payload = unwrapPayload(row.source_payload)
+  const strip = (item: unknown) => {
+    const sign = record(item)
+
+    return sign && text(sign.signature).startsWith('data:image/') ? { ...sign, signature: 'drawn, copied as evidence' } : item
+  }
+
+  return {
+    ...row,
+    source_payload: {
+      ...payload,
+      ...(Array.isArray(payload.acknowledgments) ? { acknowledgments: payload.acknowledgments.map(strip) } : {}),
+      ...(record(payload.acknowledgment) ? { acknowledgment: strip(payload.acknowledgment) } : {})
+    }
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Fleet: vehicles and their history (port slice 37a)
+// ---------------------------------------------------------------------------
+//
+// 1.0 (legacy/forge-platform/apps/platform-api/src/modules/industrial/industrial-fleet.service.ts): vehicles in
+// industrial_fleet_vehicles, insurance details only in the vehicle's payload, mileage and engine-hour readings, driver
+// assignments, a completed-work maintenance log and documents kept inline (payload.dataUrl). 1.0 has no status history:
+// only the latest out-of-service or return-to-service note survives, in the payload. Archive is its only delete.
+
+const FLEET_VEHICLE_TYPES = ['passenger_vehicle', 'fleet_vehicle', 'bob_truck', 'trash_truck', 'tractor_truck', 'dump_truck', 'construction_equipment', 'trailer', 'other']
+const FLEET_STATUSES: Row = { ACTIVE: 'active', INACTIVE: 'inactive', OUT_OF_SERVICE: 'out_of_service', REMOVED: 'removed', SOLD: 'sold', DISPOSED: 'disposed' }
+const FLEET_INSURANCE = ['unknown', 'insured', 'not_insured', 'pending', 'lapsed']
+const FLEET_ASSESSMENT = ['unknown', 'assessed', 'not_assessed', 'exempt', 'pending']
+const FLEET_COMMUTE = ['unknown', 'yes', 'no', 'occasional']
+const FLEET_FILING = ['unknown', 'required', 'filed', 'not_required', 'overdue']
+const FLEET_MAINTENANCE_TYPES = ['pm', 'repair', 'recall', 'tires', 'inspection_followup', 'annual_inspection', 'other']
+const FLEET_DOCUMENT_TYPES = ['title', 'registration', 'insurance_card', 'insurance_policy', 'inspection', 'maintenance', 'other']
+export const FLEET_DOCUMENT_MAX_BYTES = 12582912
+
+const fleetKey = (value: unknown) => text(value).toLowerCase().replace(/[\s-]+/g, '_')
+const fleetDate = (value: unknown) => {
+  const raw = text(firestoreValue(value))
+
+  return /^\d{4}-\d{2}-\d{2}/.test(raw) ? raw.slice(0, 10) : null
+}
+const fleetYesNo = (value: unknown) => (value === true || /^(true|yes|y)$/i.test(text(value)) ? true : value === false || /^(false|no|n)$/i.test(text(value)) ? false : null)
+
+/** One of 2.0's values for a 1.0 option, else `fallback` with a note naming 1.0's value. */
+const fleetOption = (value: unknown, allowed: string[], fallback: string, label: string, notes: string[]) => {
+  const key = fleetKey(value)
+
+  if (!key) return fallback
+  if (allowed.includes(key)) return key
+  notes.push(`1.0's ${label} "${text(value)}" isn't one 2.0 has; it is copied as ${fallback.replace(/_/g, ' ')}.`)
+
+  return fallback
+}
+
+/** A 1.0 vehicle's 2.0 status: 1.0's status, out of service when 1.0's flag says so. Null when it was deleted (archived). */
+export const vehicleStatus = (row: Row) => {
+  const status = text(row.status).toUpperCase()
+
+  if (row.archived_at || status === 'ARCHIVED') return null
+  if (row.out_of_service === true && (!status || status === 'ACTIVE')) return 'out_of_service'
+
+  return FLEET_STATUSES[status] || 'active'
+}
+
+/**
+ * A 1.0 vehicle as a 2.0 vehicle. The number is 2.0's (the copy gives it); 1.0's asset number is the unit number.
+ * Insurance comes from the payload, where 1.0 kept it. What 2.0 has no field for (1.0's location text, a driver known
+ * only by name, the fringe social security flag) goes into the vehicle's notes under "From Forge 1.0". Mileage and
+ * engine hours aren't set here: the copy replays 1.0's readings (vehicleMeterReadings), which set them.
+ */
+export const mapVehicle = (row: Row) => {
+  const status = vehicleStatus(row)
+
+  if (!status) return { skip: 'deleted (archived) in 1.0' }
+  const payload = unwrapPayload(row.source_payload)
+  const notes: string[] = []
+  const fromForge1x: string[] = []
+  const typeKey = fleetKey(row.asset_type) || 'fleet_vehicle'
+  const vehicleType = FLEET_VEHICLE_TYPES.includes(typeKey) ? typeKey : 'other'
+  const year = Number(row.year)
+  const state = text(row.license_state).toUpperCase()
+  const month = Number(row.registration_renewal_month)
+  const insured = fleetYesNo(row.insured)
+  const insuranceStatus = text(row.insurance_status) ? fleetOption(row.insurance_status, FLEET_INSURANCE, 'unknown', 'insurance status', notes) : insured === true ? 'insured' : insured === false ? 'not_insured' : 'unknown'
+  const driverName = cleanName(row.assigned_driver_name)
+  const outOfService = status === 'out_of_service'
+  const outReason = cleanName(row.out_of_service_reason || payload.outOfServiceReason || payload.out_of_service_reason) || null
+
+  if (text(row.year) && !(Number.isInteger(year) && year >= 1900 && year <= 2100)) notes.push(`Its year "${text(row.year)}" isn't a year 2.0 accepts; it is left blank.`)
+  if (state && !/^[A-Z]{2}$/.test(state)) notes.push(`Its plate state "${text(row.license_state)}" isn't a two-letter state; it is left blank.`)
+  if (text(row.location_name)) fromForge1x.push(`Location: ${cleanName(row.location_name)}`)
+  if (driverName && !text(row.assigned_driver_personnel_id)) fromForge1x.push(`Driver: ${driverName}`)
+  if (row.not_on_vehicle_fringe_ss === true) fromForge1x.push('Not on the vehicle fringe social security list')
+  if (vehicleType === 'other' && typeKey !== 'other' && !text(row.custom_asset_type_label)) notes.push(`1.0's type "${text(row.asset_type)}" isn't one 2.0 has; it is copied as other, named "${text(row.asset_type)}".`)
+
+  return {
+    vin: text(row.vin).replace(/\s/g, '').toUpperCase() || null,
+    unit: cleanName(row.asset_number) || null,
+    driverPersonnelId: text(row.assigned_driver_personnel_id) || null,
+    vehicle: {
+      unit_number: cleanName(row.asset_number) || null,
+      vehicle_type: vehicleType,
+      custom_type_label: vehicleType === 'other' ? cleanName(row.custom_asset_type_label) || (typeKey !== 'other' ? text(row.asset_type) : null) : null,
+      year: Number.isInteger(year) && year >= 1900 && year <= 2100 ? year : null,
+      make: cleanName(row.make) || null,
+      model: cleanName(row.model) || null,
+      trim: cleanName(row.trim) || null,
+      color: cleanName(row.color) || null,
+      vin: text(row.vin).replace(/\s/g, '').toUpperCase() || null,
+      serial_number: cleanName(row.serial_number) || null,
+      license_plate: cleanName(row.license_plate) || null,
+      license_state: /^[A-Z]{2}$/.test(state) ? state : null,
+      registration_renewal_date: fleetDate(row.renewal_date),
+      registration_renewal_month: Number.isInteger(month) && month >= 1 && month <= 12 ? month : null,
+      dot_regulated: row.dot_regulated === true,
+      status,
+      out_of_service_reason: outOfService ? outReason || 'Out of service in Forge 1.0' : null,
+      insurance_status: insuranceStatus,
+      insurance_company: cleanName(payload.insuranceCompany) || null,
+      insurance_policy_number: cleanName(payload.insurancePolicyNumber) || null,
+      insurance_phone: cleanName(payload.insurancePhone) || null,
+      insurance_agent_name: cleanName(payload.insuranceAgentName) || null,
+      insurance_agent_phone: cleanName(payload.insuranceAgentPhone) || null,
+      insurance_agent_email: cleanName(payload.insuranceAgentEmail) || null,
+      insurance_effective_on: fleetDate(payload.insuranceEffectiveDate),
+      insurance_expires_on: fleetDate(payload.insuranceExpirationDate),
+      county_assessment_status: fleetOption(row.county_assessment_status, FLEET_ASSESSMENT, 'unknown', 'county assessment status', notes),
+      county_assessment_notes: [text(row.county_assessed) ? `Assessed: ${text(row.county_assessed)}` : '', text(row.county_assessment_notes)].filter(Boolean).join('\n') || null,
+      commute_use_status: fleetOption(row.commute_use_status, FLEET_COMMUTE, 'unknown', 'commute use', notes),
+      commute_use_notes: text(row.commute_use_notes) || null,
+      vehicle_fringe: row.vehicle_fringe === true,
+      form_2290_status: fleetOption(row.form_2290_status, FLEET_FILING, 'unknown', 'Form 2290 status', notes),
+      form_2290_notes: text(row.form_2290_notes) || null,
+      irp_status: fleetOption(row.irp_status, FLEET_FILING, 'unknown', 'IRP status', notes),
+      irp_notes: text(row.irp_notes) || null,
+      disposition_date: fleetDate(row.disposition_date),
+      disposition_notes: text(row.disposition_notes) || null,
+      notes: [text(row.notes), fromForge1x.length ? `From Forge 1.0:\n${fromForge1x.join('\n')}` : ''].filter(Boolean).join('\n\n') || null,
+      source_system: 'forge_1x',
+      source_id: String(row.id),
+      created_at: isoOf(row.created_at)
+    },
+    // 1.0's last out-of-service or return-to-service, the only status history it kept.
+    statusEvents: [
+      ...(outOfService
+        ? [{ from_status: null, to_status: 'out_of_service', reason: outReason, actor_name: cleanName(payload.outOfServiceByName) || null, changed_at: isoOf(text(payload.outOfServiceAt) || null) || isoOf(row.updated_at) }]
+        : []),
+      ...(!outOfService && text(payload.returnedToServiceAt)
+        ? [{ from_status: 'out_of_service', to_status: 'active', reason: cleanName(payload.returnedToServiceNotes) || null, actor_name: cleanName(payload.returnedToServiceByName) || null, changed_at: isoOf(payload.returnedToServiceAt) }]
+        : [])
+    ],
+    mileage: row.mileage == null || text(row.mileage) === '' ? null : { value: Math.trunc(Number(row.mileage)), at: isoOf(row.mileage_updated_at) || isoOf(row.updated_at) || isoOf(row.created_at) },
+    engineHours: row.engine_hours == null || text(row.engine_hours) === '' ? null : { value: Number(row.engine_hours), at: isoOf(row.engine_hours_updated_at) || isoOf(row.updated_at) || isoOf(row.created_at) },
+    notes
+  }
+}
+
+/**
+ * 1.0's readings of one meter, oldest first, for 2.0's meter log: a reading lower than the one before is a correction
+ * (2.0 refuses a lower reading otherwise), and the vehicle's own figure in 1.0 ends the list when it isn't the last
+ * reading (1.0 changed it without a reading when it was typed on the vehicle or imported).
+ */
+export const vehicleMeterReadings = (history: Row[], current: { value: number; at: string | null } | null, column: 'mileage' | 'engine_hours') => {
+  const readings = history
+    .map(row => ({ sourceId: text(row.id) || null, value: Number(row[column]), at: isoOf(row.recorded_at), notes: text(row.notes) || null }))
+    .filter(reading => Number.isFinite(reading.value) && reading.value >= 0 && reading.at)
+    .sort((a, b) => String(a.at).localeCompare(String(b.at)))
+  const out: { sourceId: string | null; value: number; at: string; is_correction: boolean; notes: string | null }[] = []
+  let last: number | null = null
+
+  for (const reading of readings) {
+    out.push({ sourceId: reading.sourceId, value: reading.value, at: reading.at as string, is_correction: last != null && reading.value < last, notes: reading.notes })
+    last = reading.value
+  }
+  if (current && Number.isFinite(current.value) && current.value >= 0 && current.value !== last) {
+    const currentAt = isoOf(current.at)
+    const at = currentAt && (!out.length || currentAt >= out[out.length - 1].at) ? currentAt : out.length ? out[out.length - 1].at : currentAt
+
+    out.push({ sourceId: null, value: current.value, at: at as string, is_correction: last != null && current.value < last, notes: "The vehicle's figure in Forge 1.0" })
+  }
+
+  return out
+}
+
+/** 1.0's driver assignment log, oldest first. */
+export const vehicleAssignments = (rows: Row[]) =>
+  rows
+    .map(row => ({
+      sourceId: text(row.id) || null,
+      action: text(row.action).toUpperCase() === 'UNASSIGN' ? 'unassign' : 'assign',
+      personnelId: text(row.personnel_id) || null,
+      name: cleanName(row.driver_name) || null,
+      at: isoOf(row.effective_at || row.created_at),
+      notes: text(row.notes) || null
+    }))
+    .filter(row => row.at)
+    .sort((a, b) => String(a.at).localeCompare(String(b.at)))
+
+/** A 1.0 maintenance entry as a 2.0 one (1.0's web form logged completed work). */
+export const mapFleetMaintenance = (row: Row, timeZone: string) => {
+  if (row.archived_at) return { skip: 'deleted in 1.0' }
+  const notes: string[] = []
+  const status = /^CANCEL/i.test(text(row.status)) ? 'canceled' : /^COMPLETE/i.test(text(row.status)) || (!text(row.status) && row.completed_at) ? 'completed' : 'open'
+  const completedOn = status === 'completed' ? localDate(row.completed_at || row.updated_at || row.created_at, timeZone) : null
+  const cost = row.cost_cents == null || row.cost_cents === '' ? NaN : Number(row.cost_cents)
+
+  return {
+    year: Number(String(completedOn || localDate(row.created_at, timeZone) || '').slice(0, 4)),
+    maintenance: {
+      title: (cleanName(row.title) || 'Maintenance').slice(0, 200),
+      maintenance_type: fleetOption(row.maintenance_type || 'REPAIR', FLEET_MAINTENANCE_TYPES, 'other', 'maintenance type', notes),
+      status,
+      due_on: fleetDate(row.due_date),
+      completed_on: completedOn,
+      cost_cents: Number.isInteger(cost) && cost >= 0 ? cost : null,
+      notes: text(row.notes) || null,
+      source_system: 'forge_1x',
+      source_id: String(row.id),
+      created_at: isoOf(row.created_at)
+    },
+    notes
+  }
+}
+
+/** What a file's bytes are, as 2.0's own vehicle document upload checks: a PDF or a JPG, PNG or WebP photo. */
+export const sniffFleetDocument = (bytes: Uint8Array) => {
+  const head = String.fromCharCode(...bytes.slice(0, 12))
+
+  if (head.startsWith('%PDF')) return 'application/pdf'
+  if (bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff) return 'image/jpeg'
+  if (bytes[0] === 0x89 && head.slice(1, 4) === 'PNG') return 'image/png'
+  if (head.startsWith('RIFF') && head.slice(8, 12) === 'WEBP') return 'image/webp'
+
+  return null
+}
+
+/**
+ * A 1.0 vehicle document as a 2.0 one, with its file from the payload's data URL, or why it can't be copied: 1.0 had no
+ * file for it (only a storage key nothing stored), or the file isn't one 2.0 keeps.
+ */
+export const mapFleetDocument = (row: Row) => {
+  if (row.archived_at) return { skip: 'deleted in 1.0' }
+  const payload = unwrapPayload(row.source_payload)
+  const notes: string[] = []
+  const documentType = fleetOption(row.document_type || payload.documentType || 'OTHER', FLEET_DOCUMENT_TYPES, 'other', 'document type', notes)
+  const fileName = (text(payload.fileName).replace(/[^a-zA-Z0-9._ -]/g, '_').slice(0, 200) || cleanName(row.title).replace(/[^a-zA-Z0-9._ -]/g, '_').slice(0, 200) || 'document')
+  const match = /^data:[^,]*;base64,(.*)$/is.exec(text(payload.dataUrl))
+  let file: { contentType: string; bytes: Uint8Array } | null = null
+  let why: string | null = null
+
+  if (!match) why = text(row.storage_key) && !text(row.storage_key).startsWith('inline:') ? `1.0 kept only a reference to it ("${text(row.storage_key)}"), not the file` : '1.0 kept no file for it'
+  else {
+    const bytes = new Uint8Array(Buffer.from(match[1].replace(/\s+/g, ''), 'base64'))
+    const contentType = bytes.length ? sniffFleetDocument(bytes) : null
+
+    if (!bytes.length) why = 'its file is empty'
+    else if (bytes.length > FLEET_DOCUMENT_MAX_BYTES) why = `its file is ${bytes.length} bytes, over 2.0's 12 MB`
+    else if (!contentType) why = "its file isn't a PDF or a JPG, PNG or WebP photo"
+    else file = { contentType, bytes }
+  }
+
+  return {
+    document: { document_type: documentType, title: (cleanName(row.title) || null)?.slice(0, 200) || null, file_name: fileName, uploaded_at: isoOf(row.created_at) },
+    file,
+    why,
+    notes
+  }
+}
+
+/** A 1.0 vehicle inspection (an inspection on a fleet asset: a title and notes) as an entry in the vehicle's activity. */
+export const fleetInspectionActivity = (row: Row) => {
+  const payload = unwrapPayload(row.source_payload)
+
+  if (text(payload.parentEntityType).toUpperCase() !== 'FLEET_ASSET') return null
+  const defect = cleanName(payload.defect)
+  const lines = [
+    `Inspection in Forge 1.0: ${cleanName(row.title || payload.title) || 'Vehicle inspection'}${text(row.status) ? ` (${text(row.status).toLowerCase().replace(/_/g, ' ')})` : ''}`,
+    text(payload.notes),
+    defect ? `Defect reported: ${defect}` : ''
+  ].filter(Boolean)
+
+  return { vehicleId: text(payload.parentEntityId || payload.vehicleId) || null, message: lines.join('\n'), at: isoOf(row.created_at), deleted: Boolean(row.archived_at) }
+}
+
+/** The 1.0 vehicle a link keeps: without the DVIR sticker's token (a credential) or its hash. */
+export const vehicleSnapshot = (row: Row) => {
+  const { dvirPublicToken, ...payload } = unwrapPayload(row.source_payload)
+  const { dvir_public_token_hash, ...rest } = row
+
+  void dvirPublicToken
+  void dvir_public_token_hash
+
+  return { ...rest, source_payload: payload }
+}
+
+/** The 1.0 document a link keeps: without its file (copied to 2.0's storage). */
+export const fleetDocumentSnapshot = (row: Row) => {
+  const { dataUrl, ...payload } = unwrapPayload(row.source_payload)
+
+  return { ...row, source_payload: { ...payload, ...(dataUrl ? { dataUrl: 'copied to 2.0 storage' } : {}) } }
+}
+
+// ---------------------------------------------------------------------------
+// Fleet: company drivers and DVIRs (port slice 37b)
+// ---------------------------------------------------------------------------
+
+const DRIVER_STATUSES = ['on_insurance', 'pending_mvr', 'suspended', 'removed']
+export const DOT_FILE_TYPES = ['application/pdf', 'image/jpeg', 'image/png', 'image/webp', 'image/heic', 'image/heif']
+export const DOT_FILE_MAX_BYTES = 12582912
+const safeIso = (value: unknown) => {
+  const raw = text(firestoreValue(value))
+  const date = raw ? new Date(raw) : null
+
+  return date && !Number.isNaN(date.getTime()) ? date.toISOString() : null
+}
+
+/** The last part of a web address's path, decoded when it can be. */
+const lastPathPart = (ref: string) => {
+  const part = ref.split(/[?#]/)[0].split('/').pop() || ''
+
+  try {
+    return decodeURIComponent(part)
+  } catch {
+    return part
+  }
+}
+
+export type DriverFile = { slot: 'mvr_report' | 'mvr_consent' | 'license'; label: string; documentId: string | null; dataUrl: string | null; url: string | null; fileName: string; contentType: string; uploadedAt: string | null }
+
+/** The files 1.0 kept on a company driver: MVR reports, MVR consents, and the license's two sides. */
+export const companyDriverFiles = (payload: Row): DriverFile[] => {
+  const files: DriverFile[] = []
+  const add = (slot: DriverFile['slot'], label: string, value: unknown) => {
+    if (!value) return
+    const entry: Row = typeof value === 'string' ? { url: value } : (value as Row)
+    const ref = text(entry.documentId) || text(entry.url) || text(entry.dataUrl) || text(entry.downloadURL) || text(entry.downloadUrl) || text(entry.src) || text(entry.href)
+
+    if (!ref) return
+    files.push({
+      slot,
+      label,
+      documentId: UUID_PATTERN.test(ref) ? ref : null,
+      dataUrl: ref.startsWith('data:') ? ref : null,
+      url: !UUID_PATTERN.test(ref) && !ref.startsWith('data:') ? ref : null,
+      fileName:
+        text(entry.fileName || entry.name || entry.originalFilename) ||
+        (!ref.startsWith('data:') ? lastPathPart(ref) : '') ||
+        label.toLowerCase().replace(/[^a-z0-9]+/g, '-'),
+      contentType: text(entry.contentType || entry.mimeType).toLowerCase().replace('image/jpg', 'image/jpeg'),
+      uploadedAt: safeIso(entry.uploadedAt)
+    })
+  }
+
+  for (const entry of Array.isArray(payload.mvrUploads) ? payload.mvrUploads : []) add('mvr_report', 'MVR report', entry)
+  for (const entry of Array.isArray(payload.mvrReleaseUploads) ? payload.mvrReleaseUploads : []) add('mvr_consent', 'MVR consent', entry)
+  add('license', 'License front', payload.licenseFrontUpload || payload.licenseFrontUrl)
+  add('license', 'License back', payload.licenseBackUpload || payload.licenseBackUrl)
+
+  return files
+}
+
+/**
+ * A 1.0 company driver (the insurance MVR roster) as a 2.0 roster entry. 1.0's roster shows the payload's status, dates
+ * and notes over the columns, and the columns' name, employee number and license; this reads them the same way. A
+ * driver 1.0 removed (archived) stays removed. Notes never repeat the license number or date of birth.
+ */
+export const mapCompanyDriver = (row: Row) => {
+  const payload = unwrapPayload(row.source_payload)
+  const notes: string[] = []
+  const name = cleanName(row.personnel_name || payload.personnelName || payload.driverName || payload.name)
+
+  if (!name) return { skip: 'it has no driver name' }
+  const date = (key: string, column?: string) => fleetDate(payload[key]) || (column ? fleetDate(row[column]) : null)
+  const insuranceEffective = date('insuranceEffectiveDate', 'insurance_effective_date')
+  const insuranceRemoved = date('insuranceRemovedDate', 'insurance_removed_date')
+  const rawStatus = text(payload.status || row.status)
+  const key = fleetKey(rawStatus)
+  let status = DRIVER_STATUSES.includes(key) ? key : insuranceEffective && !insuranceRemoved ? 'on_insurance' : 'pending_mvr'
+
+  if (row.archived_at) status = 'removed'
+  else if (!DRIVER_STATUSES.includes(key)) notes.push(`1.0's status "${rawStatus || 'none'}" isn't one 2.0 has; it is copied as ${status.replace(/_/g, ' ')}.`)
+  const rawState = text(row.license_state || payload.licenseState).toUpperCase()
+  const state = /^[A-Z]{2}$/.test(rawState) ? rawState : null
+
+  if (rawState && !state) notes.push(`1.0's license state "${rawState}" isn't a two-letter state; it is left off.`)
+  const sampleYear = Number(payload.sampleYear)
+  const audits = (Array.isArray(payload.mvrAuditHistory) ? payload.mvrAuditHistory : []).flatMap((entry: Row) => {
+    const on = fleetDate(entry?.auditedAt)
+
+    if (!on) return []
+    const by = cleanName(entry.auditedByName)
+
+    return [{ occurred_on: on, note: [`MVR sample${entry.year ? ` ${text(entry.year)}` : ''} completed in Forge 1.0${by ? ` by ${by}` : ''}.`, text(entry.notes)].filter(Boolean).join(' ') }]
+  })
+
+  return {
+    personnelId: text(row.personnel_id) || null,
+    driver: {
+      driver_name: name.slice(0, 200),
+      employee_number: text(row.employee_number || payload.employeeNumber) || null,
+      license_number: text(row.license_number || payload.licenseNumber) || null,
+      license_state: state,
+      license_expires_on: date('licenseExpiryDate') || date('licenseExpiry') || date('license_expiry_date', 'license_expiry_date'),
+      date_of_birth: date('dateOfBirth', 'date_of_birth'),
+      status,
+      mvr_consent_on: date('mvrReleaseDate'),
+      initial_mvr_on: date('initialMvrDate', 'initial_mvr_date'),
+      last_mvr_on: date('lastMvrDate', 'last_mvr_date'),
+      next_mvr_due_on: date('nextMvrDueDate', 'next_mvr_due_date'),
+      insurance_effective_on: insuranceEffective,
+      insurance_removed_on: insuranceRemoved,
+      sample_year: Number.isInteger(sampleYear) && sampleYear > 1990 ? sampleYear : null,
+      sample_selected_at: safeIso(payload.sampleSelectedAt),
+      sample_completed_at: safeIso(payload.sampleCompletedAt),
+      notes: text(payload.notes || row.notes) || null,
+      created_at: isoOf(row.created_at)
+    },
+    events: audits,
+    files: companyDriverFiles(payload),
+    notes
+  }
+}
+
+/** The 1.0 company driver a link keeps: no license number, date of birth, license images, MVR files or medical details. */
+export const companyDriverSnapshot = (row: Row) => {
+  const payload = unwrapPayload(row.source_payload)
+  const kept = Object.fromEntries(
+    Object.entries(payload).filter(([key]) => !/license(number|front|back)|dateofbirth|^dob$|mvr(release)?uploads|medical|ssn|social/i.test(key))
+  )
+  const { license_number, date_of_birth, ...rest } = row
+
+  void license_number
+  void date_of_birth
+
+  return { ...rest, source_payload: kept }
+}
+
+const DVIR_ITEM_BY_ID = new Map(DVIR_ITEMS.map(entry => [entry.id, entry]))
+
+/** A 1.0 DOT record that is a DVIR (1.0's own test: its collection, or the record type it saves). */
+export const isDvirRecord = (row: Row) => text(row.source_collection) === 'dvirs' || text(unwrapPayload(row.source_payload).recordType).toUpperCase() === 'DVIR'
+
+/** A DVIR seeded by 1.0's import from an inspection: the inspection itself is what's copied. */
+export const isDvirFromInspection = (row: Row) => text(row.source_collection) === 'dotDvirsFromInspections'
+
+const dvirSignature = (image: unknown, at: unknown, name: string) => {
+  const value = text(image)
+
+  return /^data:image\/(png|jpeg);base64,[A-Za-z0-9+/=]+$/.test(value)
+    ? { image: value, signedAt: safeIso(at), signedByName: name, signedByUserId: null, signedByPersonnelId: null, method: 'drawn' }
+    : null
+}
+
+/**
+ * A 1.0 DVIR as a 2.0 one: the same 54-item checklist (answers lowercased), each "no" a defect, the driver's, mechanic's
+ * and next driver's signatures as 1.0 drew them, and its follow-up status from what was signed. An older 1.0 DVIR with
+ * only defect lists gets its items from them, as 1.0 shows it. The vehicle is 1.0's id, or its truck number.
+ */
+export const mapDvir = (row: Row) => {
+  const payload = unwrapPayload(row.source_payload)
+  const notes: string[] = []
+  const tripRaw = text(payload.tripType).toUpperCase()
+  const tripType = tripRaw === 'POST_TRIP' || (!tripRaw && /post/i.test(text(row.title))) ? 'post_trip' : 'pre_trip'
+
+  if (tripRaw && tripRaw !== 'PRE_TRIP' && tripRaw !== 'POST_TRIP') notes.push(`1.0's trip type "${tripRaw}" isn't pre- or post-trip; it is copied as pre-trip.`)
+  const inspectionDate = fleetDate(payload.inspectionDate) || fleetDate(row.record_date) || fleetDate(isoOf(row.created_at))
+  const given = new Map<string, Row>()
+
+  for (const entry of Array.isArray(payload.items) ? payload.items : []) {
+    if (entry && DVIR_ITEM_BY_ID.has(text(entry.id))) given.set(text(entry.id), entry)
+  }
+  const remarks = text(payload.remarks) || null
+
+  if (!given.size) {
+    for (const id of [...(Array.isArray(payload.truckDefects) ? payload.truckDefects : []), ...(Array.isArray(payload.trailerDefects) ? payload.trailerDefects : [])]) {
+      if (DVIR_ITEM_BY_ID.has(text(id))) given.set(text(id), { id: text(id), answer: 'NO', notes: remarks || 'Defect reported in Forge 1.0' })
+    }
+  }
+  const items = DVIR_ITEMS.flatMap(entry => {
+    const answer = text(given.get(entry.id)?.answer).toLowerCase()
+
+    return answer === 'yes' || answer === 'no' || answer === 'na' ? [{ id: entry.id, answer, notes: text(given.get(entry.id)?.notes).slice(0, 1000) || null }] : []
+  })
+  const defects = items.filter(entry => entry.answer === 'no').map(entry => {
+    const item = DVIR_ITEM_BY_ID.get(entry.id)!
+
+    return { item_id: entry.id, item_label: item.label, section: item.section, notes: entry.notes || 'Defect reported in Forge 1.0' }
+  })
+
+  if (items.length < DVIR_ITEMS.length) notes.push(`${DVIR_ITEMS.length - items.length} of the ${DVIR_ITEMS.length} checklist items weren't answered in 1.0.`)
+  const driverName = (cleanName(payload.driverName || payload.workerName) || 'Driver not named in Forge 1.0').slice(0, 200)
+  const driverSignature = dvirSignature(payload.driverSignatureDataUrl, payload.driverSignedAt || row.created_at, driverName)
+
+  if (!driverSignature) notes.push("1.0 kept no driver's signature for it.")
+  const mechanicName = cleanName(payload.mechanicName) || null
+  const mechanicSignature = dvirSignature(payload.mechanicSignatureDataUrl, payload.mechanicSignedAt, mechanicName || 'Mechanic')
+  const mechanicAction = !mechanicSignature ? null : payload.defectsCorrected === true ? 'corrected' : payload.defectsNeedNotBeCorrected === true ? 'not_needed' : null
+  const reviewSignature = mechanicSignature ? dvirSignature(payload.driverReviewSignatureDataUrl, payload.driverReviewSignedAt, driverName) : null
+  const status = !defects.length ? 'closed' : !mechanicSignature ? 'open' : reviewSignature ? 'closed' : 'needs_review'
+
+  return {
+    vehicleId: text(payload.vehicleId) || null,
+    truckNumber: text(payload.truckNumber || payload.locationText) || null,
+    year: Number((inspectionDate || '').slice(0, 4)) || new Date().getUTCFullYear(),
+    dvir: {
+      trip_type: tripType,
+      inspection_date: inspectionDate,
+      trailer_numbers: text(payload.trailerNumbers) || null,
+      items,
+      remarks,
+      condition_satisfactory: !defects.length && payload.conditionSatisfactory !== false,
+      status,
+      driver_name: driverName,
+      driver_signature: driverSignature || { image: null, signedAt: safeIso(payload.driverSignedAt || row.created_at), signedByName: driverName, signedByUserId: null, signedByPersonnelId: null, method: 'none' },
+      mechanic_action: mechanicAction,
+      mechanic_name: mechanicSignature ? mechanicName : null,
+      mechanic_signature: mechanicSignature,
+      mechanic_signed_at: mechanicSignature ? mechanicSignature.signedAt : null,
+      review_signature: reviewSignature,
+      reviewed_at: reviewSignature ? reviewSignature.signedAt : null,
+      submitted_via: 'import',
+      source_system: 'forge_1x',
+      source_id: text(row.id),
+      archived_at: isoOf(row.archived_at),
+      created_at: isoOf(row.created_at)
+    },
+    defects: defects.map(defect => ({
+      ...defect,
+      status: mechanicAction === 'corrected' ? 'corrected' : mechanicAction === 'not_needed' ? 'not_needed' : 'open',
+      resolved_at: mechanicAction ? mechanicSignature!.signedAt : null
+    })),
+    notes
+  }
+}
+
+/** The 1.0 DVIR a link keeps: without its drawn signatures (they are on the 2.0 DVIR). */
+export const dvirSnapshot = (row: Row) => {
+  const payload = unwrapPayload(row.source_payload)
+  const kept = Object.fromEntries(Object.entries(payload).filter(([key]) => !/SignatureDataUrl$/.test(key)))
+
+  return { ...row, source_payload: kept }
+}
+

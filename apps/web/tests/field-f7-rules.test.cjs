@@ -90,6 +90,8 @@ test('addresses open the right offline page; the rest say they need a connection
     [`/field/equipment/${FORM}`]: { view: 'online_only', reason: 'service_status' },
     [`/field/dvir/${FORM}`]: { view: 'online_only', reason: 'dvir' },
     '/field/supplies/request': { view: 'online_only', reason: 'supplies' },
+    [`/field/cranes/${FORM}/inspect`]: { view: 'online_only', reason: 'module_check' },
+    '/field/manufacturing': { view: 'online_only', reason: 'module_check' },
     '/field/unsent': { view: 'unsent' },
     '/dashboard': { view: 'online_only', reason: 'other' }
   }
