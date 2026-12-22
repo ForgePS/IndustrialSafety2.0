@@ -25,7 +25,7 @@ const grouped = (choices: ValueChoice[], near: string | null) => {
 }
 
 /**
- * Port slice 23f: the file's location, department and position values that don't match a record by name or code
+ * Port slice 23f: the file's location, division, department and position values that don't match a record by name or code
  * (an HR export's "STUTTGART" for "Stuttgart AR"), each with the records it can stand for. A department is read with
  * its location and division, so "MILL" can be a different department in each.
  */

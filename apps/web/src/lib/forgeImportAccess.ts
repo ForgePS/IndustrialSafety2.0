@@ -1,6 +1,6 @@
 import type { EffectivePermission } from '@/lib/forgeEffectiveAccess'
 import type { ImportType } from '@/lib/forgeImportRules'
-import { IMPORT_TYPE_LABELS, IMPORT_TYPE_PERMISSION, IMPORT_TYPES, IMPORT_UPDATE_PERMISSION } from '@/lib/forgeImportRules'
+import { IMPORT_TYPE_LABELS, IMPORT_TYPE_PERMISSION, IMPORT_TYPES, IMPORT_UPDATE_PERMISSION, PERSONAL_IMPORT_PERMISSION } from '@/lib/forgeImportRules'
 import { tenantPermissionOrNull } from '@/lib/forgeLotoServer'
 
 /**
@@ -27,6 +27,9 @@ export const companyWideGrant = (access: Access, key: string) => {
 
   return Boolean(grant) && (!grant!.scope || grant!.scope === 'organization')
 }
+
+/** Whether this person may see private personnel data (a file's birth dates, addresses, emergency contacts). */
+export const maySeePersonalData = (access: Access) => companyWideGrant(access, 'personnel.view_sensitive') || companyWideGrant(access, PERSONAL_IMPORT_PERMISSION)
 
 export const importRights = (access: Access) => {
   const run = companyWideGrant(access, IMPORT_KEYS.run)

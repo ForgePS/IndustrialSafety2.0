@@ -1,13 +1,14 @@
 import { NextResponse } from 'next/server'
 
 import { csvResponse } from '@/lib/forgeCsv'
-import { importSession } from '@/lib/forgeImportAccess'
-import { ROW_STATUS_LABELS } from '@/lib/forgeImportRules'
+import { importSession, maySeePersonalData } from '@/lib/forgeImportAccess'
+import { personalHeaders, ROW_STATUS_LABELS } from '@/lib/forgeImportRules'
 import { loadImportJob, loadImportRows } from '@/lib/forgeImportServer'
 
 /**
  * Port slice 23: the rows of an import that weren't applied (problems found when checking, or failed while running),
- * with the reason and the original cells, so the file can be fixed and imported again.
+ * with the reason and the original cells, so the file can be fixed and imported again. Columns of private personnel data
+ * are left out for someone without personnel.view_sensitive.
  */
 export async function GET(_request: Request, { params }: { params: Promise<{ id: string }> }) {
   const { id } = await params
@@ -16,7 +17,8 @@ export async function GET(_request: Request, { params }: { params: Promise<{ id:
 
   if (!who || !job) return NextResponse.json({ error: 'Not found.' }, { status: 404 })
   const rows = await loadImportRows(job.id, { statuses: ['invalid', 'failed', 'rollback_refused'] })
-  const headers = job.headers || []
+  const hidden = maySeePersonalData(who.access) ? new Set<string>() : personalHeaders(job.import_type, job.headers || [], job.mapping || {})
+  const headers = (job.headers || []).filter(header => !hidden.has(header))
 
   return csvResponse(
     `${job.job_number}-errors.csv`,
