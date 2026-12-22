@@ -275,6 +275,34 @@ begin
 end $t$;`
   ))
 
+test('the transition RPC accepts only real workflow transitions, never a same-status no-op', () =>
+  ok(
+    ids => `
+do $t$
+declare v_jsa uuid := pg_temp.new_jsa('${ids.orgA}', '${ids.tplA}', '${ids.uA}');
+  v jsonb; v_rv bigint; v_events int;
+begin
+  -- A key that names another move is refused before anything is written.
+  v := pg_temp.transition('${ids.orgA}', v_jsa, 'site_validation', 'resubmit', '${ids.uA}');
+  perform pg_temp.assert((v->>'ok')::boolean is not true and v->>'error' like '%not a JSA workflow transition%', 'resubmit from draft refused: ' || v::text);
+  perform pg_temp.assert((select status from forge_jsas where id = v_jsa) = 'draft', 'still a draft');
+
+  v := pg_temp.transition('${ids.orgA}', v_jsa, 'site_validation', 'submit', '${ids.uA}');
+  perform pg_temp.assert((v->>'ok')::boolean, 'submit: ' || coalesce(v->>'error', ''));
+
+  -- Submitting again while in site validation used to succeed as a no-op that bumped row_version.
+  v_rv := (select row_version from forge_jsas where id = v_jsa);
+  v_events := (select count(*) from forge_workflow_events where resource_id = v_jsa);
+  v := pg_temp.transition('${ids.orgA}', v_jsa, 'site_validation', 'submit', '${ids.uA}');
+  perform pg_temp.assert((v->>'ok')::boolean is not true and v->>'error' like '%not a JSA workflow transition%', 'repeat submit refused: ' || v::text);
+  v := pg_temp.transition('${ids.orgA}', v_jsa, 'changes_requested', 'submit', '${ids.uA}');
+  perform pg_temp.assert((v->>'ok')::boolean is not true, 'submit key cannot return a JSA for changes');
+  perform pg_temp.assert((select row_version from forge_jsas where id = v_jsa) = v_rv, 'row_version unchanged by refused calls');
+  perform pg_temp.assert((select count(*) from forge_workflow_events where resource_id = v_jsa) = v_events, 'no workflow events from refused calls');
+  perform pg_temp.assert((select status || '/' || validation_status from forge_jsas where id = v_jsa) = 'site_validation/in_progress', 'still in site validation');
+end $t$;`
+  ))
+
 test('status, site validation and approvals move only through the workflow and signed decisions', () =>
   ok(
     ids => `
