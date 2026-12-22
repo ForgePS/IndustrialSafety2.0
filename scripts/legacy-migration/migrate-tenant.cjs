@@ -60,6 +60,7 @@ const MODULES = ['structure', 'users', 'personnel', 'incidents', 'osha', 'correc
  * corrective actions and form answers) to corrective_actions and forms, certificates (on training records) and
  * training_people (people 1.0 knows only from training records, added to 2.0 as inactive personnel) to training.
  */
+const COUNTED = [...MODULES, 'files', 'photos', 'certificates', 'training_people', 'signatures']
 const COUNTED = [...MODULES, 'files', 'photos', 'certificates', 'training_people', 'text_consents']
 
 /** 1.0's document storage, which 2.0 keeps: files are recorded in 2.0 where 1.0 stored them (see storage.ts). */
@@ -1079,6 +1080,28 @@ const buildPlan = ({ source, target, mapping, runId, operator, today }) => {
     if (personnelIds.get(personnelId)) sql.push(`update public.forge_departments set contact_personnel_id = ${lit(personnelIds.get(personnelId))} where id = ${lit(id)};`)
   }
 
+  // ---- saved signatures -----------------------------------------------------------------------------------------
+  // A person's 1.0 saved signature (what 1.0's automatic EHS Director signature signs with) becomes their 2.0 saved
+  // signature, for their 2.0 login. One they saved in 2.0 already stays.
+  for (const person of source.personnel) {
+    const found = map.savedSignatureImage(person)
+
+    if (!found) continue
+    counts.signatures.source += 1
+
+    const user = UUID.test(map.text(person.user_auth_id)) ? userTarget.get(map.text(person.user_auth_id)) : null
+
+    if ('reason' in found || !user) {
+      problem('personnel', 'industrial_personnel', person.id, `Not copied: ${'reason' in found ? found.reason : 'their 1.0 saved signature belongs to a login that isn\'t in 2.0'}.`)
+      counts.signatures.skipped += 1
+    } else if (target.links.some(row => row.source_table === 'industrial_personnel' && row.source_id === String(person.id) && row.target_table === 'forge_saved_signatures')) {
+      counts.signatures.copied += 1
+    } else {
+      sql.push(
+        insert('public.forge_saved_signatures', { organization_id: org, user_id: raw(user), image: found.image, source: 'forge_1x', updated_at: person.updated_at || person.created_at }, ' on conflict (organization_id, user_id) do nothing')
+      )
+      link('industrial_personnel', person, 'forge_saved_signatures', raw(user), { untimed: true })
+      counts.signatures.toCopy += 1
   // ---- emergency text consents ----------------------------------------------------------------------------------
   // So 2.0 texts the people 1.0 texts: their signed 1.0 records, then their 1.0 state where it differs (see
   // planSmsConsents). Only for people copied to 2.0.
@@ -1666,6 +1689,34 @@ const buildPlan = ({ source, target, mapping, runId, operator, today }) => {
     link('industrial_form_definitions', row, 'forge_form_templates', id)
     counts.forms.source += 1
     counts.forms.toCopy += 1
+  }
+
+  // Automatic EHS Director signature: 1.0 trusted a form's setting only when its audit log showed that director turning
+  // it on, and this tool doesn't read 1.0's audit log. So it's turned on in 2.0 only for the forms the mapping file
+  // lists (autoSignatures), once, for the same director's 2.0 login; 2.0 signs with it only while they hold
+  // forms.sign_director company-wide and have a saved signature.
+  const autoSignatures = new Set((mapping.autoSignatures || []).map(String))
+
+  for (const row of source.formDefinitions) {
+    const setting = map.autoEhsSignature(row.source_payload)
+    const form = formTargets.get(row.id)
+    const name = `Form "${map.cleanName(row.title) || row.id}"`
+
+    if (!setting || !form || existing('industrial_form_definitions', row.id, 'forge_form_templates.auto_signature')) continue
+
+    const user = userTarget.get(setting.userId)
+
+    if (!autoSignatures.has(String(row.id))) {
+      problem('forms', 'industrial_form_definitions', row.id, `${name} signs automatically with an EHS Director's saved signature in 1.0. It doesn't in 2.0 until the mapping file lists it in autoSignatures.`)
+    } else if (!user) {
+      problem('forms', 'industrial_form_definitions', row.id, `${name}: the EHS Director whose signature it signs with in 1.0 has no 2.0 login, so it doesn't sign automatically in 2.0.`)
+    } else {
+      sql.push(
+        `update public.forge_form_templates set auto_signature = jsonb_build_object('user_id', (${user})::text, 'enabled_at', ${lit(setting.enabledAt)}, 'include_supervisor', ${lit(setting.includeSupervisor)}) where id = ${lit(form.id)};`
+      )
+      link('industrial_form_definitions', row, 'forge_form_templates.auto_signature', form.id, { untimed: true })
+      problem('forms', 'industrial_form_definitions', row.id, `${name} signs automatically in 2.0 as in 1.0 (autoSignatures), once its EHS Director has a saved signature and signs for the whole company.`)
+    }
   }
 
   const submissionIds = new Map(target.links.filter(row => row.source_table === 'industrial_form_submissions').map(row => [row.source_id, row.target_id]))

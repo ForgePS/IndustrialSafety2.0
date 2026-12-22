@@ -114,6 +114,7 @@ If PRM never used the form in 1.0, skip steps 2 to 5 and create it in 2.0 from [
   "oshaUnplaced": { "pending": "skip", "recordable": "skip", "notRecordable": "skip" },
   "scanUnplaced": "wait",
   "scanForms": { "<1.0 QR id>": "<1.0 form id>" },
+  "autoSignatures": ["<1.0 form id>"],
   "scanEmployeeReturnToService": false,
   "equipmentTypes": { "Forklift": "forklift", "Pump": "equipment" }
 }
@@ -126,6 +127,8 @@ If PRM never used the form in 1.0, skip steps 2 to 5 and create it in 2.0 from [
   - `wait`: not copied. Plan and verify print it under *NEEDS A DECISION*, and `switch --module scan` is refused. Copying what it points at first, then `apply` again, copies it.
   - `leave`: not copied, with a note. Its sticker stops working when scan is switched.
   - `location`: copied as a scan-menu QR on the location of its site (the QR's, or its target's), with a note. Its sticker then opens that location's menu: report an issue and history, but not the equipment's own actions.
+- **autoSignatures** (optional): 1.0 form ids whose automatic EHS Director signature (1.0's "auto-apply my signature") is turned on in 2.0 too, for the same director's 2.0 login. 1.0 trusted that setting only when its audit log showed the director turning it on, and the copy can't read 1.0's audit log, so the company confirms each form here. A form that signs automatically in 1.0 and isn't listed gets a note and waits for signatures in 2.0. People's 1.0 saved signatures (PNG or JPEG) are copied to their 2.0 login either way; 2.0 signs with the director's only while they hold forms.sign_director for the whole company.
+- **scanForms** (optional): puts a sticker on a form, by 1.0 QR id and 1.0 form id, when what it opens in 1.0 has no place in 2.0 (a document, the emergency text sign-up). In 2.0 it opens that form for anyone who enters an employee number. This is the company's decision, because the sticker then does something else than in 1.0.
 - **scanForms** (optional): puts a sticker on a form, by 1.0 QR id and 1.0 form id, when what it opens in 1.0 has no place in 2.0 (a document). In 2.0 it opens that form for anyone who enters an employee number. This is the company's decision, because the sticker then does something else than in 1.0.
 
   This is the company's decision. Inactive and lost QRs 2.0 has no place for are only noted, under `wait` and `leave`.

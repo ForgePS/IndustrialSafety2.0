@@ -1017,6 +1017,8 @@ export type MappingFile = {
   scanUnplaced?: string
   /** 1.0 QR id → the 1.0 form its sticker opens in 2.0, for a sticker whose own 1.0 page has no place in 2.0. */
   scanForms?: Record<string, string>
+  /** 1.0 form ids whose automatic EHS Director signature (autoEhsSignature) is turned on in 2.0 too. */
+  autoSignatures?: string[]
   /** 1.0 let any employee who entered their number return equipment to service. 2.0 makes that a QR setting, off by default. */
   scanEmployeeReturnToService?: boolean
   /**
@@ -1088,6 +1090,7 @@ export const checkMapping = (mapping: MappingFile, known: { locationIds: string[
   }
 
   if (mapping.scanForms !== undefined && !record(mapping.scanForms)) problems.push('scanForms: must be an object such as { "<1.0 QR id>": "<1.0 form id>" }.')
+  if (mapping.autoSignatures !== undefined && !(Array.isArray(mapping.autoSignatures) && mapping.autoSignatures.every(id => typeof id === 'string'))) problems.push('autoSignatures: must be a list of 1.0 form ids.')
 
   if (mapping.scanEmployeeReturnToService !== undefined && typeof mapping.scanEmployeeReturnToService !== 'boolean') {
     problems.push('scanEmployeeReturnToService: must be true or false.')
@@ -2345,6 +2348,39 @@ export const scanEffectiveTarget = (row: Row): { type: string; id: string } => {
   if (form && (!loto || type === 'FORM')) return { type: 'FORM', id: form }
 
   return loto ? { type: 'LOTO_PROCEDURE', id: loto } : { type, id: '' }
+}
+
+// ---------------------------------------------------------------------------
+// Automatic EHS Director signature (1.0's autoEhsSignature form setting) and saved signatures
+// ---------------------------------------------------------------------------
+
+/** A 1.0 form's autoEhsSignature setting (in its source payload), or null. As 1.0's autoEhsSignatureSetting. */
+export const autoEhsSignature = (sourcePayload: unknown): { userId: string; enabledAt: string; includeSupervisor: boolean } | null => {
+  const raw = unwrapPayload(sourcePayload).autoEhsSignature
+
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null
+
+  const setting = raw as Row
+  const userId = text(setting.userId)
+  const enabledAt = text(setting.enabledAt)
+
+  return /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(userId) && enabledAt ? { userId, enabledAt, includeSupervisor: setting.includeSupervisor === true } : null
+}
+
+export const SAVED_SIGNATURE_MAX = 300_000
+
+/**
+ * A 1.0 person's saved signature (signature_url, else signatureUrl in their payload, as 1.0 reads it), when 2.0 can
+ * keep it: a PNG or JPEG data URL of at most 300,000 characters. Otherwise why not (null when they have none).
+ */
+export const savedSignatureImage = (person: Row): { image: string } | { reason: string } | null => {
+  const value = text(person.signature_url) || text(unwrapPayload(person.source_payload).signatureUrl)
+
+  if (!value) return null
+  if (!/^data:image\/(png|jpeg);base64,[A-Za-z0-9+/=]+$/.test(value)) return { reason: "their 1.0 saved signature isn't a PNG or JPEG image kept in the record" }
+  if (value.length > SAVED_SIGNATURE_MAX) return { reason: 'their 1.0 saved signature is larger than 2.0 keeps' }
+
+  return { image: value }
 }
 
 /** 1.0's QR target for a safety supply request station (industrial-supply-request-qr.service.ts). */

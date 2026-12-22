@@ -236,6 +236,8 @@ test('roles: a draft suggestion, and the mapping file is checked', () => {
 
   // Where OSHA cases nothing places go: skip, a 2.0 location, or a 1.0 site.
   assert.deepEqual(map.checkMapping({ ...good, oshaUnplaced: { pending: 'skip', recordable: 'site:site-1', notRecordable: 'loc-1' } }, known), [])
+  assert.deepEqual(map.checkMapping({ ...good, autoSignatures: ['form-1'] }, known), [])
+  assert.deepEqual(map.checkMapping({ ...good, autoSignatures: 'form-1' }, known), ['autoSignatures: must be a list of 1.0 form ids.'])
   assert.deepEqual(map.checkMapping({ ...good, oshaUnplaced: { pending: 'site-1' } }, known), [], 'a bare 1.0 site id')
   assert.deepEqual(map.checkMapping({ ...good, oshaUnplaced: { pending: 'loc-9', voided: 'skip' } }, known), [
     'oshaUnplaced: "pending" is "loc-9", which is neither "skip", a location of this 2.0 company nor a site of this 1.0 company.',
@@ -1132,6 +1134,23 @@ test('scan: what a 1.0 QR points at, and a supply request station as 2.0 keeps o
   assert.match(open.notes[0], /photos/)
 })
 
+test("autoEhsSignature reads 1.0's form setting; savedSignatureImage reads a person's saved signature", () => {
+  const user = '019ffacf-684d-7531-9624-117246bbcf58'
+
+  assert.deepEqual(map.autoEhsSignature(JSON.stringify({ autoEhsSignature: { userId: user, enabledAt: '2026-12-09T13:22:36.305Z', includeSupervisor: true } })), {
+    userId: user,
+    enabledAt: '2026-12-09T13:22:36.305Z',
+    includeSupervisor: true
+  })
+  assert.equal(map.autoEhsSignature({ autoEhsSignature: { userId: 'nobody', enabledAt: 'x' } }), null)
+  assert.equal(map.autoEhsSignature({ autoEhsSignature: { userId: user } }), null)
+  assert.equal(map.autoEhsSignature({}), null)
+
+  assert.deepEqual(map.savedSignatureImage({ signature_url: 'data:image/jpeg;base64,/9j/AA==' }), { image: 'data:image/jpeg;base64,/9j/AA==' })
+  assert.deepEqual(map.savedSignatureImage({ signature_url: null, source_payload: { signatureUrl: 'data:image/png;base64,iVBO' } }), { image: 'data:image/png;base64,iVBO' })
+  assert.match(map.savedSignatureImage({ signature_url: 'https://example.test/sig.png' }).reason, /isn't a PNG or JPEG image/)
+  assert.match(map.savedSignatureImage({ signature_url: 'data:image/png;base64,' + 'A'.repeat(300000) }).reason, /larger than 2\.0 keeps/)
+  assert.equal(map.savedSignatureImage({ signature_url: '' }), null)
 // ---- calendar (port slice 31c) --------------------------------------------------------------------------------------
 
 const TZ = 'America/Chicago'

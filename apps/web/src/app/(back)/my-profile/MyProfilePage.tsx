@@ -11,6 +11,7 @@ import { isCognitoMode } from '@/lib/platform/cognito'
 import { getUserProfile } from './server'
 import PersonalInformation from './PersonalInformation'
 import Password from './Password'
+import MySignature from './MySignature'
 
 type UserData = {
   id: string
@@ -52,6 +53,7 @@ const ManagedIn1x = async () => {
         </dt>
         <dd data-testid='profile-email'>{user?.email || ''}</dd>
       </dl>
+      <MySignature />
       {platformOrigin ? (
         <a className='text-primary underline' href={platformOrigin}>
           <Trans i18nKey='packages-profile:open1x' />
@@ -100,6 +102,7 @@ const MyProfile = async () => {
         <PersonalInformation userData={userData} />
         <Password />
       </section>
+      <MySignature />
     </div>
   )
 }

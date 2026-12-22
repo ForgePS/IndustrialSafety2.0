@@ -44,7 +44,7 @@ const PRINT_CSS = `@page { size: letter landscape; margin: 0.4in; }
   * { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
 }`
 
-const METHOD_LABELS: Record<string, string> = { kiosk: 'Employee kiosk', imported: 'Forge 1.0', in_app: 'In the app', remote_link: 'By link' }
+const METHOD_LABELS: Record<string, string> = { kiosk: 'Employee kiosk', imported: 'Forge 1.0', in_app: 'In the app', remote_link: 'By link', automatic: 'Automatic (EHS Director)' }
 
 const employmentLabel = (status: string) => {
   const words = status.replace(/_/g, ' ')
