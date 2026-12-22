@@ -309,8 +309,9 @@ How references are handled:
    approve, and one open revision per lineage. The 14 `nx02*` Playwright specs, plus
    `workflow-instance-first-load.spec.cjs`, run in CI's `browser-smoke` job, after its other
    Supabase-mode specs: `setup-nx02r-playwright.mjs` adds a second location, so the execution,
-   cross-tenant, observation and closed-record specs run last. The `nx02*-db` suites are not in CI;
-   they pass against a seeded Aurora-shaped database. The Field F4 tests
+   cross-tenant, observation and closed-record specs run last. The 14 `nx02*-db` suites run in the
+   same job right after them, because `nx02r-ai-scope-db` also adds that second location. The Field
+   F4 tests
    (`field-f4-safety-db.cjs`, `field-f4-safety.spec.cjs`) use the same helper for their JSA fixture
    instead of the lifecycle bypass, and authorize the run before it goes active.
 6. **Not verified in this sprint:**
