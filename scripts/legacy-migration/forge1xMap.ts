@@ -4646,3 +4646,250 @@ export const inspectionSnapshot = (row: Row) => {
     source_payload: { ...rest, ...(signature ? { signature: text(signature).startsWith('typed:') ? signature : 'drawn, copied as evidence' } : {}), ...(Array.isArray(items) ? { items: items.map(strip) } : {}) }
   }
 }
+
+// ---------------------------------------------------------------------------
+// Observations and the risk register (port slice 35b)
+// ---------------------------------------------------------------------------
+
+/**
+ * 1.0's risk register has no table of its own: "Add risk" saves an observation with a title, an owner and empty
+ * details, and no observation type. Those rows become 2.0 risks; every other row is an observation.
+ */
+export const isRiskRegisterRow = (row: Row, payload: Row) =>
+  !text(payload.observationType) && !text(row.observation_type) && ('details' in payload || 'ownerName' in payload) && !text(payload.description)
+
+const OBSERVATION_TYPE_ALIASES: Record<string, string> = { SAFE: 'SAFE_BEHAVIOR', UNSAFE: 'UNSAFE_BEHAVIOR', POSITIVE: 'GOOD_CATCH' }
+const OBSERVATION_TYPES_1X = ['SAFE_BEHAVIOR', 'UNSAFE_BEHAVIOR', 'UNSAFE_CONDITION', 'HAZARD', 'NEAR_MISS', 'GOOD_CATCH', 'ENVIRONMENTAL']
+
+/** 1.0's observation type as 1.0 reads it (its aliases, spaces and dashes), or ''. */
+export const observationType1x = (raw: unknown) => {
+  const key = text(raw).toUpperCase().replace(/[\s/-]+/g, '_')
+  const mapped = OBSERVATION_TYPE_ALIASES[key] || key
+
+  return OBSERVATION_TYPES_1X.includes(mapped) ? mapped : key === 'GOOD_CATCH_POSITIVE_OBSERVATION' ? 'GOOD_CATCH' : ''
+}
+
+/** 2.0's four types: safe behavior and good catches are safe, near misses stay near misses, the rest are unsafe. */
+export const OBSERVATION_TYPE_2X: Record<string, string> = {
+  SAFE_BEHAVIOR: 'SAFE',
+  GOOD_CATCH: 'SAFE',
+  NEAR_MISS: 'NEAR_MISS',
+  UNSAFE_BEHAVIOR: 'UNSAFE',
+  UNSAFE_CONDITION: 'UNSAFE',
+  HAZARD: 'UNSAFE',
+  ENVIRONMENTAL: 'UNSAFE'
+}
+
+/** 2.0's core observation categories, by the 1.0 words that mean them. */
+const OBSERVATION_CATEGORY_WORDS: Record<string, string> = {
+  ppe: 'ppe',
+  'personal protective equipment': 'ppe',
+  housekeeping: 'housekeeping',
+  environmental: 'environmental',
+  'environmental / housekeeping': 'housekeeping',
+  'process safety': 'process_safety',
+  'unsafe act': 'unsafe_act',
+  'unsafe behavior': 'unsafe_act',
+  'unsafe condition': 'unsafe_condition',
+  'near miss': 'near_miss',
+  'positive recognition': 'positive_recognition',
+  other: 'other'
+}
+const OBSERVATION_CATEGORY_BY_TYPE: Record<string, string> = {
+  UNSAFE_BEHAVIOR: 'unsafe_act',
+  UNSAFE_CONDITION: 'unsafe_condition',
+  HAZARD: 'unsafe_condition',
+  NEAR_MISS: 'near_miss',
+  SAFE_BEHAVIOR: 'positive_recognition',
+  GOOD_CATCH: 'positive_recognition',
+  ENVIRONMENTAL: 'environmental'
+}
+
+/**
+ * 2.0's category for a 1.0 observation: the one its 1.0 category names (PPE, Housekeeping, ...), else the one its type
+ * means. `kept`: 1.0's own word when 2.0 has no category of that name (Ergonomics, LOTO, ...), kept on the record.
+ */
+export const observationCategory = (category: unknown, type1x: string) => {
+  const word = cleanName(category)
+  const named = OBSERVATION_CATEGORY_WORDS[nameKey(word)]
+
+  return { key: named || OBSERVATION_CATEGORY_BY_TYPE[type1x] || 'other', kept: word && !named ? word : null }
+}
+
+/** 1.0's risk levels are 2.0's risk bands (2.0 says moderate for medium). */
+export const observationRiskBand = (raw: unknown) => {
+  const key = text(raw).toLowerCase()
+  const level = key === 'moderate' ? 'medium' : key === 'severe' || key === 'extreme' ? 'critical' : key
+
+  return ({ low: 'low', medium: 'moderate', high: 'high', critical: 'critical' } as Record<string, string>)[level] || null
+}
+
+const OBSERVATION_STATUS_1X: Record<string, string> = { ACTIVE: 'OPEN', AT_RISK: 'OPEN', NEW: 'OPEN', INPROGRESS: 'IN_PROGRESS', COMPLETED: 'CLOSED', RESOLVED: 'CLOSED' }
+
+/** 1.0's status as 1.0 reads it: OPEN, IN_PROGRESS, CLOSED or ARCHIVED (anything else is open). */
+export const observationStatus1x = (raw: unknown) => {
+  const key = text(raw).toUpperCase().replace(/[\s-]+/g, '_')
+  const mapped = OBSERVATION_STATUS_1X[key] || key
+
+  return ['OPEN', 'IN_PROGRESS', 'CLOSED', 'ARCHIVED'].includes(mapped) ? mapped : 'OPEN'
+}
+
+const COACHED: Record<string, string> = { yes: 'Yes', no: 'No', na: 'N/A' }
+
+/** 1.0's follow-up (the supervisor's close-out) as 2.0's closure summary, and what it keeps of it. */
+export const observationFollowUp = (raw: unknown) => {
+  const followUp = record(raw) || {}
+  const line = (label: string, value: unknown) => (text(value) ? `${label}: ${text(value)}` : null)
+  const rootCause = text(followUp.rootCause)
+  const lines = [
+    line('Root cause', rootCause),
+    line('Root cause detail', followUp.rootCauseDetail),
+    line('Corrective action', followUp.correctiveAction),
+    line('Preventive action', followUp.preventiveAction),
+    line('Employee coached', COACHED[text(followUp.employeeCoached).toLowerCase()]),
+    line('Notes', followUp.notes),
+    line('Completed by', followUp.completedByName),
+    line('Completed', followUp.completedDate)
+  ].filter(Boolean)
+  const signature = text(followUp.signatureDataUrl)
+
+  return {
+    summary: lines.length ? lines.join('\n').slice(0, 8000) : null,
+    completedAt: text(followUp.completedAt) || null,
+    completedByName: cleanName(followUp.completedByName) || null,
+    completedVia: text(followUp.completedVia) || null,
+    afterPhotos: Array.isArray(followUp.afterPhotos) ? followUp.afterPhotos : [],
+    signature: signature.startsWith('data:image/') ? signature : null
+  }
+}
+
+/** The people 1.0 named on an observation, and whether each was at fault (1.0: unsafe behavior means yes). */
+export const observedPeople = (raw: unknown, type1x: string) =>
+  (Array.isArray(raw) ? raw : [])
+    .map(item => {
+      const person = record(item) || { name: item }
+      const name = cleanName(person.name || person.displayName)
+
+      if (!name && !text(person.personnelId)) return null
+      const atFault = type1x === 'SAFE_BEHAVIOR' || type1x === 'GOOD_CATCH' ? false : typeof person.atFault === 'boolean' ? person.atFault : type1x === 'UNSAFE_BEHAVIOR'
+
+      return { name: name || null, personnelId: text(person.personnelId) || null, atFault }
+    })
+    .filter((person): person is { name: string | null; personnelId: string | null; atFault: boolean } => Boolean(person))
+
+/**
+ * A 1.0 observation as 2.0's. Deleted ones (archived in 1.0) aren't copied. 1.0's ARCHIVED status (closed and put
+ * away) is closed and archived. Open is submitted, in progress is action required.
+ */
+export const mapObservation = (row: Row, timeZone: string) => {
+  const payload = unwrapPayload(row.source_payload)
+
+  if (row.archived_at) return { skip: 'deleted in 1.0' }
+  const notes: string[] = []
+  const rawType = text(payload.observationType) || text(row.observation_type)
+  const type1x = observationType1x(rawType)
+
+  if (!type1x) notes.push(rawType ? `1.0's type "${rawType}" isn't one 2.0 has; it is copied as unsafe.` : '1.0 kept no type for it; it is copied as unsafe.')
+  const status1x = observationStatus1x(payload.status || row.status)
+  const followUp = observationFollowUp(payload.followUp)
+  const category = observationCategory(payload.category, type1x)
+  const band = observationRiskBand(payload.riskLevel)
+
+  if (text(payload.riskLevel) && !band) notes.push(`1.0's risk level "${text(payload.riskLevel)}" isn't one 2.0 has; it is copied without one.`)
+  const observedRaw = text(payload.observedAt) || text(row.observed_at)
+  const observed = observedRaw && /[zZ]|[+-]\d{2}:?\d{2}$/.test(observedRaw) ? isoOf(observedRaw) : observedRaw ? toInstant(parseDateTime(observedRaw), timeZone) : null
+  const closed = status1x === 'CLOSED' || status1x === 'ARCHIVED'
+  const closedAt = closed ? isoOf(followUp.completedAt || text(payload.closedAt) || row.updated_at) : null
+  const title = cleanName(row.title) || cleanName(payload.title) || [category.kept, cleanName(payload.description).split('\n')[0]].filter(Boolean).join(': ') || 'Observation'
+  const people = observedPeople(payload.peopleObserved, type1x)
+  const photos = Array.isArray(payload.photos) ? payload.photos : []
+
+  return {
+    year: Number((observed || isoOf(row.created_at) || '').slice(0, 4)),
+    observation: {
+      status: closed ? 'closed' : status1x === 'IN_PROGRESS' ? 'action_required' : 'submitted',
+      observation_type: OBSERVATION_TYPE_2X[type1x] || 'UNSAFE',
+      category_key: category.key,
+      work_area: cleanName(payload.area) || null,
+      title: title.slice(0, 500),
+      description: text(payload.description) || title,
+      occurred_at: observed || isoOf(row.created_at),
+      submitted_at: isoOf(row.created_at),
+      reporting_mode: payload.anonymous === true ? 'anonymous' : 'named',
+      immediate_action: text(payload.immediateActions) || null,
+      initial_risk_band_key: band,
+      closure_summary: closed ? followUp.summary || 'Closed in Forge 1.0.' : followUp.summary,
+      closed_at: closedAt,
+      archived_at: status1x === 'ARCHIVED' ? isoOf(row.updated_at) : null,
+      created_at: isoOf(row.created_at),
+      updated_at: isoOf(row.updated_at || row.created_at)
+    },
+    anonymous: payload.anonymous === true,
+    reporterUserId: text(payload.createdByUserId) || null,
+    reporterPersonnelId: text(row.observer_personnel_id) || text(payload.reportedByPersonnelId) || text(payload.observerPersonnelId) || null,
+    assigneePersonnelId: text(payload.assignedToPersonnelId) || null,
+    custom: {
+      source: 'forge_1x',
+      ...(type1x ? { type_in_1x: type1x } : {}),
+      ...(category.kept ? { category_in_1x: category.kept } : {}),
+      ...(payload.anonymous === true ? {} : cleanName(payload.reportedBy) ? { reported_by_name: cleanName(payload.reportedBy) } : {}),
+      ...(cleanName(payload.assignedToName) ? { assigned_to_name: cleanName(payload.assignedToName) } : {}),
+      ...(people.length ? { people_observed: people.map(person => ({ name: person.name, at_fault: person.atFault })) } : {}),
+      ...(cleanName(payload.siteName || payload.location) ? { place_in_1x: cleanName(payload.siteName || payload.location) } : {}),
+      ...(followUp.completedByName ? { follow_up_by: followUp.completedByName } : {}),
+      ...(followUp.completedVia ? { follow_up_via: followUp.completedVia } : {})
+    },
+    people,
+    photos,
+    afterPhotos: followUp.afterPhotos,
+    signature: followUp.signature,
+    signer: followUp.completedByName,
+    notes
+  }
+}
+
+/** A 1.0 risk register row as a 2.0 risk. Open is active; closed keeps its date; a draft stays a draft. */
+export const mapRisk = (row: Row) => {
+  const payload = unwrapPayload(row.source_payload)
+
+  if (row.archived_at) return { skip: 'deleted in 1.0' }
+  const status = text(payload.status || row.status).toUpperCase()
+  const closed = ['CLOSED', 'COMPLETED', 'RESOLVED', 'ARCHIVED'].includes(status)
+  const title = cleanName(row.title) || cleanName(payload.title) || 'Risk'
+  const details = record(payload.details)
+  const described = details ? Object.entries(details).filter(([, value]) => text(value)).map(([key, value]) => `${key}: ${text(value)}`) : []
+
+  return {
+    year: Number((isoOf(row.created_at) || '').slice(0, 4)),
+    risk: {
+      title: title.slice(0, 500),
+      description: described.length ? described.join('\n') : title,
+      status: closed ? 'closed' : status === 'DRAFT' ? 'draft' : 'active',
+      source_type: 'forge_1x',
+      source_reference: 'Risk register in Forge 1.0',
+      closed_at: closed ? isoOf(row.updated_at) : null,
+      closure_summary: closed ? 'Closed in Forge 1.0.' : null,
+      created_at: isoOf(row.created_at),
+      updated_at: isoOf(row.updated_at || row.created_at)
+    },
+    ownerName: cleanName(payload.ownerName) || null
+  }
+}
+
+/** The 1.0 observation a link keeps: without its photos and signature (copied as evidence) or follow-up link hashes. */
+export const observationSnapshot = (row: Row) => {
+  const payload = unwrapPayload(row.source_payload)
+  const { photos, followUp, followUpTokens: _tokens, ...rest } = payload
+  const follow = record(followUp)
+  const count = (list: unknown) => (Array.isArray(list) && list.length ? `${list.length} photo(s), copied as evidence` : undefined)
+  const { afterPhotos, signatureDataUrl, ...followRest } = follow || {}
+
+  return {
+    ...row,
+    source_payload: {
+      ...rest,
+      ...(count(photos) ? { photos: count(photos) } : {}),
+      ...(follow ? { followUp: { ...followRest, ...(count(afterPhotos) ? { afterPhotos: count(afterPhotos) } : {}), ...(text(signatureDataUrl) ? { signatureDataUrl: 'drawn, copied as evidence' } : {}) } } : {})
+    }
+  }
+}

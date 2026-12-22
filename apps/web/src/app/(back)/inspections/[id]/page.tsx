@@ -19,6 +19,7 @@ import { requireTenantPermission } from '@/lib/forgeTenantAuth'
 import { loadScanInspectionOrigin } from '@/lib/forgeScanInspections'
 import { scanInspectionOriginLabel } from '@/lib/forgeScanInspectionRules'
 import ForgeAiContextButton from '@/components/forge-ai/ForgeAiContextButton'
+import FromForge1xCard from '@/components/workflow/FromForge1xCard'
 import RecordEvidencePanel from '@/components/workflow/RecordEvidencePanel'
 import RecordLabelButton, { pageLink } from '@/components/printing/RecordLabelButton'
 import { INSPECTION_DEFAULTS, inspectionLabel } from '@/lib/forgeModuleLabels'
@@ -75,14 +76,6 @@ const InspectionDetailPage = async ({ params }: { params: Promise<{ id: string }
   const evidence = await listRecordEvidence({ organizationId, resourceType: 'inspection', resourceId: inspection.id })
   const canUploadEvidence = context.access.effective.some(item => item.permissionKey === 'records.evidence.upload' && item.allowed)
 
-  const fromForge1x: [string, string][] = inspection.custom_data?.source === 'forge_1x'
-    ? ([
-        ['Title in Forge 1.0', inspection.custom_data.title_in_1x],
-        ['Performed by', inspection.custom_data.performed_by_name],
-        ['Signed by', inspection.custom_data.signed_by_name],
-        ['Responsible for findings', inspection.custom_data.responsible_name]
-      ].filter(([, value]) => typeof value === 'string' && value) as [string, string][])
-    : []
 
   const permissionByKey = new Map(
     context.access.effective
@@ -254,24 +247,16 @@ const InspectionDetailPage = async ({ params }: { params: Promise<{ id: string }
 
       <RecordEvidencePanel resourceType='inspection' resourceId={inspection.id} evidence={evidence} canUpload={canUploadEvidence} />
 
-      {fromForge1x.length ? (
-        <Card data-testid='inspection-forge-1x'>
-          <CardHeader>
-            <CardTitle>From Forge 1.0</CardTitle>
-            <CardDescription>This inspection was copied from Forge 1.0, which recorded these names.</CardDescription>
-          </CardHeader>
-          <CardContent>
-            <dl className='grid gap-2 text-sm sm:grid-cols-2'>
-              {fromForge1x.map(([label, value]) => (
-                <div key={label}>
-                  <dt className='text-textSecondary'>{label}</dt>
-                  <dd className='font-medium'>{value}</dd>
-                </div>
-              ))}
-            </dl>
-          </CardContent>
-        </Card>
-      ) : null}
+      <FromForge1xCard
+        testId='inspection-forge-1x'
+        customData={inspection.custom_data}
+        fields={[
+          ['Title in Forge 1.0', inspection.custom_data?.title_in_1x],
+          ['Performed by', inspection.custom_data?.performed_by_name],
+          ['Signed by', inspection.custom_data?.signed_by_name],
+          ['Responsible for findings', inspection.custom_data?.responsible_name]
+        ]}
+      />
 
       <InspectionWorkflowActions
         inspectionId={inspection.id}

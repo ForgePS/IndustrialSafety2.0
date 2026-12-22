@@ -1531,3 +1531,100 @@ test('inspections: answers, findings for each "no", status, result, dates and si
   assert.equal(map.inspectionAnswer('n/a'), 'na')
   assert.equal(map.firestoreValue({ type: 'timestamp', value: 'x' }), 'x')
 })
+
+test('observations: types, categories, risk bands, statuses and the risk register rows', () => {
+  assert.equal(map.observationType1x('Good catch'), 'GOOD_CATCH')
+  assert.equal(map.observationType1x('unsafe'), 'UNSAFE_BEHAVIOR')
+  assert.equal(map.observationType1x('Unsafe condition'), 'UNSAFE_CONDITION')
+  assert.equal(map.observationType1x('Weird'), '')
+  assert.deepEqual(['SAFE_BEHAVIOR', 'GOOD_CATCH', 'NEAR_MISS', 'HAZARD', 'ENVIRONMENTAL'].map(type => map.OBSERVATION_TYPE_2X[type]), ['SAFE', 'SAFE', 'NEAR_MISS', 'UNSAFE', 'UNSAFE'])
+  assert.deepEqual(map.observationCategory('PPE', 'UNSAFE_BEHAVIOR'), { key: 'ppe', kept: null })
+  assert.deepEqual(map.observationCategory('Ergonomics', 'UNSAFE_BEHAVIOR'), { key: 'unsafe_act', kept: 'Ergonomics' })
+  assert.deepEqual(map.observationCategory('', 'GOOD_CATCH'), { key: 'positive_recognition', kept: null })
+  assert.deepEqual(['low', 'Medium', 'moderate', 'high', 'severe', 'none'].map(map.observationRiskBand), ['low', 'moderate', 'moderate', 'high', 'critical', null])
+  assert.deepEqual(['ACTIVE', 'In progress', 'resolved', 'ARCHIVED', 'odd'].map(map.observationStatus1x), ['OPEN', 'IN_PROGRESS', 'CLOSED', 'ARCHIVED', 'OPEN'])
+  assert.equal(map.isRiskRegisterRow({}, { title: 'Silo entry', status: 'OPEN', ownerName: 'Pat', details: {} }), true)
+  assert.equal(map.isRiskRegisterRow({}, { observationType: 'HAZARD', details: {} }), false)
+  assert.equal(map.isRiskRegisterRow({ observation_type: 'HAZARD' }, {}), false)
+  assert.equal(map.isRiskRegisterRow({}, { description: 'Spill', category: 'Chemical' }), false)
+})
+
+test('observations: a closed one with its follow-up, people, photos and an anonymous report', () => {
+  const closed = map.mapObservation(
+    {
+      id: 'o1',
+      title: 'Unsafe behavior · Lifting: Twisting while lifting',
+      status: 'CLOSED',
+      observer_personnel_id: 'p1',
+      created_at: '2025-07-01T15:00:00Z',
+      updated_at: '2025-07-03T15:00:00Z',
+      source_payload: {
+        observationType: 'UNSAFE_BEHAVIOR',
+        category: 'Lifting',
+        description: 'Twisting while lifting\nbags at the dock',
+        riskLevel: 'high',
+        observedAt: '2025-07-01T09:30',
+        area: 'Dock 2',
+        immediateActions: 'Stopped the job',
+        reportedBy: 'Dana Ray',
+        createdByUserId: 'u1',
+        assignedToPersonnelId: 'p2',
+        assignedToName: 'Sam Ortiz',
+        peopleObserved: [{ name: 'Jo Who', personnelId: null }, { name: 'Kim Diaz', atFault: false }],
+        photos: [{ dataUrl: 'data:image/png;base64,AAAA' }],
+        followUp: { rootCause: 'Procedure not followed', correctiveAction: 'Retrained', employeeCoached: 'yes', completedByName: 'Sam Ortiz', completedDate: '2025-07-03', completedAt: '2025-07-03T14:00:00Z', completedVia: 'link', afterPhotos: [{ dataUrl: 'x' }], signatureDataUrl: 'data:image/png;base64,BBBB' },
+        followUpTokens: [{ hash: 'SECRETHASH' }]
+      }
+    },
+    'America/Chicago'
+  )
+
+  assert.equal(closed.observation.status, 'closed')
+  assert.equal(closed.observation.observation_type, 'UNSAFE')
+  assert.equal(closed.observation.category_key, 'unsafe_act')
+  assert.equal(closed.observation.initial_risk_band_key, 'high')
+  assert.equal(closed.observation.occurred_at, '2025-07-01T14:30:00.000Z', "a time without a zone is the company's")
+  assert.equal(closed.observation.closed_at, '2025-07-03T14:00:00.000Z')
+  assert.equal(closed.observation.description, 'Twisting while lifting\nbags at the dock')
+  assert.equal(closed.observation.closure_summary, 'Root cause: Procedure not followed\nCorrective action: Retrained\nEmployee coached: Yes\nCompleted by: Sam Ortiz\nCompleted: 2025-07-03')
+  assert.equal(closed.observation.reporting_mode, 'named')
+  assert.deepEqual([closed.reporterUserId, closed.reporterPersonnelId, closed.assigneePersonnelId], ['u1', 'p1', 'p2'])
+  assert.deepEqual(closed.custom, { source: 'forge_1x', type_in_1x: 'UNSAFE_BEHAVIOR', category_in_1x: 'Lifting', reported_by_name: 'Dana Ray', assigned_to_name: 'Sam Ortiz', people_observed: [{ name: 'Jo Who', at_fault: true }, { name: 'Kim Diaz', at_fault: false }], follow_up_by: 'Sam Ortiz', follow_up_via: 'link' })
+  assert.equal(closed.photos.length, 1)
+  assert.equal(closed.afterPhotos.length, 1)
+  assert.match(closed.signature, /^data:image\/png/)
+  assert.equal(closed.year, 2025)
+
+  const snapshot = JSON.stringify(map.observationSnapshot({ id: 'o1', source_payload: { photos: [{ dataUrl: 'data:image/png;base64,AAAA' }], followUp: { signatureDataUrl: 'data:image/png;base64,BBBB', afterPhotos: [{ dataUrl: 'x' }], notes: 'kept' }, followUpTokens: [{ hash: 'SECRETHASH' }] } }))
+
+  assert.doesNotMatch(snapshot, /SECRETHASH|base64/)
+  assert.match(snapshot, /kept/)
+
+  const anonymous = map.mapObservation({ id: 'o2', status: 'OPEN', created_at: '2025-08-01T15:00:00Z', updated_at: '2025-08-01T15:00:00Z', source_payload: JSON.stringify({ observationType: 'Good catch', description: 'Caught a frayed sling', anonymous: true, reportedBy: 'Hidden Name', createdByUserId: 'u9' }) }, 'America/Chicago')
+
+  assert.equal(anonymous.observation.status, 'submitted')
+  assert.equal(anonymous.observation.observation_type, 'SAFE')
+  assert.equal(anonymous.observation.reporting_mode, 'anonymous')
+  assert.equal(anonymous.observation.title, 'Caught a frayed sling')
+  assert.equal(anonymous.observation.closure_summary, null)
+  assert.equal(anonymous.custom.reported_by_name, undefined, "an anonymous report doesn't name its reporter")
+
+  assert.equal(map.mapObservation({ id: 'o3', status: 'IN_PROGRESS', created_at: '2025-08-01T15:00:00Z', source_payload: { observationType: 'Odd', riskLevel: 'scary' } }, 'UTC').observation.status, 'action_required')
+  assert.deepEqual(map.mapObservation({ id: 'o3', status: 'IN_PROGRESS', created_at: '2025-08-01T15:00:00Z', source_payload: { observationType: 'Odd', riskLevel: 'scary' } }, 'UTC').notes, [`1.0's type "Odd" isn't one 2.0 has; it is copied as unsafe.`, `1.0's risk level "scary" isn't one 2.0 has; it is copied without one.`])
+  const archived = map.mapObservation({ id: 'o4', status: 'ARCHIVED', created_at: '2025-08-01T15:00:00Z', updated_at: '2025-08-09T15:00:00Z', source_payload: { observationType: 'HAZARD', description: 'x' } }, 'UTC')
+
+  assert.deepEqual([archived.observation.status, archived.observation.archived_at, archived.observation.closure_summary], ['closed', '2025-08-09T15:00:00.000Z', 'Closed in Forge 1.0.'])
+  assert.deepEqual(map.mapObservation({ id: 'o5', archived_at: '2025-08-01T00:00:00Z', source_payload: {} }, 'UTC'), { skip: 'deleted in 1.0' })
+})
+
+test('risk register rows become risks', () => {
+  const open = map.mapRisk({ id: 'r1', title: 'Silo entry', status: 'OPEN', created_at: '2024-03-01T12:00:00Z', updated_at: '2024-03-02T12:00:00Z', source_payload: { title: 'Silo entry', status: 'OPEN', ownerName: 'Pat  Lee', details: {} } })
+
+  assert.deepEqual(open.risk, { title: 'Silo entry', description: 'Silo entry', status: 'active', source_type: 'forge_1x', source_reference: 'Risk register in Forge 1.0', closed_at: null, closure_summary: null, created_at: '2024-03-01T12:00:00.000Z', updated_at: '2024-03-02T12:00:00.000Z' })
+  assert.equal(open.ownerName, 'Pat Lee')
+  assert.equal(open.year, 2024)
+  const closed = map.mapRisk({ id: 'r2', title: 'Dust', status: 'CLOSED', created_at: '2024-03-01T12:00:00Z', updated_at: '2024-05-01T12:00:00Z', source_payload: { details: { control: 'Vacuum' } } })
+
+  assert.deepEqual([closed.risk.status, closed.risk.closed_at, closed.risk.description], ['closed', '2024-05-01T12:00:00.000Z', 'control: Vacuum'])
+  assert.deepEqual(map.mapRisk({ id: 'r3', archived_at: '2024-01-01', source_payload: {} }), { skip: 'deleted in 1.0' })
+})
