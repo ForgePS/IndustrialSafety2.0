@@ -36,8 +36,9 @@ files exist, then they assert 70 templates and 283 steps.
 ## Data model (migration summary)
 
 The schema is `apps/web/supabase/migrations/20270201100000_jsa_management_module.sql`, with the
-guard follow-up `20270201110000_jsa_lifecycle_guard_hardening.sql`. Both are idempotent, follow the
-portability guard and are translated for Aurora.
+guard follow-ups `20270201110000_jsa_lifecycle_guard_hardening.sql` and
+`20270202100000_jsa_activation_requires_approved.sql`. All are idempotent, follow the portability
+guard and are translated for Aurora.
 
 **New tables (18).** Every tenant table carries `organization_id`, and a tenant-reference guard
 trigger rejects any reference to another tenant's row.
@@ -70,7 +71,9 @@ trigger rejects any reference to another tenant's row.
 
 - Approved and active revisions are immutable. Changes go into a new revision through
   `forge_create_jsa_revision`.
-- Lifecycle gates on status changes.
+- Lifecycle gates on status changes. Each review stage must follow the previous one, and a
+  revision can become `active` only from `approved` (publish through `forge_activate_jsa_revision`;
+  a suspended revision is reinstated to `approved` first).
 - The briefing guard: an execution cannot start against a JSA that is not authorized for field use.
 - Append-only tables reject updates and deletes.
 
