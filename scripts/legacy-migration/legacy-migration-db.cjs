@@ -863,6 +863,46 @@ const seedWorkersComp = () =>
   `)
 
 /** The company's own form PDF, as 2.0's Workers' comp settings records an uploaded one. */
+// Inspections (port slice 35a): 1.0's own template (and one with no questions), a shared EHS audit template one
+// inspection used and one nobody did, the company's own EHS copy (2.0 already has one of that name). A completed
+// inspection on the forklift, started from the Mill floor sticker: a "no" with a photo and the corrective action 1.0 opened, a close-out
+// token, a drawn signature. One in progress on the shared template, signed by typing, by someone 2.0 doesn't have. One
+// from the Firebase import (a JSON string, a wrapped date, no checklist), one deleted, a fleet one, and a demo one.
+const INS = Object.fromEntries(['TPL', 'TPL_EMPTY', 'EHS_USED', 'EHS_UNUSED', 'EHS_OWN', 'DONE', 'OPEN', 'FIREBASE', 'DELETED', 'FLEET', 'DEMO'].map(key => [key, id()]))
+
+const seedInspections = () =>
+  source(`
+    insert into industrial_inspections (id, tenant_id, title, status, inspection_type, source_system, source_collection, source_payload, created_at, updated_at) values
+      (${q(INS.TPL)}, ${q(T)}, 'Weekly walk', 'TEMPLATE', 'TEMPLATE', 'FORGE', 'inspectionTemplates',
+       ${json({ isTemplate: true, title: 'Weekly walk', items: [{ id: 'guards', label: 'Guards in place', section: 'Equipment', required: true }, { id: 'exits', label: 'Exits clear', required: true }] })}, '2025-01-02 12:00+00', '2025-01-02 12:00+00'),
+      (${q(INS.TPL_EMPTY)}, ${q(T)}, 'Blank', 'TEMPLATE', 'TEMPLATE', 'FORGE', 'inspectionTemplates', ${json({ isTemplate: true, title: 'Blank', items: [] })}, '2025-01-02 12:00+00', '2025-01-02 12:00+00');
+    insert into platform_ehs_audit_templates (id, tenant_id, ownership_scope, name, status, template_json, created_at, updated_at) values
+      (${q(INS.EHS_USED)}, null, 'PLATFORM_GLOBAL', 'Shared yard audit ${RUN}', 'ACTIVE', ${json({ sections: [{ title: 'Yard', questions: [{ question: 'Trip hazards removed?' }] }] })}, '2025-01-01 12:00+00', '2025-01-01 12:00+00'),
+      (${q(INS.EHS_UNUSED)}, null, 'PLATFORM_GLOBAL', 'Shared unused ${RUN}', 'ACTIVE', ${json({ items: [{ label: 'Nobody asks this' }] })}, '2025-01-01 12:00+00', '2025-01-01 12:00+00'),
+      (${q(INS.EHS_OWN)}, ${q(T)}, 'TENANT_COPY', 'Forklift daily', 'ACTIVE', ${json({ items: [{ label: 'Horn works' }] })}, '2025-01-01 12:00+00', '2025-01-01 12:00+00');
+    insert into industrial_inspections (id, tenant_id, site_id, department_id, title, status, template_id, inspection_type, completed_at, source_system, source_payload, created_at, updated_at, archived_at) values
+      (${q(INS.DONE)}, ${q(T)}, ${q(SITE_MILL)}, ${q(DEPT_PACK)}, '25-08-04 Mill, Packaging', 'COMPLETED', ${q(INS.TPL)}, 'AREA', '2025-08-04 16:00+00', 'FORGE',
+       ${json({
+         title: '25-08-04 Mill, Packaging', inspectionDate: '2025-08-04', templateId: INS.TPL, templateName: 'Weekly walk',
+         performerPersonnelId: P_PAT, performerName: 'Pat Lee', responsiblePersonnelId: P_SAM, responsibleName: 'Sam Ortiz',
+         signature: REFUSAL_SIGNATURE, signatureName: 'Pat Lee', targetType: 'EQUIPMENT', targetId: EQ_LIFT, qrLinkId: QR_LOC, inspectionFrequency: 'WEEKLY',
+         closeoutToken: 'SECRETTOKEN',
+         items: [
+           { id: 'guards', label: 'Guards in place', section: 'Equipment', required: true, answer: 'NO', notes: 'Tail pulley guard off', photos: [{ id: 'g1', fileName: 'pulley.png', contentType: 'image/png', dataUrl: PNG_URL }], correctiveActionId: CA_INSPECTION, closeoutUrl: 'https://x/closeout/?token=SECRETTOKEN', closeoutToken: 'SECRETTOKEN' },
+           { id: 'exits', label: 'Exits clear', required: true, answer: 'YES' },
+           { id: 'lights', label: 'Lights working', required: false, answer: 'NA' }
+         ]
+       })}, '2025-08-04 14:00+00', '2025-08-04 16:00+00', null),
+      (${q(INS.OPEN)}, ${q(T)}, ${q(SITE_YARD)}, null, 'Yard audit', 'IN_PROGRESS', ${q(INS.EHS_USED)}, 'AREA', null, 'FORGE',
+       ${json({ inspectionDate: '2025-09-01', templateId: INS.EHS_USED, performerPersonnelId: id(), performerName: 'Visiting Auditor', signature: 'typed:Visiting Auditor', items: [{ id: 'trip', label: 'Trip hazards removed?', answer: 'YES' }] })},
+       '2025-09-01 14:00+00', '2025-09-01 15:00+00', null),
+      (${q(INS.FIREBASE)}, ${q(T)}, null, null, 'Old walk', 'completed', null, null, null, 'FIREBASE',
+       ${json(JSON.stringify({ title: 'Old walk', site: 'Main Mill', completedAt: { type: 'timestamp', value: '2024-05-02T03:30:00Z' }, _import: { disposition: 'TRANSFORM' } }))}, '2024-05-02 03:00+00', '2024-05-02 03:30+00', null),
+      (${q(INS.DELETED)}, ${q(T)}, ${q(SITE_MILL)}, null, 'Started twice', 'DELETED', null, 'AREA', null, 'FORGE', ${json({ items: [] })}, '2025-08-05 14:00+00', '2025-08-05 14:00+00', '2025-08-05 15:00+00'),
+      (${q(INS.FLEET)}, ${q(T)}, null, null, 'Truck 4 pre-trip', 'OPEN', null, 'AREA', null, 'FORGE', ${json({ parentEntityType: 'FLEET_ASSET', vehicleId: id(), defect: 'Mirror cracked' })}, '2025-08-06 14:00+00', '2025-08-06 14:00+00', null),
+      (${q(INS.DEMO)}, ${q(T)}, null, null, 'Demo walk', 'COMPLETED', null, 'AREA', '2025-08-07 14:00+00', 'FORGE_DEMO', ${json({ items: [] })}, '2025-08-07 14:00+00', '2025-08-07 14:00+00', null);
+  `)
+
 const wcTemplate = key =>
   `insert into public.forge_wc_form_templates (organization_id, form_key, title, storage_path, file_name, size_bytes, sha256, page_count) values (${q(ORG)}, '${key}', 'Company form', '${ORG}/templates/${key}.pdf', '${key}.pdf', 1000, repeat('a', 64), 1);`
 
@@ -885,6 +925,9 @@ const seedTarget = () => {
     select public.forge_calendar_default_categories(${q(ORG)});
     -- A workers' comp carrier 2.0 already has (1.0's "Acme Mutual" is matched to it), and one of the two form PDFs.
     insert into public.forge_wc_carriers (organization_id, name) values (${q(ORG)}, 'ACME Mutual');
+    -- An inspection template 2.0 already has (1.0's "Forklift daily" is matched to it), and an inspection number used.
+    insert into public.forge_inspection_templates (organization_id, name) values (${q(ORG)}, 'Forklift Daily');
+    insert into public.forge_inspections (organization_id, inspection_number, inspection_date, status) values (${q(ORG)}, 'INSP-2025-000003', '2025-01-05', 'draft');
     ${wcTemplate('injury_guidelines_ack')}
     -- A corrective action 2.0 already has, numbered without the sequence (as an older import might): copies skip it.
     insert into public.forge_corrective_actions (organization_id, action_number, title) values (${q(ORG)}, 'CA-000002', 'Already in 2.0');
@@ -930,7 +973,8 @@ const cleanup = () => {
 
   try {
     asSuperuser(`begin; set local session_replication_role = replica;
-      ${['industrial_workers_comp_forms', 'industrial_workers_comp_weekly_updates', 'industrial_workers_comp_medical_encounters', 'industrial_workers_comp_restrictions', 'industrial_workers_comp_work_status_periods', 'industrial_workers_comp_cases', 'industrial_workers_comp_carriers', 'industrial_reminders', 'industrial_calendar_events', 'industrial_calendar_categories', 'industrial_tasks', 'industrial_sanitation_concern_reports', 'industrial_sanitation_compressed_air_requests', 'industrial_sanitation_environmental_samples', 'industrial_sanitation_pest_findings', 'industrial_sanitation_pest_devices', 'industrial_sanitation_spills', 'industrial_sanitation_verifications', 'industrial_sanitation_cleaning_tasks', 'industrial_sanitation_master_schedule', 'industrial_sanitation_chemicals', 'industrial_sanitation_dust_measurements', 'industrial_sanitation_findings', 'industrial_sanitation_inspections', 'industrial_sanitation_templates', 'industrial_sanitation_locations', 'industrial_sanitation_zones', 'industrial_sanitation_facility_profiles', 'industrial_qr_link_audit_events', 'industrial_qr_link_scan_events', 'qr_link_versions', 'qr_links', 'industrial_scan_qr_codes', 'industrial_loto_records', 'industrial_loto_procedure_revisions', 'industrial_loto_steps', 'industrial_loto_isolation_points', 'industrial_loto_energy_sources', 'industrial_loto_procedures', 'industrial_equipment', 'industrial_personnel_disciplinary_actions', 'industrial_training_completions', 'industrial_training_assignment_assignees', 'industrial_training_assignments', 'industrial_training_sources', 'industrial_training_records', 'industrial_supply_audit_log', 'industrial_supply_recall_events', 'industrial_supply_settings', 'industrial_supply_inspections', 'industrial_supply_kit_items', 'industrial_supply_kits', 'industrial_supply_request_events', 'industrial_supply_request_items', 'industrial_supply_requests', 'industrial_supply_count_items', 'industrial_supply_counts', 'industrial_supply_receipts', 'industrial_supply_purchase_order_items', 'industrial_supply_purchase_orders', 'industrial_supply_transfers', 'industrial_supply_transactions', 'industrial_supply_employee_assignments', 'industrial_supply_serials', 'industrial_supply_lots', 'industrial_supply_location_inventory', 'industrial_supply_item_variants', 'industrial_supply_items', 'industrial_supply_vendors', 'industrial_supply_locations', 'industrial_supply_categories', 'industrial_form_submissions', 'industrial_form_definitions', 'industrial_corrective_actions', 'forge_documents', 'industrial_osha_cases', 'industrial_incidents', 'industrial_personnel', 'industrial_positions', 'industrial_employment_types', 'industrial_departments', 'industrial_sites', 'membership_role_assignments', 'roles', 'user_tenant_memberships', 'authentication_identities', 'users', 'persons', 'tenant_settings']
+      delete from platform_ehs_audit_templates where id in (${q(INS.EHS_USED)}, ${q(INS.EHS_UNUSED)});
+      ${['industrial_inspections', 'platform_ehs_audit_templates', 'industrial_workers_comp_forms', 'industrial_workers_comp_weekly_updates', 'industrial_workers_comp_medical_encounters', 'industrial_workers_comp_restrictions', 'industrial_workers_comp_work_status_periods', 'industrial_workers_comp_cases', 'industrial_workers_comp_carriers', 'industrial_reminders', 'industrial_calendar_events', 'industrial_calendar_categories', 'industrial_tasks', 'industrial_sanitation_concern_reports', 'industrial_sanitation_compressed_air_requests', 'industrial_sanitation_environmental_samples', 'industrial_sanitation_pest_findings', 'industrial_sanitation_pest_devices', 'industrial_sanitation_spills', 'industrial_sanitation_verifications', 'industrial_sanitation_cleaning_tasks', 'industrial_sanitation_master_schedule', 'industrial_sanitation_chemicals', 'industrial_sanitation_dust_measurements', 'industrial_sanitation_findings', 'industrial_sanitation_inspections', 'industrial_sanitation_templates', 'industrial_sanitation_locations', 'industrial_sanitation_zones', 'industrial_sanitation_facility_profiles', 'industrial_qr_link_audit_events', 'industrial_qr_link_scan_events', 'qr_link_versions', 'qr_links', 'industrial_scan_qr_codes', 'industrial_loto_records', 'industrial_loto_procedure_revisions', 'industrial_loto_steps', 'industrial_loto_isolation_points', 'industrial_loto_energy_sources', 'industrial_loto_procedures', 'industrial_equipment', 'industrial_personnel_disciplinary_actions', 'industrial_training_completions', 'industrial_training_assignment_assignees', 'industrial_training_assignments', 'industrial_training_sources', 'industrial_training_records', 'industrial_supply_audit_log', 'industrial_supply_recall_events', 'industrial_supply_settings', 'industrial_supply_inspections', 'industrial_supply_kit_items', 'industrial_supply_kits', 'industrial_supply_request_events', 'industrial_supply_request_items', 'industrial_supply_requests', 'industrial_supply_count_items', 'industrial_supply_counts', 'industrial_supply_receipts', 'industrial_supply_purchase_order_items', 'industrial_supply_purchase_orders', 'industrial_supply_transfers', 'industrial_supply_transactions', 'industrial_supply_employee_assignments', 'industrial_supply_serials', 'industrial_supply_lots', 'industrial_supply_location_inventory', 'industrial_supply_item_variants', 'industrial_supply_items', 'industrial_supply_vendors', 'industrial_supply_locations', 'industrial_supply_categories', 'industrial_form_submissions', 'industrial_form_definitions', 'industrial_corrective_actions', 'forge_documents', 'industrial_osha_cases', 'industrial_incidents', 'industrial_personnel', 'industrial_positions', 'industrial_employment_types', 'industrial_departments', 'industrial_sites', 'membership_role_assignments', 'roles', 'user_tenant_memberships', 'authentication_identities', 'users', 'persons', 'tenant_settings']
         .map(table => `delete from ${table} where tenant_id in (${q(T)}, ${q(OTHER_T)});`)
         .join('\n')}
       delete from tenants where id in (${q(T)}, ${q(OTHER_T)});
@@ -961,6 +1005,7 @@ const main = () => {
   seedSanitation()
   seedCalendar()
   seedWorkersComp()
+  seedInspections()
   seedTarget()
 
   // inventory: a draft mapping to review
@@ -1295,6 +1340,54 @@ const main = () => {
 
   assert.equal(fs.readFileSync(signatureFile).toString('base64'), PNG, "the signature is in 2.0's forge-wc-forms storage")
   assert.equal(wcLink('forms', 'F_HIPAA'), '', "waits for the company's PDF")
+
+  // inspections: templates (1.0's own, the shared one used, the company's copy matched by name), then the inspections,
+  // numbered after 2.0's, with their checklist, a finding linked to the corrective action 1.0 opened, photos and the
+  // signature as evidence, the asset and QR sticker, and nothing of the close-out token anywhere.
+  assert.deepEqual(report.counts.inspections, { source: 9, copied: 0, toCopy: 6, skipped: 3 })
+  const insNotes = report.problems.filter(item => item.module === 'inspections').map(item => item.message).join('\n')
+
+  for (const expected of [/the template it has no questions/, /2\.0 already has an inspection template "Forklift daily"; the 1\.0 template is matched to it/, /Not copied: deleted in 1\.0/, /fleet vehicle inspection/, /Its inspector isn't in 2\.0/, /1\.0 kept no checklist for it/]) {
+    assert.match(insNotes, expected)
+  }
+
+  assert.doesNotMatch(insNotes, /Demo walk|Shared unused/)
+  const insLink = (key, targetTable = 'forge_inspections') => linkOf(key.startsWith('EHS') ? 'platform_ehs_audit_templates' : 'industrial_inspections', INS[key], targetTable)
+  const insRow = (key, columns) => one(`select concat_ws('|', ${columns}) from forge_inspections i where i.id = ${q(insLink(key))}`)
+  const weeklyWalk = insLink('TPL', 'forge_inspection_templates')
+
+  assert.deepEqual(rows(`select concat_ws('|', item_key, section_label, prompt, response_type, array_to_string(finding_on, ',')) from forge_inspection_template_items where template_id = ${q(weeklyWalk)} order by sort_order`), ['guards|Equipment|Guards in place|yes_no_na|no', 'exits|General|Exits clear|yes_no_na|no'])
+  assert.equal(insLink('EHS_OWN', 'forge_inspection_templates'), one(`select id from forge_inspection_templates where organization_id = ${q(ORG)} and name = 'Forklift Daily'`))
+  assert.equal(one(`select name from forge_inspection_templates where id = ${q(insLink('EHS_USED', 'forge_inspection_templates'))}`), `Shared yard audit ${RUN}`)
+  assert.equal(linkOf('platform_ehs_audit_templates', INS.EHS_UNUSED), '', "a shared template nobody used isn't copied")
+  assert.equal(
+    insRow('DONE', `inspection_number, status, result, inspection_date, template_id = ${q(weeklyWalk)}, template_name_snapshot, location_id = ${q(mill)}, (select name from divisions d where d.id = i.division_id), inspector_personnel_id = ${q(pat)}, asset_id = ${q(linkOf('industrial_equipment', EQ_LIFT))}, qr_code_id = ${q(linkOf('qr_links', QR_LOC))}, inspection_frequency, completed_at at time zone 'UTC', closed_at = completed_at, custom_data->>'signed_by_name', custom_data->>'responsible_name'`),
+    'INSP-2025-000004|closed|fail|2025-08-04|t|Weekly walk|t|Milling|t|t|t|weekly|2025-08-04 16:00:00|t|Pat Lee|Sam Ortiz'
+  )
+  const insDone = insLink('DONE')
+
+  assert.deepEqual(rows(`select concat_ws('|', item_key, section_label, response_value, coalesce(notes, '-')) from forge_inspection_items where inspection_id = ${q(insDone)} order by sort_order`), ['guards|Equipment|no|Tail pulley guard off', 'exits|General|yes|-', 'lights|General|na|-'])
+  const insFinding = one(`select id from forge_inspection_findings where inspection_id = ${q(insDone)}`)
+
+  assert.equal(one(`select concat_ws('|', f.title, f.description, f.status, i.item_key) from forge_inspection_findings f join forge_inspection_items i on i.id = f.inspection_item_id where f.id = ${q(insFinding)}`), 'Guards in place|Tail pulley guard off|closed|guards', 'closed, as its corrective action is')
+  assert.equal(one(`select source_id from forge_corrective_actions where id = ${q(linkOf('industrial_corrective_actions', CA_INSPECTION))}`), insFinding)
+  assert.equal(one(`select count(*) from forge_record_links where source_resource_type = 'inspection_finding' and source_resource_id = ${q(insFinding)} and target_resource_type = 'corrective_action' and relationship_type = 'generated_capa'`), '1')
+  assert.deepEqual(
+    rows(`select concat_ws('|', evidence_type, file_name, content_type, description) from forge_record_evidence where resource_type = 'inspection' and resource_id = ${q(insDone)} order by evidence_type`),
+    ['photo|pulley.png|image/png|Photo from Forge 1.0: Guards in place', 'signature|signature|image/jpeg|Signature from Forge 1.0: Pat Lee']
+  )
+  const insPhoto = one(`select storage_path from forge_record_evidence where resource_type = 'inspection' and resource_id = ${q(insDone)} and evidence_type = 'photo'`)
+
+  assert.equal(fs.readFileSync(path.join(EVIDENCE, 'forge-evidence', ...insPhoto.split('/'))).toString('base64'), PNG, 'the photo is in storage')
+  assert.equal(one(`select count(*) from forge_legacy_links where organization_id = ${q(ORG)} and source_table = 'industrial_inspections' and snapshot::text ~ 'SECRETTOKEN|base64'`), '0', "the links keep no close-out token, photo or signature")
+  assert.doesNotMatch(JSON.stringify(report), /SECRETTOKEN/)
+  assert.equal(
+    insRow('OPEN', `inspection_number, status, result is null, completed_at is null, template_id = ${q(insLink('EHS_USED', 'forge_inspection_templates'))}, inspector_personnel_id is null, custom_data->>'signed_by_name', custom_data->>'performed_by_name'`),
+    'INSP-2025-000005|in_progress|t|t|t|t|Visiting Auditor|Visiting Auditor'
+  )
+  assert.equal(insRow('FIREBASE', `inspection_number, status, result, inspection_date, completed_at at time zone 'UTC', (select count(*) from forge_inspection_items t where t.inspection_id = i.id)`), 'INSP-2024-000001|closed|pass|2024-05-01|2024-05-02 03:30:00|0')
+  assert.deepEqual(rows(`select concat_ws('|', inspection_year, next_value) from forge_inspection_sequences where organization_id = ${q(ORG)} order by inspection_year`), ['2024|2', '2025|6'])
+  assert.equal(one(`select count(*) from forge_inspection_activity where inspection_id = ${q(insDone)} and activity_type = 'copied'`), '1')
   assert.equal(calLink('reminders', CAL.R_NOBODY), '')
 
   const sanLink = (table, sourceId) => linkOf(`industrial_sanitation_${table}`, sourceId)
@@ -1364,8 +1457,8 @@ const main = () => {
 
   assert.equal(
     capa(CA_INSPECTION, `action_number, status, severity, source_type, source_reference, location_id = ${q(mill)}, division_id = ${q(milling)}, assigned_personnel_id = ${q(pat)}, assigned_user_id = ${q(dana)}, due_at = '2025-08-15T23:59:00Z', closed_at = '2025-08-10T15:00:00Z', action_plan`),
-    `CA-000001|closed|moderate|inspection|Inspection in 1.0: Weekly walk|t|t|t|t|t|t|Fit a guard`,
-    'inspection CAPA: closed as completed in 1.0, owner and their login, place from the site and department'
+    `CA-000001|closed|moderate|inspection_finding|INSP-2025-000004 / Guards in place|t|t|t|t|t|t|Fit a guard`,
+    'inspection CAPA: closed as completed in 1.0, owner and their login, place from the site and department, and the finding of the copied inspection it came from'
   )
   assert.match(capa(CA_INSPECTION, 'closure_notes'), /Completed in Forge 1\.0 by Close-out link[\s\S]*Guard fitted/)
   assert.equal(capa(CA_MANUAL, 'action_number, status, severity, source_type, assigned_personnel_id is null'), 'CA-000003|open|high|manual|t', 'ACTIVE is open; CA-000002 was taken')
@@ -1529,7 +1622,7 @@ const main = () => {
   assert.match(plan, new RegExp(`NEEDS A DECISION before switching osha: 1 recordable OSHA case\\(s\\)[^]*industrial_osha_cases ${C_UNPLACED_RECORDABLE}`))
 
   // inline photos: stored as evidence on the CAPA and the submission; uploaded ones are in 2.0's storage
-  assert.deepEqual(report.counts.photos, { source: 10, copied: 0, toCopy: 8, skipped: 2 }, 'the close-out repeat of a photo counts once')
+  assert.deepEqual(report.counts.photos, { source: 12, copied: 0, toCopy: 10, skipped: 2 }, 'the close-out repeat of a photo counts once; an inspection photo and signature')
   const inspectionCapa = linkOf('industrial_corrective_actions', CA_INSPECTION)
   const photoRows = rows(`select concat_ws('|', file_name, storage_bucket, content_type, size_bytes, evidence_type, description, uploaded_by is null, source_system, storage_path) from forge_record_evidence where resource_type = 'corrective_action' and resource_id = ${q(inspectionCapa)} order by file_name`)
 
@@ -1916,6 +2009,7 @@ const main = () => {
   assert.match(again, /supplies\s+41\s+37\s+0\s+4/)
   assert.match(again, /training\s+15\s+11\s+0\s+6/, 'the merged course is not copied again')
   assert.match(again, /training_people\s+1\s+1\s+0\s+0/, 'the person added for training records is not added twice')
+  // An inspection copied before is passed over whole, so its photo and signature aren't counted again.
   assert.match(again, /photos\s+10\s+8\s+0\s+2/)
   assert.match(again, /certificates\s+3\s+2\s+0\s+1/)
   assert.equal(one(`select jsonb_array_length(answers->'photos') from forge_form_submissions where id = ${q(linkOf('industrial_form_submissions', S_SIGN))}`), '1', 'the photo answer is not added twice')
@@ -1925,6 +2019,7 @@ const main = () => {
   assert.match(again, /discipline\s+4\s+3\s+0\s+1/)
   assert.match(again, /sanitation\s+26\s+22\s+0\s+4/)
   assert.match(again, /workers_comp\s+20\s+15\s+0\s+5/)
+  assert.match(again, /inspections\s+9\s+6\s+0\s+3/)
   assert.match(again, /corrective_actions\s+4\s+4\s+0\s+1/)
   assert.equal(one(`select count(*) from forge_corrective_actions where organization_id = ${q(ORG)}`), '5')
   assert.match(again, /forms\s+8\s+8\s+0\s+2/)
@@ -1959,6 +2054,7 @@ const main = () => {
   assert.match(cli(['switch', '--module', 'training', '--operator', 'Test Operator']), /moved to 2\.0/)
   assert.match(cli(['switch', '--module', 'loto', '--operator', 'Test Operator']), /moved to 2\.0/)
   assert.match(cli(['switch', '--module', 'calendar', '--operator', 'Test Operator']), /moved to 2\.0/)
+  assert.match(cli(['switch', '--module', 'inspections', '--operator', 'Test Operator']), /moved to 2\.0/)
   // A signed form with no company PDF in 2.0 blocks switching workers' comp. Once the PDF is there, the next apply copies
   // the form, voided as it was, onto its case, which is archived.
   assert.match(cli(['switch', '--module', 'workers_comp', '--operator', 'Test Operator'], { fail: true }), /workers_comp can't be switched: 1 signed workers' comp form/)

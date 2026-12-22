@@ -1398,3 +1398,136 @@ test("workers' comp forms: fields, the date signed, voiding and emails", () => {
     created_at: '2025-01-01T00:00:00.000Z'
   })
 })
+
+test('inspection templates: 1.0 template rows are recognized and their checklists read in any of 1.0 shapes', () => {
+  assert.equal(map.isInspectionTemplate({ source_collection: 'inspectionTemplates', status: 'ACTIVE', source_payload: {} }), true)
+  assert.equal(map.isInspectionTemplate({ status: 'TEMPLATE', source_payload: {} }), true)
+  assert.equal(map.isInspectionTemplate({ status: 'COMPLETED', source_payload: JSON.stringify(JSON.stringify({ isTemplate: 'true' })) }), true)
+  assert.equal(map.isInspectionTemplate({ status: 'COMPLETED', source_payload: { items: [] } }), false)
+
+  const nested = map.inspectionChecklist({
+    sections: [
+      { title: 'Equipment', questions: [{ id: 'guards', question: 'Guards in place?' }, { prompt: 'Lockout tags hung?', required: false }] },
+      { name: 'Housekeeping', items: ['Floors clear', { text: 'Floors clear' }] }
+    ]
+  })
+  assert.deepEqual(
+    nested.map(item => [item.item_key, item.section_key, item.section_label, item.prompt, item.is_required]),
+    [
+      ['guards', 'equipment', 'Equipment', 'Guards in place?', true],
+      ['q_lockout_tags_hung_2', 'equipment', 'Equipment', 'Lockout tags hung?', false],
+      ['q_floors_clear_3', 'housekeeping', 'Housekeeping', 'Floors clear', true],
+      ['q_floors_clear_4', 'housekeeping', 'Housekeeping', 'Floors clear', true]
+    ]
+  )
+  assert.equal(map.inspectionChecklist({ templateJson: JSON.stringify({ checks: [{ label: 'Exit lit' }] }) })[0].prompt, 'Exit lit')
+  const dupes = map.inspectionChecklist({ items: [{ id: 'a', label: 'One' }, { id: 'a', label: 'Two' }] })
+  assert.deepEqual(dupes.map(item => item.item_key), ['a', 'a_2'])
+
+  const template = map.mapInspectionTemplate('  Weekly   area ', { items: [{ id: 'exit', label: 'Exits clear', section: 'Egress' }] }, true)
+  assert.deepEqual(template.template, { name: 'Weekly area', description: null, inspection_type: 'general', version: 1, is_active: true, settings: { source: 'forge_1x' } })
+  assert.deepEqual(template.items[0], { item_key: 'exit', section_key: 'egress', section_label: 'Egress', prompt: 'Exits clear', is_required: true, sort_order: 10, response_type: 'yes_no_na', finding_on: ['no'], guidance: null })
+  assert.equal(map.mapInspectionTemplate('', { items: [{ label: 'x' }] }, true).error, 'it has no name')
+  assert.equal(map.mapInspectionTemplate('Empty', { items: [] }, true).error, 'it has no questions')
+})
+
+test('inspections: answers, findings for each "no", status, result, dates and signatures', () => {
+  const row = {
+    id: 'i1',
+    title: '26-11-03 Mill, Packaging',
+    status: 'COMPLETED',
+    completed_at: '2026-11-03T21:02:00Z',
+    created_at: '2026-11-03T14:00:00Z',
+    updated_at: '2026-11-03T21:02:00Z',
+    source_payload: {
+      title: '26-11-03 Mill, Packaging',
+      inspectionDate: '2026-11-03',
+      templateName: 'Packaging weekly',
+      performerPersonnelId: 'p1',
+      performerName: 'A. Lee',
+      responsiblePersonnelId: 'p2',
+      responsibleName: 'J. Doe',
+      signature: 'typed:A. Lee',
+      inspectionFrequency: 'WEEKLY',
+      targetType: 'equipment',
+      targetId: 'e1',
+      qrLinkId: 'q1',
+      assetOutOfService: true,
+      outOfServiceReason: 'Failed inspection: Guards',
+      closeoutToken: 'secret-token',
+      items: [
+        { id: 'guards', label: 'Guards in place', section: 'Equipment', answer: 'NO', notes: 'Guard missing', photos: [{ dataUrl: 'data:image/png;base64,AA==' }], correctiveActionId: 'ca1', closeoutToken: 'secret-token' },
+        { id: 'exits', label: 'Exits clear', answer: 'YES' },
+        { id: 'lights', label: 'Lights', answer: 'NA' },
+        { id: 'odd', label: 'Odd one', answer: 'Mostly' }
+      ]
+    }
+  }
+  const mapped = map.mapInspection(row, 'America/Chicago')
+
+  assert.equal(mapped.status, 'closed')
+  assert.equal(mapped.year, 2026)
+  assert.deepEqual(
+    { ...mapped.inspection },
+    {
+      inspection_date: '2026-11-03',
+      template_name_snapshot: 'Packaging weekly',
+      result: 'fail',
+      started_at: '2026-11-03T14:00:00.000Z',
+      completed_at: '2026-11-03T21:02:00.000Z',
+      submitted_at: '2026-11-03T21:02:00.000Z',
+      closed_at: '2026-11-03T21:02:00.000Z',
+      inspection_frequency: 'weekly',
+      notes: 'Took the asset out of service in 1.0: Failed inspection: Guards',
+      created_at: '2026-11-03T14:00:00.000Z',
+      updated_at: '2026-11-03T21:02:00.000Z'
+    }
+  )
+  assert.deepEqual(mapped.items.map(item => [item.item_key, item.section_label, item.value, item.notes]), [
+    ['guards', 'Equipment', 'no', 'Guard missing'],
+    ['exits', 'General', 'yes', null],
+    ['lights', 'General', 'na', null],
+    ['odd', 'General', null, 'Answered in 1.0: Mostly']
+  ])
+  assert.equal(mapped.items[0].photos.length, 1)
+  assert.deepEqual(mapped.findings, [{ itemKey: 'guards', title: 'Guards in place', description: 'Guard missing', correctiveActionId: 'ca1' }])
+  assert.deepEqual(mapped.people, { performer: 'p1', responsible: 'p2', signer: 'A. Lee' })
+  assert.equal(mapped.signature, null, 'a typed signature is a name, not an image')
+  assert.deepEqual(mapped.custom, { signed_by_name: 'A. Lee', responsible_name: 'J. Doe', performed_by_name: 'A. Lee', asset_out_of_service: true })
+  assert.deepEqual(mapped.target, { type: 'EQUIPMENT', id: 'e1', qrLinkId: 'q1' })
+  assert.match(mapped.notes.join('\n'), /"Odd one" was answered "Mostly"/)
+  assert.doesNotMatch(JSON.stringify(mapped), /secret-token/, 'close-out tokens never come across')
+
+  // In progress: no result or completion; a drawn signature is kept as an image.
+  const open = map.mapInspection({ ...row, status: 'IN_PROGRESS', completed_at: null, source_payload: { ...row.source_payload, signature: 'data:image/png;base64,AA==', items: [{ id: 'a', label: 'A' }] } }, 'America/Chicago')
+  assert.equal(open.status, 'in_progress')
+  assert.equal(open.inspection.result, null)
+  assert.equal(open.inspection.completed_at, null)
+  assert.equal(open.signature, 'data:image/png;base64,AA==')
+  assert.deepEqual(open.findings, [])
+
+  // All good: pass. Approved in 1.0 stays approved.
+  const passed = map.mapInspection({ ...row, status: 'APPROVED', source_payload: { items: [{ id: 'a', label: 'A', answer: 'YES' }] } }, 'America/Chicago')
+  assert.equal(passed.status, 'approved')
+  assert.equal(passed.inspection.result, 'pass')
+  assert.equal(passed.inspection.closed_at, null)
+
+  // Firebase-imported: a JSON string with wrapped timestamps, lower-case status, no checklist. The date is the day it
+  // was completed in the company's zone.
+  const imported = map.mapInspection(
+    { id: 'f1', status: 'completed', completed_at: null, created_at: '2025-03-04T03:00:00Z', updated_at: '2025-03-04T03:00:00Z', source_payload: JSON.stringify({ title: 'Old one', completedAt: { type: 'timestamp', value: '2025-03-04T03:30:00Z' } }) },
+    'America/Chicago'
+  )
+  assert.equal(imported.status, 'closed')
+  assert.equal(imported.inspection.inspection_date, '2025-03-03')
+  assert.equal(imported.inspection.completed_at, '2025-03-04T03:30:00.000Z')
+  assert.match(imported.notes.join('\n'), /kept no checklist/)
+
+  // Unknown status, deleted, and fleet inspections.
+  assert.match(map.mapInspection({ ...row, status: 'WEIRD', completed_at: null }, 'UTC').notes.join('\n'), /"WEIRD" isn't one 2\.0 has/)
+  assert.equal(map.mapInspection({ ...row, archived_at: '2026-11-04T00:00:00Z' }, 'UTC').skip, 'deleted in 1.0')
+  assert.equal(map.mapInspection({ ...row, status: 'DELETED' }, 'UTC').skip, 'deleted in 1.0')
+  assert.match(map.mapInspection({ ...row, status: 'OPEN', source_payload: { parentEntityType: 'FLEET_ASSET' } }, 'UTC').skip, /fleet/)
+  assert.equal(map.inspectionAnswer('n/a'), 'na')
+  assert.equal(map.firestoreValue({ type: 'timestamp', value: 'x' }), 'x')
+})

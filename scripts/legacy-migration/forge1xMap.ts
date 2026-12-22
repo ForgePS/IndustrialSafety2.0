@@ -4409,3 +4409,240 @@ export const wcCaseCounters = (numbers: string[]) => {
 
   return high
 }
+
+// ---------------------------------------------------------------------------
+// Inspections (port slice 35a)
+// ---------------------------------------------------------------------------
+
+/** A Firestore value kept wrapped by the Firebase import ({ type: 'timestamp', value }), unwrapped. */
+export const firestoreValue = (value: unknown): unknown => {
+  const wrapped = record(value)
+
+  return wrapped && typeof wrapped.type === 'string' && 'value' in wrapped && Object.keys(wrapped).length <= 3 ? wrapped.value : value
+}
+
+/** 1.0 kept its own templates as industrial_inspections rows (inspectionTemplates, type or status TEMPLATE, isTemplate). */
+export const isInspectionTemplate = (row: Row, payload: Row = unwrapPayload(row.source_payload)) =>
+  text(row.source_collection) === 'inspectionTemplates' || word(row.inspection_type) === 'TEMPLATE' || word(row.status) === 'TEMPLATE' || asBool(payload.isTemplate) === true
+
+const ITEM_LISTS = ['items', 'questions', 'checks', 'checklist', 'fields', 'templateItems', 'inspectionItems'] as const
+const ITEM_LABELS = ['label', 'text', 'question', 'prompt', 'title', 'name', 'description'] as const
+const ITEM_IDS = ['id', 'key', 'code'] as const
+
+export type InspectionItem = {
+  item_key: string
+  section_key: string
+  section_label: string
+  prompt: string
+  is_required: boolean
+  sort_order: number
+  answer: Row | null
+}
+
+const slugOf = (value: unknown, fallback: string) =>
+  text(value)
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '_')
+    .replace(/^_+|_+$/g, '')
+    .slice(0, 60) || fallback
+
+/**
+ * A 1.0 checklist as 1.0's inspection-helpers read it: items under any of its list names (or in sections, or a
+ * schemaJson / templateJson), labels and ids from the first field that has one. Keys are made unique.
+ */
+export const inspectionChecklist = (source: Row): InspectionItem[] => {
+  const found: { item: Row; section: string }[] = []
+  const walk = (value: unknown, section: string, depth: number) => {
+    if (depth > 6) return
+    if (Array.isArray(value)) {
+      for (const entry of value) {
+        const item = record(entry)
+
+        if (typeof entry === 'string' && entry.trim()) found.push({ item: { label: entry }, section })
+        else if (item) {
+          const nested = ITEM_LISTS.find(key => Array.isArray(item[key]))
+
+          if (nested && !firstText(item, ['question', 'prompt'])) walk(item[nested], firstText(item, ['section', 'title', 'name', 'label']) || section, depth + 1)
+          else found.push({ item, section: text(item.section) || section })
+        }
+      }
+
+      return
+    }
+
+    const object = record(value)
+
+    if (!object) return
+    const list = ITEM_LISTS.find(key => Array.isArray(object[key]))
+
+    if (list) walk(object[list], section, depth + 1)
+    else if (Array.isArray(object.sections)) walk(object.sections, section, depth + 1)
+    else for (const key of ['schemaJson', 'templateJson', 'schema_json', 'template_json']) if (object[key]) walk(unwrapPayload(object[key]), section, depth + 1)
+  }
+
+  walk(source, '', 0)
+  const keys = new Set<string>()
+
+  return found
+    .map(({ item, section }, index) => {
+      const prompt = cleanName(firstText(item, ITEM_LABELS)).slice(0, 500)
+
+      if (!prompt) return null
+      let key = slugOf(firstText(item, ITEM_IDS) || item.id, `q_${slugOf(prompt, 'item')}_${index + 1}`).slice(0, 80)
+
+      for (let n = 2; keys.has(key); n += 1) key = `${key.slice(0, 74)}_${n}`
+      keys.add(key)
+      const sectionLabel = cleanName(section).slice(0, 120) || 'General'
+
+      return {
+        item_key: key,
+        section_key: section ? slugOf(section, 'general') : 'general',
+        section_label: sectionLabel,
+        prompt,
+        is_required: asBool(item.required) !== false,
+        sort_order: (index + 1) * 10,
+        answer: 'answer' in item || 'notes' in item || 'photos' in item ? item : null
+      }
+    })
+    .filter((item): item is InspectionItem => item !== null)
+}
+
+/** 2.0 asks every copied question as yes / no / N/A, as 1.0 did; a "no" is a finding. */
+export const INSPECTION_RESPONSE_TYPE = 'yes_no_na'
+
+const ANSWERS: Record<string, string> = { YES: 'yes', Y: 'yes', PASS: 'yes', OK: 'yes', TRUE: 'yes', NO: 'no', N: 'no', FAIL: 'no', FALSE: 'no', NA: 'na', N_A: 'na', NOT_APPLICABLE: 'na' }
+
+export const inspectionAnswer = (value: unknown) => {
+  const key = word(value).replace(/_+$/, '')
+
+  return key ? ANSWERS[key] || null : null
+}
+
+/** A 1.0 template (one of its own rows, or an EHS audit template) as a 2.0 template with its questions. */
+export const mapInspectionTemplate = (name: unknown, json: Row, active: boolean) => {
+  const title = cleanName(name).slice(0, 200)
+
+  if (!title) return { error: 'it has no name' }
+  const items = inspectionChecklist(json)
+
+  if (!items.length) return { error: 'it has no questions' }
+
+  return {
+    template: { name: title, description: clip(json.description, 2000), inspection_type: 'general', version: 1, is_active: active, settings: { source: 'forge_1x' } },
+    items: items.map(({ answer: _answer, ...item }) => ({ ...item, response_type: INSPECTION_RESPONSE_TYPE, finding_on: ['no'], guidance: null }))
+  }
+}
+
+const INSPECTION_STATUS: Record<string, string> = {
+  IN_PROGRESS: 'in_progress',
+  INPROGRESS: 'in_progress',
+  OPEN: 'in_progress',
+  ACTIVE: 'in_progress',
+  DUE: 'in_progress',
+  DRAFT: 'draft',
+  SUBMITTED: 'submitted',
+  APPROVED: 'approved',
+  COMPLETED: 'closed',
+  COMPLETE: 'closed',
+  CLOSED: 'closed',
+  ACKNOWLEDGED: 'closed'
+}
+
+/**
+ * A 1.0 inspection: its 2.0 record, its checklist with the answers, and a finding for each "no". 1.0 completed an
+ * inspection in one step, so a completed one is closed in 2.0; its result is worked out as 2.0's submit does.
+ */
+export const mapInspection = (row: Row, timeZone: string) => {
+  const payload = unwrapPayload(row.source_payload)
+  const status = word(row.status) || word(payload.status)
+
+  if (row.archived_at || ['DELETED', 'ARCHIVED'].includes(status)) return { skip: 'deleted in 1.0' }
+  if (text(payload.parentEntityType).toUpperCase() === 'FLEET_ASSET') return { skip: "it's a fleet vehicle inspection; those come across with fleet, which isn't copied yet" }
+  const notes: string[] = []
+  const mapped = INSPECTION_STATUS[status]
+
+  if (!mapped) notes.push(`Its status "${text(row.status)}" isn't one 2.0 has; it is copied as in progress.`)
+  const done = ['submitted', 'approved', 'closed'].includes(mapped || '') || Boolean(row.completed_at)
+  const completedRaw = row.completed_at || firestoreValue(payload.completedAt)
+  const completedAt = done ? isoOf(completedRaw || row.updated_at || row.created_at) : null
+  const dated = asDate(firestoreValue(payload.inspectionDate)) || (completedAt ? calendarDayOf(new Date(completedAt), timeZone) : null) || calendarDayOf(new Date(String(row.created_at)), timeZone)
+  const items = inspectionChecklist(payload).map(({ answer: raw, ...item }) => {
+    const answer = raw || {}
+    const value = inspectionAnswer(answer.answer)
+
+    if (text(answer.answer) && !value) notes.push(`"${item.prompt}" was answered "${text(answer.answer)}", which isn't yes, no or N/A; it is copied unanswered, with the answer in its notes.`)
+
+    return {
+      ...item,
+      value,
+      notes: clip(lines(text(answer.answer) && !value ? `Answered in 1.0: ${text(answer.answer)}` : '', answer.notes), 4000),
+      photos: Array.isArray(answer.photos) ? answer.photos : [],
+      correctiveActionId: text(answer.correctiveActionId) || null
+    }
+  })
+
+  if (!items.length) notes.push('1.0 kept no checklist for it; it is copied without questions.')
+  const failed = items.filter(item => item.value === 'no')
+  const signature = text(payload.signature)
+  const typedSignature = signature.toLowerCase().startsWith('typed:') ? cleanName(signature.slice(6)) : ''
+  const frequency = text(payload.inspectionFrequency).toLowerCase()
+
+  return {
+    year: Number(dated.slice(0, 4)),
+    status: done ? mapped && mapped !== 'in_progress' && mapped !== 'draft' ? mapped : 'closed' : mapped || 'in_progress',
+    inspection: {
+      inspection_date: dated,
+      template_name_snapshot: clip(payload.templateName, 200),
+      result: done ? (failed.length ? 'fail' : 'pass') : null,
+      started_at: isoOf(row.created_at),
+      completed_at: completedAt,
+      submitted_at: completedAt,
+      closed_at: done && (mapped || 'closed') === 'closed' ? completedAt : null,
+      inspection_frequency: ['daily', 'weekly', 'monthly', 'quarterly', 'annual'].includes(frequency) ? frequency : null,
+      notes: clip(lines(text(payload.title) && text(payload.title) !== text(row.title) ? text(payload.title) : '', payload.assetOutOfService === true ? `Took the asset out of service in 1.0${text(payload.outOfServiceReason) ? `: ${text(payload.outOfServiceReason)}` : '.'}` : ''), 4000),
+      created_at: isoOf(row.created_at),
+      updated_at: isoOf(row.updated_at || row.created_at)
+    },
+    title: cleanName(row.title || payload.title).slice(0, 300) || null,
+    items,
+    findings: failed.map(item => ({
+      itemKey: item.item_key,
+      title: item.prompt.slice(0, 300),
+      description: item.notes,
+      correctiveActionId: item.correctiveActionId
+    })),
+    people: { performer: text(payload.performerPersonnelId) || null, responsible: text(payload.responsiblePersonnelId) || null, signer: cleanName(payload.signatureName) || typedSignature || cleanName(payload.performerName) || null },
+    signature: signature && !typedSignature ? signature : null,
+    templateId: text(row.template_id || payload.templateId) || null,
+    target: { type: text(payload.targetType).toUpperCase() || null, id: text(payload.targetId) || null, qrLinkId: text(payload.qrLinkId) || null },
+    custom: {
+      ...(typedSignature || text(payload.signatureName) ? { signed_by_name: cleanName(payload.signatureName) || typedSignature } : {}),
+      ...(text(payload.responsibleName) ? { responsible_name: cleanName(payload.responsibleName) } : {}),
+      ...(text(payload.performerName) ? { performed_by_name: cleanName(payload.performerName) } : {}),
+      ...(payload.assetOutOfService === true ? { asset_out_of_service: true } : {})
+    },
+    notes
+  }
+}
+
+/**
+ * The 1.0 inspection a link keeps: everything but its photos and signature (copied as evidence) and the close-out
+ * links on its items, which carry a token that signs anyone in to close the corrective action.
+ */
+export const inspectionSnapshot = (row: Row) => {
+  const payload = unwrapPayload(row.source_payload)
+  const strip = (item: unknown) => {
+    const object = record(item)
+
+    if (!object) return item
+    const { photos, closeoutToken: _token, closeoutUrl: _url, ...rest } = object
+
+    return { ...rest, ...(Array.isArray(photos) ? { photos: `${photos.length} photo(s), copied as evidence` } : {}) }
+  }
+  const { signature, items, closeoutToken: _token, ...rest } = payload
+
+  return {
+    ...row,
+    source_payload: { ...rest, ...(signature ? { signature: text(signature).startsWith('typed:') ? signature : 'drawn, copied as evidence' } : {}), ...(Array.isArray(items) ? { items: items.map(strip) } : {}) }
+  }
+}
