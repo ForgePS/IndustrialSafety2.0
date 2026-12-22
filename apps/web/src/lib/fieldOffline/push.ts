@@ -41,6 +41,21 @@ const ask = async (body: Record<string, unknown>, timeout = 15_000) => {
 
 const within = <T>(work: Promise<T>, ms: number): Promise<T | null> => Promise.race([work, new Promise<null>(resolve => setTimeout(() => resolve(null), ms))])
 
+let before: Promise<unknown> = Promise.resolve()
+
+/**
+ * One change at a time, in every open window: the check on opening a page must not take a subscription the person is
+ * just turning on for one somebody left behind.
+ */
+const inTurn = <T>(work: () => Promise<T>): Promise<T> => {
+  if (navigator.locks) return navigator.locks.request('forge-field-push', work) as Promise<T>
+  const next = before.then(work, work)
+
+  before = next
+
+  return next
+}
+
 /** The Field worker's registration, without waiting for one that isn't there (a development server, an old browser). */
 const registered = async () => (navigator.serviceWorker && 'PushManager' in window ? ((await navigator.serviceWorker.getRegistration(appPath('/field')).catch(() => undefined)) ?? null) : null)
 
@@ -106,9 +121,13 @@ export const turnPushOn = async (person: OfflineScope, publicKey: string): Promi
   if (permission === 'denied') return 'This phone is set to block notifications from Forge Field.'
   if (permission !== 'granted') return 'Your phone needs your permission to show notifications. Turn it on again and choose Allow.'
 
+  return inTurn(() => subscribeHere(person, publicKey))
+}
+
+const subscribeHere = async (person: OfflineScope, publicKey: string): Promise<string | null> => {
   const registration = await navigator.serviceWorker.ready
-  const before = await registration.pushManager.getSubscription()
-  let phone = before
+  const earlier = await registration.pushManager.getSubscription()
+  let phone = earlier
 
   try {
     if (phone && !madeWith(phone, publicKey)) {
@@ -123,16 +142,18 @@ export const turnPushOn = async (person: OfflineScope, publicKey: string): Promi
     return 'This browser could not turn on notifications.'
   }
 
-  const problem = await save(person, phone, before?.endpoint || null).catch(() => PUSH_ERROR)
+  const problem = await save(person, phone, earlier?.endpoint || null).catch(() => PUSH_ERROR)
 
   // Not known to the server, so nothing could ever arrive: don't leave the browser half on.
-  if (problem && phone !== before) await phone.unsubscribe().catch(() => {})
+  if (problem && phone !== earlier) await phone.unsubscribe().catch(() => {})
 
   return problem
 }
 
 /** Off for the open company. The browser's subscription goes with the last one. */
-export const turnPushOffHere = async (person: OfflineScope): Promise<string | null> => {
+export const turnPushOffHere = (person: OfflineScope): Promise<string | null> => inTurn(() => unsubscribeHere(person))
+
+const unsubscribeHere = async (person: OfflineScope): Promise<string | null> => {
   const phone = await currentPhone()
 
   if (!phone) return null
@@ -163,7 +184,10 @@ export const turnPushOff = async () => {
  * browser replaced it or the server's key changed. Asks the server at most once a day while nothing changed.
  */
 export const keepPush = async (person: OfflineScope) => {
-  if (!navigator.onLine) return
+  if (navigator.onLine) await inTurn(() => checkPhone(person))
+}
+
+const checkPhone = async (person: OfflineScope) => {
   const [phone, kept] = await Promise.all([currentPhone(), remembered()])
   const mine = kept?.userId === person.userId ? kept : null
 
@@ -198,7 +222,11 @@ export const keepPush = async (person: OfflineScope) => {
   const usable = phone && madeWith(phone, publicKey)
 
   if (phone && !usable) await phone.unsubscribe()
-  await save(person, usable ? phone : await subscribe(registration, publicKey), mine.endpoint)
+  const renewed = usable ? phone : await subscribe(registration, publicKey)
+  const problem = await save(person, renewed, mine.endpoint).catch(() => PUSH_ERROR)
+
+  // Signed out meanwhile, for one: nothing may stay on that the server doesn't know.
+  if (problem && !usable) await renewed.unsubscribe().catch(() => {})
 }
 
 const turnPushOffForOther = async (phone: PushSubscription) => {

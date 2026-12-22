@@ -53,10 +53,11 @@ const IPHONE = 'Mozilla/5.0 (iPhone; CPU iPhone OS 17_5 like Mac OS X) AppleWebK
 
 test.describe.configure({ mode: 'parallel' })
 test.setTimeout(180000)
-test.use({ userAgent: ANDROID, viewport: { width: 390, height: 844 }, hasTouch: true })
+// The full browser: Playwright's smaller headless one has no notifications.
+test.use({ channel: 'chromium', userAgent: ANDROID, viewport: { width: 390, height: 844 }, hasTouch: true })
 
 const psql = sql =>
-  execFileSync('docker', ['exec', '-i', CONTAINER, 'psql', '-U', 'postgres', '-d', 'postgres', '-v', 'ON_ERROR_STOP=1', '-q', '-t', '-A'], { input: sql, stdio: ['pipe', 'pipe', 'pipe'] })
+  execFileSync('docker', ['exec', '-i', CONTAINER, 'psql', '-U', 'supabase_admin', '-d', 'postgres', '-v', 'ON_ERROR_STOP=1', '-q', '-t', '-A'], { input: sql, stdio: ['pipe', 'pipe', 'pipe'] })
     .toString()
     .trim()
 
@@ -69,7 +70,7 @@ const newPerson = async name => {
   const response = await fetch(API_URL + '/auth/v1/admin/users', {
     method: 'POST',
     headers: { apikey: SERVICE, Authorization: 'Bearer ' + SERVICE, 'Content-Type': 'application/json' },
-    body: JSON.stringify({ email, password: 'ForgeDev2!', email_confirm: true, user_metadata: { full_name: `${TAG} ${name}` } })
+    body: JSON.stringify({ email, password: 'ForgeDev2!', email_confirm: true, user_metadata: { name: `${TAG} ${name}`, email } })
   })
 
   const { id } = await response.json()
@@ -141,7 +142,13 @@ const decrypt = (phone, body) => {
 const sentTo = phone =>
   (fs.existsSync(CAPTURE) ? fs.readdirSync(CAPTURE) : [])
     .sort()
-    .map(name => JSON.parse(fs.readFileSync(path.join(CAPTURE, name), 'utf8')))
+    .flatMap(name => {
+      try {
+        return [JSON.parse(fs.readFileSync(path.join(CAPTURE, name), 'utf8'))]
+      } catch {
+        return [] // still being written
+      }
+    })
     .filter(request => request.url === phone.endpoint)
     .map(request => ({ ...request, message: decrypt(phone, Buffer.from(request.body, 'base64url')) }))
 
@@ -218,16 +225,27 @@ test.beforeAll(() => {
 test.afterAll(() => {
   const list = ids => ids.map(id => `'${id}'`).join(',') || 'null'
 
+  // Alerts, messages and their history can't be deleted otherwise.
   psql(`
+    set session_replication_role = replica;
     delete from public.forge_push_subscriptions where endpoint like 'https://fcm.googleapis.com/fcm/send/pw-f8b-%' and (user_id in (${list(made.users)}) ${made.alerts.length ? `or user_id in ('${ADMIN}', '${EMPLOYEE}')` : ''});
+    delete from public.forge_notification_deliveries where event_id in (select id from public.forge_notification_events where id in (${list(made.events)}) or resource_id in (${list([...made.alerts, ...made.threads])}));
     delete from public.forge_notification_events where id in (${list(made.events)}) or resource_id in (${list([...made.alerts, ...made.threads])});
+    delete from public.forge_emergency_alert_responses where alert_id in (${list(made.alerts)});
+    delete from public.forge_emergency_alert_recipients where alert_id in (${list(made.alerts)});
+    delete from public.forge_emergency_alert_updates where alert_id in (${list(made.alerts)});
     delete from public.forge_emergency_alerts where id in (${list(made.alerts)});
+    delete from public.forge_msg_members where thread_id in (${list(made.threads)});
     delete from public.forge_msg_messages where thread_id in (${list(made.threads)});
     delete from public.forge_msg_threads where id in (${list(made.threads)});
     update public.organization_memberships set is_active = false where user_id in (${list(made.users)});`)
 })
 
 // ---------------------------------------------------------------------------------------------------------------------
+
+// One after the other: a company-wide alert goes to every member, the people of the next test too.
+test.describe('sending', () => {
+  test.describe.configure({ mode: 'serial' })
 
 test('an emergency drill, a call for help and the all-clear reach the right phones, and say nothing private', async ({ browser }) => {
   const [office, floor] = await Promise.all([browser.newContext({ userAgent: ANDROID, viewport: { width: 1280, height: 900 } }), browser.newContext({ userAgent: ANDROID, viewport: { width: 390, height: 844 } })])
@@ -268,6 +286,11 @@ test('an emergency drill, a call for help and the all-clear reach the right phon
 
   await sw.evaluate(async () => {
     const [one] = await self.registration.getNotifications()
+
+    // Bringing a window to the front needs a real tap, which a test can't make.
+    WindowClient.prototype.focus = async function () {
+      return this
+    }
 
     self.dispatchEvent(new NotificationEvent('notificationclick', { notification: one }))
   })
@@ -310,7 +333,6 @@ test('new work and messages arrive; a phone that is gone is removed; no access, 
   const old = await other.newPage()
 
   await Promise.all([login(page, ann.email).then(() => turnOn(page)), login(old, ben.email).then(() => turnOn(old))])
-  await other.close()
   expect(owner(gone)).toBe(ben.id)
 
   expect((await page.request.post(ROOT + '/api/notifications/push/cron')).status()).toBe(401)
@@ -328,16 +350,18 @@ test('new work and messages arrive; a phone that is gone is removed; no access, 
   expect(pushRow(lost)).toBe('skipped:No phone has notifications on.')
   expect(owner(gone)).toBe('nobody')
 
-  // A message, through Messaging's own notice.
+  // A message sent in the app arrives at once.
   const thread = psql(`select public.forge_msg_start_thread('${ORG}', '${ann.id}', 'group', '${TAG} crew', null, array['${ben.id}']::uuid[]);`)
 
   made.threads.push(thread)
-  psql(`select public.forge_msg_queue_notices('${ORG}', (public.forge_msg_send('${ORG}', '${ben.id}', '${thread}', '{"client_key":"${crypto.randomUUID()}","body":"Gate 3 code is 4412","links":[],"attachment_ids":[]}'::jsonb)->>'message_id')::uuid);`)
-  await cron(page.request)
+  await old.goto(`${ROOT}/field/messages/${thread}`)
+  await old.locator('textarea').first().fill('Gate 3 code is 4412')
+  await old.getByRole('button', { name: /^Send/ }).click()
   const message = (await waitFor(phone, 2)).pop().message
 
   expect(message).toMatchObject({ title: 'New message', url: '/field/messages' })
   expect(JSON.stringify(message)).not.toMatch(/4412|ben|crew/)
+  await other.close()
 
   // Read in the app before the job ran: nothing to say.
   const read = notice(ann.id, `${TAG} read`)
@@ -353,6 +377,7 @@ test('new work and messages arrive; a phone that is gone is removed; no access, 
   await cron(page.request)
   expect(pushRow(denied)).toContain('skipped:The person can')
   expect(sentTo(phone)).toHaveLength(2)
+})
 })
 
 test('a shared phone: signing out ends them, and the next person’s are theirs alone', async ({ page, context }) => {
