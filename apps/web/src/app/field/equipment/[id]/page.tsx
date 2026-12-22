@@ -5,6 +5,7 @@ import { TbChevronRight, TbQrcode } from 'react-icons/tb'
 
 import FieldServiceStatusForm from '@/components/field/FieldServiceStatusForm'
 import { fieldPage } from '@/lib/forgeField'
+import { equipmentModuleLinks } from '@/lib/forgeFieldModules'
 import { loadFieldEquipment } from '@/lib/forgeFieldPlaces'
 import { EQUIPMENT_STATUS_LABELS, serviceChangeFor } from '@/lib/forgeFieldRules'
 import { ASSET_STATUS_SOURCE_LABELS } from '@/lib/forgeQrDestination'
@@ -41,6 +42,7 @@ const FieldEquipmentPage = async ({ params }: { params: Promise<{ id: string }> 
   if (!equipment) notFound()
 
   const { asset } = equipment
+  const checks = await equipmentModuleLinks(session, asset.id)
   const outOfService = asset.status === 'out_of_service'
   const change = serviceChangeFor(asset.status)
 
@@ -59,6 +61,24 @@ const FieldEquipmentPage = async ({ params }: { params: Promise<{ id: string }> 
       </header>
 
       {equipment.canChangeService && change ? <FieldServiceStatusForm assetId={asset.id} to={change} /> : null}
+
+      {checks.length ? (
+        <Section title='Checks' testId='field-equipment-checks'>
+          <ul className={listClass}>
+            {checks.map(check => (
+              <li key={check.key}>
+                <Link href={check.href} className={rowClass} data-equipment-check={check.key}>
+                  <div className='min-w-0 flex-1'>
+                    <p className='text-textPrimary font-semibold'>{check.label}</p>
+                    <p className='text-textSecondary text-sm'>{check.detail}</p>
+                  </div>
+                  <TbChevronRight className='text-textSecondary shrink-0 text-xl' aria-hidden />
+                </Link>
+              </li>
+            ))}
+          </ul>
+        </Section>
+      ) : null}
 
       {equipment.qrCodes.length ? (
         <Section title='Scan menu' testId='field-equipment-qr'>
