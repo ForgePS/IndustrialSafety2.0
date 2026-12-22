@@ -8,7 +8,7 @@ import { writeForgeAudit } from '@/lib/forgeAudit'
 import { loadMedia, loadTemplate, pickVersion } from '@/lib/forgeLabels'
 import { isUuid } from '@/lib/forgeLabelRules'
 import type { PrintingRights } from '@/lib/forgePrinting'
-import { addJobEvent, byteaToBuffer, canSeeJob, createPrintJob, loadBridge, loadJob, loadPrinter, printingDb, printingRights, reaches, sha256Hex } from '@/lib/forgePrinting'
+import { addJobEvent, canSeeJob, createPrintJob, jobLabel, loadBridge, loadJob, loadPrinter, printingDb, printingRights, reaches, sha256Hex } from '@/lib/forgePrinting'
 import { canCancel, cleanCopies, PAIRING_MINUTES, pairingCode, printerAvailable, takesJobs, testLayout } from '@/lib/forgePrintingRules'
 import { directRun, printerName, resolveDestination } from '@/lib/forgePrintRouting'
 import type { DirectRun } from '@/lib/forgePrintRoutingRules'
@@ -365,10 +365,10 @@ export const reprintJob = async (jobId: string, input: Record<string, unknown>):
 
   if (!printer || !printer.enabled || !takesJobs(printer)) return { error: 'Choose a published printer.' }
   if (!reaches(who.print, printer.location_id) && !reaches(who.manage, printer.location_id)) return { error: 'You can’t print to that printer.' }
-  const { data: artifact } = await db().from('forge_print_job_artifacts').select('bytes, content_type').eq('job_id', job.id).maybeSingle()
+  const artifact = await jobLabel(job.id)
 
   if (!artifact) return { error: 'This job’s label is no longer kept, so it can’t be reprinted. Print it again from its template.' }
-  const bytes = byteaToBuffer(artifact.bytes)
+  const bytes = artifact.bytes
   const { data: full } = await db().from('forge_print_jobs').select('template_version_id, orientation').eq('id', job.id).single()
 
   const { data: created, error } = await db()
@@ -388,7 +388,7 @@ export const reprintJob = async (jobId: string, input: Record<string, unknown>):
       dpi: job.dpi,
       copies: cleanCopies(input.copies ?? job.copies),
       orientation: full?.orientation || 'AUTO',
-      artifact_type: 'PNG',
+      artifact_type: artifact.contentType === 'application/pdf' ? 'PDF' : 'PNG',
       artifact_sha256: sha256Hex(bytes),
       is_test: job.is_test,
       source_module: job.source_module,
@@ -405,7 +405,7 @@ export const reprintJob = async (jobId: string, input: Record<string, unknown>):
 
   const { error: artifactError } = await db()
     .from('forge_print_job_artifacts')
-    .insert({ job_id: created.id, organization_id: who.organizationId, content_type: artifact.content_type, bytes: '\\x' + bytes.toString('hex') })
+    .insert({ job_id: created.id, organization_id: who.organizationId, content_type: artifact.contentType, bytes: '\\x' + bytes.toString('hex') })
 
   if (artifactError) {
     await db().from('forge_print_jobs').update({ status: 'FAILED', error_message: 'The label could not be stored.' }).eq('id', created.id)

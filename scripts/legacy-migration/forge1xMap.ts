@@ -32,6 +32,16 @@ import {
 } from '../../apps/web/src/lib/forgeReasonableSuspicionRules.ts'
 import { normalizeLotoArrows, normalizePrecautions, normalizeRestorationChecks, normalizeSequence, lotoEnergyLetter } from '../../apps/web/src/lib/forgeLotoRules.ts'
 import {
+  WC_LIFTING_OPTIONS,
+  WC_LOWER_EXTREMITY_LABELS,
+  WC_SIT_OPTIONS,
+  WC_STAND_WALK_OPTIONS,
+  WC_UPPER_EXTREMITY_LABELS,
+  addDaysIso,
+  thursdayWeekOf
+} from '../../apps/web/src/lib/forgeWorkersCompRules.ts'
+import { addDays as calendarAddDays, dayOf as calendarDayOf, nextReminder as calendarNextReminder, startOfDay as calendarStartOfDay } from '../../apps/web/src/lib/forgeCalendarRules.ts'
+import {
   COMPLIANCE_FRAMEWORKS,
   FACILITY_TYPES,
   TEMPLATE_CATEGORIES,
@@ -42,6 +52,8 @@ import {
   type Responses,
   type Section
 } from '../../apps/web/src/lib/forgeSanitationRules.ts'
+
+import { normalizeFields, normalizeLayout } from '../../apps/web/src/lib/forgeLabelRender.ts'
 
 export type Row = Record<string, unknown>
 
@@ -1007,6 +1019,8 @@ export type MappingFile = {
   scanUnplaced?: string
   /** 1.0 QR id → the 1.0 form its sticker opens in 2.0, for a sticker whose own 1.0 page has no place in 2.0. */
   scanForms?: Record<string, string>
+  /** 1.0 form ids whose automatic EHS Director signature (autoEhsSignature) is turned on in 2.0 too. */
+  autoSignatures?: string[]
   /** 1.0 let any employee who entered their number return equipment to service. 2.0 makes that a QR setting, off by default. */
   scanEmployeeReturnToService?: boolean
   /**
@@ -1078,6 +1092,7 @@ export const checkMapping = (mapping: MappingFile, known: { locationIds: string[
   }
 
   if (mapping.scanForms !== undefined && !record(mapping.scanForms)) problems.push('scanForms: must be an object such as { "<1.0 QR id>": "<1.0 form id>" }.')
+  if (mapping.autoSignatures !== undefined && !(Array.isArray(mapping.autoSignatures) && mapping.autoSignatures.every(id => typeof id === 'string'))) problems.push('autoSignatures: must be a list of 1.0 form ids.')
 
   if (mapping.scanEmployeeReturnToService !== undefined && typeof mapping.scanEmployeeReturnToService !== 'boolean') {
     problems.push('scanEmployeeReturnToService: must be true or false.')
@@ -2335,6 +2350,39 @@ export const scanEffectiveTarget = (row: Row): { type: string; id: string } => {
   if (form && (!loto || type === 'FORM')) return { type: 'FORM', id: form }
 
   return loto ? { type: 'LOTO_PROCEDURE', id: loto } : { type, id: '' }
+}
+
+// ---------------------------------------------------------------------------
+// Automatic EHS Director signature (1.0's autoEhsSignature form setting) and saved signatures
+// ---------------------------------------------------------------------------
+
+/** A 1.0 form's autoEhsSignature setting (in its source payload), or null. As 1.0's autoEhsSignatureSetting. */
+export const autoEhsSignature = (sourcePayload: unknown): { userId: string; enabledAt: string; includeSupervisor: boolean } | null => {
+  const raw = unwrapPayload(sourcePayload).autoEhsSignature
+
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null
+
+  const setting = raw as Row
+  const userId = text(setting.userId)
+  const enabledAt = text(setting.enabledAt)
+
+  return /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(userId) && enabledAt ? { userId, enabledAt, includeSupervisor: setting.includeSupervisor === true } : null
+}
+
+export const SAVED_SIGNATURE_MAX = 300_000
+
+/**
+ * A 1.0 person's saved signature (signature_url, else signatureUrl in their payload, as 1.0 reads it), when 2.0 can
+ * keep it: a PNG or JPEG data URL of at most 300,000 characters. Otherwise why not (null when they have none).
+ */
+export const savedSignatureImage = (person: Row): { image: string } | { reason: string } | null => {
+  const value = text(person.signature_url) || text(unwrapPayload(person.source_payload).signatureUrl)
+
+  if (!value) return null
+  if (!/^data:image\/(png|jpeg);base64,[A-Za-z0-9+/=]+$/.test(value)) return { reason: "their 1.0 saved signature isn't a PNG or JPEG image kept in the record" }
+  if (value.length > SAVED_SIGNATURE_MAX) return { reason: 'their 1.0 saved signature is larger than 2.0 keeps' }
+
+  return { image: value }
 }
 
 /** 1.0's QR target for a safety supply request station (industrial-supply-request-qr.service.ts). */
@@ -3862,4 +3910,1009 @@ export const sanitationCounters = (numbers: string[]) => {
   }
 
   return [...high].map(([key, last]) => ({ kind: key.split('|')[0], year: Number(key.split('|')[1]), last }))
+}
+
+// ---------------------------------------------------------------------------
+// Labels & Printing (port slice 32e): label templates and media, bridges, printers, routing, supplies, print history
+// ---------------------------------------------------------------------------
+
+const printText = (value: unknown, max: number) => text(value).slice(0, max) || null
+
+const printInt = (value: unknown, min: number, max: number, fallback: number) => {
+  const n = Number(value)
+
+  return value !== null && value !== '' && Number.isFinite(n) ? Math.min(max, Math.max(min, Math.round(n))) : fallback
+}
+
+/** A size 2.0 keeps (inches, above 0 and up to 24, to the thousandth), else null. */
+const printInches = (value: unknown) => {
+  const n = Number(value)
+
+  return value !== null && value !== '' && Number.isFinite(n) && n > 0 && n <= 24 ? Math.round(n * 1000) / 1000 : null
+}
+
+const printDpi = (value: unknown) => {
+  const n = Number(value)
+
+  return value !== null && value !== '' && Number.isInteger(n) && n >= 72 && n <= 1200 ? n : null
+}
+
+const printFlag = (value: unknown, fallback: boolean) => (typeof value === 'boolean' ? value : fallback)
+
+const shortId = (value: unknown) => text(value).replace(/-/g, '').slice(0, 6).toUpperCase()
+
+/**
+ * A 1.0 template code as 2.0 takes it (letters, digits, dot, dash and underscore, up to 120): kept when 2.0 hasn't
+ * used it, otherwise the same with -1X-<id>.
+ */
+export const labelTemplateCode = (value: unknown, sourceId: unknown, taken: { has: (code: string) => boolean }) => {
+  const original = text(value)
+  const cleaned = original.replace(/[^A-Za-z0-9._-]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 110) || 'LABEL'
+
+  if (!taken.has(cleaned.toLowerCase())) return { code: cleaned, changed: cleaned !== original, taken: false }
+
+  return { code: `${cleaned}-1X-${shortId(sourceId)}`, changed: true, taken: true }
+}
+
+/**
+ * What each of a 1.0 template's versions is in 2.0, which keeps one published version and one draft: the newest
+ * published one stays published and the newest draft a draft; every other version is archived.
+ */
+export const labelVersionStatuses = (versions: Row[]) => {
+  const statuses = new Map<string, 'draft' | 'published' | 'archived'>()
+  let published = false
+  let draft = false
+
+  for (const row of [...versions].sort((a, b) => Number(b.version) - Number(a.version))) {
+    const status = text(row.status).toUpperCase()
+
+    if (status === 'PUBLISHED' && !published) {
+      published = true
+      statuses.set(String(row.id), 'published')
+    } else if (status === 'DRAFT' && !draft) {
+      draft = true
+      statuses.set(String(row.id), 'draft')
+    } else statuses.set(String(row.id), 'archived')
+  }
+
+  return statuses
+}
+
+/**
+ * A 1.0 template version: its size, DPI, layout (1.0's layout_json, which 2.0's renderer reads as it is) and its fields
+ * (1.0 kept them as rows). A size 2.0 can't print (over 24 inches) leaves it out.
+ */
+export const mapLabelVersion = (row: Row, fieldRows: Row[]) => {
+  const width = printInches(row.width_inches)
+  const height = printInches(row.height_inches)
+
+  if (!width || !height) return { skip: `its size (${text(row.width_inches) || '?'} × ${text(row.height_inches) || '?'} in) isn't one 2.0 prints (up to 24 inches)` }
+  const notes: string[] = []
+  const dpi = printDpi(row.dpi)
+
+  if (!dpi) notes.push(`Its DPI (${text(row.dpi) || 'none'}) isn't one 2.0 prints at; it is 300.`)
+  const layout = normalizeLayout(unwrapPayload(row.layout_json))
+
+  if (JSON.stringify(layout).length > 250000) return { skip: 'its layout is larger than 2.0 keeps (250 KB)' }
+  const seen = new Set<string>()
+  const fields = normalizeFields(
+    fieldRows.map(field => ({ key: text(field.field_key), type: field.field_type, label: field.label, required: field.required === true, defaultValue: field.default_value ?? undefined }))
+  ).filter(field => !seen.has(field.key) && seen.add(field.key))
+
+  if (fields.length < fieldRows.length) notes.push(`${fieldRows.length - fields.length} of its fields aren't kept: a key 2.0 doesn't take (letters, digits, . _ -), listed twice, or past 100 fields.`)
+
+  return { version: { version: Number(row.version), width_in: width, height_in: height, dpi: dpi || 300, layout, fields }, notes }
+}
+
+/** A 1.0 media profile (label stock). */
+export const mapPrintMedia = (row: Row) => {
+  const width = printInches(row.width_inches)
+  const height = printInches(row.height_inches)
+  const name = printText(row.name, 300)
+
+  if (!name) return { skip: 'it has no name' }
+  if (!width || !height) return { skip: `its size (${text(row.width_inches) || '?'} × ${text(row.height_inches) || '?'} in) isn't one 2.0 keeps (up to 24 inches)` }
+  const printableWidth = printInches(row.printable_width)
+  const printableHeight = printInches(row.printable_height)
+  const orientation = text(row.orientation).toLowerCase()
+
+  return {
+    media: {
+      name,
+      manufacturer: printText(row.manufacturer, 120) || 'Brady',
+      printer_model: printText(row.printer_model, 120) || 'i4311',
+      part_number: printText(row.part_number, 120),
+      width_in: width,
+      height_in: height,
+      continuous: printFlag(row.continuous, false),
+      die_cut: printFlag(row.die_cut, true),
+      printable_width_in: printableWidth && printableWidth <= width ? printableWidth : null,
+      printable_height_in: printableHeight && printableHeight <= height ? printableHeight : null,
+      orientation: ['portrait', 'landscape'].includes(orientation) ? orientation : null
+    }
+  }
+}
+
+/**
+ * A 1.0 printer bridge. It stays paired: 1.0 kept its access token as the plain SHA-256, as 2.0 does. It is offline
+ * until it reaches 2.0 (its server address is changed to 2.0's). One that never finished pairing isn't copied.
+ */
+export const mapPrintBridge = (row: Row) => {
+  const status = text(row.status).toUpperCase()
+  const deviceId = printText(row.device_id, 300)
+
+  if (status === 'PAIRING') return { skip: 'it never finished pairing in 1.0 (pair it in 2.0)' }
+  if (!deviceId) return { skip: 'it has no device id' }
+  const notes: string[] = []
+  const hash = text(row.access_token_hash).toLowerCase()
+  const paired = /^[0-9a-f]{64}$/.test(hash)
+
+  if (!paired) notes.push("1.0's copy of its access token isn't a SHA-256 2.0 can check: pair it again in 2.0.")
+
+  return {
+    bridge: {
+      name: printText(row.name, 200) || printText(row.computer_name, 200) || 'Printer bridge',
+      device_id: deviceId,
+      status: status === 'DISABLED' ? 'DISABLED' : 'OFFLINE',
+      enabled: printFlag(row.enabled, true),
+      access_token_hash: paired ? hash : null,
+      computer_name: printText(row.computer_name, 300),
+      os_version: printText(row.os_version, 300),
+      bridge_version: printText(row.bridge_version, 64),
+      registered_at: row.registered_at || null,
+      last_seen_at: row.last_seen_at || null
+    },
+// Calendar (port slice 31c): categories, events and reminders
+// ---------------------------------------------------------------------------
+
+const CALENDAR_DEFAULT_COLOR = '#696cff'
+const CALENDAR_DAY_MS = 86_400_000
+const CALENDAR_MAX_EVENT_MS = 366 * CALENDAR_DAY_MS
+
+/** A 1.0 category color as 2.0 keeps it (#rrggbb, lower case); #rgb is widened. Anything else falls back to 1.0's default. */
+export const calendarColor = (value: unknown) => {
+  const raw = text(value).toLowerCase()
+
+  if (/^#[0-9a-f]{6}$/.test(raw)) return { color: raw, changed: false }
+  if (/^#[0-9a-f]{3}$/.test(raw)) return { color: '#' + [...raw.slice(1)].map(c => c + c).join(''), changed: false }
+
+  return { color: CALENDAR_DEFAULT_COLOR, changed: true }
+}
+
+/** A 1.0 calendar category. Archived ones aren't copied (2.0 lists only active categories); null for those and nameless ones. */
+export const mapCalendarCategory = (row: Row) => {
+  const name = text(row.name).slice(0, 120)
+
+  if (!name || row.archived_at) return null
+  const notes: string[] = []
+  const color = calendarColor(row.color)
+
+  if (color.changed) notes.push(`Its color "${text(row.color)}" isn't one 2.0 reads; it has 1.0's default color.`)
+  const order = Math.round(Number(row.sort_order))
+
+  return {
+    category: { name, color: color.color, sort_order: Number.isFinite(order) ? Math.min(10000, Math.max(0, order)) : 100, created_at: isoOf(row.created_at), updated_at: isoOf(row.updated_at || row.created_at) },
+    notes
+  }
+}
+
+const calendarRepeat = (rule: unknown) => {
+  const found = /FREQ=(DAILY|WEEKLY|MONTHLY)/.exec(text(rule).toUpperCase())
+
+  return found ? (found[1].toLowerCase() as 'daily' | 'weekly' | 'monthly') : 'none'
+}
+
+/**
+ * A 1.0 calendar event in 2.0's terms, in the company's time zone. 1.0's "all day" was a flag on whatever times were
+ * typed, so an all-day event runs from local midnight on its first day to local midnight after its last, as 2.0 keeps
+ * them. A cancelled one (status CANCELLED, or archived) is copied cancelled. `{ error }` when it can't be copied.
+ */
+export const mapCalendarEvent = (row: Row, timeZone: string) => {
+  const notes: string[] = []
+  const start = new Date(String(row.starts_at || ''))
+  let end = new Date(String(row.ends_at || row.starts_at || ''))
+
+  if (Number.isNaN(start.getTime())) return { error: "it has no start time 1.0's calendar could read" }
+  if (Number.isNaN(end.getTime()) || end < start) {
+    notes.push('Its end was before its start; it ends when it starts.')
+    end = start
+  }
+
+  const allDay = Boolean(row.all_day)
+  let startsAt = start
+  let endsAt = end
+
+  if (allDay) {
+    const firstDay = calendarDayOf(start, timeZone)
+    const lastDay = end > start ? calendarDayOf(new Date(end.getTime() - 1), timeZone) : firstDay
+
+    startsAt = calendarStartOfDay(firstDay, timeZone)
+    endsAt = calendarStartOfDay(calendarAddDays(lastDay < firstDay ? firstDay : lastDay, 1), timeZone)
+  }
+
+  if (endsAt.getTime() - startsAt.getTime() > CALENDAR_MAX_EVENT_MS) {
+    notes.push('It ran over 366 days, the longest 2.0 has; it ends 366 days after it starts.')
+    endsAt = allDay ? calendarStartOfDay(calendarAddDays(calendarDayOf(startsAt, timeZone), 366), timeZone) : new Date(startsAt.getTime() + CALENDAR_MAX_EVENT_MS)
+  }
+
+  const repeat = calendarRepeat(row.recurrence_rule)
+
+  if (text(row.recurrence_rule) && repeat === 'none') notes.push(`Its repeat "${text(row.recurrence_rule)}" isn't daily, weekly or monthly; it is copied as happening once.`)
+  let until = repeat !== 'none' && row.recurrence_until ? calendarDayOf(new Date(String(row.recurrence_until)), timeZone) : null
+  const firstDay = calendarDayOf(startsAt, timeZone)
+
+  if (until && until < firstDay) until = firstDay
+  const count = repeat !== 'none' && row.recurrence_count != null && Number.isFinite(Number(row.recurrence_count)) ? Math.min(366, Math.max(1, Math.round(Number(row.recurrence_count)))) : null
+  const title = text(row.title) || 'Event from Forge 1.0'
+  const description = text(row.description)
+
+  if (title.length > 500) notes.push("Its title was longer than 2.0's 500 characters; the rest is cut.")
+  if (description.length > 5000) notes.push("Its description was longer than 2.0's 5,000 characters; the rest is cut.")
+  const cancelled = Boolean(row.archived_at) || text(row.status).toUpperCase() === 'CANCELLED'
+
+  return {
+    event: {
+      title: title.slice(0, 500),
+      description: description.slice(0, 5000) || null,
+      starts_at: startsAt.toISOString(),
+      ends_at: endsAt.toISOString(),
+      all_day: allDay,
+      repeat,
+      repeat_until: until,
+      repeat_count: count,
+      created_at: isoOf(row.created_at),
+      archived_at: cancelled ? isoOf(row.archived_at || row.updated_at || row.created_at) : null
+    },
+    cancelled,
+    notes
+  }
+}
+
+const REMINDER_CHANNELS: Record<string, 'in_app' | 'email' | 'both'> = { IN_APP: 'in_app', EMAIL: 'email', BOTH: 'both' }
+
+/**
+ * A 1.0 reminder in 2.0's terms. 1.0 kept one time for each. A pending reminder on an event becomes one "before" the
+ * event, by the minutes between them, so it goes off before each time the event happens and moves with it, as 2.0's
+ * do; a pending one whose time has passed (1.0 would have sent it the next time someone opened the reminders) is
+ * copied cancelled rather than sent late. `event` is the copied event's 2.0 timing and whether it was cancelled.
+ */
+export const mapCalendarReminder = (
+  row: Row,
+  { event, timeZone, now, hasTask }: { event: (Parameters<typeof calendarNextReminder>[0] & { cancelled: boolean }) | null; timeZone: string; now: Date; hasTask: boolean }
+) => {
+  const notes: string[] = []
+  const remindAt = new Date(String(row.remind_at || ''))
+
+  if (Number.isNaN(remindAt.getTime())) return { error: 'it has no time 1.0 could read' }
+  const channelKey = text(row.channel).toUpperCase()
+  const channel = REMINDER_CHANNELS[channelKey] || 'in_app'
+
+  if (!REMINDER_CHANNELS[channelKey]) notes.push(`Its channel "${text(row.channel)}" isn't one 2.0 has; it reminds in the app.`)
+  let title = text(row.title) || null
+
+  if (title && title.length > 200) {
+    notes.push("Its title was longer than 2.0's 200 characters; the rest is cut.")
+    title = title.slice(0, 200)
+  }
+
+  if (!event && !title) title = hasTask ? 'Task reminder from Forge 1.0' : 'Reminder from Forge 1.0'
+  const status = row.archived_at ? 'CANCELLED' : text(row.status).toUpperCase() || 'PENDING'
+  const cancelledAt = isoOf(row.archived_at || row.updated_at || row.created_at)
+  const base = { title, channel, created_at: isoOf(row.created_at) }
+
+  if (status === 'SENT') return { reminder: { ...base, kind: 'at', next_at: remindAt.toISOString(), status: 'sent', sent_count: 1, last_sent_at: isoOf(row.sent_at || row.updated_at) || remindAt.toISOString() }, notes }
+  if (status !== 'PENDING') return { reminder: { ...base, kind: 'at', next_at: remindAt.toISOString(), status: 'cancelled', cancelled_at: cancelledAt }, notes }
+
+  if (event && event.cancelled) {
+    notes.push('Its event was cancelled in 1.0; the reminder is copied cancelled.')
+
+    return { reminder: { ...base, kind: 'at', next_at: remindAt.toISOString(), status: 'cancelled', cancelled_at: cancelledAt }, notes }
+  }
+
+  const minutes = event ? Math.round((new Date(event.starts_at).getTime() - remindAt.getTime()) / 60000) : null
+
+  if (event && minutes !== null && minutes >= 0 && minutes <= 525600) {
+    const next = calendarNextReminder(event, minutes, now, timeZone)
+
+    if (next) return { reminder: { ...base, title: null, kind: 'before', offset_minutes: minutes, next_at: next.next_at, occurrence_at: next.occurrence_at, status: 'pending' }, notes }
+    notes.push("Its event won't happen again; the reminder is copied cancelled.")
+
+    return { reminder: { ...base, kind: 'at', next_at: remindAt.toISOString(), status: 'cancelled', cancelled_at: now.toISOString() }, notes }
+  }
+
+  if (remindAt <= now) {
+    notes.push("Its time had passed and 1.0 hadn't sent it; it is copied cancelled rather than sent late.")
+
+    return { reminder: { ...base, kind: 'at', next_at: remindAt.toISOString(), status: 'cancelled', cancelled_at: now.toISOString() }, notes }
+  }
+
+  return { reminder: { ...base, kind: 'at', next_at: remindAt.toISOString(), status: 'pending' }, notes }
+}
+
+// ---------------------------------------------------------------------------
+// Workers' comp (port slice 34): claims and what hangs off them
+// ---------------------------------------------------------------------------
+//
+// Read as 1.0's screens read them (legacy/forge-platform/apps/platform-api/src/modules/industrial):
+// workers-comp-helpers.ts hydrateWorkersCompFromSource, wc-restrictions-accommodations.ts and
+// workers-comp-forms.service.ts. Notes never repeat what a claim, restriction, visit or form says: they are kept in
+// the run's report, which people without medical access may read.
+
+const lines = (...parts: unknown[]) => {
+  const kept: string[] = []
+
+  for (const part of parts) {
+    const value = text(part)
+
+    if (value && !kept.includes(value)) kept.push(value)
+  }
+
+  return kept.join('\n') || null
+}
+
+/** The first of these that is a real date, as YYYY-MM-DD. */
+const firstDay = (...values: unknown[]) => {
+  for (const value of values) {
+    const day = asDate(value)
+
+    if (day) return day
+  }
+
+  return null
+}
+
+const isLiveStatus = (value: unknown) => ['', 'ACTIVE', 'OPEN'].includes(text(value).toUpperCase())
+
+/** A 1.0 insurance carrier. 1.0 kept its contact details in one free-form object. Null when it has no name. */
+export const mapWcCarrier = (row: Row) => {
+  const name = cleanName(row.name)
+
+  if (!name) return null
+  const contact = { ...unwrapPayload(row.source_payload), ...unwrapPayload(row.contact) }
+
+  return {
+    name,
+    policy_number: firstText(contact, ['policyNumber', 'policy_number', 'policy']) || null,
+    // The payload also carries the carrier's own name.
+    contact_name: [contact.contactName, contact.adjuster, contact.adjusterName, contact.name].map(cleanName).find(value => value && nameKey(value) !== nameKey(name)) || null,
+    phone: firstText(contact, ['phone', 'phoneNumber', 'telephone']) || null,
+    email: firstText(contact, ['email', 'emailAddress']) || null,
+    claims_address: firstText(contact, ['claimsAddress', 'address', 'mailingAddress']) || null,
+    is_active: !row.archived_at && isLiveStatus(row.status),
+    created_at: isoOf(row.created_at)
+  }
+}
+
+const WC_SEVERITY_FROM: Record<string, string> = {
+  minor: 'minor',
+  first_aid: 'minor',
+  moderate: 'moderate',
+  medical_only: 'moderate',
+  medical_treatment: 'moderate',
+  restricted: 'restricted',
+  restricted_duty: 'restricted',
+  lost_time: 'lost_time',
+  fatality: 'fatality',
+  fatal: 'fatality',
+  death: 'fatality'
+}
+
+/** 1.0's workflow stage, read as its case page reads it. */
+export const wcStage = (raw: unknown) => {
+  const stage = lowerKey(raw)
+
+  if (!stage || stage === 'reported' || stage === 'intake') return 'intake'
+  if (stage === 'closed') return 'closed'
+  if (stage.includes('medical') && stage.includes('review')) return 'medical_review'
+  if (stage.includes('treat')) return 'treatment'
+  if (stage.includes('return') || stage.includes('rtw')) return 'return_to_work'
+  if (stage.includes('claim')) return 'claim_admin'
+  if (stage.includes('invest')) return 'investigation'
+
+  return null
+}
+
+const SELF_PAY = /^(self[\s-]*(pay|paid|insured|insurance|funded)|no carrier|none|n\/?a)$/i
+
+/** A 1.0 case number that is 1.0's or 2.0's own (WC-2025-0007), not a number an insurer gave the claim. */
+const OWN_CASE_NUMBER = /^WC-\d{4}-\d+$/i
+
+export type WcCaseContext = { today: string; personName: string | null; incidentDate: string | null; locationName: string | null }
+
+/**
+ * A 1.0 claim in 2.0's terms, with what the copy resolves against other records (person, carrier, OSHA case) beside it.
+ * What was saved on the case wins over what its import carried, except the stage, as in 1.0.
+ */
+export const mapWcCase = (row: Row, { today, personName, incidentDate, locationName }: WcCaseContext) => {
+  const notes: string[] = []
+  const payload = unwrapPayload(row.source_payload)
+  const claim = record(payload.claim) || {}
+  const employee = record(payload.employee) || {}
+  const intake = record(payload.intake) || {}
+  const next = record(payload.nextAction) || {}
+  const saved = unwrapPayload(row.claim_summary)
+  const adjusters = [saved, claim].map(source => record(jsonList(source.adjusters)[0]) || {})
+  const pick = (...values: unknown[]) => values.map(text).find(Boolean) || ''
+
+  // Dates: when it happened, and when it was reported (never before it happened, never in the future).
+  const injuries = [saved.dateOfInjury, intake.incidentDate, claim.dateOfInjury].map(asDate).filter((day): day is string => Boolean(day))
+  const reported = firstDay(intake.reportedDate, row.reported_at)
+  let injury = injuries.find(day => day <= today) || null
+
+  if (!injury) {
+    injury = [incidentDate, reported, dayOf(row.created_at)].find(day => day && day <= today) || today
+    notes.push(`${injuries.length ? 'Its injury date is in the future' : 'It has no injury date'}; copied with ${injury === incidentDate ? "its incident's date" : injury === reported ? 'the day it was reported' : 'the day it was added'} (${injury}).`)
+  }
+
+  let reportedDate = reported
+
+  if (reportedDate && (reportedDate < injury || reportedDate > today)) {
+    notes.push(`It was reported ${reportedDate < injury ? 'before its injury date' : 'in the future'} in 1.0; copied without the reported date.`)
+    reportedDate = null
+  }
+
+  // Status and stage: 2.0's closed cases are in the closed stage, and the other way round.
+  const rawStage = pick(payload.workflowStage, row.workflow_stage)
+  let stage = wcStage(rawStage)
+
+  if (!stage) {
+    notes.push(`Its stage "${rawStage}" isn't one 2.0 has; copied in intake.`)
+    stage = 'intake'
+  }
+
+  const rawStatus = text(row.status).toUpperCase()
+  const closed = rawStatus === 'CLOSED' || stage === 'closed'
+  const archived = Boolean(row.archived_at) || rawStatus === 'ARCHIVED'
+
+  if (closed) stage = 'closed'
+
+  const rawSeverity = pick(row.severity, payload.severity)
+  const severity = WC_SEVERITY_FROM[lowerKey(rawSeverity)] || null
+
+  if (rawSeverity && !severity) notes.push(`Its severity "${rawSeverity}" isn't one 2.0 has; copied without one.`)
+
+  const workerName = cleanName(personName || pick(payload.workerName, employee.employeeName, employee.name))
+
+  if (!workerName) notes.push('It names nobody; copied as "Unknown employee".')
+
+  // Its number. 1.0 kept one number for the case and the claim, so an insurer's number is both.
+  const sourceNumber = pick(row.case_number, saved.claimNumber, claim.claimNumber, payload.caseNumber).slice(0, 80)
+  const claimNumber = [saved.claimNumber, claim.claimNumber, row.case_number].map(text).find(value => value && !OWN_CASE_NUMBER.test(value)) || null
+
+  const carrierName = cleanName(pick(saved.carrierName, claim.carrierName))
+  const place = pick(payload.locationText, intake.exactLocation, payload.site)
+  const priority = lowerKey(next.priority)
+  const label = lines(next.label)
+  const due = asDate(next.dueDate)
+  const days = (column: unknown, value: unknown) => {
+    const count = asInt(column) ?? asInt(value)
+
+    return count !== null && count >= 0 ? count : null
+  }
+
+  const oshaOutcome = lowerKey(payload.oshaCaseOutcome)
+
+  return {
+    wcCase: {
+      employee_name: workerName || 'Unknown employee',
+      injury_date: injury,
+      reported_date: reportedDate,
+      status: archived ? 'archived' : closed ? 'closed' : 'active',
+      stage,
+      severity,
+      claim_number: claimNumber,
+      adjuster_name: pick(saved.adjusterName, saved.adjuster, adjusters[0].name, claim.adjusterName, claim.adjuster, adjusters[1].name) || null,
+      adjuster_phone: pick(saved.adjusterPhone, adjusters[0].phone, claim.adjusterPhone, adjusters[1].phone) || null,
+      adjuster_email: pick(saved.adjusterEmail, adjusters[0].email, claim.adjusterEmail, adjusters[1].email) || null,
+      body_parts: pick(saved.bodyParts, saved.bodyPart, [text(intake.bodyPart), text(intake.bodySide)].filter(Boolean).join(' '), claim.bodyParts, claim.bodyPart) || null,
+      claim_notes: lines(
+        saved.notes,
+        pick(payload.notes, intake.injuryNarrative, claim.notes),
+        place && nameKey(place) !== nameKey(locationName) ? `Place in Forge 1.0: ${place}` : ''
+      ),
+      next_action_label: label ? (text(next.owner) ? `${label} (${text(next.owner)})` : label) : due ? 'Follow up' : null,
+      next_action_due: due,
+      next_action_priority: label || due ? (['high', 'medium', 'low'].includes(priority) ? priority : ['urgent', 'critical'].includes(priority) ? 'high' : 'medium') : null,
+      closed_at: closed ? isoOf(row.updated_at || row.created_at) : null,
+      created_at: isoOf(row.created_at)
+    },
+    archived,
+    sourceNumber,
+    workerName,
+    carrier: { id: pick(saved.carrierId, claim.carrierId), name: SELF_PAY.test(carrierName) ? '' : carrierName, selfPay: SELF_PAY.test(carrierName) && !/^(none|n\/?a)$/i.test(carrierName) },
+    osha: {
+      recordable: asBool(payload.oshaRecordable) === true,
+      privacy: asBool(payload.oshaPrivacyCase) === true || payload.privacyCase === true,
+      caseId: text(payload.oshaCaseId),
+      type: CASE_TYPES[Number(text(payload.oshaIllnessCategory) || 1) - 1] || 'injury',
+      outcome: ['death', 'days_away', 'job_transfer_restriction', 'other_recordable'].includes(oshaOutcome) ? oshaOutcome : null
+    },
+    lostTime: { start: firstDay(saved.lostTimeStart, claim.lostTimeStart), end: firstDay(saved.lostTimeEnd, claim.lostTimeEnd) },
+    typedDays: { away: days(row.days_away, payload.daysAway), restricted: days(row.restricted_days, payload.restrictedDays) },
+    notes
+  }
+}
+
+/** Printer settings 1.0 kept that 2.0 has no place for (the printer's own driver settings apply). */
+const PRINTER_PROFILE_EXTRAS: [string, string][] = [
+  ['darkness', 'darkness'],
+  ['speed', 'speed'],
+  ['x_offset', 'horizontal offset'],
+  ['y_offset', 'vertical offset'],
+  ['default_cut_mode', 'cut mode'],
+  ['default_orientation', 'orientation'],
+  ['preferred_transport', 'preferred transport']
+]
+
+/**
+ * A 1.0 printer, with its printer profile (1.0 industrial_printer_profiles): the profile's DPI is the printer's. It
+ * comes across offline and not ready: the bridge reports its state when it reaches 2.0.
+ */
+export const mapPrinter = (row: Row, profile: Row | null) => {
+  const notes: string[] = []
+  const bluetooth = text(row.transport_type).toUpperCase() === 'BRADY_WEB_BLUETOOTH'
+  const device = [row.device_identifier, row.windows_queue_name, row.bluetooth_saved_id, row.bluetooth_device_id, row.name].map(value => text(value)).find(Boolean) || text(row.id)
+  const dpi = printDpi(profile?.dpi) || printDpi(row.dpi)
+  const extras = PRINTER_PROFILE_EXTRAS.filter(([key]) => profile && text(profile[key]) !== '').map(([, label]) => label)
+  const copies = profile ? Number(profile.default_copies) : 1
+
+  if (extras.length || (Number.isFinite(copies) && copies > 1)) notes.push(`Its 1.0 print settings aren't kept (2.0 has no place for them): ${[...extras, ...(copies > 1 ? [`${copies} copies by default`] : [])].join(', ')}.`)
+  if (row.division_id || row.department_id) notes.push("Its division or department isn't kept: 2.0 places printers by location.")
+  if (!dpi && (row.dpi != null || profile?.dpi != null)) notes.push('Its DPI isn\'t one 2.0 prints at; it is 300.')
+  const battery = Number(row.battery_percent)
+
+  return {
+    printer: {
+      device_identifier: device.slice(0, 500),
+      name: printText(row.name, 300) || printText(row.display_name, 300) || 'Printer',
+      display_name: printText(row.display_name, 300),
+      manufacturer: printText(row.manufacturer, 120),
+      model: printText(row.model, 200),
+      serial_number: printText(row.serial_number, 120),
+      connection_type: printText(row.connection_type, 32),
+      transport_type: printText(row.transport_type, 64) || (bluetooth ? 'BRADY_WEB_BLUETOOTH' : 'WINDOWS_SPOOLER'),
+      windows_queue_name: printText(row.windows_queue_name, 500),
+      bluetooth_device_id: printText(row.bluetooth_device_id, 500),
+      bluetooth_saved_id: printText(row.bluetooth_saved_id, 500),
+      dpi: dpi || 300,
+      max_print_width_in: Number(row.max_print_width_inches) > 0 ? Math.round(Number(row.max_print_width_inches) * 1000) / 1000 : null,
+      supports_bitmap: printFlag(row.supports_bitmap, true),
+      supports_cut: printFlag(row.supports_cut, false),
+      supports_feed: printFlag(row.supports_feed, true),
+      supports_multiple_copies: printFlag(row.supports_multiple_copies, true),
+      ribbon_ok: typeof row.ribbon_ok === 'boolean' ? row.ribbon_ok : null,
+      media_ok: typeof row.media_ok === 'boolean' ? row.media_ok : null,
+      battery_percent: row.battery_percent != null && Number.isFinite(battery) ? Math.min(100, Math.max(0, Math.round(battery))) : null,
+      supply_name: printText(row.supply_name, 200),
+      last_health_at: row.last_health_at || null,
+      last_seen_at: row.last_seen_at || null,
+      enabled: printFlag(row.enabled, true),
+      is_default: row.is_default === true
+    },
+    bluetooth: bluetooth || (!row.bridge_id && !!text(row.bluetooth_saved_id)),
+const WC_WORK_STATUS_FROM: Record<string, string> = {
+  full_duty: 'full_duty',
+  returned: 'full_duty',
+  returned_to_work: 'full_duty',
+  restricted: 'restricted',
+  restricted_duty: 'restricted',
+  light_duty: 'restricted',
+  modified_duty: 'restricted',
+  transitional_duty: 'restricted',
+  lost_time: 'off_work',
+  off_work: 'off_work'
+}
+
+export type WcPeriod = { sourceId: string; work_status: string; start_date: string; end_date: string | null; notes: string | null; created_at: string | null; author: string }
+
+/** A 1.0 work status entry. 1.0 also had "No Change" and "N/A", which say nothing about days: `{ error }`. */
+export const mapWcPeriod = (row: Row, injuryDate: string) => {
+  const notes: string[] = []
+  const status = WC_WORK_STATUS_FROM[lowerKey(row.status)]
+
+  if (!status) return { error: `its status "${text(row.status)}" isn't a work status in 2.0` }
+  let start = asDate(row.start_date)
+
+  if (!start) {
+    start = dayOf(row.created_at) || injuryDate
+    notes.push(`It had no start date; it starts the day it was added (${start}).`)
+  }
+
+  let end = asDate(row.end_date)
+
+  if (end && end < start) {
+    notes.push('Its end was before its start; it ends the day it starts.')
+    end = start
+  }
+
+  if (end && end < injuryDate) return { error: 'it ended before the injury date' }
+
+  if (start < injuryDate) {
+    notes.push('It started before the injury date; it starts on the injury date.')
+    start = injuryDate
+  }
+
+  return {
+    period: { sourceId: String(row.id), work_status: status, start_date: start, end_date: end, notes: text(row.notes) || null, created_at: isoOf(row.created_at), author: authorOf(row) } as WcPeriod,
+    notes
+  }
+}
+
+/** A 1.0 group's printers in the order 2.0 tries them: the primary first, then by 1.0's order. */
+export const printerGroupOrder = (members: Row[]) =>
+  [...members]
+    .sort(
+      (a, b) =>
+        Number(b.is_primary === true) - Number(a.is_primary === true) ||
+        Number(a.sort_order || 0) - Number(b.sort_order || 0) ||
+        text(a.created_at).localeCompare(text(b.created_at)) ||
+        text(a.id).localeCompare(text(b.id))
+    )
+    .map(row => String(row.printer_id))
+    .filter((id, index, list) => list.indexOf(id) === index)
+    .slice(0, 50)
+
+/** 2.0 tries a group's printers in order and takes the first one available. */
+export const printerGroupStrategyNote = (strategy: unknown) => {
+  const value = text(strategy).toUpperCase()
+
+  return !value || ['PRIMARY_FAILOVER', 'FIRST_AVAILABLE'].includes(value)
+    ? null
+    : `It was ${value.toLowerCase().replace(/_/g, ' ')} in 1.0; 2.0 tries a group's printers in order and uses the first one available.`
+}
+
+const UUID_TEXT = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
+
+/** A 1.0 routing rule: its conditions (site, department, module, record type) and where it sends labels. */
+export const mapPrintRoutingRule = (row: Row) => {
+  const conditions = unwrapPayload(row.conditions_json)
+  const action = unwrapPayload(row.action_json)
+  const id = (value: unknown) => (UUID_TEXT.test(text(value)) ? text(value).toLowerCase() : null)
+
+  return {
+    name: printText(row.name, 200) || 'Routing rule',
+    priority: printInt(row.priority, 0, 1000, 100),
+    enabled: printFlag(row.enabled, true),
+    siteId: id(conditions.locationId),
+    departmentId: id(conditions.divisionId),
+    module: printText(conditions.module, 64),
+    recordType: printText(conditions.recordType, 64),
+    printerId: id(action.printerId),
+    groupId: id(action.printerGroupId)
+  }
+}
+
+export const PRINT_SUPPLY_TYPES = ['PAPER', 'LABELS', 'RIBBON', 'TONER', 'INK', 'CARDS', 'SPECIALTY_MEDIA', 'OTHER']
+
+/** A 1.0 print supply, at the level 1.0 last counted. The people it alerts are 1.0 user ids (alertUsers). */
+export const mapPrintSupply = (row: Row) => {
+  const notes: string[] = []
+  const type = text(row.supply_type).toUpperCase() || 'LABELS'
+  const warning = printInt(row.warning_threshold, 0, 10000000, 50)
+  let critical = printInt(row.critical_threshold, 0, 10000000, 15)
+
+  if (!PRINT_SUPPLY_TYPES.includes(type)) notes.push(`Its type (${text(row.supply_type)}) isn't one 2.0 has; it is "other".`)
+  if (critical > warning) {
+    notes.push(`Its critical level (${critical}) was above its low level (${warning}); 2.0 needs it at or below, so it is ${warning}.`)
+    critical = warning
+  }
+
+  return {
+    supply: {
+      supply_type: PRINT_SUPPLY_TYPES.includes(type) ? type : 'OTHER',
+      name: printText(row.name, 200) || 'Print supply',
+      sku: printText(row.sku, 120),
+      unit: printText(row.unit, 64) || 'labels',
+      starting_quantity: printInt(row.starting_quantity, 0, 10000000, 0),
+      estimated_remaining: printInt(row.estimated_remaining, 0, 10000000, 0),
+      units_consumed: printInt(row.units_consumed, 0, Number.MAX_SAFE_INTEGER, 0),
+      warning_threshold: warning,
+      critical_threshold: critical,
+      enabled: printFlag(row.enabled, true),
+      last_replaced_at: row.last_replaced_at || null
+    },
+    alertUsers: [...new Set(jsonList(row.alert_user_ids).map(value => text(value)).filter(Boolean))].slice(0, 50),
+/** Who wrote a 1.0 work status, visit or weekly note: the column, else what an older one kept in its payload. */
+const authorOf = (row: Row) => text(row.created_by_user_id) || text(unwrapPayload(row.source_payload).createdByUserId)
+
+const laterEnd = (a: string | null, b: string | null) => a === null || (b !== null && a > b)
+
+/**
+ * 1.0 let work statuses overlap; 2.0 has one status a day. The one that starts later (entered later, on the same day)
+ * holds for its days: the earlier one stops the day before and, when it had an end past the later one's, carries on
+ * after it. One with no end is over once a later one starts. `replaced` lists the ones left with no days.
+ */
+export const settleWcPeriods = (periods: WcPeriod[]) => {
+  const ordered = [...periods].sort((a, b) => a.start_date.localeCompare(b.start_date) || String(a.created_at).localeCompare(String(b.created_at)) || a.sourceId.localeCompare(b.sourceId))
+  let settled: WcPeriod[] = []
+  const trimmed = new Set<string>()
+
+  for (const period of ordered) {
+    const kept: WcPeriod[] = []
+
+    for (const earlier of settled) {
+      const apart = (earlier.end_date !== null && earlier.end_date < period.start_date) || (period.end_date !== null && period.end_date < earlier.start_date)
+
+      if (apart) {
+        kept.push(earlier)
+        continue
+      }
+
+      trimmed.add(earlier.sourceId)
+      if (earlier.start_date < period.start_date) kept.push({ ...earlier, end_date: addDaysIso(period.start_date, -1) })
+      if (earlier.end_date !== null && period.end_date !== null && laterEnd(earlier.end_date, period.end_date)) kept.push({ ...earlier, start_date: addDaysIso(period.end_date, 1) })
+    }
+
+    settled = [...kept, period]
+  }
+
+  settled.sort((a, b) => a.start_date.localeCompare(b.start_date))
+  const present = new Set(settled.map(period => period.sourceId))
+  const replaced = periods.filter(period => !present.has(period.sourceId)).map(period => period.sourceId)
+
+  return { periods: settled, trimmed: [...trimmed].filter(id => present.has(id)), replaced }
+}
+
+const pickKnown = (value: unknown, known: readonly string[]) => (known.includes(text(value)) ? text(value) : null)
+const pickKnownList = (value: unknown, known: readonly string[]) => [...new Set(jsonList(value).map(text).filter(item => known.includes(item)))]
+
+/** The accommodations checklist 1.0 kept in a restriction's or visit's payload (older ones at its root), or null. */
+const wcAccommodations = (payload: Row) => record(payload.accommodations) || (['standWalk', 'sit', 'liftingLevel', 'upperExtremities'].some(key => payload[key] != null) ? payload : null)
+
+/** A 1.0 restriction. The parts of 1.0's checklist 2.0 has no field for are added to its description. */
+export const mapWcRestriction = (row: Row, injuryDate: string) => {
+  const notes: string[] = []
+  const list = wcAccommodations(unwrapPayload(row.source_payload)) || {}
+  const start = firstDay(row.start_date, list.transitionalEffectiveDate) || dayOf(row.created_at) || injuryDate
+  let end = asDate(row.end_date)
+
+  if (!asDate(row.start_date)) notes.push(`It had no start date; it starts ${asDate(list.transitionalEffectiveDate) ? 'on its transitional duty date' : 'the day it was added'} (${start}).`)
+
+  if (end && end < start) {
+    notes.push('Its end was before its start; it ends the day it starts.')
+    end = start
+  }
+
+  const rawLimit = text(list.pushPullLimitLbs)
+  const limit = /^\d+(\.\d+)?\s*(lbs?\.?|pounds)?$/i.test(rawLimit) ? Math.round(parseFloat(rawLimit)) : null
+  const keptLimit = limit !== null && limit <= 500 ? limit : null
+  const hours = asInt(list.transitionalHours)
+  const notApplicable = asBool(list.transitionalNotApplicable) === true
+  const injured = [...jsonList(list.injurySides).map(text), ...jsonList(list.injuryParts).map(text), text(list.injuryOther)].filter(Boolean)
+
+  return {
+    restriction: {
+      start_date: start,
+      end_date: end,
+      status: isLiveStatus(row.status) ? 'active' : 'lifted',
+      stand_walk_hours: pickKnown(list.standWalk, WC_STAND_WALK_OPTIONS),
+      sit_hours: pickKnown(list.sit, WC_SIT_OPTIONS),
+      lifting_level: pickKnown(list.liftingLevel, WC_LIFTING_OPTIONS),
+      upper_extremity: pickKnownList(list.upperExtremities, Object.keys(WC_UPPER_EXTREMITY_LABELS)),
+      push_pull_limit_lbs: keptLimit,
+      lower_extremity: pickKnownList(list.lowerExtremities, Object.keys(WC_LOWER_EXTREMITY_LABELS)),
+      transitional_hours_per_day: !notApplicable && hours !== null && [2, 4, 6, 8].includes(hours) ? hours : null,
+      description: lines(
+        row.description,
+        injured.length ? `Injury: ${injured.join(', ')}` : '',
+        rawLimit && keptLimit === null ? `Push/pull limit: ${rawLimit}` : '',
+        notApplicable ? 'Transitional duty: not applicable' : '',
+        text(list.transitionalWeeks) ? `Transitional duty for ${text(list.transitionalWeeks)} week(s)` : '',
+        text(list.transitionalAbleRemaining) ? `Able to work the remaining hours: ${text(list.transitionalAbleRemaining).toLowerCase()}` : '',
+        asDate(list.transitionalEffectiveDate) ? `Transitional duty from ${asDate(list.transitionalEffectiveDate)}` : '',
+        list.notes
+      ),
+      created_at: isoOf(row.created_at)
+    },
+    notes
+  }
+}
+
+const PRINT_JOB_FINAL = ['COMPLETED', 'SENT_TO_PRINTER', 'FAILED', 'CANCELLED', 'EXPIRED']
+
+/**
+ * A 1.0 print job, as history. 2.0 never prints a copied job: one 1.0 hadn't finished is expired, saying what it was.
+ * 1.0 didn't keep the values a label was printed with, only its rendered label (legacy_artifact_key, read where 1.0
+ * stored it). Sizes 1.0 left out are its template version's.
+ */
+export const mapPrintJob = (row: Row, { template, version }: { template?: Row | null; version?: Row | null } = {}) => {
+  const status = text(row.status).toUpperCase()
+  const finished = PRINT_JOB_FINAL.includes(status)
+  const created = text(row.created_at)
+  const orientation = text(row.orientation).toUpperCase()
+  const sha = text(row.artifact_sha256).toLowerCase()
+  const moduleKey = printText(row.module, 64)
+  const expires = row.expires_at || (Number.isFinite(Date.parse(created)) ? new Date(Date.parse(created) + 86400000).toISOString() : null)
+
+  return {
+    job: {
+      label_name: printText(template?.name, 300) || (moduleKey ? `${moduleKey} label` : 'Label from Forge 1.0'),
+      width_in: printInches(row.width_inches) || printInches(version?.width_inches) || 4,
+      height_in: printInches(row.height_inches) || printInches(version?.height_inches) || 2,
+      dpi: printDpi(row.dpi) || printDpi(version?.dpi) || 300,
+      copies: printInt(row.copies, 1, 100, 1),
+      orientation: ['PORTRAIT', 'LANDSCAPE'].includes(orientation) ? orientation : 'AUTO',
+      priority: printInt(row.priority, -10, 10, 0),
+      status: finished ? status : 'EXPIRED',
+      artifact_type: text(row.artifact_type).toUpperCase() === 'PDF' ? 'PDF' : 'PNG',
+      artifact_sha256: /^[0-9a-f]{64}$/.test(sha) ? sha : null,
+      legacy_artifact_key: printText(row.artifact_storage_key, 1024),
+      source_module: moduleKey,
+      record_type: printText(row.record_type, 64),
+      reprint_reason: printText(row.reprint_reason, 1000),
+      error_code: finished ? printText(row.error_code, 120) : 'NOT_FINISHED_IN_1X',
+      error_message: finished
+        ? printText(row.error_message, 2000)
+        : `It was ${status ? status.toLowerCase().replace(/_/g, ' ') : 'not finished'} in Forge 1.0 when it was copied to 2.0, so 2.0 doesn't print it.`,
+      created_at: row.created_at || null,
+      queued_at: row.queued_at || row.created_at || null,
+      expires_at: expires,
+      delivered_at: row.delivered_at || null,
+      received_at: row.received_at || null,
+      started_at: row.started_at || null,
+      completed_at: row.completed_at || null,
+      failed_at: row.failed_at || null
+    },
+    unfinished: finished ? null : status || 'UNKNOWN'
+  }
+}
+
+/** One event of a 1.0 print job (2.0's events are append-only, as 1.0's). */
+export const mapPrintJobEvent = (row: Row) => {
+  const source = text(row.source).toLowerCase()
+  const metadata = unwrapPayload(row.metadata_json)
+
+  return {
+    event: printText(row.event, 120) || 'event',
+    status: printText(row.status, 64),
+    message: printText(row.message, 2000),
+    source: ['user', 'bridge', 'system'].includes(source) ? source : 'system',
+    metadata: JSON.stringify(metadata).length <= 12000 ? metadata : { truncated: true },
+    created_at: row.created_at || null
+  }
+}
+
+/** A 1.0 print batch. Its counts and status follow its jobs in 2.0. */
+export const mapPrintBatch = (row: Row) => ({
+  name: printText(row.name, 300) || 'Batch from Forge 1.0',
+  copies_per_item: printInt(row.copies_per_item, 1, 100, 1),
+  stop_on_fail: printFlag(row.stop_on_fail, true),
+  created_at: row.created_at || null,
+  finished_at: row.completed_at || null
+})
+/** A 1.0 medical visit. What it says about work, when that isn't kept as its own work status, goes in its notes. */
+export const mapWcEncounter = (row: Row, { hasPeriod }: { hasPeriod: boolean }) => {
+  const notes: string[] = []
+  const payload = unwrapPayload(row.source_payload)
+  const day = asDate(row.appointment_date) || dayOf(row.created_at)
+  const status = record(payload.workStatus) || {}
+  const said = text(status.status)
+
+  if (!asDate(row.appointment_date)) notes.push(`It had no date; copied with the day it was added (${day}).`)
+  const extra = Object.entries(unwrapPayload(row.restricted_payload)).filter(([, value]) => ['string', 'number'].includes(typeof value) && text(value))
+  const held = new Set([row.diagnosis, row.treatment, row.medication, row.exam_findings, row.assessment, row.symptoms, row.notes].map(text))
+
+  return {
+    encounter: {
+      encounter_date: day,
+      provider_name: text(row.provider) || null,
+      provider_specialty: text(row.provider_specialty) || null,
+      facility: text(payload.facility) || null,
+      symptoms: text(row.symptoms) || null,
+      exam_findings: text(row.exam_findings) || null,
+      diagnosis: text(row.diagnosis) || null,
+      assessment: text(row.assessment) || null,
+      treatment: text(row.treatment) || null,
+      medication: text(row.medication) || null,
+      notes: lines(
+        row.notes,
+        said && !hasPeriod ? ['Work status:', said.toLowerCase().replace(/_/g, ' '), asDate(status.startDate) ? `from ${asDate(status.startDate)}` : '', asDate(status.endDate) ? `to ${asDate(status.endDate)}` : '', text(status.notes) ? `(${text(status.notes)})` : ''].filter(Boolean).join(' ') : '',
+        ...extra.filter(([, value]) => !held.has(text(value))).map(([key, value]) => `${key}: ${text(value)}`)
+      ),
+      created_at: isoOf(row.created_at)
+    },
+    author: authorOf(row),
+    notes
+  }
+}
+
+/** A case's 1.0 weekly notes by the Thursday 2.0 keeps them under; two for one week become one note, oldest first. */
+export const wcWeeklyNotes = (rows: Row[]) => {
+  const weeks = new Map<string, { week_of: string; notes: string; created_at: string | null; author: string; rows: Row[] }>()
+
+  for (const row of rows) {
+    const day = asDate(row.week_of) || dayOf(row.created_at)
+
+    if (!day || !text(row.notes)) continue
+    const week = thursdayWeekOf(day)
+    const found = weeks.get(week)
+
+    if (found) {
+      found.notes = lines(...found.notes.split('\n'), row.notes) as string
+      found.rows.push(row)
+    } else weeks.set(week, { week_of: week, notes: text(row.notes), created_at: isoOf(row.created_at), author: authorOf(row), rows: [row] })
+  }
+
+  return [...weeks.values()]
+}
+
+const WC_FORM_KEY_FROM: Record<string, string> = { INJURY_GUIDELINES_ACK: 'injury_guidelines_ack', HIPAA_AUTHORIZATION: 'hipaa_authorization' }
+
+/**
+ * A 1.0 signed form. 2.0 prints the day of signed_at, in the company's time zone, as the date signed; when 1.0's form
+ * shows another day, it is signed at noon that day so the printed form still reads as it was signed.
+ */
+export const mapWcForm = (row: Row, timeZone: string) => {
+  const notes: string[] = []
+  const key = WC_FORM_KEY_FROM[text(row.form_key).toUpperCase()]
+
+  if (!key) return { error: `2.0 has no form "${text(row.form_key)}"` }
+  const data = unwrapPayload(row.form_data)
+  const initials = record(data.initials) || {}
+  const signature = decodePhotoDataUrl(row.signature_data_url)
+
+  if ('error' in signature) return { error: `its signature can't be read (${signature.error})` }
+  if (signature.contentType !== 'image/png' && signature.contentType !== 'image/jpeg') return { error: 'its signature is a kind of image 2.0 can\'t print' }
+  const signer = cleanName(row.signer_name) || cleanName(data.signerName) || cleanName(data.patientName) || cleanName(data.employeeName)
+
+  if (!signer) return { error: "it doesn't say who signed it" }
+  if (signer.length > 120) notes.push("Its signer's name was longer than 2.0's 120 characters; the rest is cut.")
+  let signedAt = new Date(String(row.signed_at || row.created_at))
+  const shown = asDate(data.signedDate)
+
+  if (shown && shown !== calendarDayOf(signedAt, timeZone)) {
+    notes.push(`It was submitted ${calendarDayOf(signedAt, timeZone)} with ${shown} as the date signed; it is copied as signed ${shown}.`)
+    signedAt = new Date(calendarStartOfDay(shown, timeZone).getTime() + 43_200_000)
+  }
+
+  const kept = (fields: Record<string, unknown>) => Object.fromEntries(Object.entries(fields).map(([name, value]) => [name, cleanName(value).slice(0, 120)]).filter(([, value]) => value))
+  const voided = Boolean(row.voided_at) || ['VOID', 'VOIDED'].includes(text(row.status).toUpperCase())
+  const reason = text(row.void_reason)
+
+  return {
+    form: {
+      form_key: key,
+      field_data:
+        key === 'injury_guidelines_ack'
+          ? kept({ employee_name: data.employeeName || signer })
+          : kept({
+              patient_name: data.patientName,
+              date_of_birth: asDate(data.dateOfBirth),
+              provider_name: data.providerName,
+              initial_release_records: initials.releaseRecords,
+              initial_sensitive_info: initials.sensitiveInformation,
+              initial_mail_fax: initials.postalOrFax,
+              initial_unencrypted_email: initials.unencryptedEmail
+            }),
+      signer_name: signer.slice(0, 120).trim(),
+      signer_relationship: key === 'hipaa_authorization' ? cleanName(row.signer_relationship || data.signerRelationship).slice(0, 60) || 'Self' : null,
+      signed_at: signedAt.toISOString(),
+      created_at: isoOf(row.created_at)
+    },
+    signature,
+    voided: voided ? { at: isoOf(row.voided_at || row.updated_at || row.signed_at || row.created_at), reason: reason.length >= 3 ? reason.slice(0, 500) : 'Voided in Forge 1.0.' } : null,
+    // Each time 1.0 emailed it, as 2.0's form history records one.
+    emails: jsonList(row.email_log)
+      .map(entry => record(entry) || {})
+      .filter(entry => asDate(entry.at))
+      .map(entry => ({
+        at: isoOf(entry.at),
+        by: text(entry.byUserId),
+        recipients: jsonList(entry.to).map(item => ({ to: text((record(item) || {}).email), ok: (record(item) || {}).accepted === true }))
+      })),
+    notes
+  }
+}
+
+/** 2.0's case numbers (WC-2026-0007) in use, so its counter for each year carries on after them. */
+export const wcCaseCounters = (numbers: string[]) => {
+  const high = new Map<number, number>()
+
+  for (const value of numbers) {
+    const match = /^WC-(\d{4})-(\d{1,9})$/.exec(text(value))
+
+    if (match) high.set(Number(match[1]), Math.max(high.get(Number(match[1])) || 0, Number(match[2])))
+  }
+
+  return high
 }

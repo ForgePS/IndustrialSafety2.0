@@ -8,6 +8,7 @@ import type { EffectivePermission } from '@/lib/forgeEffectiveAccess'
 import type { LabelField, LabelLayout } from '@/lib/forgeLabelRender'
 import { builtInValues, labelValues, normalizeLayout, renderLabel } from '@/lib/forgeLabelRender'
 import { takesJobs } from '@/lib/forgePrintingRules'
+import { LEGACY_DOCUMENTS_BUCKET, storage } from '@/lib/platform/storage'
 import { getTenantScopeAssignments } from '@/lib/forgeScope'
 
 /**
@@ -305,6 +306,22 @@ export const byteaToBuffer = (value: unknown) => {
   if (typeof value === 'string') return Buffer.from(value, 'base64')
 
   return Buffer.alloc(0)
+}
+
+/**
+ * A job's label: the one 2.0 rendered, or for a job copied from 1.0 (port slice 32e), the one 1.0 rendered, read where
+ * 1.0 stored it. Null when neither is kept.
+ */
+export const jobLabel = async (jobId: string): Promise<{ bytes: Buffer; contentType: string } | null> => {
+  const { data } = await db().from('forge_print_job_artifacts').select('bytes, content_type').eq('job_id', jobId).maybeSingle()
+
+  if (data) return { bytes: byteaToBuffer(data.bytes), contentType: data.content_type }
+  const { data: job } = await db().from('forge_print_jobs').select('legacy_artifact_key, artifact_type').eq('id', jobId).maybeSingle()
+
+  if (!job?.legacy_artifact_key) return null
+  const { bytes } = await storage().download(LEGACY_DOCUMENTS_BUCKET, job.legacy_artifact_key)
+
+  return bytes?.length ? { bytes: Buffer.from(bytes), contentType: job.artifact_type === 'PDF' ? 'application/pdf' : 'image/png' } : null
 }
 
 export type PrintJob = {

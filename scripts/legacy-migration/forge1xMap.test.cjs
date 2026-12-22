@@ -236,6 +236,8 @@ test('roles: a draft suggestion, and the mapping file is checked', () => {
 
   // Where OSHA cases nothing places go: skip, a 2.0 location, or a 1.0 site.
   assert.deepEqual(map.checkMapping({ ...good, oshaUnplaced: { pending: 'skip', recordable: 'site:site-1', notRecordable: 'loc-1' } }, known), [])
+  assert.deepEqual(map.checkMapping({ ...good, autoSignatures: ['form-1'] }, known), [])
+  assert.deepEqual(map.checkMapping({ ...good, autoSignatures: 'form-1' }, known), ['autoSignatures: must be a list of 1.0 form ids.'])
   assert.deepEqual(map.checkMapping({ ...good, oshaUnplaced: { pending: 'site-1' } }, known), [], 'a bare 1.0 site id')
   assert.deepEqual(map.checkMapping({ ...good, oshaUnplaced: { pending: 'loc-9', voided: 'skip' } }, known), [
     'oshaUnplaced: "pending" is "loc-9", which is neither "skip", a location of this 2.0 company nor a site of this 1.0 company.',
@@ -1132,6 +1134,438 @@ test('scan: what a 1.0 QR points at, and a supply request station as 2.0 keeps o
   assert.match(open.notes[0], /photos/)
 })
 
+// ---- Labels & Printing (port slice 32e) ------------------------------------------------------------------------
+
+test('label template codes: kept when free, cleaned of characters 2.0 refuses, -1X-<id> when taken', () => {
+  const taken = new Set(['asset-4x2'])
+
+  assert.deepEqual(map.labelTemplateCode('LOTO-TAG', 'a1b2c3d4-0000', taken), { code: 'LOTO-TAG', changed: false, taken: false })
+  assert.deepEqual(map.labelTemplateCode('Supply Bin #3', 'x', taken), { code: 'Supply-Bin-3', changed: true, taken: false })
+  assert.deepEqual(map.labelTemplateCode('ASSET-4X2', 'a1b2c3d4-0000', taken), { code: 'ASSET-4X2-1X-A1B2C3', changed: true, taken: true })
+  assert.equal(map.labelTemplateCode('  ', 'x', taken).code, 'LABEL')
+})
+
+test('label versions: the newest published stays published, the newest draft a draft, the rest archived', () => {
+  const statuses = map.labelVersionStatuses([
+    { id: 'v1', version: 1, status: 'PUBLISHED' },
+    { id: 'v2', version: 2, status: 'PUBLISHED' },
+    { id: 'v3', version: 3, status: 'DRAFT' },
+    { id: 'v4', version: 4, status: 'DRAFT' },
+    { id: 'v5', version: 5, status: 'ARCHIVED' }
+  ])
+
+  assert.deepEqual(Object.fromEntries(statuses), { v1: 'archived', v2: 'published', v3: 'archived', v4: 'draft', v5: 'archived' })
+})
+
+test("a label version keeps 1.0's layout and its field rows become 2.0's fields", () => {
+  const layout = { kind: 'ELEMENTS', elements: [{ id: 'e1', type: 'dynamicText', fieldKey: 'assetTag', x: 0.1, y: 0.1, width: 2, height: 0.4 }] }
+  const mapped = map.mapLabelVersion({ version: 2, width_inches: 4, height_inches: 2, dpi: 300, layout_json: JSON.stringify(layout) }, [
+    { field_key: 'assetTag', field_type: 'string', label: 'Asset tag', required: true, default_value: null },
+    { field_key: 'assetTag', field_type: 'string' },
+    { field_key: 'bad key!', field_type: 'string' }
+  ])
+
+  assert.equal(mapped.version.version, 2)
+  assert.deepEqual([mapped.version.width_in, mapped.version.height_in, mapped.version.dpi], [4, 2, 300])
+  assert.equal(mapped.version.layout.kind, 'ELEMENTS')
+  assert.equal(mapped.version.layout.elements[0].fieldKey, 'assetTag')
+  assert.deepEqual(mapped.version.fields, [{ key: 'assetTag', type: 'string', label: 'Asset tag', required: true, defaultValue: null }])
+  assert.match(mapped.notes[0], /2 of its fields/)
+  assert.match(map.mapLabelVersion({ version: 1, width_inches: 30, height_inches: 2 }, []).skip, /24 inches/)
+  assert.match(map.mapLabelVersion({ version: 1, width_inches: 4, height_inches: 2, dpi: 50, layout_json: {} }, []).notes[0], /300/)
+  assert.equal(map.mapLabelVersion({ version: 1, width_inches: 4, height_inches: 2, layout_json: { kind: 'HTML', html: '<b>x</b>' } }, []).version.layout.html, '<b>x</b>')
+})
+
+test('media profiles: sizes up to 24 inches, printable area inside the label, known orientations', () => {
+  const { media } = map.mapPrintMedia({ name: 'B-427 2x1', manufacturer: 'Brady', printer_model: 'i4311', width_inches: 2, height_inches: 1, printable_width: 3, printable_height: 0.9, orientation: 'LANDSCAPE' })
+
+  assert.deepEqual([media.width_in, media.height_in, media.printable_width_in, media.printable_height_in, media.orientation], [2, 1, null, 0.9, 'landscape'])
+  assert.match(map.mapPrintMedia({ name: 'x', width_inches: 0, height_inches: 1 }).skip, /size/)
+  assert.match(map.mapPrintMedia({ width_inches: 1, height_inches: 1 }).skip, /no name/)
+})
+
+test('bridges stay paired with their token hash, come across offline, and need pairing to finish first', () => {
+  const hash = 'AB'.repeat(32)
+  const paired = map.mapPrintBridge({ name: 'Shipping PC', device_id: 'DEVICE-SHIP-1', status: 'ONLINE', enabled: true, access_token_hash: hash })
+
+  assert.equal(paired.bridge.access_token_hash, hash.toLowerCase())
+  assert.equal(paired.bridge.status, 'OFFLINE', 'online once it reaches 2.0')
+  assert.deepEqual(paired.notes, [])
+  assert.equal(map.mapPrintBridge({ device_id: 'D', status: 'DISABLED', enabled: false, access_token_hash: hash }).bridge.status, 'DISABLED')
+  assert.match(map.mapPrintBridge({ device_id: 'D', status: 'ONLINE', access_token_hash: 'bcrypt$x' }).notes[0], /pair it again/)
+  assert.match(map.mapPrintBridge({ device_id: 'D', status: 'PAIRING' }).skip, /never finished pairing/)
+})
+
+test('printers: device id, DPI from the profile, offline until reported, settings 2.0 lacks noted', () => {
+  const { printer, bluetooth, notes } = map.mapPrinter(
+    { name: 'Brady i4311', windows_queue_name: 'BRADY-I4311', transport_type: 'WINDOWS_SPOOLER', dpi: 203, online: true, ready: true, is_default: true, battery_percent: 140, division_id: 'd' },
+    { dpi: 300, darkness: 12, default_copies: 2 }
+  )
+
+  assert.equal(printer.device_identifier, 'BRADY-I4311')
+  assert.equal(printer.dpi, 300)
+  assert.equal(printer.is_default, true)
+  assert.equal(printer.battery_percent, 100)
+  assert.equal('online' in printer, false, 'its bridge reports it')
+  assert.equal(bluetooth, false)
+  assert.match(notes[0], /darkness, 2 copies by default/)
+  assert.match(notes[1], /location/)
+  assert.equal(map.mapPrinter({ name: 'M211', transport_type: 'BRADY_WEB_BLUETOOTH', bluetooth_saved_id: 'bt-1' }, null).bluetooth, true)
+})
+
+test("groups try the primary first, then 1.0's order; strategies other than failover are noted", () => {
+  const order = map.printerGroupOrder([
+    { id: 'm1', printer_id: 'p1', sort_order: 1 },
+    { id: 'm2', printer_id: 'p2', sort_order: 0 },
+    { id: 'm3', printer_id: 'p3', sort_order: 5, is_primary: true },
+    { id: 'm4', printer_id: 'p2', sort_order: 9 }
+  ])
+
+  assert.deepEqual(order, ['p3', 'p2', 'p1'])
+  assert.equal(map.printerGroupStrategyNote('PRIMARY_FAILOVER'), null)
+  assert.match(map.printerGroupStrategyNote('ROUND_ROBIN'), /round robin/)
+})
+
+test("routing rules read 1.0's conditions and action", () => {
+  const site = '11111111-1111-4111-8111-111111111111'
+  const printer = '22222222-2222-4222-8222-222222222222'
+  const rule = map.mapPrintRoutingRule({ name: 'Mill LOTO', priority: 5000, conditions_json: JSON.stringify({ locationId: site, module: 'loto' }), action_json: { printerId: printer } })
+
+  assert.deepEqual(rule, { name: 'Mill LOTO', priority: 1000, enabled: true, siteId: site, departmentId: null, module: 'loto', recordType: null, printerId: printer, groupId: null })
+})
+
+test('supplies: types 2.0 has, critical at or below low, alert people listed once', () => {
+  const mapped = map.mapPrintSupply({ name: 'Ribbon', supply_type: 'ribbon', estimated_remaining: -4, warning_threshold: 10, critical_threshold: 20, alert_user_ids: ['u1', 'u1', 'u2'] })
+
+  assert.equal(mapped.supply.supply_type, 'RIBBON')
+  assert.equal(mapped.supply.estimated_remaining, 0)
+  assert.equal(mapped.supply.critical_threshold, 10)
+  assert.deepEqual(mapped.alertUsers, ['u1', 'u2'])
+  assert.match(mapped.notes[0], /critical level/)
+  assert.equal(map.mapPrintSupply({ name: 'Wax', supply_type: 'WAX' }).supply.supply_type, 'OTHER')
+})
+
+test('print jobs: finished ones as they were, unfinished ones expired so 2.0 never prints them', () => {
+  const done = map.mapPrintJob(
+    { status: 'COMPLETED', copies: 3, orientation: 'landscape', artifact_type: 'PNG', artifact_storage_key: 'tenants/t/print-jobs/j.png', artifact_sha256: 'A'.repeat(64), module: 'equipment', created_at: '2026-03-01T10:00:00Z', completed_at: '2026-03-01T10:00:09Z' },
+    { template: { name: 'Asset tag' }, version: { width_inches: 3, height_inches: 1, dpi: 203 } }
+  )
+
+  assert.equal(done.unfinished, null)
+  assert.equal(done.job.status, 'COMPLETED')
+  assert.equal(done.job.label_name, 'Asset tag')
+  assert.deepEqual([done.job.width_in, done.job.height_in, done.job.dpi], [3, 1, 203], "the template version's size when 1.0 left it out")
+  assert.equal(done.job.orientation, 'LANDSCAPE')
+  assert.equal(done.job.artifact_sha256, 'a'.repeat(64))
+  assert.equal(done.job.legacy_artifact_key, 'tenants/t/print-jobs/j.png')
+  assert.equal(done.job.queued_at, '2026-03-01T10:00:00Z')
+  assert.equal(done.job.expires_at, '2026-03-02T10:00:00.000Z')
+
+  const stuck = map.mapPrintJob({ status: 'QUEUED', created_at: '2026-03-01T10:00:00Z' })
+
+  assert.equal(stuck.job.status, 'EXPIRED')
+  assert.equal(stuck.unfinished, 'QUEUED')
+  assert.equal(stuck.job.error_code, 'NOT_FINISHED_IN_1X')
+  assert.match(stuck.job.error_message, /was queued in Forge 1.0/)
+  assert.equal(stuck.job.label_name, 'Label from Forge 1.0')
+  assert.equal(map.mapPrintJob({ status: 'PRINT_RESULT_UNKNOWN', created_at: '2026-03-01T10:00:00Z' }).job.status, 'EXPIRED')
+})
+
+test('print job events and batches', () => {
+  assert.deepEqual(map.mapPrintJobEvent({ event: 'job.completed', status: 'COMPLETED', source: 'Bridge', metadata_json: '{"ms":12}', created_at: 't' }), {
+    event: 'job.completed',
+    status: 'COMPLETED',
+    message: null,
+    source: 'bridge',
+    metadata: { ms: 12 },
+    created_at: 't'
+  })
+  assert.equal(map.mapPrintJobEvent({ event: 'x', source: 'api', metadata_json: { big: 'x'.repeat(20000) } }).metadata.truncated, true)
+  assert.equal(map.mapPrintJobEvent({ event: 'x', source: 'api' }).source, 'system')
+  assert.deepEqual(map.mapPrintBatch({ name: null, copies_per_item: 400, created_at: 'c', completed_at: 'd' }), { name: 'Batch from Forge 1.0', copies_per_item: 100, stop_on_fail: true, created_at: 'c', finished_at: 'd' })
+test("autoEhsSignature reads 1.0's form setting; savedSignatureImage reads a person's saved signature", () => {
+  const user = '019ffacf-684d-7531-9624-117246bbcf58'
+
+  assert.deepEqual(map.autoEhsSignature(JSON.stringify({ autoEhsSignature: { userId: user, enabledAt: '2026-12-09T13:22:36.305Z', includeSupervisor: true } })), {
+    userId: user,
+    enabledAt: '2026-12-09T13:22:36.305Z',
+    includeSupervisor: true
+  })
+  assert.equal(map.autoEhsSignature({ autoEhsSignature: { userId: 'nobody', enabledAt: 'x' } }), null)
+  assert.equal(map.autoEhsSignature({ autoEhsSignature: { userId: user } }), null)
+  assert.equal(map.autoEhsSignature({}), null)
+
+  assert.deepEqual(map.savedSignatureImage({ signature_url: 'data:image/jpeg;base64,/9j/AA==' }), { image: 'data:image/jpeg;base64,/9j/AA==' })
+  assert.deepEqual(map.savedSignatureImage({ signature_url: null, source_payload: { signatureUrl: 'data:image/png;base64,iVBO' } }), { image: 'data:image/png;base64,iVBO' })
+  assert.match(map.savedSignatureImage({ signature_url: 'https://example.test/sig.png' }).reason, /isn't a PNG or JPEG image/)
+  assert.match(map.savedSignatureImage({ signature_url: 'data:image/png;base64,' + 'A'.repeat(300000) }).reason, /larger than 2\.0 keeps/)
+  assert.equal(map.savedSignatureImage({ signature_url: '' }), null)
+// ---- calendar (port slice 31c) --------------------------------------------------------------------------------------
+
+const TZ = 'America/Chicago'
+
+test('calendar categories: colors, order, archived ones left out', () => {
+  assert.deepEqual(map.calendarColor('#03C3EC'), { color: '#03c3ec', changed: false })
+  assert.deepEqual(map.calendarColor('#abc'), { color: '#aabbcc', changed: false })
+  assert.deepEqual(map.calendarColor('blue'), { color: '#696cff', changed: true })
+  const mapped = map.mapCalendarCategory({ name: ' Meeting ', color: 'red', sort_order: 20000, created_at: '2025-01-01T00:00:00Z' })
+
+  assert.deepEqual(mapped.category, { name: 'Meeting', color: '#696cff', sort_order: 10000, created_at: '2025-01-01T00:00:00.000Z', updated_at: '2025-01-01T00:00:00.000Z' })
+  assert.match(mapped.notes[0], /isn't one 2.0 reads/)
+  assert.equal(map.mapCalendarCategory({ name: 'Old', archived_at: '2025-01-01T00:00:00Z' }), null)
+  assert.equal(map.mapCalendarCategory({ name: '  ' }), null)
+})
+
+test('calendar events: times, all day in the company time zone, repeats and cancelled ones', () => {
+  const timed = map.mapCalendarEvent({ title: 'Toolbox talk', starts_at: '2026-03-02T15:00:00Z', ends_at: '2026-03-02T15:30:00Z', recurrence_rule: 'FREQ=WEEKLY', recurrence_until: '2026-04-01T04:59:59Z', recurrence_count: 500 }, TZ)
+
+  assert.deepEqual(
+    { ...timed.event, created_at: undefined },
+    { title: 'Toolbox talk', description: null, starts_at: '2026-03-02T15:00:00.000Z', ends_at: '2026-03-02T15:30:00.000Z', all_day: false, repeat: 'weekly', repeat_until: '2026-03-31', repeat_count: 366, created_at: undefined, archived_at: null }
+  )
+
+  // 1.0 all day kept the typed times: 9:00 to 17:00 on March 3 becomes the whole local day.
+  const allDay = map.mapCalendarEvent({ title: 'Audit', all_day: true, starts_at: '2026-03-03T15:00:00Z', ends_at: '2026-03-03T23:00:00Z' }, TZ).event
+
+  assert.deepEqual([allDay.starts_at, allDay.ends_at], ['2026-03-03T06:00:00.000Z', '2026-03-04T06:00:00.000Z'])
+  // Ending at local midnight after the last day doesn't add a day; across daylight saving the day is 23 hours.
+  const two = map.mapCalendarEvent({ title: 'Shutdown', all_day: true, starts_at: '2026-03-07T06:00:00Z', ends_at: '2026-03-09T05:00:00Z' }, TZ).event
+
+  assert.deepEqual([two.starts_at, two.ends_at], ['2026-03-07T06:00:00.000Z', '2026-03-09T05:00:00.000Z'])
+
+  const odd = map.mapCalendarEvent({ title: '', starts_at: '2026-03-02T15:00:00Z', ends_at: '2026-03-01T15:00:00Z', recurrence_rule: 'FREQ=YEARLY', recurrence_until: '2026-01-01T00:00:00Z', status: 'CANCELLED', updated_at: '2026-03-05T00:00:00Z' }, TZ)
+
+  assert.equal(odd.event.title, 'Event from Forge 1.0')
+  assert.equal(odd.event.ends_at, odd.event.starts_at)
+  assert.deepEqual([odd.event.repeat, odd.event.repeat_until, odd.event.repeat_count], ['none', null, null])
+  assert.equal(odd.cancelled, true)
+  assert.equal(odd.event.archived_at, '2026-03-05T00:00:00.000Z')
+  assert.equal(odd.notes.length, 2)
+  assert.equal(map.mapCalendarEvent({ title: 'x', recurrence_rule: 'FREQ=DAILY', starts_at: '2026-03-02T15:00:00Z', ends_at: '2026-03-02T16:00:00Z', recurrence_until: '2026-01-01T00:00:00Z' }, TZ).event.repeat_until, '2026-03-02', 'until before the start')
+  assert.match(map.mapCalendarEvent({ title: 'x', starts_at: 'nope' }, TZ).error, /start time/)
+  assert.match(map.mapCalendarEvent({ title: 'Long', starts_at: '2026-01-01T15:00:00Z', ends_at: '2027-06-01T15:00:00Z' }, TZ).notes[0], /366 days/)
+})
+
+test('calendar reminders: before each time, set times, sent, cancelled and late ones', () => {
+  const now = new Date('2026-03-01T12:00:00Z')
+  const weekly = { starts_at: '2026-02-23T15:00:00.000Z', ends_at: '2026-02-23T15:30:00.000Z', all_day: false, repeat: 'weekly', repeat_until: null, repeat_count: null, cancelled: false }
+  const before = map.mapCalendarReminder({ remind_at: '2026-02-23T14:45:00Z', status: 'PENDING', channel: 'BOTH', title: 'Reminder: Toolbox talk' }, { event: weekly, timeZone: TZ, now, hasTask: false })
+
+  assert.deepEqual(before.reminder, {
+    title: null,
+    channel: 'both',
+    created_at: null,
+    kind: 'before',
+    offset_minutes: 15,
+    next_at: '2026-03-02T14:45:00.000Z',
+    occurrence_at: '2026-03-02T15:00:00.000Z',
+    status: 'pending'
+  })
+
+  const sent = map.mapCalendarReminder({ remind_at: '2026-02-23T14:45:00Z', status: 'SENT', sent_at: '2026-02-23T14:46:00Z' }, { event: weekly, timeZone: TZ, now, hasTask: false })
+
+  assert.deepEqual([sent.reminder.kind, sent.reminder.status, sent.reminder.sent_count, sent.reminder.last_sent_at], ['at', 'sent', 1, '2026-02-23T14:46:00.000Z'])
+  assert.equal(map.mapCalendarReminder({ remind_at: '2026-04-01T00:00:00Z', status: 'PENDING', archived_at: '2026-02-01T00:00:00Z' }, { event: null, timeZone: TZ, now, hasTask: false }).reminder.status, 'cancelled')
+  assert.equal(map.mapCalendarReminder({ remind_at: '2026-04-01T00:00:00Z', status: 'PENDING' }, { event: { ...weekly, cancelled: true }, timeZone: TZ, now, hasTask: false }).reminder.status, 'cancelled')
+
+  // On a task 2.0 doesn't have, or on its own: at its time, with a title; late ones are cancelled, not sent.
+  const task = map.mapCalendarReminder({ remind_at: '2026-04-01T13:00:00Z', status: 'PENDING', channel: 'TEXT' }, { event: null, timeZone: TZ, now, hasTask: true })
+
+  assert.deepEqual([task.reminder.kind, task.reminder.title, task.reminder.channel, task.reminder.status], ['at', 'Task reminder from Forge 1.0', 'in_app', 'pending'])
+  assert.match(task.notes[0], /channel/)
+  const late = map.mapCalendarReminder({ remind_at: '2026-02-01T13:00:00Z', status: 'PENDING', title: 'x'.repeat(250) }, { event: null, timeZone: TZ, now, hasTask: false })
+
+  assert.equal(late.reminder.status, 'cancelled')
+  assert.equal(late.reminder.title.length, 200)
+
+  // A one-off event that is over: nothing more to remind; after its start (negative minutes): at its time.
+  const once = { ...weekly, repeat: 'none' }
+
+  assert.equal(map.mapCalendarReminder({ remind_at: '2026-02-23T14:45:00Z', status: 'PENDING' }, { event: once, timeZone: TZ, now, hasTask: false }).reminder.status, 'cancelled')
+  const after = map.mapCalendarReminder({ remind_at: '2026-03-10T16:00:00Z', status: 'PENDING' }, { event: { ...once, starts_at: '2026-03-10T15:00:00.000Z', ends_at: '2026-03-10T15:30:00.000Z' }, timeZone: TZ, now, hasTask: false })
+
+  assert.deepEqual([after.reminder.kind, after.reminder.status], ['at', 'pending'])
+  assert.match(map.mapCalendarReminder({ remind_at: 'nope' }, { event: null, timeZone: TZ, now, hasTask: false }).error, /no time/)
+})
+
+// ---------------------------------------------------------------------------
+// Workers' comp (port slice 34)
+// ---------------------------------------------------------------------------
+
+const WC_CONTEXT = { today: '2026-03-01', personName: null, incidentDate: null, locationName: 'Main Mill' }
+const PIXEL = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg=='
+
+test("workers' comp cases: what was saved on the case wins over its import, except the stage", () => {
+  const read = map.mapWcCase(
+    {
+      case_number: 'CLM-88',
+      status: 'OPEN',
+      severity: 'Lost Time',
+      workflow_stage: 'INTAKE',
+      reported_at: '2025-07-22T12:00:00+00:00',
+      days_away: 5,
+      claim_summary: { claimNumber: 'CLM-88', adjuster: 'Rae Fox', dateOfInjury: '2025-07-21', bodyParts: 'Left hand', notes: 'Saved note', carrierName: 'Acme Mutual', lostTimeStart: '2025-07-22' },
+      source_payload: JSON.stringify({
+        workerName: 'Pat  Lee',
+        workflowStage: 'Return to work',
+        locationText: 'Bagging line',
+        notes: 'Imported note',
+        oshaRecordable: 'true',
+        oshaCaseOutcome: 'DAYS_AWAY',
+        oshaIllnessCategory: '2',
+        restrictedDays: '3',
+        claim: { claimNumber: 'OLD-1', carrierName: 'Other', adjusters: [{ name: 'Old', phone: '555-0100' }] },
+        intake: { incidentDate: '2025-07-19', bodyPart: 'Foot' },
+        nextAction: { label: 'Call clinic', dueDate: '2025-08-01', owner: 'Dana', priority: 'URGENT' }
+      }),
+      created_at: '2025-07-22T12:00:00Z'
+    },
+    WC_CONTEXT
+  )
+
+  assert.deepEqual(read.notes, [])
+  assert.deepEqual(
+    [read.wcCase.employee_name, read.wcCase.injury_date, read.wcCase.reported_date, read.wcCase.status, read.wcCase.stage, read.wcCase.severity, read.wcCase.claim_number, read.wcCase.adjuster_name, read.wcCase.adjuster_phone, read.wcCase.body_parts],
+    ['Pat Lee', '2025-07-21', '2025-07-22', 'active', 'return_to_work', 'lost_time', 'CLM-88', 'Rae Fox', '555-0100', 'Left hand']
+  )
+  assert.equal(read.wcCase.claim_notes, 'Saved note\nImported note\nPlace in Forge 1.0: Bagging line')
+  assert.deepEqual([read.wcCase.next_action_label, read.wcCase.next_action_due, read.wcCase.next_action_priority], ['Call clinic (Dana)', '2025-08-01', 'high'])
+  assert.deepEqual(read.carrier, { id: '', name: 'Acme Mutual', selfPay: false })
+  assert.deepEqual(read.osha, { recordable: true, privacy: false, caseId: '', type: 'skin_disorder', outcome: 'days_away' })
+  assert.deepEqual([read.lostTime, read.typedDays], [{ start: '2025-07-22', end: null }, { away: 5, restricted: 3 }])
+})
+
+test("workers' comp cases: closed, archived, and fields 2.0 can't take", () => {
+  const base = { created_at: '2025-05-02T12:00:00Z', updated_at: '2025-06-02T12:00:00Z' }
+  const closed = map.mapWcCase({ ...base, status: 'CLOSED', workflow_stage: 'TREATMENT', case_number: 'WC-2025-0004', claim_summary: { dateOfInjury: '2025-05-01', carrierName: 'Self-pay' } }, { ...WC_CONTEXT, personName: 'Sam Ortiz' })
+
+  assert.deepEqual([closed.wcCase.status, closed.wcCase.stage, closed.wcCase.closed_at, closed.wcCase.claim_number, closed.sourceNumber], ['closed', 'closed', '2025-06-02T12:00:00.000Z', null, 'WC-2025-0004'], "2.0's own number isn't a claim number")
+  assert.deepEqual(closed.carrier, { id: '', name: '', selfPay: true })
+  assert.equal(map.mapWcCase({ ...base, status: 'OPEN', workflow_stage: 'Closed' }, WC_CONTEXT).wcCase.status, 'closed', 'a closed stage closes the case, as in 1.0')
+  assert.equal(map.mapWcCase({ ...base, archived_at: '2025-07-01T00:00:00Z' }, WC_CONTEXT).wcCase.status, 'archived')
+
+  const odd = map.mapWcCase({ ...base, severity: 'Severe', workflow_stage: 'Limbo', reported_at: '2025-04-01T12:00:00Z', claim_summary: { dateOfInjury: '2027-01-01' } }, { ...WC_CONTEXT, incidentDate: '2025-05-01' })
+
+  assert.deepEqual([odd.wcCase.injury_date, odd.wcCase.reported_date, odd.wcCase.stage, odd.wcCase.severity, odd.wcCase.employee_name], ['2025-05-01', null, 'intake', null, 'Unknown employee'])
+  assert.equal(odd.notes.length, 5)
+  assert.match(odd.notes[0], /in the future; copied with its incident's date/)
+})
+
+test("workers' comp work status: 1.0's words, dates, and overlaps settled to one status a day", () => {
+  const injury = '2025-07-21'
+  const period = (id, status, start, end, created = '2025-08-01T00:00:00Z') => map.mapWcPeriod({ id, status, start_date: start, end_date: end, created_at: created }, injury).period
+
+  assert.equal(period('a', 'LOST_TIME', '2025-07-22', null).work_status, 'off_work')
+  assert.equal(period('a', 'Returned', '2025-07-22', null).work_status, 'full_duty')
+  assert.match(map.mapWcPeriod({ status: 'No Change' }, injury).error, /isn't a work status/)
+  assert.match(map.mapWcPeriod({ status: 'OFF_WORK', start_date: '2025-01-01', end_date: '2025-01-05' }, injury).error, /before the injury/)
+  assert.equal(period('a', 'OFF_WORK', '2025-07-01', null).start_date, injury)
+
+  const days = settled => settled.periods.map(item => `${item.sourceId}:${item.start_date}..${item.end_date || ''}`)
+
+  // An open one ends when the next starts; a bounded one carries on after a shorter one inside it.
+  assert.deepEqual(days(map.settleWcPeriods([period('b', 'RESTRICTED', '2025-08-01', null), period('a', 'OFF_WORK', '2025-07-22', null)])), ['a:2025-07-22..2025-07-31', 'b:2025-08-01..'])
+  const inside = map.settleWcPeriods([period('a', 'RESTRICTED', '2025-07-22', '2025-08-31'), period('b', 'OFF_WORK', '2025-08-04', '2025-08-06')])
+
+  assert.deepEqual(days(inside), ['a:2025-07-22..2025-08-03', 'b:2025-08-04..2025-08-06', 'a:2025-08-07..2025-08-31'])
+  assert.deepEqual(inside.trimmed, ['a'])
+  // Entered twice for the same days: the later entry holds.
+  const twice = map.settleWcPeriods([period('a', 'OFF_WORK', '2025-07-22', '2025-07-25', '2025-08-01T00:00:00Z'), period('b', 'RESTRICTED', '2025-07-22', '2025-07-25', '2025-08-02T00:00:00Z')])
+
+  assert.deepEqual([days(twice), twice.replaced, twice.trimmed], [['b:2025-07-22..2025-07-25'], ['a'], []])
+  assert.deepEqual(days(map.settleWcPeriods([period('a', 'OFF_WORK', '2025-07-22', '2025-07-25'), period('b', 'RESTRICTED', '2025-07-26', null)])), ['a:2025-07-22..2025-07-25', 'b:2025-07-26..'])
+})
+
+test("workers' comp restrictions: 1.0's checklist, with what 2.0 has no field for in the description", () => {
+  const { restriction, notes } = map.mapWcRestriction(
+    {
+      description: 'Light duty',
+      start_date: '2025-08-01',
+      end_date: '2025-07-01',
+      status: 'ENDED',
+      created_at: '2025-08-01T00:00:00Z',
+      source_payload: {
+        accommodations: { standWalk: '4-6', sit: 'all day', liftingLevel: 'light', upperExtremities: ['no-vibratory', 'no-vibratory', 'juggling'], pushPullLimitLbs: '25 lbs', lowerExtremities: ['no-ladders'], injurySides: ['left'], injuryParts: ['hand'], transitionalHours: '4', transitionalWeeks: '2', transitionalAbleRemaining: 'yes', notes: 'Recheck soon' }
+      }
+    },
+    '2025-07-21'
+  )
+
+  assert.deepEqual(
+    [restriction.status, restriction.end_date, restriction.stand_walk_hours, restriction.sit_hours, restriction.lifting_level, restriction.upper_extremity, restriction.push_pull_limit_lbs, restriction.lower_extremity, restriction.transitional_hours_per_day],
+    ['lifted', '2025-08-01', '4-6', null, 'light', ['no-vibratory'], 25, ['no-ladders'], 4]
+  )
+  assert.equal(restriction.description, 'Light duty\nInjury: left, hand\nTransitional duty for 2 week(s)\nAble to work the remaining hours: yes\nRecheck soon')
+  assert.equal(notes.length, 1)
+
+  const loose = map.mapWcRestriction({ status: 'ACTIVE', created_at: '2025-08-02T00:00:00Z', source_payload: { liftingLevel: 'heavy', pushPullLimitLbs: 'as tolerated', transitionalNotApplicable: true, transitionalHours: '4' } }, '2025-07-21').restriction
+
+  assert.deepEqual([loose.start_date, loose.lifting_level, loose.push_pull_limit_lbs, loose.transitional_hours_per_day], ['2025-08-02', 'heavy', null, null])
+  assert.equal(loose.description, 'Push/pull limit: as tolerated\nTransitional duty: not applicable')
+})
+
+test("workers' comp visits and weekly notes; notes never repeat what a visit says", () => {
+  const row = {
+    appointment_date: null,
+    provider: 'Dr. Yu',
+    diagnosis: 'SECRET-DIAGNOSIS',
+    notes: 'SECRET-NOTE',
+    created_at: '2025-08-02T00:00:00Z',
+    restricted_payload: { diagnosis: 'SECRET-DIAGNOSIS', followUp: 'SECRET-FOLLOWUP' },
+    source_payload: { createdByUserId: 'u1', workStatus: { status: 'OFF_WORK', startDate: '2025-08-02' } }
+  }
+  const read = map.mapWcEncounter(row, { hasPeriod: false })
+
+  assert.equal(read.encounter.notes, 'SECRET-NOTE\nWork status: off work from 2025-08-02\nfollowUp: SECRET-FOLLOWUP')
+  assert.equal(map.mapWcEncounter(row, { hasPeriod: true }).encounter.notes, 'SECRET-NOTE\nfollowUp: SECRET-FOLLOWUP')
+  assert.deepEqual([read.encounter.encounter_date, read.author], ['2025-08-02', 'u1'])
+  assert.equal(read.notes.length, 1)
+  assert.doesNotMatch(read.notes.join(' '), /SECRET/)
+
+  const weeks = map.wcWeeklyNotes([
+    { week_of: '2025-08-07', notes: 'On plan', created_at: '2025-08-07T00:00:00Z' },
+    { week_of: '2025-08-04', notes: 'Saw clinic', created_at: '2025-08-08T00:00:00Z' },
+    { week_of: '2025-08-14', notes: '  ', created_at: '2025-08-14T00:00:00Z' }
+  ])
+
+  assert.deepEqual(weeks.map(week => [week.week_of, week.notes, week.rows.length]), [['2025-08-07', 'On plan\nSaw clinic', 2]])
+})
+
+test("workers' comp forms: fields, the date signed, voiding and emails", () => {
+  const signed = map.mapWcForm(
+    {
+      form_key: 'HIPAA_AUTHORIZATION',
+      status: 'VOID',
+      form_data: { patientName: 'Pat Lee', dateOfBirth: '1988-02-03', providerName: 'Mill Clinic', initials: { releaseRecords: 'PL', postalOrFax: '' }, signerName: 'Chris Lee', signerRelationship: 'Spouse', signedDate: '2025-07-22' },
+      signature_data_url: PIXEL,
+      signer_name: 'Chris Lee',
+      signer_relationship: 'Spouse',
+      signed_at: '2025-07-23T15:00:00Z',
+      created_at: '2025-07-23T15:00:00Z',
+      voided_at: '2025-07-24T15:00:00Z',
+      void_reason: 'x',
+      email_log: [{ at: '2025-07-23T16:00:00Z', byUserId: 'u1', to: [{ email: 'a@b.test', accepted: true }, { email: 'c@d.test', accepted: false }] }]
+    },
+    'America/Chicago'
+  )
+
+  assert.deepEqual(signed.form.field_data, { patient_name: 'Pat Lee', date_of_birth: '1988-02-03', provider_name: 'Mill Clinic', initial_release_records: 'PL' })
+  assert.deepEqual([signed.form.signer_name, signed.form.signer_relationship, signed.form.signed_at], ['Chris Lee', 'Spouse', '2025-07-22T17:00:00.000Z'], 'noon in Chicago on the date the form shows')
+  assert.deepEqual(signed.voided, { at: '2025-07-24T15:00:00.000Z', reason: 'Voided in Forge 1.0.' })
+  assert.deepEqual(signed.emails, [{ at: '2025-07-23T16:00:00.000Z', by: 'u1', recipients: [{ to: 'a@b.test', ok: true }, { to: 'c@d.test', ok: false }] }])
+  assert.match(map.mapWcForm({ form_key: 'OTHER' }, 'UTC').error, /no form/)
+  assert.match(map.mapWcForm({ form_key: 'INJURY_GUIDELINES_ACK', signature_data_url: 'nope' }, 'UTC').error, /signature/)
+  assert.deepEqual([...map.wcCaseCounters(['WC-2025-0004', 'wc-2025-9', 'WC-2025-0011', 'CLM-88'])], [[2025, 11]])
+  assert.deepEqual(map.mapWcCarrier({ name: 'Acme Mutual', status: 'ACTIVE', contact: { phone: '555-0101', adjuster: 'Rae Fox' }, source_payload: { name: 'Acme Mutual' }, created_at: '2025-01-01T00:00:00Z' }), {
+    name: 'Acme Mutual',
+    policy_number: null,
+    contact_name: 'Rae Fox',
+    phone: '555-0101',
+    email: null,
+    claims_address: null,
+    is_active: true,
+    created_at: '2025-01-01T00:00:00.000Z'
+  })
 test('smsE164 reads phone numbers as 2.0 forge_sms_e164 does', () => {
   assert.equal(map.smsE164('(318) 555-0142'), '+13185550142')
   assert.equal(map.smsE164('1-318-555-0142'), '+13185550142')

@@ -33,6 +33,7 @@ import { companyTimeZone as warehouseTimeZone, listDamage as listRackDamage, lis
 import { todayIn as warehouseToday } from '@/lib/forgeWarehouseRules'
 import { getScopedWcCases } from '@/lib/forgeWorkersComp'
 import { selectInChunks } from '@/lib/forgeInChunks'
+import { dashboardCalendar } from '@/lib/forgeCalendarReminders'
 import {
   SAFETY_PERIODS,
   addDaysIso,
@@ -103,6 +104,9 @@ export type DashboardData = {
   injuryHistoryMonths: ReturnType<typeof injuryHistoryByMonth> | null
   inspectionsBySite: Array<{ label: string; count: number }> | null
   bodyMap: Awaited<ReturnType<typeof getBodyMapCardData>>
+
+  /** Upcoming Events and My Reminders (null without the calendar). */
+  calendar: Awaited<ReturnType<typeof dashboardCalendar>>
   workspace: EffectiveExperienceElement[]
 }
 
@@ -137,7 +141,7 @@ export const getDashboardData = async ({
   const oshaScope = scope('osha.view')
   const year = Number(todayIso.slice(0, 4))
 
-  const [incidents, tasks, actions, inspections, observations, training, procedures, lockouts, wcCases, dot, oshaCases, bodyMap] = await Promise.all([
+  const [incidents, tasks, actions, inspections, observations, training, procedures, lockouts, wcCases, dot, oshaCases, bodyMap, calendar] = await Promise.all([
     incidentsScope ? quietly('incidents', () => getScopedIncidents(incidentsScope)) : null,
     tasksScope ? quietly('tasks', () => getScopedTasks(tasksScope)) : null,
     actionsScope ? quietly('corrective actions', () => getScopedCorrectiveActions(actionsScope)) : null,
@@ -157,7 +161,8 @@ export const getDashboardData = async ({
     oshaScope
       ? quietly('osha', async () => (await Promise.all(Array.from({ length: INJURY_HISTORY_MAX_YEARS }, (_, index) => getScopedOshaCases({ ...oshaScope, year: year - index })))).flat())
       : null,
-    quietly('body map', () => getBodyMapCardData({ organizationId, userId, access }))
+    quietly('body map', () => getBodyMapCardData({ organizationId, userId, access })),
+    allowed(access, 'calendar.view') || allowed(access, 'calendar.manage') ? quietly('calendar', () => dashboardCalendar({ organizationId, userId, access })) : null
   ])
 
   const attention: AttentionItem[] = []
@@ -500,6 +505,7 @@ export const getDashboardData = async ({
       ? countByLabel(inspections.filter((item: any) => item.status !== 'draft' && day(item.inspection_date || item.created_at) >= twelveMonthsAgo).map((item: any) => item.locations?.name)).slice(0, 12)
       : null,
     bodyMap,
+    calendar,
     workspace: modules
   }
 }
