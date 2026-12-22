@@ -437,6 +437,16 @@ test('someone else answered the question meanwhile: the person chooses', async (
 test('a shared phone: unsent work is warned about, kept, and never seen or sent by the next person', async ({ page, context }) => {
   const title = `${TAG} loose plate`
 
+  // Signing out ends all of the person's sessions, which would sign out the tests running beside this one. The phone
+  // is told it worked; the sessions themselves stay.
+  let signOuts = 0
+
+  await context.route('**/auth/v1/logout**', route => {
+    if (route.request().method() === 'POST') signOuts++
+
+    return route.fulfill({ status: 204, headers: { 'access-control-allow-origin': origin, 'access-control-allow-headers': '*, authorization, apikey, x-client-info, x-supabase-api-version', 'access-control-allow-credentials': 'true' } })
+  })
+
   await prepare(page)
   line.blocked = '/field/offline/sync'
   await open(page)('/field/report/hazard')
@@ -488,6 +498,8 @@ test('a shared phone: unsent work is warned about, kept, and never seen or sent 
   await page.getByTestId('field-sign-out').click()
   await expect(page.getByTestId('field-sign-out-warning')).toHaveCount(0)
   await expect.poll(async () => (await context.cookies()).filter(cookie => /auth-token/.test(cookie.name) && cookie.value).length, { timeout: 60000 }).toBe(0)
+
+  expect(signOuts).toBe(2)
 
   // Back again: it goes out as theirs, with its photo.
   await prepare(page)
