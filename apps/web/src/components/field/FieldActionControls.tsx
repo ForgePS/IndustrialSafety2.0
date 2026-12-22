@@ -5,13 +5,14 @@ import { useState, useTransition } from 'react'
 import { useRouter } from 'next/navigation'
 import { TbCamera } from 'react-icons/tb'
 
+import OnlineOnly from '@/components/field/offline/OnlineOnly'
 import { addFieldActionUpdate, completeFieldAction } from '@/app/field/actions/capaActions'
 
 const box = 'bg-backgroundPaper border-divider flex flex-col gap-3 rounded-lg border p-4'
 const area = 'border-divider bg-background min-h-24 rounded-lg border px-3 py-2 text-base'
 
 /** Field slice F3: add an update, add a photo, and mark complete, on a corrective action. */
-const FieldActionControls = ({
+const ActionControls = ({
   actionId,
   basePath,
   canUploadPhotos,
@@ -150,5 +151,11 @@ const FieldActionControls = ({
     </div>
   )
 }
+
+const FieldActionControls = (props: Parameters<typeof ActionControls>[0]) => (
+  <OnlineOnly reason='other'>
+    <ActionControls {...props} />
+  </OnlineOnly>
+)
 
 export default FieldActionControls

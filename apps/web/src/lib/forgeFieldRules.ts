@@ -452,10 +452,17 @@ export const localDateTime = (date: Date) => {
   return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}T${pad(date.getHours())}:${pad(date.getMinutes())}`
 }
 
-export const fieldReportDraftKey = (userId: string, slug: string) => `forge-field-report:${userId}:${slug}`
+/** A report being written is kept on the phone per company and person, so nobody sees another's. */
+export const fieldReportDraftKey = (organizationId: string, userId: string, slug: string) => `forge-field-report:${organizationId}:${userId}:${slug}`
 
-/** How long after filing a report its reporter may still attach photos without edit permission. */
-export const REPORT_PHOTO_WINDOW_MINUTES = 60
+/** Beside a draft that came back from the server refused: the unsent report it replaces once it is sent again. */
+export const fieldReportFixKey = (draftKey: string) => `${draftKey}:fixes`
+
+/**
+ * How long after filing a report its reporter may still attach photos without edit permission. A day, because photos
+ * taken offline are sent after the report and the connection can drop in between (F7a).
+ */
+export const REPORT_PHOTO_WINDOW_MINUTES = 24 * 60
 
 export const withinReportPhotoWindow = (createdAt: string | null | undefined, now: Date = new Date()) => {
   const created = createdAt ? new Date(createdAt).getTime() : NaN

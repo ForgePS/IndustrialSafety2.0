@@ -6,7 +6,11 @@ import Link from 'next/link'
 import { TbCamera, TbCircleCheck, TbX } from 'react-icons/tb'
 
 import { submitFieldReport } from '@/app/field/report/actions'
-import { fieldReportDefaults, fieldReportDraftKey, fieldReportSteps, localDateTime, missingRequired, type FieldReportKind } from '@/lib/forgeFieldRules'
+import OnlineOnly from '@/components/field/offline/OnlineOnly'
+import QueuedNotice from '@/components/field/offline/QueuedNotice'
+import { discard, newId, photoItem, queuedPhotos, sendPhotoNow, submitWork, unsentItems } from '@/lib/fieldOffline/client'
+import { fieldReportHref, reportQueueable, scopeKey } from '@/lib/fieldOffline/rules'
+import { fieldReportDefaults, fieldReportDraftKey, fieldReportFixKey, fieldReportSteps, localDateTime, missingRequired, type FieldReportKind } from '@/lib/forgeFieldRules'
 
 type Field = {
   key: string
@@ -25,17 +29,27 @@ type Field = {
 type Option = { id: string; label: string }
 
 const MAX_PHOTOS = 5
+
+const readFix = (draftKey: string) => {
+  try {
+    return window.localStorage.getItem(fieldReportFixKey(draftKey))
+  } catch {
+    return null
+  }
+}
+
 const inputClass = 'border-divider bg-background min-h-12 w-full rounded-lg border px-3 text-base font-normal'
 
 /**
  * Field slice F3: a report as a guided form. The module's configured form, one section per step, with the location
  * (and division) from the Field app, "now" for dates, and the report type's presets. A draft is kept on the device
- * until the report is filed. Photos are taken on the last step and attached once the report exists.
+ * until the report is filed. Photos are taken on the last step and attached once the report exists. Hazards and
+ * observations, with their photos, go through the offline queue (F7a); the other reports need a connection.
  */
 const FieldReportRunner = ({
   kind,
+  organizationId,
   userId,
-  basePath,
   fields,
   locations,
   divisions,
@@ -43,8 +57,8 @@ const FieldReportRunner = ({
   locationId
 }: {
   kind: FieldReportKind
+  organizationId: string
   userId: string
-  basePath: string
   fields: Field[]
   locations: Option[]
   divisions: Option[]
@@ -52,7 +66,7 @@ const FieldReportRunner = ({
   locationId: string | null
 }) => {
   const steps = useMemo(() => fieldReportSteps(fields, kind), [fields, kind])
-  const draftKey = fieldReportDraftKey(userId, kind.slug)
+  const draftKey = fieldReportDraftKey(organizationId, userId, kind.slug)
 
   const [values, setValues] = useState<Record<string, string | boolean>>(() =>
     fieldReportDefaults(fields, kind, { locationId: locations.some(option => option.id === locationId) ? locationId : locations.length === 1 ? locations[0].id : null, nowLocal: localDateTime(new Date()) })
@@ -64,8 +78,11 @@ const FieldReportRunner = ({
   const [missing, setMissing] = useState<string[]>([])
   const [photos, setPhotos] = useState<File[]>([])
   const [error, setError] = useState('')
-  const [done, setDone] = useState<{ id: string; resourceType: string; message: string; photoErrors: number } | null>(null)
+  const [done, setDone] = useState<{ id: string; resourceType: string; message: string; photoErrors: number; photosWaiting: number } | null>(null)
+  const [queuedId, setQueuedId] = useState<string | null>(null)
+  const [recordId, setRecordId] = useState(newId)
   const [pending, start] = useTransition()
+  const person = { organizationId, userId }
   const last = step === steps.length
 
   useEffect(() => {
@@ -80,6 +97,19 @@ const FieldReportRunner = ({
       // A broken draft is ignored.
     }
   }, [draftKey, fields, kind])
+
+  // Fixing a report the server refused: its photos come along, and the refused one goes once this is sent.
+  const [fixes, setFixes] = useState<string | null>(null)
+
+  useEffect(() => {
+    const group = readFix(draftKey)
+
+    if (!group) return
+    setFixes(group)
+    void queuedPhotos(scopeKey({ organizationId, userId }), group)
+      .then(files => setPhotos(current => (current.length ? current : files)))
+      .catch(() => {})
+  }, [draftKey, organizationId, userId])
 
   useEffect(() => {
     // Only what the person entered is kept: opening a form doesn't leave a draft behind.
@@ -111,11 +141,14 @@ const FieldReportRunner = ({
     window.scrollTo({ top: 0 })
   }
 
-  const discard = () => {
+  const startOver = () => {
     window.localStorage.removeItem(draftKey)
+    window.localStorage.removeItem(fieldReportFixKey(draftKey))
+    setFixes(null)
     setValues(fieldReportDefaults(fields, kind, { locationId, nowLocal: localDateTime(new Date()) }))
     setRestored(false)
     setStep(0)
+    setRecordId(newId())
   }
 
   const send = () =>
@@ -144,7 +177,40 @@ const FieldReportRunner = ({
         }
       }
 
-      const result = await submitFieldReport({ slug: kind.slug, values: payload })
+      if (reportQueueable(kind.slug)) {
+        const group = `report:${recordId}`
+        const href = fieldReportHref(kind.slug)
+
+        const outcome = await submitWork(person, [
+          { kind: 'observation.report', group, label: kind.label, href, payload: { slug: kind.slug, values: payload, recordId } },
+          ...(await Promise.all(photos.map(photo => photoItem(photo, { group, href, target: 'observation', targetId: recordId }))))
+        ])
+
+        if (outcome.status === 'failed') return setError(outcome.error)
+
+        if (outcome.status === 'rejected') {
+          // Still on screen, with its photos: the queue has nothing to hold.
+          await discard(scopeKey(person), item => item.group === group).catch(() => {})
+
+          return setError(outcome.error)
+        }
+
+        if (fixes) await discard(scopeKey(person), item => item.group === fixes).catch(() => {})
+        window.localStorage.removeItem(draftKey)
+        window.localStorage.removeItem(fieldReportFixKey(draftKey))
+        window.scrollTo({ top: 0 })
+
+        if (outcome.status === 'queued') setQueuedId(outcome.id)
+        else {
+          const left = (await unsentItems(person).catch(() => [])).filter(item => item.group === group)
+
+          setDone({ id: recordId, resourceType: 'observation', message: outcome.result?.message || 'Report filed.', photoErrors: left.filter(item => item.state === 'rejected').length, photosWaiting: left.filter(item => item.state !== 'rejected').length })
+        }
+
+        return
+      }
+
+      const result = await submitFieldReport({ slug: kind.slug, values: payload }).catch(() => ({ error: 'No answer from the server, so this report may not have been filed. It is kept on this phone. Check your connection and My Work before sending it again.' }))
 
       if ('error' in result) {
         setError(result.error)
@@ -154,22 +220,14 @@ const FieldReportRunner = ({
 
       let photoErrors = 0
 
-      for (const photo of photos) {
-        const body = new FormData()
-
-        body.set('file', photo)
-        body.set('resourceType', result.resourceType)
-        body.set('resourceId', result.id)
-
-        const response = await fetch(`${basePath}/field/report/photos`, { method: 'POST', body }).catch(() => null)
-
-        if (!response?.ok) photoErrors++
-      }
+      for (const photo of photos) if (!(await sendPhotoNow(person, photo, { target: result.resourceType, targetId: result.id }))) photoErrors++
 
       window.localStorage.removeItem(draftKey)
-      setDone({ id: result.id, resourceType: result.resourceType, message: result.message, photoErrors })
+      setDone({ id: result.id, resourceType: result.resourceType, message: result.message, photoErrors, photosWaiting: 0 })
       window.scrollTo({ top: 0 })
     })
+
+  if (queuedId) return <QueuedNotice person={person} id={queuedId} what='Your report' />
 
   if (done) {
     const anonymous = values.reporting_mode === 'anonymous'
@@ -181,7 +239,11 @@ const FieldReportRunner = ({
         <p className='text-textSecondary'>{done.message} Safety has it now.</p>
         {photos.length ? (
           <p className={done.photoErrors ? 'text-sm font-semibold text-red-700' : 'text-textSecondary text-sm'}>
-            {done.photoErrors ? `${done.photoErrors} of ${photos.length} photos could not be attached.` : `${photos.length} ${photos.length === 1 ? 'photo' : 'photos'} attached.`}
+            {done.photoErrors
+              ? `${done.photoErrors} of ${photos.length} photos could not be attached.`
+              : done.photosWaiting
+                ? `${done.photosWaiting} of ${photos.length} photos still to send. They are kept on this phone until then.`
+                : `${photos.length} ${photos.length === 1 ? 'photo' : 'photos'} attached.`}
           </p>
         ) : null}
         {!anonymous ? (
@@ -279,6 +341,12 @@ const FieldReportRunner = ({
     )
   }
 
+  const sendButton = (
+    <button type='button' className='bg-primary min-h-12 w-full rounded-lg font-bold text-white disabled:opacity-60' onClick={send} disabled={pending} data-testid='field-report-send'>
+      {pending ? 'Sending…' : 'Send report'}
+    </button>
+  )
+
   return (
     <div className='flex flex-col gap-5' data-testid='field-report-runner' data-step={step}>
       <ol className='flex gap-1' aria-label='Steps'>
@@ -292,7 +360,7 @@ const FieldReportRunner = ({
       {restored ? (
         <div className='flex items-center justify-between gap-3 rounded-lg bg-amber-50 p-3 text-sm text-amber-900'>
           <span>Your unfinished report was restored.</span>
-          <button type='button' className='min-h-11 font-semibold underline' onClick={discard}>
+          <button type='button' className='min-h-11 font-semibold underline' onClick={startOver}>
             Start over
           </button>
         </div>
@@ -358,9 +426,7 @@ const FieldReportRunner = ({
             Next
           </button>
         ) : (
-          <button type='button' className='bg-primary min-h-12 flex-[2] rounded-lg font-bold text-white disabled:opacity-60' onClick={send} disabled={pending} data-testid='field-report-send'>
-            {pending ? 'Sending…' : 'Send report'}
-          </button>
+          <div className='flex-[2]'>{reportQueueable(kind.slug) ? sendButton : <OnlineOnly reason='incident'>{sendButton}</OnlineOnly>}</div>
         )}
       </div>
     </div>

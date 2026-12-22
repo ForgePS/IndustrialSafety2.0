@@ -51,7 +51,9 @@ const FieldInspectionPage = async ({ params }: { params: Promise<{ id: string }>
 
       {open && loaded.canAnswer ? (
         <FieldInspectionRunner
-          basePath={process.env.BASEPATH || ''}
+          organizationId={session.organizationId}
+          userId={session.userId}
+          title={[inspection.template_name_snapshot || 'Inspection', inspection.inspection_number].filter(Boolean).join(' ')}
           inspectionId={inspection.id}
           items={items.map(item => ({
             id: item.id,

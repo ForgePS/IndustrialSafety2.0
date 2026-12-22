@@ -90,6 +90,7 @@ export const groupFormsByCategory = <T extends Pick<FieldFormCard, 'title' | 'ca
  */
 export type FieldFormSave = {
   templateId?: string
+  templateVersionId?: string
   newSubmissionId?: string
   assignmentId?: string | null
   submissionId?: string
@@ -103,6 +104,7 @@ export type FieldFormSave = {
 export const buildFieldFormSave = ({
   isNew,
   templateId,
+  templateVersionId,
   submissionId,
   assignmentId,
   rowVersion,
@@ -113,6 +115,7 @@ export const buildFieldFormSave = ({
 }: {
   isNew: boolean
   templateId: string | null
+  templateVersionId?: string | null
   submissionId: string
   assignmentId: string | null
   rowVersion: number | null
@@ -122,7 +125,7 @@ export const buildFieldFormSave = ({
   mode: 'draft' | 'submit'
 }): FieldFormSave => ({
   ...(isNew
-    ? { templateId: templateId || undefined, newSubmissionId: submissionId, assignmentId: assignmentId || null }
+    ? { templateId: templateId || undefined, ...(templateVersionId ? { templateVersionId } : {}), newSubmissionId: submissionId, assignmentId: assignmentId || null }
     : { submissionId, ...(rowVersion == null ? {} : { expectedRowVersion: rowVersion }) }),
   answers,
   locationId: locationId || null,

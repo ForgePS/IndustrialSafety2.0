@@ -349,11 +349,14 @@ const resolveRiskSnapshot = async ({
 export const createObservation = async ({
   organizationId,
   userId,
-  input
+  input,
+  id
 }: {
   organizationId: string
   userId: string
   input: ObservationCreateInput
+  /** The new row's id, when the caller chose one (field slice F7: a report sent again is not filed twice). */
+  id?: string
 }) => {
   const supabase = createServiceRoleClient() as any
   const reportingMode = input.reportingMode === 'anonymous' ? 'anonymous' : 'named'
@@ -375,6 +378,7 @@ export const createObservation = async ({
   }
 
   const insertPayload: Record<string, unknown> = {
+    ...(id ? { id } : {}),
     organization_id: organizationId,
     observation_number: observationNumber,
     title: input.title,

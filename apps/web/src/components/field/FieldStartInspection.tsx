@@ -5,10 +5,11 @@ import { useState, useTransition } from 'react'
 import { useRouter } from 'next/navigation'
 import { TbChevronRight } from 'react-icons/tb'
 
+import OnlineOnly from '@/components/field/offline/OnlineOnly'
 import { startFieldInspection } from '@/app/field/inspections/actions'
 
 /** Field slice F3: pick a template (and a location when none is chosen) and start. */
-const FieldStartInspection = ({
+const StartInspection = ({
   templates,
   locations,
   locationId
@@ -88,5 +89,11 @@ const FieldStartInspection = ({
     </div>
   )
 }
+
+const FieldStartInspection = (props: Parameters<typeof StartInspection>[0]) => (
+  <OnlineOnly reason='other'>
+    <StartInspection {...props} />
+  </OnlineOnly>
+)
 
 export default FieldStartInspection

@@ -89,6 +89,7 @@ const FieldSubmission = async ({ params, searchParams }: { params: Promise<{ id:
           organizationId={organizationId}
           userId={userId}
           templateId={null}
+          title={version.title}
           submissionId={submission.id}
           isNew={false}
           schema={version.schema}

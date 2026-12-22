@@ -5,9 +5,16 @@ import { useState, useTransition } from 'react'
 import { useRouter } from 'next/navigation'
 
 import { setFieldEquipmentService } from '@/app/field/equipment/actions'
+import OnlineOnly from '@/components/field/offline/OnlineOnly'
 
 /** Field slice F2: out of service (with a reason) or return to service, on the equipment page. */
-const FieldServiceStatusForm = ({ assetId, to }: { assetId: string; to: 'out_of_service' | 'active' }) => {
+const FieldServiceStatusForm = (props: { assetId: string; to: 'out_of_service' | 'active' }) => (
+  <OnlineOnly reason='service_status'>
+    <ServiceStatusForm {...props} />
+  </OnlineOnly>
+)
+
+const ServiceStatusForm = ({ assetId, to }: { assetId: string; to: 'out_of_service' | 'active' }) => {
   const router = useRouter()
   const [open, setOpen] = useState(false)
   const [reason, setReason] = useState('')
