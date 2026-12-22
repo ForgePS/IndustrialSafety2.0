@@ -7,6 +7,7 @@ import { Button } from '@repo/ui/components/ui/button'
 import { toast } from '@repo/ui/utils/toast'
 
 import { recordChangeover } from '@/app/(back)/manufacturing/actions'
+import type { ChangeoverValues } from '@/app/(back)/manufacturing/shared'
 import { field } from '@/components/manufacturing/MfgActionButtons'
 import { changeoverProblems, ENERGY_CONTROL_LABELS } from '@/lib/forgeManufacturingRules'
 
@@ -19,12 +20,20 @@ const ChangeoverForm = ({
   lineId,
   today,
   procedures,
-  onHold
+  onHold,
+  doneHref,
+  submit
 }: {
   lineId: string
   today: string
   procedures: { id: string; label: string }[]
   onHold: string | null
+
+  /** Where to go after saving ({id} is the changeover); defaults to the line. */
+  doneHref?: string
+
+  /** Field slice F8a: the Field app sends through its own connection check; same server action. */
+  submit?: (values: ChangeoverValues) => Promise<{ error?: string; message?: string; id?: string; result?: string }>
 }) => {
   const router = useRouter()
   const [pending, startTransition] = useTransition()
@@ -55,11 +64,11 @@ const ChangeoverForm = ({
         event.preventDefault()
         if (problems.length) return void toast('error', problems[0])
         startTransition(async () => {
-          const result = await recordChangeover(lineId, values)
+          const result = submit ? await submit(values) : await recordChangeover(lineId, values)
 
           if (result.error) return void toast('error', result.error)
           toast('success', result.message || 'Recorded.')
-          router.push('/manufacturing/lines/' + lineId)
+          router.push(doneHref ? doneHref.replace('{id}', result.id || '') : '/manufacturing/lines/' + lineId)
           router.refresh()
         })
       }}

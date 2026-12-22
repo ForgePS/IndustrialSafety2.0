@@ -49,6 +49,7 @@ const validateFormValues = async ({
   const emailResult = emailSchema.safeParse(email)
 
   if (!emailResult.success) return { error: 'Enter a valid email address.' }
+  if (!emailSchema.safeParse(values.secondary_email ?? null).success) return { error: 'Enter a valid second email address.' }
 
   return { form }
 }
@@ -104,7 +105,9 @@ const buildPersonnelPayload = (values: PersonnelFormValues) => ({
   employment_type: cleanText(values.employment_type),
   job_title: cleanText(values.job_title),
   email: cleanText(values.email),
+  secondary_email: cleanText(values.secondary_email),
   phone: cleanText(values.phone),
+  work_phone: cleanText(values.work_phone),
   hire_date: cleanText(values.hire_date),
   termination_date: cleanText(values.termination_date),
   location_id: cleanText(values.location_id),
