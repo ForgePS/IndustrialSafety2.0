@@ -1130,3 +1130,154 @@ test('scan: what a 1.0 QR points at, and a supply request station as 2.0 keeps o
   assert.deepEqual([open.categoryIds, open.itemIds], [['c1'], ['i1', 'i2']])
   assert.match(open.notes[0], /photos/)
 })
+
+// ---- Labels & Printing (port slice 32e) ------------------------------------------------------------------------
+
+test('label template codes: kept when free, cleaned of characters 2.0 refuses, -1X-<id> when taken', () => {
+  const taken = new Set(['asset-4x2'])
+
+  assert.deepEqual(map.labelTemplateCode('LOTO-TAG', 'a1b2c3d4-0000', taken), { code: 'LOTO-TAG', changed: false, taken: false })
+  assert.deepEqual(map.labelTemplateCode('Supply Bin #3', 'x', taken), { code: 'Supply-Bin-3', changed: true, taken: false })
+  assert.deepEqual(map.labelTemplateCode('ASSET-4X2', 'a1b2c3d4-0000', taken), { code: 'ASSET-4X2-1X-A1B2C3', changed: true, taken: true })
+  assert.equal(map.labelTemplateCode('  ', 'x', taken).code, 'LABEL')
+})
+
+test('label versions: the newest published stays published, the newest draft a draft, the rest archived', () => {
+  const statuses = map.labelVersionStatuses([
+    { id: 'v1', version: 1, status: 'PUBLISHED' },
+    { id: 'v2', version: 2, status: 'PUBLISHED' },
+    { id: 'v3', version: 3, status: 'DRAFT' },
+    { id: 'v4', version: 4, status: 'DRAFT' },
+    { id: 'v5', version: 5, status: 'ARCHIVED' }
+  ])
+
+  assert.deepEqual(Object.fromEntries(statuses), { v1: 'archived', v2: 'published', v3: 'archived', v4: 'draft', v5: 'archived' })
+})
+
+test("a label version keeps 1.0's layout and its field rows become 2.0's fields", () => {
+  const layout = { kind: 'ELEMENTS', elements: [{ id: 'e1', type: 'dynamicText', fieldKey: 'assetTag', x: 0.1, y: 0.1, width: 2, height: 0.4 }] }
+  const mapped = map.mapLabelVersion({ version: 2, width_inches: 4, height_inches: 2, dpi: 300, layout_json: JSON.stringify(layout) }, [
+    { field_key: 'assetTag', field_type: 'string', label: 'Asset tag', required: true, default_value: null },
+    { field_key: 'assetTag', field_type: 'string' },
+    { field_key: 'bad key!', field_type: 'string' }
+  ])
+
+  assert.equal(mapped.version.version, 2)
+  assert.deepEqual([mapped.version.width_in, mapped.version.height_in, mapped.version.dpi], [4, 2, 300])
+  assert.equal(mapped.version.layout.kind, 'ELEMENTS')
+  assert.equal(mapped.version.layout.elements[0].fieldKey, 'assetTag')
+  assert.deepEqual(mapped.version.fields, [{ key: 'assetTag', type: 'string', label: 'Asset tag', required: true, defaultValue: null }])
+  assert.match(mapped.notes[0], /2 of its fields/)
+  assert.match(map.mapLabelVersion({ version: 1, width_inches: 30, height_inches: 2 }, []).skip, /24 inches/)
+  assert.match(map.mapLabelVersion({ version: 1, width_inches: 4, height_inches: 2, dpi: 50, layout_json: {} }, []).notes[0], /300/)
+  assert.equal(map.mapLabelVersion({ version: 1, width_inches: 4, height_inches: 2, layout_json: { kind: 'HTML', html: '<b>x</b>' } }, []).version.layout.html, '<b>x</b>')
+})
+
+test('media profiles: sizes up to 24 inches, printable area inside the label, known orientations', () => {
+  const { media } = map.mapPrintMedia({ name: 'B-427 2x1', manufacturer: 'Brady', printer_model: 'i4311', width_inches: 2, height_inches: 1, printable_width: 3, printable_height: 0.9, orientation: 'LANDSCAPE' })
+
+  assert.deepEqual([media.width_in, media.height_in, media.printable_width_in, media.printable_height_in, media.orientation], [2, 1, null, 0.9, 'landscape'])
+  assert.match(map.mapPrintMedia({ name: 'x', width_inches: 0, height_inches: 1 }).skip, /size/)
+  assert.match(map.mapPrintMedia({ width_inches: 1, height_inches: 1 }).skip, /no name/)
+})
+
+test('bridges stay paired with their token hash, come across offline, and need pairing to finish first', () => {
+  const hash = 'AB'.repeat(32)
+  const paired = map.mapPrintBridge({ name: 'Shipping PC', device_id: 'DEVICE-SHIP-1', status: 'ONLINE', enabled: true, access_token_hash: hash })
+
+  assert.equal(paired.bridge.access_token_hash, hash.toLowerCase())
+  assert.equal(paired.bridge.status, 'OFFLINE', 'online once it reaches 2.0')
+  assert.deepEqual(paired.notes, [])
+  assert.equal(map.mapPrintBridge({ device_id: 'D', status: 'DISABLED', enabled: false, access_token_hash: hash }).bridge.status, 'DISABLED')
+  assert.match(map.mapPrintBridge({ device_id: 'D', status: 'ONLINE', access_token_hash: 'bcrypt$x' }).notes[0], /pair it again/)
+  assert.match(map.mapPrintBridge({ device_id: 'D', status: 'PAIRING' }).skip, /never finished pairing/)
+})
+
+test('printers: device id, DPI from the profile, offline until reported, settings 2.0 lacks noted', () => {
+  const { printer, bluetooth, notes } = map.mapPrinter(
+    { name: 'Brady i4311', windows_queue_name: 'BRADY-I4311', transport_type: 'WINDOWS_SPOOLER', dpi: 203, online: true, ready: true, is_default: true, battery_percent: 140, division_id: 'd' },
+    { dpi: 300, darkness: 12, default_copies: 2 }
+  )
+
+  assert.equal(printer.device_identifier, 'BRADY-I4311')
+  assert.equal(printer.dpi, 300)
+  assert.equal(printer.is_default, true)
+  assert.equal(printer.battery_percent, 100)
+  assert.equal('online' in printer, false, 'its bridge reports it')
+  assert.equal(bluetooth, false)
+  assert.match(notes[0], /darkness, 2 copies by default/)
+  assert.match(notes[1], /location/)
+  assert.equal(map.mapPrinter({ name: 'M211', transport_type: 'BRADY_WEB_BLUETOOTH', bluetooth_saved_id: 'bt-1' }, null).bluetooth, true)
+})
+
+test("groups try the primary first, then 1.0's order; strategies other than failover are noted", () => {
+  const order = map.printerGroupOrder([
+    { id: 'm1', printer_id: 'p1', sort_order: 1 },
+    { id: 'm2', printer_id: 'p2', sort_order: 0 },
+    { id: 'm3', printer_id: 'p3', sort_order: 5, is_primary: true },
+    { id: 'm4', printer_id: 'p2', sort_order: 9 }
+  ])
+
+  assert.deepEqual(order, ['p3', 'p2', 'p1'])
+  assert.equal(map.printerGroupStrategyNote('PRIMARY_FAILOVER'), null)
+  assert.match(map.printerGroupStrategyNote('ROUND_ROBIN'), /round robin/)
+})
+
+test("routing rules read 1.0's conditions and action", () => {
+  const site = '11111111-1111-4111-8111-111111111111'
+  const printer = '22222222-2222-4222-8222-222222222222'
+  const rule = map.mapPrintRoutingRule({ name: 'Mill LOTO', priority: 5000, conditions_json: JSON.stringify({ locationId: site, module: 'loto' }), action_json: { printerId: printer } })
+
+  assert.deepEqual(rule, { name: 'Mill LOTO', priority: 1000, enabled: true, siteId: site, departmentId: null, module: 'loto', recordType: null, printerId: printer, groupId: null })
+})
+
+test('supplies: types 2.0 has, critical at or below low, alert people listed once', () => {
+  const mapped = map.mapPrintSupply({ name: 'Ribbon', supply_type: 'ribbon', estimated_remaining: -4, warning_threshold: 10, critical_threshold: 20, alert_user_ids: ['u1', 'u1', 'u2'] })
+
+  assert.equal(mapped.supply.supply_type, 'RIBBON')
+  assert.equal(mapped.supply.estimated_remaining, 0)
+  assert.equal(mapped.supply.critical_threshold, 10)
+  assert.deepEqual(mapped.alertUsers, ['u1', 'u2'])
+  assert.match(mapped.notes[0], /critical level/)
+  assert.equal(map.mapPrintSupply({ name: 'Wax', supply_type: 'WAX' }).supply.supply_type, 'OTHER')
+})
+
+test('print jobs: finished ones as they were, unfinished ones expired so 2.0 never prints them', () => {
+  const done = map.mapPrintJob(
+    { status: 'COMPLETED', copies: 3, orientation: 'landscape', artifact_type: 'PNG', artifact_storage_key: 'tenants/t/print-jobs/j.png', artifact_sha256: 'A'.repeat(64), module: 'equipment', created_at: '2026-03-01T10:00:00Z', completed_at: '2026-03-01T10:00:09Z' },
+    { template: { name: 'Asset tag' }, version: { width_inches: 3, height_inches: 1, dpi: 203 } }
+  )
+
+  assert.equal(done.unfinished, null)
+  assert.equal(done.job.status, 'COMPLETED')
+  assert.equal(done.job.label_name, 'Asset tag')
+  assert.deepEqual([done.job.width_in, done.job.height_in, done.job.dpi], [3, 1, 203], "the template version's size when 1.0 left it out")
+  assert.equal(done.job.orientation, 'LANDSCAPE')
+  assert.equal(done.job.artifact_sha256, 'a'.repeat(64))
+  assert.equal(done.job.legacy_artifact_key, 'tenants/t/print-jobs/j.png')
+  assert.equal(done.job.queued_at, '2026-03-01T10:00:00Z')
+  assert.equal(done.job.expires_at, '2026-03-02T10:00:00.000Z')
+
+  const stuck = map.mapPrintJob({ status: 'QUEUED', created_at: '2026-03-01T10:00:00Z' })
+
+  assert.equal(stuck.job.status, 'EXPIRED')
+  assert.equal(stuck.unfinished, 'QUEUED')
+  assert.equal(stuck.job.error_code, 'NOT_FINISHED_IN_1X')
+  assert.match(stuck.job.error_message, /was queued in Forge 1.0/)
+  assert.equal(stuck.job.label_name, 'Label from Forge 1.0')
+  assert.equal(map.mapPrintJob({ status: 'PRINT_RESULT_UNKNOWN', created_at: '2026-03-01T10:00:00Z' }).job.status, 'EXPIRED')
+})
+
+test('print job events and batches', () => {
+  assert.deepEqual(map.mapPrintJobEvent({ event: 'job.completed', status: 'COMPLETED', source: 'Bridge', metadata_json: '{"ms":12}', created_at: 't' }), {
+    event: 'job.completed',
+    status: 'COMPLETED',
+    message: null,
+    source: 'bridge',
+    metadata: { ms: 12 },
+    created_at: 't'
+  })
+  assert.equal(map.mapPrintJobEvent({ event: 'x', source: 'api', metadata_json: { big: 'x'.repeat(20000) } }).metadata.truncated, true)
+  assert.equal(map.mapPrintJobEvent({ event: 'x', source: 'api' }).source, 'system')
+  assert.deepEqual(map.mapPrintBatch({ name: null, copies_per_item: 400, created_at: 'c', completed_at: 'd' }), { name: 'Batch from Forge 1.0', copies_per_item: 100, stop_on_fail: true, created_at: 'c', finished_at: 'd' })
+})

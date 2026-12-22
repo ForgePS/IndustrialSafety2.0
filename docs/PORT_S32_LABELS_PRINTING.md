@@ -8,7 +8,7 @@ It comes to 2.0 in five parts:
 - **32b:** printers, printer bridges and print jobs, printing to a printer through the Windows Forge Printer Bridge, the print queue, cancel and reprint (below).
 - **32c:** the Print label button and dialog in the modules that print labels, with each module's label fields, plus print batches (below).
 - **32d:** printer groups and routing rules (with failover), print supplies (ribbons and label stock), print analytics, direct Bluetooth printing to Brady printers from the browser, and HTML label templates (below).
-- **32e:** the 1.0 copy of templates, media profiles, printers, bridges and print history. Bridges can stay paired: 1.0 kept each token as its plain SHA-256, as 2.0 does, so the copied hash still matches. Each bridge's server address still has to be changed to 2.0's.
+- **32e:** the 1.0 copy (module `printing`): media, templates, bridges, printers, groups, routing rules, supplies and print history (below). Bridges stay paired: 1.0 kept each token as its plain SHA-256, as 2.0 does, so the copied hash still matches. Each bridge's server address still has to be changed to 2.0's.
 
 Menu: **System Tools** → Labels & Printing (`/printing`).
 
@@ -235,3 +235,23 @@ A Brady label printer (for example the i4311) can print straight from the browse
 - `node --experimental-strip-types --test apps/web/tests/port-s32-routing-rules.test.cjs`: rule matching and order, defaults, groups, shared places, records' locations, Bluetooth printers, supply forms and percent, report dates, HTML labels, and Bluetooth runs with a fake printer (groups of ten, pauses, resume, faults, ribbon, failed labels, unrecorded labels).
 - `node apps/web/tests/port-s32-routing-db.cjs`: saving groups in order, same-company checks, fallbacks, Bluetooth pairing once, supply counting, levels and alerts, analytics by company date, location, module and printer, and closed tables.
 - `SMOKE_BASE_URL=http://localhost:3000 npx playwright test tests/port-s32-routing.spec.cjs --reporter=line --workers=1` (from `apps/web`): a group and two rules made on the routing page, the route check, the fallback offered and used on a print page, a supply counted down to low with its notification and replaced, analytics, the Bluetooth pairing box, the HTML editor, and no routing changes without `printing.manage`. Run it on its own: its rules change where other specs' labels go.
+
+## 32e: the 1.0 copy
+
+Labels & Printing joins the 1.0 → 2.0 copy as module `printing` (`scripts/legacy-migration/migrate-tenant.cjs`; the procedure is [DATA_MIGRATION_1X.md](DATA_MIGRATION_1X.md)). What each 1.0 record becomes, and what is noted, is listed there under **Labels & Printing**. In short:
+
+- **Set-up comes across as it was:** media, templates with their versions and fields, bridges, printers (with their 1.0 printer profile), printer groups, routing rules and supplies.
+- **Bridges stay paired.** 1.0 kept each bridge's token as its plain SHA-256, as 2.0 does, so the copied hash still matches. A bridge comes across offline; it is online once it reaches 2.0, which needs its server address changed to 2.0's (the bridge's settings, or 1.0's install configuration). Its printers come across offline and not ready until the bridge reports them.
+- **Print history is history.** Batches, jobs and their events keep 1.0's statuses and times. A job 1.0 hadn't finished (queued, printing, result unknown) comes across expired, saying what it was, so 2.0 never prints it.
+- **A copied job's label stays where 1.0 stored it.** 1.0 rendered each label once and kept the PNG in its document storage. 2.0 keeps that object key on the job (`legacy_artifact_key`) and reads it from `forge-1x-documents` for the job page and for reprinting, when the job has no label of 2.0's own. 1.0 didn't keep the values a label was printed with, so a copied job has none.
+
+### Where it lives
+
+- Migration: `apps/web/supabase/migrations/20270206100000_s32e_print_1x_copy.sql` (the module for the cutover record, and `forge_print_jobs.legacy_artifact_key`).
+- The copy: `PRINT_SOURCE` and the printing section of `scripts/legacy-migration/migrate-tenant.cjs`; the mapping in `scripts/legacy-migration/forge1xMap.ts` (`mapLabelVersion`, `mapPrintBridge`, `mapPrinter`, `mapPrintJob` and the rest).
+- 2.0: `jobLabel` in `apps/web/src/lib/forgePrinting.ts`, used by `/printing/jobs/[id]/label` and reprint.
+
+### Tests
+
+- `node --experimental-strip-types --test scripts/legacy-migration/forge1xMap.test.cjs`: template codes, version statuses, layouts and fields, media, bridges, printers and their profiles, group order and strategies, routing rules, supplies, jobs (finished and not), events and batches.
+- `node --experimental-strip-types scripts/legacy-migration/legacy-migration-db.cjs` (the copy's end-to-end test, run in CI): a 1.0 company with media 2.0 already has and media too large, a template code to clean and one 2.0 already uses, two published versions and a draft, a paired bridge and one still pairing, a printer with a profile, a Bluetooth printer and one on the unpaired bridge, a round-robin group, rules by site, by department and to a printer not copied, two supplies, and history: a batch with a printed and a failed label, a label still queued, and a reprint. It checks each against 2.0, and that applying again copies nothing twice.

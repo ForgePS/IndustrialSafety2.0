@@ -791,6 +791,81 @@ const seedSanitation = () => {
   `)
 }
 
+// Labels & Printing (port slice 32e): media (one 2.0 already has by name, one too large), a template whose code needs
+// cleaning (two published versions and a draft, fields on the published one) and one whose code 2.0 already uses, a
+// paired bridge and one that never finished pairing, a printer on the bridge (with a profile: DPI, media, darkness,
+// fallback), a Bluetooth printer and one on the unpaired bridge, a round-robin group, three routing rules (by site, by
+// department, to a printer not copied), two supplies (one per printer, one for all), and history: a batch with a
+// printed and a failed label, a label still queued, and a reprint.
+const PR = Object.fromEntries(
+  ['M_A', 'M_DUP', 'M_BAD', 'TPL_A', 'TPL_B', 'V1', 'V2', 'V3', 'VB', 'F1', 'F2', 'BR_OK', 'BR_PAIR', 'P_SPOOL', 'P_BT', 'P_LOST', 'PROFILE', 'G1', 'GM1', 'GM2', 'GM3', 'R_SITE', 'R_DEPT', 'R_LOST', 'S_LABELS', 'S_RIBBON', 'B1', 'J1', 'J2', 'J3', 'J4', 'E1', 'E2', 'E3'].map(key => [key, id()])
+)
+const BRIDGE_TOKEN = crypto.randomBytes(32).toString('base64url')
+const PRINT_KEY = () => `tenants/${T}/print-jobs/${PR.J1}.png`
+
+const seedPrinting = () => {
+  const layout = { kind: 'ELEMENTS', elements: [{ id: 'tag', type: 'dynamicText', fieldKey: 'assetTag', x: 0.2, y: 0.2, width: 3, height: 0.5 }] }
+
+  source(`
+    insert into industrial_printer_media_profiles (id, tenant_id, manufacturer, printer_model, part_number, name, width_inches, height_inches, orientation, created_at) values
+      (${q(PR.M_A)}, ${q(T)}, 'Brady', 'i4311', 'B-427', '1.0 Tag 3x1', 3, 1, 'LANDSCAPE', '2025-05-01 12:00+00'),
+      (${q(PR.M_DUP)}, ${q(T)}, 'Brady', 'i4311', null, 'Asset Label 2x1', 2, 1, null, '2025-05-01 12:01+00'),
+      (${q(PR.M_BAD)}, ${q(T)}, 'Brady', 'i4311', null, 'Banner', 40, 2, null, '2025-05-01 12:02+00');
+    insert into industrial_label_templates (id, tenant_id, code, name, category, description, created_at) values
+      (${q(PR.TPL_A)}, ${q(T)}, 'ASSET TAG', 'Asset tag', 'Equipment', 'Tag for equipment', '2025-05-02 12:00+00'),
+      (${q(PR.TPL_B)}, ${q(T)}, 'LOTO-TAG', 'Lockout tag', 'LOTO', null, '2025-05-02 12:01+00');
+    insert into industrial_label_template_versions (id, tenant_id, template_id, version, layout_json, dpi, width_inches, height_inches, status, created_at, updated_at) values
+      (${q(PR.V1)}, ${q(T)}, ${q(PR.TPL_A)}, 1, ${json(layout)}, 300, 3, 1, 'PUBLISHED', '2025-05-02 12:00+00', '2025-05-02 12:00+00'),
+      (${q(PR.V2)}, ${q(T)}, ${q(PR.TPL_A)}, 2, ${json(JSON.stringify(layout))}, 300, 3, 1, 'PUBLISHED', '2025-05-03 12:00+00', '2025-05-03 13:00+00'),
+      (${q(PR.V3)}, ${q(T)}, ${q(PR.TPL_A)}, 3, '{}'::jsonb, 300, 3, 1, 'DRAFT', '2025-05-04 12:00+00', '2025-05-04 12:00+00'),
+      (${q(PR.VB)}, ${q(T)}, ${q(PR.TPL_B)}, 1, ${json({ kind: 'FIELDS', title: 'DANGER' })}, 203, 2, 4, 'PUBLISHED', '2025-05-02 12:01+00', '2025-05-02 12:01+00');
+    insert into industrial_label_template_fields (id, tenant_id, template_version_id, field_key, field_type, label, required, default_value) values
+      (${q(PR.F1)}, ${q(T)}, ${q(PR.V2)}, 'assetTag', 'string', 'Asset tag', true, null),
+      (${q(PR.F2)}, ${q(T)}, ${q(PR.V2)}, 'bad key', 'string', null, false, null);
+    insert into industrial_printer_bridges (id, tenant_id, name, device_id, computer_name, location_id, status, enabled, access_token_hash, registered_by, registered_at, last_seen_at, created_at) values
+      (${q(PR.BR_OK)}, ${q(T)}, 'Mill office PC', 'DEVICE-MILL-${RUN}', 'MILL-PC', ${q(SITE_MILL)}, 'ONLINE', true, ${q(sha256(BRIDGE_TOKEN))}, ${q(U_ADMIN)}, '2025-05-05 12:00+00', '2025-06-01 12:00+00', '2025-05-05 12:00+00'),
+      (${q(PR.BR_PAIR)}, ${q(T)}, 'Yard PC', 'DEVICE-YARD-${RUN}', null, ${q(SITE_YARD)}, 'PAIRING', true, null, null, null, null, '2025-05-05 12:01+00');
+    insert into industrial_printers (id, tenant_id, bridge_id, name, manufacturer, model, connection_type, transport_type, windows_queue_name, bluetooth_saved_id, dpi, location_id, online, ready, is_default, enabled, created_at) values
+      (${q(PR.P_SPOOL)}, ${q(T)}, ${q(PR.BR_OK)}, 'Mill i4311', 'Brady', 'i4311', 'USB', 'WINDOWS_SPOOLER', 'BRADY-I4311', null, 203, ${q(SITE_MILL)}, true, true, true, true, '2025-05-06 12:00+00'),
+      (${q(PR.P_BT)}, ${q(T)}, null, 'Yard M211', 'Brady', 'M211', 'BLUETOOTH_BLE', 'BRADY_WEB_BLUETOOTH', null, 'bt-${RUN}', 300, ${q(SITE_YARD)}, false, false, false, true, '2025-05-06 12:01+00'),
+      (${q(PR.P_LOST)}, ${q(T)}, ${q(PR.BR_PAIR)}, 'Yard i4311', 'Brady', 'i4311', 'USB', 'WINDOWS_SPOOLER', 'BRADY-YARD', null, 300, ${q(SITE_YARD)}, false, false, false, true, '2025-05-06 12:02+00');
+    insert into industrial_printer_profiles (id, tenant_id, printer_id, dpi, default_media_id, darkness, fallback_printer_id) values
+      (${q(PR.PROFILE)}, ${q(T)}, ${q(PR.P_SPOOL)}, 300, ${q(PR.M_A)}, 10, ${q(PR.P_BT)});
+    insert into industrial_printer_groups (id, tenant_id, name, strategy, location_id, created_at) values
+      (${q(PR.G1)}, ${q(T)}, 'Mill printers', 'ROUND_ROBIN', ${q(SITE_MILL)}, '2025-05-07 12:00+00');
+    insert into industrial_printer_group_members (id, tenant_id, group_id, printer_id, sort_order, is_primary) values
+      (${q(PR.GM1)}, ${q(T)}, ${q(PR.G1)}, ${q(PR.P_BT)}, 1, false),
+      (${q(PR.GM2)}, ${q(T)}, ${q(PR.G1)}, ${q(PR.P_SPOOL)}, 2, true),
+      (${q(PR.GM3)}, ${q(T)}, ${q(PR.G1)}, ${q(PR.P_LOST)}, 0, false);
+    insert into industrial_print_routing_rules (id, tenant_id, name, priority, conditions_json, action_json, created_by, created_at) values
+      (${q(PR.R_SITE)}, ${q(T)}, 'Mill equipment', 10, ${json({ locationId: SITE_MILL, module: 'equipment' })}, ${json({ printerId: PR.P_SPOOL })}, ${q(U_ADMIN)}, '2025-05-08 12:00+00'),
+      (${q(PR.R_DEPT)}, ${q(T)}, 'Packing', 20, ${json(JSON.stringify({ divisionId: DEPT_PACK }))}, ${json({ printerGroupId: PR.G1 })}, null, '2025-05-08 12:01+00'),
+      (${q(PR.R_LOST)}, ${q(T)}, 'Yard', 30, '{}'::jsonb, ${json({ printerId: PR.P_LOST })}, null, '2025-05-08 12:02+00');
+    insert into industrial_print_supplies (id, tenant_id, printer_id, supply_type, name, unit, starting_quantity, estimated_remaining, units_consumed, warning_threshold, critical_threshold, alert_user_ids, created_at) values
+      (${q(PR.S_LABELS)}, ${q(T)}, ${q(PR.P_SPOOL)}, 'LABELS', 'B-427 roll', 'labels', 500, 40, 460, 50, 15, ${json([U_ADMIN, U_NEVER])}, '2025-05-09 12:00+00'),
+      (${q(PR.S_RIBBON)}, ${q(T)}, null, 'RIBBON', 'Black ribbon', 'labels', 1000, 900, 100, 50, 15, '[]'::jsonb, '2025-05-09 12:01+00');
+    insert into industrial_print_batches (id, tenant_id, requested_by, printer_id, total_jobs, completed_jobs, failed_jobs, status, name, stop_on_fail, copies_per_item, created_at, completed_at) values
+      (${q(PR.B1)}, ${q(T)}, ${q(U_ADMIN)}, ${q(PR.P_SPOOL)}, 2, 1, 1, 'PARTIAL', 'Press tags', false, 1, '2025-06-01 12:00+00', '2025-06-01 12:05+00');
+    insert into industrial_print_jobs (id, tenant_id, printer_id, bridge_id, batch_id, template_id, template_version, module, record_type, record_id, requested_by, copies, width_inches, height_inches, dpi, artifact_type, artifact_storage_key, artifact_sha256, status, created_at, queued_at, completed_at, failed_at, parent_job_id, reprint_reason, error_code, error_message) values
+      (${q(PR.J1)}, ${q(T)}, ${q(PR.P_SPOOL)}, ${q(PR.BR_OK)}, ${q(PR.B1)}, ${q(PR.TPL_A)}, 2, 'equipment', 'equipment', ${q(EQ_PRESS)}, ${q(U_ADMIN)}, 1, 3, 1, 300, 'PNG', ${q(PRINT_KEY())}, ${q('C'.repeat(64))}, 'COMPLETED', '2025-06-01 12:00+00', '2025-06-01 12:00+00', '2025-06-01 12:01+00', null, null, null, null, null),
+      (${q(PR.J2)}, ${q(T)}, ${q(PR.P_SPOOL)}, ${q(PR.BR_OK)}, ${q(PR.B1)}, ${q(PR.TPL_A)}, 2, 'equipment', 'equipment', null, ${q(U_ADMIN)}, 1, 3, 1, 300, 'PNG', null, null, 'FAILED', '2025-06-01 12:00:01+00', '2025-06-01 12:00:01+00', null, '2025-06-01 12:05+00', null, null, 'MEDIA_OUT', 'Out of labels'),
+      (${q(PR.J3)}, ${q(T)}, ${q(PR.P_SPOOL)}, ${q(PR.BR_OK)}, null, ${q(PR.TPL_B)}, 1, 'loto', null, null, ${q(U_ADMIN)}, 2, null, null, null, 'PNG', null, null, 'QUEUED', '2025-06-02 12:00+00', '2025-06-02 12:00+00', null, null, null, null, null, null),
+      (${q(PR.J4)}, ${q(T)}, ${q(PR.P_SPOOL)}, ${q(PR.BR_OK)}, null, ${q(PR.TPL_A)}, 2, 'equipment', 'equipment', ${q(EQ_PRESS)}, ${q(U_ADMIN)}, 1, 3, 1, 300, 'PNG', ${q(`tenants/${T}/print-jobs/${PR.J4}.png`)}, null, 'COMPLETED', '2025-06-03 12:00+00', '2025-06-03 12:00+00', '2025-06-03 12:01+00', null, ${q(PR.J1)}, 'Tag was torn', null, null);
+    insert into industrial_print_job_events (id, print_job_id, tenant_id, event, status, message, metadata_json, source, created_at) values
+      (${q(PR.E1)}, ${q(PR.J1)}, ${q(T)}, 'job.created', 'QUEUED', null, '{}'::jsonb, 'user', '2025-06-01 12:00+00'),
+      (${q(PR.E2)}, ${q(PR.J1)}, ${q(T)}, 'job.completed', 'COMPLETED', 'Printed', ${json({ ms: 900 })}, 'bridge', '2025-06-01 12:01+00'),
+      (${q(PR.E3)}, ${q(PR.J2)}, ${q(T)}, 'job.failed', 'FAILED', 'Out of labels', '{}'::jsonb, 'BRIDGE', '2025-06-01 12:05+00');
+  `)
+}
+
+// 2.0 already has media named like one of 1.0's and a template with one of 1.0's codes.
+const seedPrintingTarget = () => {
+  target(`
+    insert into public.forge_label_media_profiles (organization_id, name, width_in, height_in) values (${q(ORG)}, 'Asset Label 2x1', 2, 1);
+    insert into public.forge_label_templates (organization_id, code, name) values (${q(ORG)}, 'loto-tag', 'Lockout tag (2.0)');
+  `)
+}
+
 // ---------------------------------------------------------------------------
 // 2.0 company (as Creator makes one: the six tenant roles)
 // ---------------------------------------------------------------------------
@@ -837,6 +912,7 @@ const cleanup = () => {
       where c.table_schema = ${q(LAYOUT.schema)} and c.column_name = 'organization_id' and t.table_type = 'BASE TABLE' and table_name <> 'organizations'`)
 
     asSuperuser(`begin; set local session_replication_role = replica;
+      delete from public.forge_printer_group_members where group_id in (select id from public.forge_printer_groups where organization_id = ${q(ORG)});
       ${tables.map(table => `delete from public.${table} where organization_id = ${q(ORG)};`).join('\n')}
       delete from public.organizations where id = ${q(ORG)};
       delete from public.forge_identity_links where subject like ${q(SUBJECT + '%')};
@@ -850,7 +926,7 @@ const cleanup = () => {
 
   try {
     asSuperuser(`begin; set local session_replication_role = replica;
-      ${['industrial_sanitation_concern_reports', 'industrial_sanitation_compressed_air_requests', 'industrial_sanitation_environmental_samples', 'industrial_sanitation_pest_findings', 'industrial_sanitation_pest_devices', 'industrial_sanitation_spills', 'industrial_sanitation_verifications', 'industrial_sanitation_cleaning_tasks', 'industrial_sanitation_master_schedule', 'industrial_sanitation_chemicals', 'industrial_sanitation_dust_measurements', 'industrial_sanitation_findings', 'industrial_sanitation_inspections', 'industrial_sanitation_templates', 'industrial_sanitation_locations', 'industrial_sanitation_zones', 'industrial_sanitation_facility_profiles', 'industrial_qr_link_audit_events', 'industrial_qr_link_scan_events', 'qr_link_versions', 'qr_links', 'industrial_scan_qr_codes', 'industrial_loto_records', 'industrial_loto_procedure_revisions', 'industrial_loto_steps', 'industrial_loto_isolation_points', 'industrial_loto_energy_sources', 'industrial_loto_procedures', 'industrial_equipment', 'industrial_personnel_disciplinary_actions', 'industrial_training_completions', 'industrial_training_assignment_assignees', 'industrial_training_assignments', 'industrial_training_sources', 'industrial_training_records', 'industrial_supply_audit_log', 'industrial_supply_recall_events', 'industrial_supply_settings', 'industrial_supply_inspections', 'industrial_supply_kit_items', 'industrial_supply_kits', 'industrial_supply_request_events', 'industrial_supply_request_items', 'industrial_supply_requests', 'industrial_supply_count_items', 'industrial_supply_counts', 'industrial_supply_receipts', 'industrial_supply_purchase_order_items', 'industrial_supply_purchase_orders', 'industrial_supply_transfers', 'industrial_supply_transactions', 'industrial_supply_employee_assignments', 'industrial_supply_serials', 'industrial_supply_lots', 'industrial_supply_location_inventory', 'industrial_supply_item_variants', 'industrial_supply_items', 'industrial_supply_vendors', 'industrial_supply_locations', 'industrial_supply_categories', 'industrial_form_submissions', 'industrial_form_definitions', 'industrial_corrective_actions', 'forge_documents', 'industrial_osha_cases', 'industrial_incidents', 'industrial_personnel', 'industrial_positions', 'industrial_employment_types', 'industrial_departments', 'industrial_sites', 'membership_role_assignments', 'roles', 'user_tenant_memberships', 'authentication_identities', 'users', 'persons', 'tenant_settings']
+      ${['industrial_print_job_events', 'industrial_print_jobs', 'industrial_print_batches', 'industrial_print_supplies', 'industrial_print_routing_rules', 'industrial_printer_group_members', 'industrial_printer_groups', 'industrial_printer_profiles', 'industrial_printers', 'industrial_printer_bridges', 'industrial_label_template_fields', 'industrial_label_template_versions', 'industrial_label_templates', 'industrial_printer_media_profiles', 'industrial_sanitation_concern_reports', 'industrial_sanitation_compressed_air_requests', 'industrial_sanitation_environmental_samples', 'industrial_sanitation_pest_findings', 'industrial_sanitation_pest_devices', 'industrial_sanitation_spills', 'industrial_sanitation_verifications', 'industrial_sanitation_cleaning_tasks', 'industrial_sanitation_master_schedule', 'industrial_sanitation_chemicals', 'industrial_sanitation_dust_measurements', 'industrial_sanitation_findings', 'industrial_sanitation_inspections', 'industrial_sanitation_templates', 'industrial_sanitation_locations', 'industrial_sanitation_zones', 'industrial_sanitation_facility_profiles', 'industrial_qr_link_audit_events', 'industrial_qr_link_scan_events', 'qr_link_versions', 'qr_links', 'industrial_scan_qr_codes', 'industrial_loto_records', 'industrial_loto_procedure_revisions', 'industrial_loto_steps', 'industrial_loto_isolation_points', 'industrial_loto_energy_sources', 'industrial_loto_procedures', 'industrial_equipment', 'industrial_personnel_disciplinary_actions', 'industrial_training_completions', 'industrial_training_assignment_assignees', 'industrial_training_assignments', 'industrial_training_sources', 'industrial_training_records', 'industrial_supply_audit_log', 'industrial_supply_recall_events', 'industrial_supply_settings', 'industrial_supply_inspections', 'industrial_supply_kit_items', 'industrial_supply_kits', 'industrial_supply_request_events', 'industrial_supply_request_items', 'industrial_supply_requests', 'industrial_supply_count_items', 'industrial_supply_counts', 'industrial_supply_receipts', 'industrial_supply_purchase_order_items', 'industrial_supply_purchase_orders', 'industrial_supply_transfers', 'industrial_supply_transactions', 'industrial_supply_employee_assignments', 'industrial_supply_serials', 'industrial_supply_lots', 'industrial_supply_location_inventory', 'industrial_supply_item_variants', 'industrial_supply_items', 'industrial_supply_vendors', 'industrial_supply_locations', 'industrial_supply_categories', 'industrial_form_submissions', 'industrial_form_definitions', 'industrial_corrective_actions', 'forge_documents', 'industrial_osha_cases', 'industrial_incidents', 'industrial_personnel', 'industrial_positions', 'industrial_employment_types', 'industrial_departments', 'industrial_sites', 'membership_role_assignments', 'roles', 'user_tenant_memberships', 'authentication_identities', 'users', 'persons', 'tenant_settings']
         .map(table => `delete from ${table} where tenant_id in (${q(T)}, ${q(OTHER_T)});`)
         .join('\n')}
       delete from tenants where id in (${q(T)}, ${q(OTHER_T)});
@@ -879,7 +955,9 @@ const main = () => {
 
   seedSource()
   seedSanitation()
+  seedPrinting()
   seedTarget()
+  seedPrintingTarget()
 
   // inventory: a draft mapping to review
   cli(['inventory'])
@@ -1159,6 +1237,96 @@ const main = () => {
     ['CLN:2025:5', 'DUST:2025:3', 'FND:2025:8', 'SAN:2025:6'],
     "2.0's numbering moves past the copied numbers"
   )
+  // printing: media and templates as 1.0 had them, bridges still paired, printers offline until reported, routing,
+  // supplies at 1.0's level, and history that 2.0 never prints
+  assert.deepEqual(report.counts.printing, { source: 21, copied: 0, toCopy: 17, skipped: 4 })
+  for (const expected of [
+    /Not copied: its size \(40 × 2 in\)/,
+    /2\.0 already has media named "Asset Label 2x1"; that one is kept/,
+    /Its code ASSET TAG has characters 2\.0 doesn't take in a code; it is ASSET-TAG\./,
+    /Its code LOTO-TAG is already used in 2\.0; it is LOTO-TAG-1X-/,
+    /Version 1 was published in 1\.0; 2\.0 keeps one published version and one draft, so it is archived/,
+    /1 of its fields aren't kept/,
+    /Not copied: it never finished pairing in 1\.0/,
+    /Not copied: its bridge isn't in 2\.0/,
+    /Its 1\.0 print settings aren't kept \(2\.0 has no place for them\): darkness/,
+    /It was round robin in 1\.0/,
+    /1 of its printers aren't in 2\.0/,
+    /It applied to a 1\.0 department/,
+    /Not copied: the printer or group it sends labels to isn't in 2\.0/,
+    /1 of the people it alerts aren't 2\.0 users/,
+    /1 print job\(s\) were queued in 1\.0, not finished: they are copied as expired/
+  ])
+    assert.match(notes, expected)
+  const mediaA = linkOf('industrial_printer_media_profiles', PR.M_A)
+
+  assert.equal(one(`select concat_ws('|', name, part_number, width_in, height_in, orientation) from forge_label_media_profiles where id = ${q(mediaA)}`), '1.0 Tag 3x1|B-427|3.000|1.000|landscape')
+  assert.equal(linkOf('industrial_printer_media_profiles', PR.M_DUP), one(`select id from forge_label_media_profiles where organization_id = ${q(ORG)} and name = 'Asset Label 2x1'`), "2.0's media of that name")
+  const assetTag = linkOf('industrial_label_templates', PR.TPL_A)
+
+  assert.equal(one(`select concat_ws('|', code, name, category, description, enabled) from forge_label_templates where id = ${q(assetTag)}`), 'ASSET-TAG|Asset tag|Equipment|Tag for equipment|t')
+  assert.deepEqual(
+    rows(`select concat_ws('|', version, status, published_at is not null, jsonb_array_length(fields), layout->>'kind', width_in, dpi) from forge_label_template_versions where template_id = ${q(assetTag)} order by version`),
+    ['1|archived|t|0|ELEMENTS|3.000|300', '2|published|t|1|ELEMENTS|3.000|300', '3|draft|f|0|ELEMENTS|3.000|300'],
+    'one published version and one draft, as 2.0 keeps them'
+  )
+  assert.equal(one(`select layout->'elements'->0->>'fieldKey' || '|' || (fields->0->>'key') from forge_label_template_versions where id = ${q(linkOf('industrial_label_template_versions', PR.V2))}`), 'assetTag|assetTag', 'the layout 1.0 kept as JSON text, and its field rows')
+  assert.match(one(`select code from forge_label_templates where id = ${q(linkOf('industrial_label_templates', PR.TPL_B))}`), /^LOTO-TAG-1X-[0-9A-F]{6}$/)
+  const bridge = linkOf('industrial_printer_bridges', PR.BR_OK)
+
+  assert.equal(
+    one(`select concat_ws('|', name, device_id, status, enabled, access_token_hash = ${q(sha256(BRIDGE_TOKEN))}, location_id = ${q(mill)}, created_by = ${q(dana)}) from forge_printer_bridges where id = ${q(bridge)}`),
+    `Mill office PC|DEVICE-MILL-${RUN}|OFFLINE|t|t|t|t`,
+    'still paired: the token 1.0 gave the bridge still matches'
+  )
+  const spool = linkOf('industrial_printers', PR.P_SPOOL)
+  const bluetooth = linkOf('industrial_printers', PR.P_BT)
+
+  assert.equal(
+    one(`select concat_ws('|', bridge_id = ${q(bridge)}, device_identifier, dpi, media_profile_id = ${q(mediaA)}, fallback_printer_id = ${q(bluetooth)}, is_default, enabled, online, ready, location_id = ${q(mill)}) from forge_printers where id = ${q(spool)}`),
+    't|BRADY-I4311|300|t|t|t|t|f|f|t',
+    "the profile's DPI, media and fallback printer; offline until its bridge reports it"
+  )
+  assert.equal(one(`select concat_ws('|', bridge_id is null, transport_type, bluetooth_saved_id, location_id = ${q(northYard)}) from forge_printers where id = ${q(bluetooth)}`), `t|BRADY_WEB_BLUETOOTH|bt-${RUN}|t`)
+  assert.equal(linkOf('industrial_printer_profiles', PR.PROFILE), spool, "the printer profile is the printer's")
+  const group = linkOf('industrial_printer_groups', PR.G1)
+
+  assert.deepEqual(rows(`select printer_id from forge_printer_group_members where group_id = ${q(group)} order by position`), [spool, bluetooth], 'the primary first')
+  assert.equal(one(`select concat_ws('|', location_id = ${q(mill)}, source_module, printer_id = ${q(spool)}, priority, created_by = ${q(dana)}) from forge_print_routing_rules where id = ${q(linkOf('industrial_print_routing_rules', PR.R_SITE))}`), 't|equipment|t|10|t')
+  assert.equal(
+    one(`select concat_ws('|', d.name, r.group_id = ${q(group)}, r.location_id is null) from forge_print_routing_rules r join divisions d on d.id = r.division_id where r.id = ${q(linkOf('industrial_print_routing_rules', PR.R_DEPT))}`),
+    'Milling|t|t',
+    "a department's rule applies to its division"
+  )
+  assert.equal(
+    one(`select concat_ws('|', printer_id = ${q(spool)}, all_printers, estimated_remaining, units_consumed, alert_level, alert_user_ids = array[${q(dana)}]::uuid[]) from forge_print_supplies where id = ${q(linkOf('industrial_print_supplies', PR.S_LABELS))}`),
+    't|f|40|460|LOW|t'
+  )
+  assert.equal(one(`select concat_ws('|', printer_id is null, all_printers, supply_type) from forge_print_supplies where id = ${q(linkOf('industrial_print_supplies', PR.S_RIBBON))}`), 't|t|RIBBON', '1.0 counted it against every printer')
+  const batch = linkOf('industrial_print_batches', PR.B1)
+
+  assert.equal(
+    one(`select concat_ws('|', name, total_jobs, completed_jobs, failed_jobs, status, finished_at = '2025-06-01 12:05+00', printer_id = ${q(spool)}, source_module, stop_on_fail) from forge_print_batches where id = ${q(batch)}`),
+    'Press tags|2|1|1|PARTIAL|t|t|equipment|f'
+  )
+  const printed = linkOf('industrial_print_jobs', PR.J1)
+
+  assert.equal(
+    one(
+      `select concat_ws('|', status, label_name, batch_id = ${q(batch)}, batch_index, template_version_id = ${q(linkOf('industrial_label_template_versions', PR.V2))}, source_module, source_record_id is not distinct from ${q(linkOf('industrial_equipment', EQ_PRESS, 'forge_assets'))}, legacy_artifact_key, artifact_sha256 = ${q('c'.repeat(64))}, requested_by = ${q(dana)}, location_id = ${q(mill)}, completed_at = '2025-06-01 12:01+00') from forge_print_jobs where id = ${q(printed)}`
+    ),
+    `COMPLETED|Asset tag|t|1|t|equipment|t|${PRINT_KEY()}|t|t|t|t`,
+    "printed in 1.0: its label stays where 1.0 stored it"
+  )
+  assert.deepEqual(rows(`select concat_ws('|', event, source) from forge_print_job_events where job_id = ${q(printed)} order by created_at`), ['job.created|user', 'job.completed|bridge'])
+  assert.equal(one(`select concat_ws('|', status, error_code, batch_index) from forge_print_jobs where id = ${q(linkOf('industrial_print_jobs', PR.J2))}`), 'FAILED|MEDIA_OUT|2')
+  assert.equal(
+    one(`select concat_ws('|', status, error_code, copies, width_in, height_in, dpi, batch_id is null, expires_at = '2025-06-03 12:00+00') from forge_print_jobs where id = ${q(linkOf('industrial_print_jobs', PR.J3))}`),
+    'EXPIRED|NOT_FINISHED_IN_1X|2|2.000|4.000|203|t|t',
+    "queued in 1.0: never printed by 2.0; its size is its template version's"
+  )
+  assert.equal(one(`select concat_ws('|', reprint_of_id = ${q(printed)}, reprint_reason) from forge_print_jobs where id = ${q(linkOf('industrial_print_jobs', PR.J4))}`), 't|Tag was torn')
+
   assert.deepEqual(report.counts.corrective_actions, { source: 4, copied: 0, toCopy: 4, skipped: 1 })
 
   // corrective actions: numbered in the order raised, around the number 2.0 already used
@@ -1727,6 +1895,8 @@ const main = () => {
   assert.match(again, /files\s+7\s+3\s+0\s+4/)
   assert.match(again, /discipline\s+4\s+3\s+0\s+1/)
   assert.match(again, /sanitation\s+26\s+22\s+0\s+4/)
+  assert.match(again, /printing\s+21\s+17\s+0\s+4/)
+  assert.equal(one(`select count(*) || '|' || (select count(*) from forge_print_job_events where organization_id = ${q(ORG)}) from forge_print_jobs where organization_id = ${q(ORG)}`), '4|3', 'print history is copied once')
   assert.match(again, /corrective_actions\s+4\s+4\s+0\s+1/)
   assert.equal(one(`select count(*) from forge_corrective_actions where organization_id = ${q(ORG)}`), '5')
   assert.match(again, /forms\s+8\s+8\s+0\s+2/)
