@@ -4,7 +4,8 @@
 export type ForgeAiErrorKind =
   | 'config' // provider or key missing, model not allowed
   | 'timeout' // request exceeded the per-attempt timeout
-  | 'rate_limited' // provider returned 429
+  | 'rate_limited' // provider returned 429 for request or token rate
+  | 'quota_exhausted' // provider account is out of credit, over its spending limit or has billing inactive
   | 'unavailable' // provider 5xx or network failure
   | 'rejected' // provider 4xx other than 429 (bad request, auth)
   | 'invalid_response' // provider replied with something Forge cannot use
@@ -38,6 +39,17 @@ export const classifyHttpStatus = (status: number): ForgeAiErrorKind => {
   return 'rejected'
 }
 
+// OpenAI also answers 429 when the account cannot pay. Waiting does not fix that, so it is not a rate limit.
+const QUOTA_ERROR_CODES = new Set(['insufficient_quota', 'billing_hard_limit_reached', 'billing_not_active'])
+
+export const classifyHttpError = (status: number, payload: any): ForgeAiErrorKind => {
+  if (QUOTA_ERROR_CODES.has(payload?.error?.code) || QUOTA_ERROR_CODES.has(payload?.error?.type)) {
+    return 'quota_exhausted'
+  }
+
+  return classifyHttpStatus(status)
+}
+
 // Message safe to show a Forge user. Provider wording can include request ids or account detail.
 export const userFacingAiError = (error: unknown) => {
   const kind = isForgeAiProviderError(error) ? error.kind : 'unavailable'
@@ -49,6 +61,8 @@ export const userFacingAiError = (error: unknown) => {
       return 'The AI provider took too long to respond. Try again.'
     case 'rate_limited':
       return 'The AI provider is busy right now. Try again in a moment.'
+    case 'quota_exhausted':
+      return 'Forge AI has reached its usage limit with the AI provider. Contact your Forge administrator.'
     case 'invalid_response':
     case 'invalid_output':
       return 'The AI provider returned a response Forge could not verify, so it was discarded.'
@@ -99,7 +113,8 @@ export type RetryOptions = {
 
 const defaultSleep = (ms: number) => new Promise<void>(resolve => setTimeout(resolve, ms))
 
-// POST JSON with a per-attempt timeout. Retries timeouts, 429 and 5xx; never retries other 4xx.
+// POST JSON with a per-attempt timeout. Retries timeouts, rate limits and 5xx; never retries
+// an exhausted quota or other 4xx.
 export const postJsonWithRetry = async (
   url: string,
   init: { headers: Record<string, string>; body: string },
@@ -147,7 +162,7 @@ export const postJsonWithRetry = async (
       retryAfter = response.headers.get('retry-after')
       const detail = typeof payload?.error?.message === 'string' ? payload.error.message : 'HTTP ' + response.status
 
-      lastError = new ForgeAiProviderError(classifyHttpStatus(response.status), detail, {
+      lastError = new ForgeAiProviderError(classifyHttpError(response.status, payload), detail, {
         status: response.status,
         attempts: attempt
       })
