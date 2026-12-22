@@ -51,6 +51,23 @@ async function request(method, urlPath, body) {
   return { ok: res.ok, status: res.status, data }
 }
 
+// Locations this run inserted. Removed on exit so later suites and browser specs see the seed's
+// single Tenant A location (setup-nx02r-playwright.mjs adds Location A2 when the specs need it).
+const createdLocationIds = []
+
+async function ensureLocation(row) {
+  const res = await request('POST', '/rest/v1/locations', row)
+  if (res.ok) createdLocationIds.push(row.id)
+  return res
+}
+
+async function removeCreatedLocations() {
+  for (const id of createdLocationIds.splice(0)) {
+    const res = await request('DELETE', '/rest/v1/locations?id=eq.' + id)
+    if (!res.ok) throw new Error('Unable to remove test location ' + id + ': ' + JSON.stringify(res.data))
+  }
+}
+
 async function main() {
   console.log('NX-02R AI draft JSA scope checks...')
 
@@ -85,7 +102,7 @@ async function main() {
     status: 'active'
   }).catch(() => null)
 
-  await request('POST', '/rest/v1/locations', {
+  await ensureLocation({
     id: LOC_B,
     organization_id: ORG_B,
     name: 'Tenant B Location',
@@ -93,7 +110,7 @@ async function main() {
     is_active: true
   }).catch(() => null)
 
-  await request('POST', '/rest/v1/locations', {
+  await ensureLocation({
     id: LOC_A2,
     organization_id: ORG_A,
     name: 'Location A2',
@@ -157,7 +174,9 @@ async function main() {
   console.log('NX-02R AI draft JSA scope checks passed.')
 }
 
-main().catch(err => {
-  console.error(err)
-  process.exit(1)
-})
+main()
+  .finally(removeCreatedLocations)
+  .catch(err => {
+    console.error(err)
+    process.exit(1)
+  })
