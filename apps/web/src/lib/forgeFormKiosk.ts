@@ -3,6 +3,7 @@ import { randomUUID } from 'node:crypto'
 import { createServiceRoleClient } from '@repo/supabase/server'
 
 import { writeForgeAudit } from '@/lib/forgeAudit'
+import { auditAutoSignature, withAutoSignature } from '@/lib/forgeFormAutoSign'
 import { formSubmissionActivity, loadLatestTemplateVersion } from '@/lib/forgeFormAccess'
 import { completeFormAssignment, openAssignmentsForPersonnel } from '@/lib/forgeFormAssignments'
 import { notifyFormPendingSignature } from '@/lib/forgeFormNotify'
@@ -387,7 +388,10 @@ const saveEmployeeForm = async ({
 
   if (recent) return { ok: true, id: recent.id, submissionNumber: recent.submission_number, status: recent.status }
 
-  const status = resolveSubmissionStatus(fields, answers, 'submit', null)
+  // A form set to sign itself with the EHS Director's saved signature does so now that the employee has signed (1.0 did
+  // the same for its QR form links).
+  const auto = await withAutoSignature({ organizationId, templateId, fields, answers })
+  const status = resolveSubmissionStatus(fields, auto.answers, 'submit', null)
   const { data: number, error: numberError } = await supabase.rpc('next_forge_form_submission_number', { p_organization_id: organizationId })
 
   if (numberError || !number) return { ok: false, error: 'Unable to save the form right now. Try again.' }
@@ -404,7 +408,7 @@ const saveEmployeeForm = async ({
       template_version_id: version.id,
       title: `${version.title} - ${personName || person.employee_number || now.slice(0, 10)}`.slice(0, 300),
       status,
-      answers,
+      answers: auto.answers,
       subject_personnel_id: person.id,
       location_id: person.location_id || fallbackLocationId || null,
       division_id: person.division_id || null,
@@ -417,6 +421,8 @@ const saveEmployeeForm = async ({
     .single()
 
   if (error || !saved) return { ok: false, error: 'Unable to save the form right now. Try again.' }
+
+  await auditAutoSignature({ organizationId, submissionId: saved.id, signedFieldIds: auto.signedFieldIds, signerUserId: auto.signerUserId }).catch(() => {})
 
   const metadata = { template_version_id: version.id, ...channel.metadata, personnel_id: person.id, ...(assignmentId ? { assignment_id: assignmentId } : {}) }
 

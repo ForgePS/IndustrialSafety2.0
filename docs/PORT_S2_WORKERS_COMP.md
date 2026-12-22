@@ -120,6 +120,15 @@ Two forms, matching the 1.0 build of the same feature:
 - **Claim costs and reserves.** This was a placeholder in 1.0 too.
 - **Seeding Form 301 from workers' comp fields.** The OSHA case still takes its Form 301 data from the incident and the personnel record.
 
+## Copying 1.0's workers' comp (port slice 34)
+
+The 1.0 copy (`scripts/legacy-migration/migrate-tenant.cjs`) has a `workers_comp` module: carriers, claims, work status, restrictions, medical visits, weekly notes and signed forms. What happens to each is in [DATA_MIGRATION_1X.md](DATA_MIGRATION_1X.md#what-happens-to-the-data).
+
+- **Database:** `20270160100000_s34_workers_comp_1x_copy.sql`. The cutover table accepts `workers_comp`; an archived case takes work and forms only under the copy's `forge.workers_comp_workflow` setting; the forms bucket keeps JPEG signatures.
+- **App:** a filled form draws a JPEG signature as well as a PNG one (`forgeWcFormsPdf.ts`), because 1.0 saved some as JPEG.
+- **Copy:** the workers' comp section of `forge1xMap.ts` and of `migrate-tenant.cjs`.
+- **Tests:** `node apps/web/tests/port-s34-workers-comp-copy-db.cjs`; six workers' comp tests in `scripts/legacy-migration/forge1xMap.test.cjs`; `scripts/legacy-migration/legacy-migration-db.cjs`, end to end.
+
 ## Tests
 
 ```bash
@@ -133,7 +142,7 @@ pnpm exec playwright test apps/web/tests/port-s2-workers-comp.spec.cjs --reporte
 - **Browser:** incident → case → work status (5 away / 15 restricted) → restrictions → medical visit → weekly update → OSHA recordable sync (the OSHA case shows days away, 5 and 15) → close. Also checks that a coordinator without medical access sees no medical data and cannot reach carriers.
 
 Case form tests:
-- `tests/port-s2-wc-forms.test.cjs` (5): field rules, printed values, layout overrides, email parsing, and the PDF overlay on a synthetic template.
+- `tests/port-s2-wc-forms.test.cjs` (6): field rules, printed values, layout overrides, email parsing, the PDF overlay on a synthetic template, and a JPEG signature.
 - `tests/port-s2-wc-forms-db.cjs` (40 checks):
   - tenant guards, template replacement and size cap
   - signing (version, signature ownership), immutability, voiding
