@@ -7,6 +7,7 @@ import { Button } from '@repo/ui/components/ui/button'
 import { toast } from '@repo/ui/utils/toast'
 
 import { recordDockCheck } from '@/app/(back)/warehouse/actions'
+import type { DockCheckValues } from '@/app/(back)/warehouse/shared'
 import { scanDockCheck } from '@/app/scan/[token]/warehouse/actions'
 import type { Answer, DockLike } from '@/lib/forgeWarehouseRules'
 import { DOCK_OPERATION_LABELS, dockChecklistFor, evaluateDockCheck, numberOrNull } from '@/lib/forgeWarehouseRules'
@@ -17,7 +18,23 @@ const field = 'bg-background w-full rounded-md border px-3 py-2 text-sm'
  * Port slice 24: a dock check before a trailer is loaded or unloaded (OSHA 1910.178(k), 1910.30(a)). The items asked
  * depend on the dock and whether the tractor is attached; the result shows live and is the one the database stores.
  */
-const DockCheckForm = ({ dockId, dock, doneHref, scanToken }: { dockId: string; dock: DockLike; doneHref: string; scanToken?: string }) => {
+const DockCheckForm = ({
+  dockId,
+  dock,
+  doneHref,
+  scanToken,
+  submit
+}: {
+  dockId: string
+  dock: DockLike
+
+  /** Where to go after saving; {id} is the dock check. */
+  doneHref: string
+  scanToken?: string
+
+  /** Field slice F8a: the Field app sends through its own connection check; same server action. */
+  submit?: (values: DockCheckValues) => Promise<{ error?: string; message?: string; id?: string; result?: string }>
+}) => {
   const router = useRouter()
   const [pending, startTransition] = useTransition()
   const [operation, setOperation] = useState('unloading')
@@ -41,11 +58,11 @@ const DockCheckForm = ({ dockId, dock, doneHref, scanToken }: { dockId: string; 
         if (evaluation.missing.length) return void toast('error', 'Answer every check: ' + evaluation.missing[0])
         startTransition(async () => {
           const values = { operation, carrier, trailer_number: trailer, tractor_attached: tractorAttached, heaviest_load_lb: heaviest, answers: relevant, notes }
-          const result = scanToken ? await scanDockCheck(scanToken, values) : await recordDockCheck(dockId, values)
+          const result = submit ? await submit(values) : scanToken ? await scanDockCheck(scanToken, values) : await recordDockCheck(dockId, values)
 
           if (result.error) return void toast('error', result.error)
           toast(result.result === 'unsafe' ? 'error' : 'success', result.message || 'Dock check recorded.')
-          router.push(doneHref)
+          router.push(doneHref.replace('{id}', result.id || ''))
           router.refresh()
         })
       }}

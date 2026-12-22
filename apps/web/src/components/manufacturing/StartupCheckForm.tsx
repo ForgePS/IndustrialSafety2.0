@@ -7,6 +7,7 @@ import { Button } from '@repo/ui/components/ui/button'
 import { toast } from '@repo/ui/utils/toast'
 
 import { recordStartupCheck } from '@/app/(back)/manufacturing/actions'
+import type { StartupValues } from '@/app/(back)/manufacturing/shared'
 import { scanStartupCheck } from '@/app/scan/[token]/manufacturing/actions'
 import { field } from '@/components/manufacturing/MfgActionButtons'
 import { StartupResultBadge } from '@/components/manufacturing/MfgBadges'
@@ -28,7 +29,8 @@ const StartupCheckForm = ({
   gaps,
   blockUntrained,
   doneHref,
-  scanToken
+  scanToken,
+  submit
 }: {
   lineId: string
   shifts: number
@@ -38,6 +40,9 @@ const StartupCheckForm = ({
   blockUntrained: boolean
   doneHref: string
   scanToken?: string
+
+  /** Field slice F8a: the Field app sends through its own connection check; same server action. */
+  submit?: (values: StartupValues) => Promise<{ error?: string; message?: string; id?: string; result?: string }>
 }) => {
   const router = useRouter()
   const [pending, startTransition] = useTransition()
@@ -64,11 +69,11 @@ const StartupCheckForm = ({
         if (blockUntrained && gapLines.length) return void toast('error', gapLines[0])
         startTransition(async () => {
           const values = { shift, check_date: date, answers, crew: picked, notes }
-          const result = scanToken ? await scanStartupCheck(scanToken, values) : await recordStartupCheck(lineId, values)
+          const result = submit ? await submit(values) : scanToken ? await scanStartupCheck(scanToken, values) : await recordStartupCheck(lineId, values)
 
           if (result.error) return void toast('error', result.error)
           toast(result.result === 'hold' ? 'error' : 'success', result.message || 'Recorded.')
-          router.push(doneHref)
+          router.push(doneHref.replace('{id}', result.id || ''))
           router.refresh()
         })
       }}
