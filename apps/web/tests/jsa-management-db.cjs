@@ -381,6 +381,37 @@ begin
 end $t$;`
   ))
 
+test('a draft JSA template can be copied and revised repeatedly; the open-revision rule is for operational JSAs', () =>
+  ok(
+    ids => `
+do $t$
+declare v_tpl uuid := pg_temp.new_jsa('${ids.orgA}', '${ids.tplA}', '${ids.uA}'); v jsonb; v_copy uuid; i int;
+begin
+  update forge_jsas set is_template = true where id = v_tpl;
+
+  -- "Create JSA from template" (createJsaFromTemplate): clone through the revision function, then detach the copy.
+  for i in 1..2 loop
+    v := forge_create_jsa_revision('${ids.orgA}', v_tpl, '${ids.uA}', 'Created from template', null, null);
+    perform pg_temp.assert((v->>'ok')::boolean, 'template copy ' || i || ' allowed: ' || v::text);
+    v_copy := (v->>'jsa_id')::uuid;
+    update forge_jsas set parent_jsa_id = null, version = 1, is_template = false where id = v_copy;
+    delete from forge_jsa_revisions where version_jsa_id = v_copy;
+    perform pg_temp.assert((select status || '/' || is_template::text || '/' || coalesce(parent_jsa_id::text, 'none') from forge_jsas where id = v_copy) = 'draft/false/none', 'copy ' || i || ' is a detached operational draft');
+    perform pg_temp.assert((select count(*) from forge_jsa_steps where jsa_id = v_copy) = (select count(*) from forge_jsa_steps where jsa_id = v_tpl), 'steps copied');
+  end loop;
+
+  -- A template revision left open does not block another (templates are never approved).
+  v := forge_create_jsa_revision('${ids.orgA}', v_tpl, '${ids.uA}', 'template rev a', null, null);
+  perform pg_temp.assert((v->>'ok')::boolean, 'template revision allowed');
+  v := forge_create_jsa_revision('${ids.orgA}', v_tpl, '${ids.uA}', 'template rev b', null, null);
+  perform pg_temp.assert((v->>'ok')::boolean, 'second template revision allowed');
+
+  -- The copy is operational: its own lineage keeps the rule.
+  v := forge_create_jsa_revision('${ids.orgA}', v_copy, '${ids.uA}', 'revise copy', null, null);
+  perform pg_temp.assert((v->>'ok')::boolean = false and v->>'error' like '%revision in progress%', 'operational draft lineage still limited: ' || v::text);
+end $t$;`
+  ))
+
 test('a revision becomes active only from approved; direct status writes cannot skip review', () =>
   ok(
     ids => `
