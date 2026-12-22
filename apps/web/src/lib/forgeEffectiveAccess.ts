@@ -1,6 +1,8 @@
 import { createServiceRoleClient } from '@repo/supabase/server'
 
 import { selectAllPages, selectInChunks } from '@/lib/forgeInChunks'
+import { supportSessionForAccess } from '@/lib/forgeSupportAccess'
+import { supportReadOnlyAccess } from '@/lib/forgeSupportAccessRules'
 
 const scopeRank: Record<string, number> = {
   own: 1,
@@ -25,22 +27,28 @@ export type EffectivePermission = {
   featureKey: string | null
   allowed: boolean
   scope: string | null
-  source: 'role' | 'override_allow' | 'override_deny' | 'not_granted' | 'feature_unavailable'
+  source: 'role' | 'override_allow' | 'override_deny' | 'not_granted' | 'feature_unavailable' | 'support_read_only'
   assignedRoles: string[]
   overrideState: 'inherit' | 'allow' | 'deny'
   featureAvailable: boolean
+
+  // From the permission registry, so a Forge Support session can keep only non-sensitive view permissions.
+  action?: string | null
+  isSensitive?: boolean
 }
 
-// Without strict, a failed query reads as "not allowed". With strict it throws, for jobs that act on a lost permission
-// and must not mistake an outage for one.
-export const getEffectiveTenantAccess = async ({
+// grantAll: every permission granted company-wide, as if by one role holding them all (a Forge Support session that
+// is not viewing as someone; getEffectiveTenantAccess then cuts it down to read-only).
+const computeTenantAccess = async ({
   organizationId,
   userId,
-  strict = false
+  strict = false,
+  grantAll = false
 }: {
   organizationId: string
   userId: string
   strict?: boolean
+  grantAll?: boolean
 }) => {
   const supabase = createServiceRoleClient() as any
 
@@ -137,8 +145,8 @@ export const getEffectiveTenantAccess = async ({
       }
     }
 
-    const roleGrant = rolePermissionMap.get(permission.id)
-    const override = overrideByPermission.get(permission.id)
+    const roleGrant = grantAll ? { scope: 'organization', roles: ['Forge Support'] } : rolePermissionMap.get(permission.id)
+    const override = grantAll ? undefined : overrideByPermission.get(permission.id)
     const overrideState = (override?.override_state || 'inherit') as 'inherit' | 'allow' | 'deny'
 
     if (!featureAvailable) {
@@ -205,7 +213,41 @@ export const getEffectiveTenantAccess = async ({
   })
 
   return {
-    effective,
-    assignedRoleIds: (assignedUserRoles || []).map((item: any) => item.role_id)
+    effective: effective.map((item, index) => ({
+      ...item,
+      action: permissions?.[index]?.action ?? null,
+      isSensitive: Boolean(permissions?.[index]?.is_sensitive)
+    })) as EffectivePermission[],
+    assignedRoleIds: (assignedUserRoles || []).map((item: any) => item.role_id) as string[],
+    supportSessionId: null as string | null
+  }
+}
+
+// Without strict, a failed query reads as "not allowed". With strict it throws, for jobs that act on a lost permission
+// and must not mistake an outage for one.
+//
+// Forge Support: while the person has an open support session in this company (lib/forgeSupportAccess.ts), they get
+// the access of the member they are viewing as, or of the whole company, cut down to non-sensitive view permissions.
+export const getEffectiveTenantAccess = async ({
+  organizationId,
+  userId,
+  strict = false
+}: {
+  organizationId: string
+  userId: string
+  strict?: boolean
+}) => {
+  const support = await supportSessionForAccess(organizationId, userId, strict)
+
+  if (!support) return computeTenantAccess({ organizationId, userId, strict })
+
+  const base = support.view_as_user_id
+    ? await computeTenantAccess({ organizationId, userId: support.view_as_user_id, strict })
+    : await computeTenantAccess({ organizationId, userId, strict, grantAll: true })
+
+  return {
+    effective: supportReadOnlyAccess(base.effective),
+    assignedRoleIds: [] as string[],
+    supportSessionId: support.id as string | null
   }
 }

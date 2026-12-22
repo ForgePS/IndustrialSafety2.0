@@ -31,6 +31,7 @@ import { MSG_KEYS } from '@/lib/forgeMessagingAccess'
 import { hasFieldAccess } from '@/lib/forgeField'
 import { messagesHeaderState } from '@/lib/forgeMessagingServer'
 import NavigationProgress from '@components/layout/NavigationProgress'
+import SupportSessionBanner from '@components/forge-support/SupportSessionBanner'
 
 export async function generateMetadata(): Promise<Metadata> {
   return {
@@ -112,6 +113,13 @@ const AdminLayout = async ({ children }: { children: ReactNode }) => {
           />
         }
       >
+        {tenantContext.supportSession ? (
+          <SupportSessionBanner
+            organizationName={tenantContext.supportSession.organizationName}
+            viewAsName={tenantContext.supportSession.viewAsName}
+            expiresAt={tenantContext.supportSession.expiresAt}
+          />
+        ) : null}
         {children}
       </VerticalLayout>
     </SidebarProvider>

@@ -275,6 +275,34 @@ begin
 end $t$;`
   ))
 
+test('the transition RPC accepts only real workflow transitions, never a same-status no-op', () =>
+  ok(
+    ids => `
+do $t$
+declare v_jsa uuid := pg_temp.new_jsa('${ids.orgA}', '${ids.tplA}', '${ids.uA}');
+  v jsonb; v_rv bigint; v_events int;
+begin
+  -- A key that names another move is refused before anything is written.
+  v := pg_temp.transition('${ids.orgA}', v_jsa, 'site_validation', 'resubmit', '${ids.uA}');
+  perform pg_temp.assert((v->>'ok')::boolean is not true and v->>'error' like '%not a JSA workflow transition%', 'resubmit from draft refused: ' || v::text);
+  perform pg_temp.assert((select status from forge_jsas where id = v_jsa) = 'draft', 'still a draft');
+
+  v := pg_temp.transition('${ids.orgA}', v_jsa, 'site_validation', 'submit', '${ids.uA}');
+  perform pg_temp.assert((v->>'ok')::boolean, 'submit: ' || coalesce(v->>'error', ''));
+
+  -- Submitting again while in site validation used to succeed as a no-op that bumped row_version.
+  v_rv := (select row_version from forge_jsas where id = v_jsa);
+  v_events := (select count(*) from forge_workflow_events where resource_id = v_jsa);
+  v := pg_temp.transition('${ids.orgA}', v_jsa, 'site_validation', 'submit', '${ids.uA}');
+  perform pg_temp.assert((v->>'ok')::boolean is not true and v->>'error' like '%not a JSA workflow transition%', 'repeat submit refused: ' || v::text);
+  v := pg_temp.transition('${ids.orgA}', v_jsa, 'changes_requested', 'submit', '${ids.uA}');
+  perform pg_temp.assert((v->>'ok')::boolean is not true, 'submit key cannot return a JSA for changes');
+  perform pg_temp.assert((select row_version from forge_jsas where id = v_jsa) = v_rv, 'row_version unchanged by refused calls');
+  perform pg_temp.assert((select count(*) from forge_workflow_events where resource_id = v_jsa) = v_events, 'no workflow events from refused calls');
+  perform pg_temp.assert((select status || '/' || validation_status from forge_jsas where id = v_jsa) = 'site_validation/in_progress', 'still in site validation');
+end $t$;`
+  ))
+
 test('status, site validation and approvals move only through the workflow and signed decisions', () =>
   ok(
     ids => `
@@ -378,6 +406,37 @@ begin
   perform pg_temp.assert((select status from forge_jsas where id = v_jsa) = 'superseded', 'prior superseded');
   perform pg_temp.assert((select superseded_at is not null and authorized_for_field_use = false from forge_jsas where id = v_jsa), 'superseded stamped, not field-authorized');
   perform pg_temp.assert((select active_version_id from forge_jsas where id = v_jsa) = v_rev, 'lineage points at rev 01');
+end $t$;`
+  ))
+
+test('a draft JSA template can be copied and revised repeatedly; the open-revision rule is for operational JSAs', () =>
+  ok(
+    ids => `
+do $t$
+declare v_tpl uuid := pg_temp.new_jsa('${ids.orgA}', '${ids.tplA}', '${ids.uA}'); v jsonb; v_copy uuid; i int;
+begin
+  update forge_jsas set is_template = true where id = v_tpl;
+
+  -- "Create JSA from template" (createJsaFromTemplate): clone through the revision function, then detach the copy.
+  for i in 1..2 loop
+    v := forge_create_jsa_revision('${ids.orgA}', v_tpl, '${ids.uA}', 'Created from template', null, null);
+    perform pg_temp.assert((v->>'ok')::boolean, 'template copy ' || i || ' allowed: ' || v::text);
+    v_copy := (v->>'jsa_id')::uuid;
+    update forge_jsas set parent_jsa_id = null, version = 1, is_template = false where id = v_copy;
+    delete from forge_jsa_revisions where version_jsa_id = v_copy;
+    perform pg_temp.assert((select status || '/' || is_template::text || '/' || coalesce(parent_jsa_id::text, 'none') from forge_jsas where id = v_copy) = 'draft/false/none', 'copy ' || i || ' is a detached operational draft');
+    perform pg_temp.assert((select count(*) from forge_jsa_steps where jsa_id = v_copy) = (select count(*) from forge_jsa_steps where jsa_id = v_tpl), 'steps copied');
+  end loop;
+
+  -- A template revision left open does not block another (templates are never approved).
+  v := forge_create_jsa_revision('${ids.orgA}', v_tpl, '${ids.uA}', 'template rev a', null, null);
+  perform pg_temp.assert((v->>'ok')::boolean, 'template revision allowed');
+  v := forge_create_jsa_revision('${ids.orgA}', v_tpl, '${ids.uA}', 'template rev b', null, null);
+  perform pg_temp.assert((v->>'ok')::boolean, 'second template revision allowed');
+
+  -- The copy is operational: its own lineage keeps the rule.
+  v := forge_create_jsa_revision('${ids.orgA}', v_copy, '${ids.uA}', 'revise copy', null, null);
+  perform pg_temp.assert((v->>'ok')::boolean = false and v->>'error' like '%revision in progress%', 'operational draft lineage still limited: ' || v::text);
 end $t$;`
   ))
 
