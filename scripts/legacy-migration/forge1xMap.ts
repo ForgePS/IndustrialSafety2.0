@@ -4893,3 +4893,130 @@ export const observationSnapshot = (row: Row) => {
     }
   }
 }
+
+// ---------------------------------------------------------------------------
+// JSAs (port slice 35c)
+// ---------------------------------------------------------------------------
+
+/**
+ * One of 1.0's JSA lists (steps, hazards, controls, PPE): an array of strings or `{label|text|step|name}` objects, or a
+ * newline- or semicolon-separated string, as 1.0's Field app reads them.
+ */
+export const jsaList = (raw: unknown): string[] => {
+  const items = Array.isArray(raw) ? raw : typeof raw === 'string' ? raw.split(/\r?\n|;/) : []
+
+  return items
+    .map(item => {
+      const object = record(item)
+
+      return cleanName(object ? object.label || object.text || object.step || object.name || object.title || object.description : item)
+    })
+    .filter(Boolean)
+}
+
+/** 1.0's crew sign-offs: who, when, and how they signed (a drawn signature is copied as evidence, a typed one is a name). */
+export const jsaSignOffs = (raw: unknown) =>
+  (Array.isArray(raw) ? raw : [])
+    .map(item => {
+      const sign = record(item)
+
+      if (!sign) return null
+      const signature = text(sign.signature)
+      const name = cleanName(sign.name) || (signature.startsWith('typed:') ? cleanName(signature.slice(6)) : '')
+
+      if (!name && !text(sign.personnelId)) return null
+
+      return {
+        name: name || null,
+        personnelId: text(sign.personnelId) || null,
+        at: text(firestoreValue(sign.acknowledgedAt)) ? isoOf(firestoreValue(sign.acknowledgedAt)) : null,
+        signedBy: signature.startsWith('data:image/') ? 'drawn' : signature.startsWith('typed:') ? 'typed' : 'confirmed',
+        drawing: signature.startsWith('data:image/') ? signature : null
+      }
+    })
+    .filter((sign): sign is { name: string | null; personnelId: string | null; at: string | null; signedBy: string; drawing: string | null } => Boolean(sign))
+
+/** Where a hazard 1.0 didn't tie to a step goes: one step for the reviewer to share out. */
+export const JSA_UNASSIGNED_STEP = 'Hazards and controls from Forge 1.0 (move each to its step)'
+
+/**
+ * A 1.0 JSA as a 2.0 draft for review. 1.0 kept steps, hazards, controls and PPE as four separate lists, while 2.0 puts
+ * each hazard under a step and each control under a hazard. So 1.0's steps become steps; its hazards go under one more
+ * step for the reviewer to share out; and its controls go under the first hazard, each saying 1.0 didn't say which
+ * hazard it controls. Hazards come unscored (1.0 had no ratings). Whatever 1.0's status, the copy is a draft: it goes
+ * through 2.0's review and approval before anyone works to it. Crew sign-offs are kept as a record of who signed the
+ * 1.0 JSA; they aren't 2.0 acknowledgments, which are of the approved 2.0 revision.
+ */
+export const mapJsa = (row: Row) => {
+  const payload = unwrapPayload(row.source_payload)
+
+  if (row.archived_at) return { skip: 'deleted in 1.0' }
+  const status = text(payload.status || row.status).toUpperCase() || 'ACTIVE'
+  const title = cleanName(row.title) || cleanName(payload.title) || cleanName(payload.task) || 'Job safety analysis'
+  const steps = jsaList(payload.steps)
+  const hazards = jsaList(payload.hazards)
+  const controls = jsaList(payload.controls)
+  const ppe = jsaList(payload.ppe)
+  const signOffs = jsaSignOffs(payload.acknowledgments)
+  const task = cleanName(payload.task) || null
+  const place = cleanName(payload.location || payload.locationName) || null
+  const notes: string[] = []
+
+  if (!steps.length && !hazards.length) notes.push('1.0 kept no steps or hazards for it; it is copied as a draft to fill in.')
+  if (controls.length && hazards.length > 1) notes.push(`1.0 didn't say which hazard each of its ${controls.length} control(s) is for; they are under the first hazard for the reviewer to move.`)
+  const hazardRows = hazards.length ? hazards : controls.length ? ['Hazards not listed in Forge 1.0 (1.0 listed only controls)'] : []
+
+  return {
+    year: Number((isoOf(row.created_at) || '').slice(0, 4)),
+    jsa: {
+      title: title.slice(0, 500),
+      description: cleanName(payload.description) || task,
+      task_name: task,
+      job_title: cleanName(row.job_title || payload.jobTitle) || null,
+      work_area: place,
+      status: 'draft',
+      version: 1,
+      source_type: 'custom',
+      is_template: false,
+      archived_at: status === 'ARCHIVED' ? isoOf(row.updated_at) : null,
+      created_at: isoOf(row.created_at),
+      updated_at: isoOf(row.updated_at || row.created_at)
+    },
+    steps: [...steps, ...(hazardRows.length ? [JSA_UNASSIGNED_STEP] : [])].map((stepTitle, index) => ({ step_number: index + 1, title: stepTitle.slice(0, 500), sort_order: (index + 1) * 10 })),
+    hazards: hazardRows.map((hazard, index) => ({ hazard_description: hazard, sort_order: (index + 1) * 10 })),
+    controls: controls.map((control, index) => ({
+      title: control.slice(0, 500),
+      description: hazards.length <= 1 ? null : "Forge 1.0 didn't say which hazard this controls; move it to the right one.",
+      sort_order: (index + 1) * 10
+    })),
+    ppe: ppe.map((label, index) => ({ label: label.slice(0, 200), required: true, sort_order: (index + 1) * 10 })),
+    signOffs,
+    custom: {
+      source: 'forge_1x',
+      status_in_1x: status,
+      ...(place ? { location_in_1x: place } : {}),
+      ...(cleanName(payload.departmentName || payload.department) ? { department_in_1x: cleanName(payload.departmentName || payload.department) } : {}),
+      ...(signOffs.length ? { crew_sign_offs_1x: signOffs.map(sign => ({ name: sign.name, at: sign.at, signed: sign.signedBy })) } : {})
+    },
+    notes
+  }
+}
+
+/** The 1.0 JSA a link keeps: without drawn signatures (copied as evidence). */
+export const jsaSnapshot = (row: Row) => {
+  const payload = unwrapPayload(row.source_payload)
+  const strip = (item: unknown) => {
+    const sign = record(item)
+
+    return sign && text(sign.signature).startsWith('data:image/') ? { ...sign, signature: 'drawn, copied as evidence' } : item
+  }
+
+  return {
+    ...row,
+    source_payload: {
+      ...payload,
+      ...(Array.isArray(payload.acknowledgments) ? { acknowledgments: payload.acknowledgments.map(strip) } : {}),
+      ...(record(payload.acknowledgment) ? { acknowledgment: strip(payload.acknowledgment) } : {})
+    }
+  }
+}

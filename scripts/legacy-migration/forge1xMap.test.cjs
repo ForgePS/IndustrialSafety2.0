@@ -1628,3 +1628,69 @@ test('risk register rows become risks', () => {
   assert.deepEqual([closed.risk.status, closed.risk.closed_at, closed.risk.description], ['closed', '2024-05-01T12:00:00.000Z', 'control: Vacuum'])
   assert.deepEqual(map.mapRisk({ id: 'r3', archived_at: '2024-01-01', source_payload: {} }), { skip: 'deleted in 1.0' })
 })
+
+test('JSAs: lists, sign-offs, and a draft for review whatever 1.0 said', () => {
+  assert.deepEqual(map.jsaList(['Lock out', { label: 'Open the cover' }, { text: '' }, '  ']), ['Lock out', 'Open the cover'])
+  assert.deepEqual(map.jsaList('Gloves\nGlasses; Hard hat'), ['Gloves', 'Glasses', 'Hard hat'])
+  assert.deepEqual(map.jsaList(null), [])
+
+  const signs = map.jsaSignOffs([
+    { personnelId: 'p1', name: 'Pat Lee', signature: 'data:image/png;base64,AAAA', acknowledgedAt: '2025-06-01T13:00:00Z' },
+    { personnelId: null, signature: 'typed:Sam Ortiz', acknowledgedAt: { type: 'timestamp', value: '2025-06-01T13:05:00Z' } },
+    { name: 'Jo', signature: '' },
+    {}
+  ])
+
+  assert.deepEqual(signs.map(sign => [sign.name, sign.personnelId, sign.at, sign.signedBy, Boolean(sign.drawing)]), [
+    ['Pat Lee', 'p1', '2025-06-01T13:00:00.000Z', 'drawn', true],
+    ['Sam Ortiz', null, '2025-06-01T13:05:00.000Z', 'typed', false],
+    ['Jo', null, null, 'confirmed', false]
+  ])
+
+  const jsa = map.mapJsa({
+    id: 'j1',
+    title: 'Change the auger',
+    status: 'ACKNOWLEDGED',
+    job_title: null,
+    created_at: '2025-05-01T12:00:00Z',
+    updated_at: '2025-06-01T13:05:00Z',
+    source_payload: {
+      title: 'Change the auger',
+      task: 'Replace the auger flighting',
+      location: 'Bin 4',
+      steps: ['Lock out', 'Remove the cover'],
+      hazards: ['Pinch points', 'Falling parts'],
+      controls: ['LOTO', 'Gloves'],
+      ppe: 'Gloves\nGlasses',
+      acknowledgments: [{ personnelId: 'p1', name: 'Pat Lee', signature: 'data:image/png;base64,AAAA', acknowledgedAt: '2025-06-01T13:00:00Z' }]
+    }
+  })
+
+  assert.equal(jsa.jsa.status, 'draft')
+  assert.deepEqual([jsa.jsa.title, jsa.jsa.task_name, jsa.jsa.description, jsa.jsa.work_area, jsa.jsa.archived_at], ['Change the auger', 'Replace the auger flighting', 'Replace the auger flighting', 'Bin 4', null])
+  assert.deepEqual(jsa.steps.map(step => [step.step_number, step.title]), [[1, 'Lock out'], [2, 'Remove the cover'], [3, map.JSA_UNASSIGNED_STEP]])
+  assert.deepEqual(jsa.hazards.map(hazard => hazard.hazard_description), ['Pinch points', 'Falling parts'])
+  assert.deepEqual(jsa.controls.map(control => [control.title, Boolean(control.description)]), [['LOTO', true], ['Gloves', true]])
+  assert.deepEqual(jsa.ppe.map(item => [item.label, item.required]), [['Gloves', true], ['Glasses', true]])
+  assert.deepEqual(jsa.custom, { source: 'forge_1x', status_in_1x: 'ACKNOWLEDGED', location_in_1x: 'Bin 4', crew_sign_offs_1x: [{ name: 'Pat Lee', at: '2025-06-01T13:00:00.000Z', signed: 'drawn' }] })
+  assert.match(jsa.notes.join('\n'), /didn't say which hazard each of its 2 control/)
+  assert.equal(jsa.year, 2025)
+
+  const one = map.mapJsa({ id: 'j2', status: 'ARCHIVED', created_at: '2024-01-01T00:00:00Z', updated_at: '2024-02-01T00:00:00Z', source_payload: JSON.stringify({ title: 'Grease', hazards: ['Hot surface'], controls: ['Let it cool'] }) })
+
+  assert.equal(one.jsa.archived_at, '2024-02-01T00:00:00.000Z')
+  assert.deepEqual(one.steps.map(step => step.title), [map.JSA_UNASSIGNED_STEP])
+  assert.equal(one.controls[0].description, null, 'with one hazard, its controls are its own')
+  assert.deepEqual(one.notes, [])
+  const bare = map.mapJsa({ id: 'j3', title: 'Empty', created_at: '2024-01-01T00:00:00Z', source_payload: { controls: ['Gloves'] } })
+
+  assert.deepEqual(bare.hazards.map(hazard => hazard.hazard_description), ['Hazards not listed in Forge 1.0 (1.0 listed only controls)'])
+  assert.deepEqual(bare.notes, ['1.0 kept no steps or hazards for it; it is copied as a draft to fill in.'])
+  assert.equal(bare.controls[0].description, null)
+  assert.deepEqual(map.mapJsa({ id: 'j4', archived_at: '2024-01-01', source_payload: {} }), { skip: 'deleted in 1.0' })
+
+  const snapshot = JSON.stringify(map.jsaSnapshot({ id: 'j1', source_payload: { acknowledgments: [{ name: 'Pat', signature: 'data:image/png;base64,AAAA' }, { signature: 'typed:Sam' }], acknowledgment: { signature: 'data:image/png;base64,AAAA' } } }))
+
+  assert.doesNotMatch(snapshot, /base64/)
+  assert.match(snapshot, /typed:Sam/)
+})

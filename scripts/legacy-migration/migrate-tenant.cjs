@@ -19,7 +19,7 @@
  *   --out <dir>         Where reports, SQL and the draft mapping go. Default: .legacy-migration/ (git-ignored)
  *                       Both may be s3://bucket/prefix/ locations (an ECS task's own disk doesn't outlive it).
  *   --operator <name>   Who is running it, recorded on each run (apply, verify, switch).
- *   --module <name>     For switch: structure, users, personnel, incidents, osha, corrective_actions, forms, supplies, training, equipment, loto, scan, discipline, sanitation, calendar, workers_comp, inspections or observations.
+ *   --module <name>     For switch: structure, users, personnel, incidents, osha, corrective_actions, forms, supplies, training, equipment, loto, scan, discipline, sanitation, calendar, workers_comp, inspections, observations or jsas.
  *   --accept-changed yes  For verify: accept records changed in 1.0 since they were copied (after bringing the changes across).
  *   --source-db <name>  Local only: the 1.0 database inside the local Supabase container (e.g. forge1x_source).
  *   --evidence-store <location>  Where apply uploads photos 1.0 kept inside records (FORGE_2X_EVIDENCE_STORE; on Aurora
@@ -53,7 +53,7 @@ const formSchema = require('../../apps/web/src/lib/forgeFormRules.ts')
 // 2.0's own count of days away and restricted, to compare with the days 1.0 had typed in.
 const wcRules = require('../../apps/web/src/lib/forgeWorkersCompRules.ts')
 
-const MODULES = ['structure', 'users', 'personnel', 'incidents', 'osha', 'corrective_actions', 'forms', 'supplies', 'training', 'equipment', 'loto', 'scan', 'discipline', 'sanitation', 'calendar', 'workers_comp', 'inspections', 'observations']
+const MODULES = ['structure', 'users', 'personnel', 'incidents', 'osha', 'corrective_actions', 'forms', 'supplies', 'training', 'equipment', 'loto', 'scan', 'discipline', 'sanitation', 'calendar', 'workers_comp', 'inspections', 'observations', 'jsas']
 
 /**
  * Counted apart in reports. Files belong to the incidents module when it's switched, photos (kept inside 1.0's
@@ -248,6 +248,8 @@ const loadSource = (db, tenantId) => {
     inspections: db.rows(`select to_jsonb(x) as row from industrial_inspections x where tenant_id = ${t} and source_system <> 'FORGE_DEMO' order by created_at, id`).map(item => item.row),
     // Observations and the risk register (port slice 35b): one table in 1.0. Demo rows aren't copied.
     observations: db.rows(`select to_jsonb(x) as row from industrial_observations x where tenant_id = ${t} and source_system <> 'FORGE_DEMO' order by created_at, id`).map(item => item.row),
+    // JSAs (port slice 35c). Demo rows aren't copied.
+    jsas: db.rows(`select to_jsonb(x) as row from industrial_jsas x where tenant_id = ${t} and source_system <> 'FORGE_DEMO' order by created_at, id`).map(item => item.row),
     ehsTemplates: db.rows(`select to_jsonb(x) as row from platform_ehs_audit_templates x where tenant_id = ${t} or (tenant_id is null and ownership_scope = 'PLATFORM_GLOBAL') order by created_at, id`).map(item => item.row),
     users: db.rows(`
       select u.id, u.primary_email::text as email, coalesce(nullif(p.display_name, ''), u.username, u.primary_email::text) as name,
@@ -692,6 +694,8 @@ const loadTarget = (db, organizationId) => {
     riskNumbers: db.rows(`select risk_number from forge_risks where organization_id = ${o}`).map(row => row.risk_number),
     riskSequences: db.rows(`select risk_year as year, next_value from forge_risk_sequences where organization_id = ${o}`),
     riskMatrix: db.rows(`select id, version from forge_risk_matrices where is_active and (organization_id = ${o} or organization_id is null) order by (organization_id is null), is_default desc, version desc limit 1`)[0] || null,
+    jsaNumbers: db.rows(`select jsa_number from forge_jsas where organization_id = ${o}`).map(row => row.jsa_number),
+    jsaSequences: db.rows(`select jsa_year as year, next_value from forge_jsa_sequences where organization_id = ${o}`),
     inspSequences: db.rows(`select inspection_year, next_value from forge_inspection_sequences where organization_id = ${o}`),
     trainingAssignmentKeys: db.rows(`select course_id, personnel_id, assigned_at from forge_training_assignments where organization_id = ${o}`).map(row => `${row.course_id}|${row.personnel_id}|${Date.parse(row.assigned_at)}`),
     // Where incidents copied before landed, for OSHA cases placed by their incident.
@@ -6167,6 +6171,97 @@ const buildPlan = ({ source, target, mapping, runId, operator, today }) => {
     sql.push(...obsNumbers.sql('forge_observation_sequences', 'observation_year'), ...riskNumbers.sql('forge_risk_sequences', 'risk_year'))
   }
 
+  // ---- JSAs (port slice 35c) ----------------------------------------------------------------------------------------
+  // Each 1.0 JSA becomes a 2.0 draft with its steps, hazards, controls and PPE, to go through 2.0's review and approval
+  // before field use. Crew sign-offs are a record of who signed the 1.0 JSA (drawn signatures as evidence), not 2.0
+  // acknowledgments, which 2.0 takes only on the approved revision.
+  {
+    const count = counts.jsas
+    const note = (row, message) => problem('jsas', 'industrial_jsas', row.id, message)
+    const matrix = target.riskMatrix
+    const counters = new Map(target.jsaSequences.map(row => [Number(row.year), Number(row.next_value) - 1]))
+    const touched = new Set()
+
+    for (const number of target.jsaNumbers) {
+      const match = /^JSA-(\d{4})-(\d+)$/.exec(number)
+
+      if (match) counters.set(Number(match[1]), Math.max(counters.get(Number(match[1])) || 0, Number(match[2])))
+    }
+
+    for (const row of source.jsas) {
+      count.source += 1
+      if (existing('industrial_jsas', row.id, 'forge_jsas')) {
+        count.copied += 1
+        continue
+      }
+
+      const mapped = map.mapJsa(row)
+
+      if (mapped.skip) {
+        note(row, `Not copied: ${mapped.skip}.`)
+        count.skipped += 1
+        continue
+      }
+
+      for (const message of mapped.notes) note(row, message)
+      const id = crypto.randomUUID()
+      const next = (counters.get(mapped.year) || 0) + 1
+
+      counters.set(mapped.year, next)
+      touched.add(mapped.year)
+      sql.push(
+        insert('public.forge_jsas', {
+          id,
+          organization_id: org,
+          jsa_number: `JSA-${mapped.year}-${String(next).padStart(6, '0')}`,
+          location_id: row.site_id ? siteLocation.get(row.site_id) || null : null,
+          division_id: row.department_id ? departmentDivision.get(row.department_id) || null : null,
+          risk_matrix_id: matrix ? matrix.id : null,
+          risk_matrix_version: matrix ? Number(matrix.version) : null,
+          custom_data: mapped.custom,
+          ...mapped.jsa
+        })
+      )
+
+      const stepIds = mapped.steps.map(step => {
+        const stepId = crypto.randomUUID()
+
+        sql.push(insert('public.forge_jsa_steps', { id: stepId, organization_id: org, jsa_id: id, ...step, created_at: mapped.jsa.created_at }))
+
+        return stepId
+      })
+      const hazardIds = mapped.hazards.map(hazard => {
+        const hazardId = crypto.randomUUID()
+
+        sql.push(insert('public.forge_jsa_hazards', { id: hazardId, organization_id: org, jsa_id: id, step_id: stepIds[stepIds.length - 1], ...hazard, created_at: mapped.jsa.created_at }))
+
+        return hazardId
+      })
+
+      for (const control of mapped.controls) sql.push(insert('public.forge_jsa_controls', { organization_id: org, jsa_id: id, hazard_id: hazardIds[0], control_status: 'proposed', ...control, created_at: mapped.jsa.created_at }))
+      for (const item of mapped.ppe) sql.push(insert('public.forge_jsa_ppe_items', { organization_id: org, jsa_id: id, ...item, created_at: mapped.jsa.created_at }))
+
+      for (const sign of mapped.signOffs) {
+        if (sign.personnelId && !personnelIds.get(sign.personnelId)) note(row, `${sign.name || 'A crew member'} signed it in 1.0 but isn't in 2.0; the name is kept.`)
+        if (sign.drawing) {
+          copyPhotos({ module: 'jsas', resourceType: 'jsa', resourceId: id, sourceTable: 'industrial_jsas', row, values: [{ dataUrl: sign.drawing, fileName: 'signature' }], label: `Crew sign-off in Forge 1.0: ${sign.name || 'crew member'}${sign.at ? `, ${sign.at.slice(0, 10)}` : ''}`, evidenceType: 'signature' })
+        }
+      }
+
+      sql.push(insert('public.forge_jsa_activity', { organization_id: org, jsa_id: id, activity_type: 'copied', message: 'Copied from Forge 1.0 as a draft for review.', created_at: mapped.jsa.updated_at }))
+      link('industrial_jsas', row, 'forge_jsas', id)
+      newLinks[newLinks.length - 1].snapshot = map.jsaSnapshot(row)
+      count.toCopy += 1
+    }
+
+    for (const year of [...touched].sort()) {
+      sql.push(
+        `insert into public.forge_jsa_sequences (organization_id, jsa_year, next_value) values (${lit(org)}, ${year}, ${counters.get(year) + 1})` +
+          ' on conflict (organization_id, jsa_year) do update set next_value = greatest(public.forge_jsa_sequences.next_value, excluded.next_value);'
+      )
+    }
+  }
+
   // ---- links, then the run's result -----------------------------------------------------------------------------
   for (const row of newLinks) {
     sql.push(
@@ -6266,13 +6361,14 @@ const TARGET_TABLES = {
   forge_inspections: 'public.forge_inspections',
   forge_observations: 'public.forge_observations',
   forge_risks: 'public.forge_risks',
+  forge_jsas: 'public.forge_jsas',
   'forge_sanitation_zones.merged': 'public.forge_sanitation_zones',
   // A sanitation profile is the location's (it has no id of its own).
   forge_sanitation_profiles: ['public.forge_sanitation_profiles', 'location_id'],
   ...Object.fromEntries(['zones', 'areas', 'templates', 'inspections', 'dust', 'findings', 'chemicals', 'schedules', 'tasks', 'verifications', 'spills', 'pest_devices', 'pest_checks', 'samples', 'air_requests', 'concerns'].map(table => [`forge_sanitation_${table}`, `public.forge_sanitation_${table}`]))
 }
 
-const MODULE_OF = { industrial_sites: 'structure', industrial_departments: 'structure', industrial_positions: 'structure', users: 'users', industrial_personnel: 'personnel', industrial_incidents: 'incidents', industrial_osha_cases: 'osha', osha_form300a: 'osha', forge_documents: 'files', industrial_corrective_actions: 'corrective_actions', industrial_form_definitions: 'forms', industrial_form_submissions: 'forms', inline_photos: 'photos', training_course_name: 'training', training_employee_number: 'training_people', industrial_personnel_disciplinary_actions: 'discipline', ...Object.fromEntries(Object.values(SUPPLY_SOURCE).map(table => [table, 'supplies'])), ...Object.fromEntries(Object.values(TRAINING_SOURCE).map(table => [table, 'training'])), ...Object.fromEntries(Object.values(SCAN_SOURCE).map(table => [table, 'scan'])), qr_issue_reports: 'scan', industrial_equipment: 'equipment', industrial_equipment_document_links: 'equipment', ...Object.fromEntries([...Object.values(LOTO_SOURCE), ...LOTO_COUNTED, 'loto_equipment'].map(table => [table, 'loto'])), ...Object.fromEntries(Object.values(SANITATION_SOURCE).map(table => [table, 'sanitation'])), ...Object.fromEntries(Object.values(CALENDAR_SOURCE).map(table => [table, 'calendar'])), ...Object.fromEntries(Object.values(WORKERS_COMP_SOURCE).map(table => [table, 'workers_comp'])), industrial_inspections: 'inspections', platform_ehs_audit_templates: 'inspections', industrial_observations: 'observations' }
+const MODULE_OF = { industrial_sites: 'structure', industrial_departments: 'structure', industrial_positions: 'structure', users: 'users', industrial_personnel: 'personnel', industrial_incidents: 'incidents', industrial_osha_cases: 'osha', osha_form300a: 'osha', forge_documents: 'files', industrial_corrective_actions: 'corrective_actions', industrial_form_definitions: 'forms', industrial_form_submissions: 'forms', inline_photos: 'photos', training_course_name: 'training', training_employee_number: 'training_people', industrial_personnel_disciplinary_actions: 'discipline', ...Object.fromEntries(Object.values(SUPPLY_SOURCE).map(table => [table, 'supplies'])), ...Object.fromEntries(Object.values(TRAINING_SOURCE).map(table => [table, 'training'])), ...Object.fromEntries(Object.values(SCAN_SOURCE).map(table => [table, 'scan'])), qr_issue_reports: 'scan', industrial_equipment: 'equipment', industrial_equipment_document_links: 'equipment', ...Object.fromEntries([...Object.values(LOTO_SOURCE), ...LOTO_COUNTED, 'loto_equipment'].map(table => [table, 'loto'])), ...Object.fromEntries(Object.values(SANITATION_SOURCE).map(table => [table, 'sanitation'])), ...Object.fromEntries(Object.values(CALENDAR_SOURCE).map(table => [table, 'calendar'])), ...Object.fromEntries(Object.values(WORKERS_COMP_SOURCE).map(table => [table, 'workers_comp'])), industrial_inspections: 'inspections', platform_ehs_audit_templates: 'inspections', industrial_observations: 'observations', industrial_jsas: 'jsas' }
 
 /**
  * Things only the company can decide, which block switching a module until they're decided (problems marked
@@ -6337,7 +6433,7 @@ const verify = async ({ source, targetDb, organizationId, plan, acceptChanged, e
 
   const current = new Map()
 
-  for (const [table, rows] of [['industrial_sites', source.sites], ['industrial_departments', source.departments], ['industrial_positions', source.positions], ['industrial_personnel', source.personnel], ['industrial_incidents', source.incidents], ['industrial_osha_cases', source.oshaCases], ['users', source.users], ['forge_documents', source.documents], ['industrial_corrective_actions', source.correctiveActions], ['industrial_form_definitions', source.formDefinitions], ['industrial_form_submissions', source.formSubmissions], ...Object.entries(SUPPLY_SOURCE).map(([key, table]) => [table, source[key]]), ...Object.entries(TRAINING_SOURCE).map(([key, table]) => [table, source[key]]), ...Object.entries(EQUIPMENT_SOURCE).map(([key, table]) => [table, source[key]]), [LOTO_SOURCE.lotoProcedures, source.lotoProcedures], ...Object.entries(SCAN_SOURCE).map(([key, table]) => [table, source[key]]), ...Object.entries(SANITATION_SOURCE).map(([key, table]) => [table, source[key]]), ...Object.entries(CALENDAR_SOURCE).map(([key, table]) => [table, source[key]]), ...Object.entries(WORKERS_COMP_SOURCE).map(([key, table]) => [table, source[key]]), ['industrial_inspections', source.inspections], ['platform_ehs_audit_templates', source.ehsTemplates], ['industrial_observations', source.observations]]) {
+  for (const [table, rows] of [['industrial_sites', source.sites], ['industrial_departments', source.departments], ['industrial_positions', source.positions], ['industrial_personnel', source.personnel], ['industrial_incidents', source.incidents], ['industrial_osha_cases', source.oshaCases], ['users', source.users], ['forge_documents', source.documents], ['industrial_corrective_actions', source.correctiveActions], ['industrial_form_definitions', source.formDefinitions], ['industrial_form_submissions', source.formSubmissions], ...Object.entries(SUPPLY_SOURCE).map(([key, table]) => [table, source[key]]), ...Object.entries(TRAINING_SOURCE).map(([key, table]) => [table, source[key]]), ...Object.entries(EQUIPMENT_SOURCE).map(([key, table]) => [table, source[key]]), [LOTO_SOURCE.lotoProcedures, source.lotoProcedures], ...Object.entries(SCAN_SOURCE).map(([key, table]) => [table, source[key]]), ...Object.entries(SANITATION_SOURCE).map(([key, table]) => [table, source[key]]), ...Object.entries(CALENDAR_SOURCE).map(([key, table]) => [table, source[key]]), ...Object.entries(WORKERS_COMP_SOURCE).map(([key, table]) => [table, source[key]]), ['industrial_inspections', source.inspections], ['platform_ehs_audit_templates', source.ehsTemplates], ['industrial_observations', source.observations], ['industrial_jsas', source.jsas]]) {
     for (const row of rows) current.set(`${table}|${row.id}`, row.updated_at)
   }
 
