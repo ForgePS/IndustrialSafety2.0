@@ -82,11 +82,38 @@ const EXPECTED = [
   {
     workflow_key: 'jsa.lifecycle',
     resource_type: 'jsa',
-    states: ['draft', 'in_review', 'approved', 'active', 'superseded', 'retired'],
+    // JSA Management workflow: draft → site validation → supervisor review → safety manager
+    // review → approved → active. in_review stays as a legacy state for historical rows.
+    states: [
+      'draft',
+      'in_review',
+      'site_validation',
+      'supervisor_review',
+      'safety_manager_review',
+      'changes_requested',
+      'rejected',
+      'approved',
+      'active',
+      'suspended',
+      'superseded',
+      'retired',
+      'archived'
+    ],
     transitions: [
       'submit',
+      'resubmit',
+      'complete_validation',
+      'return_from_validation',
+      'supervisor_approve',
+      'supervisor_request_changes',
+      'supervisor_reject',
+      'safety_manager_approve',
+      'safety_manager_request_changes',
+      'safety_manager_reject',
       'approve',
       'activate',
+      'suspend',
+      'reinstate',
       'supersede',
       'retire_from_active',
       'retire_from_superseded',
@@ -139,6 +166,42 @@ async function main() {
 
     console.log('  ok', expected.workflow_key)
   }
+
+  // JSA review stages: submit goes to site validation, and every review decision is a signed
+  // transition (rule_config.signature) that only forge_jsa_record_review_decision performs.
+  const jsaDef = await request(
+    '/rest/v1/forge_workflow_definitions?workflow_key=eq.jsa.lifecycle&version=eq.1&organization_id=is.null&select=id'
+  )
+  const jsaTransitions = await request(
+    '/rest/v1/forge_workflow_transitions?workflow_definition_id=eq.' +
+      jsaDef[0].id +
+      '&select=transition_key,from_state_key,to_state_key,required_permission,rule_config'
+  )
+  const jsaByKey = Object.fromEntries((jsaTransitions || []).map(item => [item.transition_key, item]))
+  assert(jsaByKey.submit.from_state_key === 'draft', 'jsa submit must start from draft')
+  assert(jsaByKey.submit.to_state_key === 'site_validation', 'jsa submit must go to site_validation, not in_review')
+  assert(jsaByKey.resubmit.to_state_key === 'site_validation', 'jsa resubmit must go to site_validation')
+  const signedStages = {
+    complete_validation: ['site_validation', 'supervisor_review', 'jsa_jha.validate'],
+    return_from_validation: ['site_validation', 'changes_requested', 'jsa_jha.validate'],
+    supervisor_approve: ['supervisor_review', 'safety_manager_review', 'jsa_jha.review'],
+    supervisor_request_changes: ['supervisor_review', 'changes_requested', 'jsa_jha.review'],
+    supervisor_reject: ['supervisor_review', 'rejected', 'jsa_jha.review'],
+    safety_manager_approve: ['safety_manager_review', 'approved', 'jsa_jha.approve'],
+    safety_manager_request_changes: ['safety_manager_review', 'changes_requested', 'jsa_jha.approve'],
+    safety_manager_reject: ['safety_manager_review', 'rejected', 'jsa_jha.approve']
+  }
+  for (const [key, [from, to, permission]] of Object.entries(signedStages)) {
+    const item = jsaByKey[key]
+    assert(item.from_state_key === from && item.to_state_key === to, 'jsa ' + key + ' must move ' + from + ' → ' + to)
+    assert(item.required_permission === permission, 'jsa ' + key + ' must require ' + permission)
+    assert(item.rule_config?.signature === true, 'jsa ' + key + ' must be a signed transition')
+  }
+  for (const key of ['submit', 'resubmit', 'activate', 'suspend', 'reinstate']) {
+    assert(!jsaByKey[key].rule_config?.signature, 'jsa ' + key + ' is not a signed review decision')
+  }
+  assert(jsaByKey.activate.required_permission === 'jsa_jha.publish', 'jsa activate must require jsa_jha.publish')
+  console.log('  ok jsa.lifecycle review stages (signed)')
 
   const sourceOpts = await request(
     '/rest/v1/forge_lookup_definitions?lookup_key=eq.corrective_actions.source_type&select=id'

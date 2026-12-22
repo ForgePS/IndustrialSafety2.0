@@ -275,6 +275,57 @@ begin
 end $t$;`
   ))
 
+test('status, site validation and approvals move only through the workflow and signed decisions', () =>
+  ok(
+    ids => `
+do $t$
+declare v_jsa uuid := pg_temp.new_jsa('${ids.orgA}', '${ids.tplA}', '${ids.uA}');
+  v_empty uuid; v jsonb;
+begin
+  -- The direct-write chain draft -> validated -> suspended -> approved -> active is refused at every step.
+  v_empty := (forge_jsa_instantiate_template('${ids.orgA}', '${ids.tplA}', '${ids.uA}', pg_temp.core_matrix(), '{}'::jsonb)->>'jsa_id')::uuid;
+  perform pg_temp.expect_error(format('update forge_jsas set validation_status = %L where id = %L', 'validated', v_empty), 'signed site validation');
+  perform pg_temp.expect_error(format('update forge_jsas set validated_by = %L, validated_at = now() where id = %L', '${ids.uA}', v_empty), 'signed site validation');
+  perform pg_temp.expect_error(format('update forge_jsas set status = %L where id = %L', 'suspended', v_empty), 'not a JSA workflow transition');
+  perform pg_temp.expect_error(format('update forge_jsas set status = %L where id = %L', 'in_review', v_empty), 'not a JSA workflow transition');
+  perform pg_temp.expect_error(format('update forge_jsas set status = %L where id = %L', 'archived', v_empty), 'not a JSA workflow transition');
+  perform pg_temp.assert((select status || '/' || validation_status || '/' || authorized_for_field_use from forge_jsas where id = v_empty) = 'draft/not_validated/false', 'draft untouched');
+  -- Submitting while claiming 'validated' still starts validation from scratch.
+  update forge_jsas set status = 'site_validation', validation_status = 'validated' where id = v_empty;
+  perform pg_temp.assert((select validation_status from forge_jsas where id = v_empty) = 'in_progress', 'submit resets validation to in progress');
+
+  -- Bare workflow transitions cannot stand in for signed review stages.
+  perform pg_temp.transition('${ids.orgA}', v_jsa, 'site_validation', 'submit', '${ids.uA}');
+  perform pg_temp.complete_validation_inputs(v_jsa, '${ids.uA}');
+  perform pg_temp.expect_error(format('update forge_jsas set validation_status = %L where id = %L', 'validated', v_jsa), 'signed site validation');
+  perform pg_temp.expect_error(format('update forge_jsas set status = %L where id = %L', 'changes_requested', v_jsa), 'signed review decision');
+  perform pg_temp.expect_error(format($s$insert into forge_jsa_approvals (organization_id, jsa_id, review_cycle, approval_stage, approver_user_id, decision, signature_method, signature_name, signature_reference, signed_at) values (%L, %L, 1, 'site_validation', %L, 'validated', 'typed_name', 'Forged', 'sha256:forged', now())$s$, '${ids.orgA}', v_jsa, '${ids.uA}'), 'recorded only through');
+  begin
+    v := pg_temp.transition('${ids.orgA}', v_jsa, 'supervisor_review', 'complete_validation', '${ids.uA}');
+    perform pg_temp.assert((v->>'ok')::boolean is not true, 'bare complete_validation refused');
+  exception when others then null;
+  end;
+  perform pg_temp.assert((select status from forge_jsas where id = v_jsa) = 'site_validation', 'still in site validation');
+
+  v := pg_temp.decide('${ids.orgA}', v_jsa, '${ids.uA}', 'site_validation', 'validated');
+  perform pg_temp.assert((v->>'ok')::boolean, 'signed validation: ' || coalesce(v->>'error', ''));
+  begin
+    v := pg_temp.transition('${ids.orgA}', v_jsa, 'safety_manager_review', 'supervisor_approve', '${ids.uA}');
+    perform pg_temp.assert((v->>'ok')::boolean is not true, 'bare supervisor_approve refused');
+  exception when others then null;
+  end;
+  perform pg_temp.assert((select status from forge_jsas where id = v_jsa) = 'supervisor_review', 'still in supervisor review');
+  perform pg_temp.assert(coalesce(current_setting('forge.jsa_review_decision', true), '') = '', 'decision marker cleared after the decision');
+
+  v := pg_temp.decide('${ids.orgA}', v_jsa, '${ids.uA}', 'supervisor_review', 'approved');
+  perform pg_temp.assert((v->>'ok')::boolean, 'signed supervisor approval');
+  v := pg_temp.decide('${ids.orgA}', v_jsa, '${ids.uA}', 'safety_manager_review', 'approved');
+  perform pg_temp.assert((v->>'ok')::boolean, 'signed safety manager approval');
+  perform pg_temp.expect_error(format('update forge_jsas set status = %L where id = %L', 'draft', v_jsa), 'not a JSA workflow transition');
+  perform pg_temp.assert((select count(*) from forge_jsa_approvals where jsa_id = v_jsa) = 3, 'only the three signed decisions recorded');
+end $t$;`
+  ))
+
 test('changes requested returns to an editable state and resets validation', () =>
   ok(
     ids => `
