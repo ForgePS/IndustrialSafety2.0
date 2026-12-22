@@ -1,4 +1,5 @@
 import { redirect } from 'next/navigation'
+import { after } from 'next/server'
 import { createServiceRoleClient } from '@repo/supabase/server'
 
 import type { EffectivePermission } from '@/lib/forgeEffectiveAccess'
@@ -8,6 +9,7 @@ import { alertNotice, resolveAudience } from '@/lib/forgeEmergencyRules'
 import { fetchAllRows } from '@/lib/forgeFetchAll'
 import { byColumns, selectInChunks } from '@/lib/forgeInChunks'
 import { companyMembers } from '@/lib/forgeSavedReports'
+import { pushNow } from '@/lib/forgePush'
 import { getTenantScopeAssignments } from '@/lib/forgeScope'
 import { getTenantContext } from '@/lib/forgeTenantContext'
 
@@ -345,6 +347,9 @@ export const queueAlertNotices = async ({ alert, kind, recipients, actorUserId, 
       .single()
 
     if (error || !event) throw new Error(error?.message || 'no event')
+
+    // Phones with notifications on: right after this request, also when only part of the notices could be written.
+    after(() => pushNow(event.id))
 
     const now = new Date().toISOString()
     const link = '/emergency/alerts/' + alert.id
