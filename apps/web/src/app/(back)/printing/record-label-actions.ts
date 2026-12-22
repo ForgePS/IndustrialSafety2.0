@@ -7,9 +7,12 @@ import type { LabelField, LabelLayout } from '@/lib/forgeLabelRender'
 import { normalizeFields, normalizeLayout } from '@/lib/forgeLabelRender'
 import { isUuid } from '@/lib/forgeLabelRules'
 import { listMedia } from '@/lib/forgeLabels'
-import { addJobEvent, createPrintJob, listPrinters, loadPrinter, printGrant, printingDb, printingRights, reaches } from '@/lib/forgePrinting'
-import { cleanCopies, printerAvailable } from '@/lib/forgePrintingRules'
-import { cleanSize, cleanValues, includedValues, MAX_BATCH, PRINT_MODULES, recordLayout } from '@/lib/forgeRecordLabels'
+import { addJobEvent, createPrintJob, printGrant, printingDb, printingRights, reaches } from '@/lib/forgePrinting'
+import { cleanCopies, isDirectPrinter, printerAvailable } from '@/lib/forgePrintingRules'
+import type { Destinations } from '@/lib/forgePrintRouting'
+import { destinations, directRun, printerName, resolveDestination } from '@/lib/forgePrintRouting'
+import type { DirectRun } from '@/lib/forgePrintRoutingRules'
+import { cleanSize, cleanValues, includedValues, MAX_BATCH, PRINT_MODULES, recordLayout, sharedPlace } from '@/lib/forgeRecordLabels'
 
 /**
  * Port slice 32c: the Print label dialog's server side (1.0's ForgePrintDialog with createPrintJob and
@@ -18,24 +21,21 @@ import { cleanSize, cleanValues, includedValues, MAX_BATCH, PRINT_MODULES, recor
  * batch: one job per label.
  */
 
-export type DialogPrinter = { id: string; name: string; note: string | null; isDefault: boolean; dpi: number; mediaProfileId: string | null }
 export type DialogStock = { id: string; name: string; widthIn: number; heightIn: number }
 export type DialogTemplate = { id: string; name: string; category: string; widthIn: number; heightIn: number; dpi: number; layout: LabelLayout; fields: LabelField[] }
 
 export type DialogOptions =
   | { ok: false; error: string }
-  | { ok: true; printers: DialogPrinter[]; stock: DialogStock[]; templates: DialogTemplate[] }
+  | ({ ok: true; stock: DialogStock[]; templates: DialogTemplate[] } & Destinations)
 
 /** What the dialog offers this person: their printers (default first), label stock and published templates. */
 export const printDialogOptions = async (): Promise<DialogOptions> => {
   const who = await printingRights()
-  const grant = who ? printGrant(who) : null
 
-  if (!who || !grant) return { ok: false, error: 'You don’t print labels here.' }
-  const now = Date.now()
+  if (!who || !printGrant(who)) return { ok: false, error: 'You don’t print labels here.' }
 
-  const [printers, media, { data: templates }] = await Promise.all([
-    listPrinters(who.organizationId, grant, true),
+  const [places, media, { data: templates }] = await Promise.all([
+    destinations(who),
     listMedia(who.organizationId, false),
     printingDb()
       .from('forge_label_templates')
@@ -60,24 +60,13 @@ export const printDialogOptions = async (): Promise<DialogOptions> => {
 
   return {
     ok: true,
-    printers: printers
-      .filter(printer => printer.bridge_id)
-      .map(printer => ({
-        id: printer.id,
-        name: printer.display_name || printer.name,
-        note: printerAvailable(printer, printer.bridge, now).reason,
-        isDefault: printer.is_default,
-        dpi: printer.dpi,
-        mediaProfileId: printer.media_profile_id
-      }))
-      .sort((a, b) => Number(b.isDefault) - Number(a.isDefault)),
+    ...places,
     stock: media.map(item => ({ id: item.id, name: item.name, widthIn: Number(item.width_in), heightIn: Number(item.height_in) })),
     templates: (templates || []).flatMap((row: any) => {
       const version = (versions || []).find((item: any) => item.template_id === row.id)
       const layout = version ? normalizeLayout(version.layout) : null
 
-      // HTML templates print in 32d.
-      if (!version || !layout || layout.kind === 'HTML') return []
+      if (!version || !layout) return []
 
       return [
         {
@@ -95,7 +84,40 @@ export const printDialogOptions = async (): Promise<DialogOptions> => {
   }
 }
 
-type Result = { error?: string; message?: string; jobId?: string; batchId?: string; warning?: string; failed?: string[] }
+type Result = { error?: string; message?: string; jobId?: string; batchId?: string; warning?: string; failed?: string[]; direct?: DirectRun }
+
+export type RoutePreview =
+  | { ok: false; error: string }
+  | { ok: true; printerId: string; printerName: string; reason: string | null; note: string | null; direct: boolean; savedId: string | null; offer: { id: string; name: string } | null }
+
+/** Slice 32d: the printer a choice ends up at, shown before printing: a group's, routing's, or a fallback's. */
+export const previewRoute = async (input: Record<string, unknown>): Promise<RoutePreview> => {
+  const who = await printingRights()
+
+  if (!who) return { ok: false, error: 'You don’t print labels here.' }
+  const text = (value: unknown) => (typeof value === 'string' && value ? value.slice(0, 64) : null)
+
+  const place = await resolveDestination(
+    who,
+    input.target,
+    { module: text(input.module), recordType: text(input.recordType), locationId: text(input.locationId), divisionId: text(input.divisionId) },
+    input.acceptFallback === true
+  )
+
+  if (place.error !== null) return { ok: false, error: place.error }
+  const { printer } = place
+
+  return {
+    ok: true,
+    printerId: printer.id,
+    printerName: printerName(printer),
+    reason: place.reason,
+    note: printerAvailable(printer, printer.bridge).reason,
+    direct: isDirectPrinter(printer),
+    savedId: isDirectPrinter(printer) ? printer.bluetooth_saved_id : null,
+    offer: place.offer ? { id: place.offer.id, name: printerName(place.offer) } : null
+  }
+}
 
 /**
  * Prints one record's label, or a batch (one label per record, in order from "start at"). The standard label uses the
@@ -105,11 +127,6 @@ export const printRecordLabels = async (input: Record<string, unknown>): Promise
   const who = await printingRights()
 
   if (!who || !printGrant(who)) return { error: 'You don’t print labels here.' }
-  const printerId = String(input.printerId || '')
-  const printer = isUuid(printerId) ? await loadPrinter(who.organizationId, printerId) : null
-
-  if (!printer || !printer.enabled || !printer.bridge_id) return { error: 'Choose a published printer.' }
-  if (!reaches(who.print, printer.location_id) && !reaches(who.manage, printer.location_id)) return { error: 'You can’t print to that printer.' }
   const moduleKey = String(input.module || '')
 
   if (!PRINT_MODULES[moduleKey]) return { error: 'This label can’t print from here.' }
@@ -124,7 +141,9 @@ export const printRecordLabels = async (input: Record<string, unknown>): Promise
       index: index + 1,
       recordId: typeof row.recordId === 'string' ? row.recordId.slice(0, 200) : null,
       title: typeof row.title === 'string' ? row.title.slice(0, 300) : '',
-      values: cleanValues(row.values)
+      values: cleanValues(row.values),
+      locationId: isUuid(row.locationId) ? String(row.locationId) : undefined,
+      divisionId: isUuid(row.divisionId) ? String(row.divisionId) : undefined
     }
   })
 
@@ -132,6 +151,14 @@ export const printRecordLabels = async (input: Record<string, unknown>): Promise
 
   if (!run.length) return { error: 'Nothing to print.' }
   if (rawItems.length > MAX_BATCH) return { error: `Print at most ${MAX_BATCH} labels at once.` }
+
+  // Slice 32d: the printer chosen, one of a group's, or the one routing picks. One batch goes to one printer.
+  const place = await resolveDestination(who, input.target, { module: moduleKey, recordType, ...sharedPlace(items) }, input.acceptFallback === true)
+
+  if (place.error !== null) return { error: place.error }
+  const { printer } = place
+
+  if (printer.id !== input.expectedPrinterId) return { error: `These labels now go to ${printerName(printer)}. Check the printer, then print again.` }
   const included = Array.isArray(input.included) ? input.included.filter((key): key is string => typeof key === 'string').slice(0, 60) : []
   const copies = cleanCopies(input.copies)
 
@@ -193,7 +220,7 @@ export const printRecordLabels = async (input: Record<string, unknown>): Promise
   }
 
   const failed: string[] = []
-  let firstJob: string | null = null
+  const jobIds: string[] = []
 
   for (const item of run) {
     const values = includedValues(item.values, included, item.title || moduleName)
@@ -224,8 +251,10 @@ export const printRecordLabels = async (input: Record<string, unknown>): Promise
     })
 
     if (result.error !== null) failed.push(`${item.title || 'Label ' + item.index}: ${result.error}`)
-    else firstJob = firstJob || result.id
+    else jobIds.push(result.id)
   }
+
+  const firstJob = jobIds[0] || null
 
   if (batchId && !firstJob) {
     await printingDb().from('forge_print_batches').delete().eq('id', batchId)
@@ -240,7 +269,7 @@ export const printRecordLabels = async (input: Record<string, unknown>): Promise
     action: batchId ? 'print_batch.created' : 'print_job.created',
     entityType: batchId ? 'print_batch' : 'print_job',
     entityId: (batchId || firstJob) as string,
-    afterValue: { module: moduleKey, record_type: recordType, labels: run.length - failed.length, copies, printer: printer.display_name || printer.name }
+    afterValue: { module: moduleKey, record_type: recordType, labels: run.length - failed.length, copies, printer: printerName(printer), routing_rule: place.ruleId, printer_group: place.groupId, instead_of: place.insteadOf }
   })
   revalidatePath('/printing', 'layout')
   const availability = printerAvailable(printer, printer.bridge)
@@ -249,7 +278,8 @@ export const printRecordLabels = async (input: Record<string, unknown>): Promise
     jobId: batchId ? undefined : firstJob,
     batchId: batchId || undefined,
     failed: failed.length ? failed : undefined,
-    message: batchId ? `${run.length - failed.length} labels sent to ${printer.display_name || printer.name}.` : `Sent to ${printer.display_name || printer.name}.`,
+    direct: directRun(printer, jobIds, copies),
+    message: batchId ? `${run.length - failed.length} labels sent to ${printerName(printer)}.` : `Sent to ${printerName(printer)}.`,
     warning: availability.reason || undefined
   }
 }

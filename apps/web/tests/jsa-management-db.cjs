@@ -275,6 +275,34 @@ begin
 end $t$;`
   ))
 
+test('the transition RPC accepts only real workflow transitions, never a same-status no-op', () =>
+  ok(
+    ids => `
+do $t$
+declare v_jsa uuid := pg_temp.new_jsa('${ids.orgA}', '${ids.tplA}', '${ids.uA}');
+  v jsonb; v_rv bigint; v_events int;
+begin
+  -- A key that names another move is refused before anything is written.
+  v := pg_temp.transition('${ids.orgA}', v_jsa, 'site_validation', 'resubmit', '${ids.uA}');
+  perform pg_temp.assert((v->>'ok')::boolean is not true and v->>'error' like '%not a JSA workflow transition%', 'resubmit from draft refused: ' || v::text);
+  perform pg_temp.assert((select status from forge_jsas where id = v_jsa) = 'draft', 'still a draft');
+
+  v := pg_temp.transition('${ids.orgA}', v_jsa, 'site_validation', 'submit', '${ids.uA}');
+  perform pg_temp.assert((v->>'ok')::boolean, 'submit: ' || coalesce(v->>'error', ''));
+
+  -- Submitting again while in site validation used to succeed as a no-op that bumped row_version.
+  v_rv := (select row_version from forge_jsas where id = v_jsa);
+  v_events := (select count(*) from forge_workflow_events where resource_id = v_jsa);
+  v := pg_temp.transition('${ids.orgA}', v_jsa, 'site_validation', 'submit', '${ids.uA}');
+  perform pg_temp.assert((v->>'ok')::boolean is not true and v->>'error' like '%not a JSA workflow transition%', 'repeat submit refused: ' || v::text);
+  v := pg_temp.transition('${ids.orgA}', v_jsa, 'changes_requested', 'submit', '${ids.uA}');
+  perform pg_temp.assert((v->>'ok')::boolean is not true, 'submit key cannot return a JSA for changes');
+  perform pg_temp.assert((select row_version from forge_jsas where id = v_jsa) = v_rv, 'row_version unchanged by refused calls');
+  perform pg_temp.assert((select count(*) from forge_workflow_events where resource_id = v_jsa) = v_events, 'no workflow events from refused calls');
+  perform pg_temp.assert((select status || '/' || validation_status from forge_jsas where id = v_jsa) = 'site_validation/in_progress', 'still in site validation');
+end $t$;`
+  ))
+
 test('status, site validation and approvals move only through the workflow and signed decisions', () =>
   ok(
     ids => `
@@ -378,6 +406,51 @@ begin
   perform pg_temp.assert((select status from forge_jsas where id = v_jsa) = 'superseded', 'prior superseded');
   perform pg_temp.assert((select superseded_at is not null and authorized_for_field_use = false from forge_jsas where id = v_jsa), 'superseded stamped, not field-authorized');
   perform pg_temp.assert((select active_version_id from forge_jsas where id = v_jsa) = v_rev, 'lineage points at rev 01');
+end $t$;`
+  ))
+
+test('a revision becomes active only from approved; direct status writes cannot skip review', () =>
+  ok(
+    ids => `
+do $t$
+declare v_jsa uuid := pg_temp.new_jsa('${ids.orgA}', '${ids.tplA}', '${ids.uA}'); v jsonb; v_seeded uuid;
+  v_activate text := 'update forge_jsas set status = %L, validation_status = %L where id = %L';
+begin
+  -- The reported gap: draft -> active with validation_status forged in the same statement.
+  perform pg_temp.expect_error(format(v_activate, 'active', 'validated', v_jsa), 'Only approved revisions can become active');
+  perform pg_temp.assert((select status || '/' || validation_status || '/' || authorized_for_field_use from forge_jsas where id = v_jsa)
+    = 'draft/not_validated/false', 'draft untouched, not field-authorized');
+
+  -- Mid-review stages cannot jump to active either.
+  perform pg_temp.transition('${ids.orgA}', v_jsa, 'site_validation', 'submit', '${ids.uA}');
+  perform pg_temp.complete_validation_inputs(v_jsa, '${ids.uA}');
+  perform pg_temp.decide('${ids.orgA}', v_jsa, '${ids.uA}', 'site_validation', 'validated');
+  perform pg_temp.assert((select status from forge_jsas where id = v_jsa) = 'supervisor_review', 'at supervisor review');
+  perform pg_temp.expect_error(format(v_activate, 'active', 'validated', v_jsa), 'Only approved revisions can become active');
+
+  perform pg_temp.decide('${ids.orgA}', v_jsa, '${ids.uA}', 'supervisor_review', 'approved');
+  perform pg_temp.decide('${ids.orgA}', v_jsa, '${ids.uA}', 'safety_manager_review', 'approved');
+  v := forge_activate_jsa_revision('${ids.orgA}', v_jsa, '${ids.uA}', 'publish', '{}'::jsonb, null,
+         (select row_version from forge_jsas where id = v_jsa), false);
+  perform pg_temp.assert((v->>'ok')::boolean, 'approved -> active through the RPC: ' || coalesce(v->>'error', ''));
+
+  -- Suspended cannot go straight back to active; reinstate returns it to approved, then publish.
+  v := pg_temp.transition('${ids.orgA}', v_jsa, 'suspended', 'suspend', '${ids.uA}');
+  perform pg_temp.assert((v->>'ok')::boolean, 'suspend: ' || coalesce(v->>'error', ''));
+  perform pg_temp.expect_error(format('update forge_jsas set status = %L where id = %L', 'active', v_jsa), 'Only approved revisions can become active');
+  v := pg_temp.transition('${ids.orgA}', v_jsa, 'approved', 'reinstate', '${ids.uA}');
+  perform pg_temp.assert((v->>'ok')::boolean, 'reinstate: ' || coalesce(v->>'error', ''));
+  v := forge_activate_jsa_revision('${ids.orgA}', v_jsa, '${ids.uA}', 'republish', '{}'::jsonb, null,
+         (select row_version from forge_jsas where id = v_jsa), false);
+  perform pg_temp.assert((v->>'ok')::boolean, 'reinstated revision republished: ' || coalesce(v->>'error', ''));
+  perform pg_temp.assert((select authorized_for_field_use from forge_jsas where id = v_jsa), 'republished revision field-authorized');
+
+  -- Seed and fixture loading keeps its escape hatch.
+  v_seeded := pg_temp.new_jsa('${ids.orgA}', '${ids.tplA}', '${ids.uA}');
+  perform set_config('forge.jsa_lifecycle_bypass', 'on', true);
+  execute format(v_activate, 'active', 'validated', v_seeded);
+  perform set_config('forge.jsa_lifecycle_bypass', 'off', true);
+  perform pg_temp.assert((select status from forge_jsas where id = v_seeded) = 'active', 'bypass still loads active rows');
 end $t$;`
   ))
 

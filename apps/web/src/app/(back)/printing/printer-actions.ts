@@ -9,7 +9,9 @@ import { loadMedia, loadTemplate, pickVersion } from '@/lib/forgeLabels'
 import { isUuid } from '@/lib/forgeLabelRules'
 import type { PrintingRights } from '@/lib/forgePrinting'
 import { addJobEvent, byteaToBuffer, canSeeJob, createPrintJob, loadBridge, loadJob, loadPrinter, printingDb, printingRights, reaches, sha256Hex } from '@/lib/forgePrinting'
-import { canCancel, cleanCopies, PAIRING_MINUTES, pairingCode, printerAvailable, testLayout } from '@/lib/forgePrintingRules'
+import { canCancel, cleanCopies, PAIRING_MINUTES, pairingCode, printerAvailable, takesJobs, testLayout } from '@/lib/forgePrintingRules'
+import { directRun, printerName, resolveDestination } from '@/lib/forgePrintRouting'
+import type { DirectRun } from '@/lib/forgePrintRoutingRules'
 
 /**
  * Port slice 32b: printer bridges, printers and print jobs. Each action finds the person's rights again: printing.manage
@@ -17,7 +19,7 @@ import { canCancel, cleanCopies, PAIRING_MINUTES, pairingCode, printerAvailable,
  * printing.manage at its location to cancel or reprint it.
  */
 
-type Result = { error?: string; message?: string; id?: string; code?: string; expiresAt?: string; warning?: string }
+type Result = { error?: string; message?: string; id?: string; code?: string; expiresAt?: string; warning?: string; direct?: DirectRun }
 
 const NO_RIGHT = 'You do not have permission to do that here.'
 
@@ -178,6 +180,15 @@ export const updatePrinter = async (printerId: string, input: Record<string, unk
   const mediaId = input.mediaProfileId ? String(input.mediaProfileId) : null
 
   if (mediaId && (!isUuid(mediaId) || !(await loadMedia(who.organizationId, mediaId)))) return { error: 'Choose a media profile.' }
+  const fallbackId = input.fallbackPrinterId ? String(input.fallbackPrinterId) : null
+
+  // The fallback (1.0's) is another printer this person manages; people are offered it when this one can't print.
+  if (fallbackId) {
+    const fallback = isUuid(fallbackId) && fallbackId !== printer.id ? await loadPrinter(who.organizationId, fallbackId) : null
+
+    if (!fallback || (fallbackId !== printer.fallback_printer_id && !reaches(who.manage, fallback.location_id))) return { error: 'Choose another printer as the fallback.' }
+  }
+
   const enabled = input.enabled === true
   const isDefault = enabled && input.isDefault === true
 
@@ -186,7 +197,8 @@ export const updatePrinter = async (printerId: string, input: Record<string, unk
     location_id: location.id,
     media_profile_id: mediaId,
     enabled,
-    is_default: isDefault
+    is_default: isDefault,
+    fallback_printer_id: fallbackId
   }
 
   // One default printer per location.
@@ -247,6 +259,10 @@ export const testPrint = async (printerId: string): Promise<Result> => {
   if (result.error !== null) return { error: result.error }
   refresh()
 
+  const direct = directRun(printer, [result.id], 1)
+
+  if (direct) return { id: result.id, direct }
+
   return { id: result.id, message: printer.enabled ? 'Test print queued.' : 'Test print queued. The printer isn’t published, so it waits until it is.' }
 }
 
@@ -260,15 +276,17 @@ export const printToPrinter = async (input: Record<string, unknown>): Promise<Re
 
   if (!who || (!who.print && !who.manage)) return { error: NO_RIGHT }
   const templateId = String(input.templateId || '')
-  const printerId = String(input.printerId || '')
 
   if (!isUuid(templateId)) return { error: "That template wasn't found." }
-  if (!isUuid(printerId)) return { error: 'Choose a printer.' }
-  const [loaded, printer] = await Promise.all([loadTemplate(who.organizationId, templateId), loadPrinter(who.organizationId, printerId)])
+
+  // Slice 32d: the printer chosen, one of a group's, or the one routing picks.
+  const [loaded, place] = await Promise.all([loadTemplate(who.organizationId, templateId), resolveDestination(who, input.target, {}, input.acceptFallback === true)])
 
   if (!loaded || loaded.template.archived_at || !loaded.template.enabled) return { error: "That template can't print." }
-  if (!printer || !printer.enabled) return { error: 'Choose a published printer.' }
-  if (!reaches(who.print, printer.location_id) && !reaches(who.manage, printer.location_id)) return { error: 'You can’t print to that printer.' }
+  if (place.error !== null) return { error: place.error }
+  const { printer } = place
+
+  if (printer.id !== input.expectedPrinterId) return { error: `This label now goes to ${printerName(printer)}. Check the printer, then print again.` }
   const asked = typeof input.version === 'string' && input.version && who.templates ? input.version : null
   const version = asked ? pickVersion(loaded, asked) : loaded.published
 
@@ -299,8 +317,11 @@ export const printToPrinter = async (input: Record<string, unknown>): Promise<Re
   const availability = printerAvailable(printer, printer.bridge)
 
   refresh()
+  const direct = directRun(printer, [result.id], cleanCopies(input.copies))
 
-  return { id: result.id, message: 'Sent to ' + (printer.display_name || printer.name) + '.', warning: availability.reason || undefined }
+  if (direct) return { id: result.id, direct }
+
+  return { id: result.id, message: 'Sent to ' + printerName(printer) + '.', warning: availability.reason || undefined }
 }
 
 const jobFor = async (who: PrintingRights, jobId: string) => {
@@ -342,7 +363,7 @@ export const reprintJob = async (jobId: string, input: Record<string, unknown>):
   const printerId = isUuid(input.printerId) ? String(input.printerId) : job.printer_id
   const printer = printerId ? await loadPrinter(who.organizationId, printerId) : null
 
-  if (!printer || !printer.enabled || !printer.bridge_id) return { error: 'Choose a published printer.' }
+  if (!printer || !printer.enabled || !takesJobs(printer)) return { error: 'Choose a published printer.' }
   if (!reaches(who.print, printer.location_id) && !reaches(who.manage, printer.location_id)) return { error: 'You can’t print to that printer.' }
   const { data: artifact } = await db().from('forge_print_job_artifacts').select('bytes, content_type').eq('job_id', job.id).maybeSingle()
 
@@ -396,5 +417,7 @@ export const reprintJob = async (jobId: string, input: Record<string, unknown>):
   await audit(who, 'print_job.reprinted', 'print_job', created.id, { reprint_of: job.id, reason: reason || null })
   refresh()
 
-  return { id: created.id, message: 'Reprint queued.' }
+  const direct = directRun(printer, [created.id], cleanCopies(input.copies ?? job.copies))
+
+  return direct ? { id: created.id, direct } : { id: created.id, message: 'Reprint queued.' }
 }

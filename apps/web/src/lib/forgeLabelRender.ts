@@ -71,7 +71,7 @@ export type LabelRender = {
   /** Things on the label that couldn't be drawn as asked (too-long QR content, unsupported characters). */
   warnings: string[]
 
-  /** False for layouts this version can't print yet (HTML, until 32d). */
+  /** Whether the label can print. */
   printable: boolean
 }
 
@@ -664,6 +664,40 @@ const forgeQrSafe = (text: string) => {
   }
 }
 
+/** An HTML template's text, a line for each block, with its {{field}} placeholders still in place. */
+export const htmlLines = (html: string | undefined) =>
+  String(html ?? '')
+    .replace(/<(script|style)\b[\s\S]*?<\/\1\s*>/gi, ' ')
+    .replace(/<!--[\s\S]*?-->/g, ' ')
+    .replace(/\s+/g, ' ')
+    .replace(/<br\s*\/?>|<\/(p|div|h[1-6]|li|tr)\s*>/gi, '\n')
+    .replace(/<[^>]+>/g, ' ')
+    .replace(/&nbsp;/gi, ' ')
+    .replace(/&lt;/gi, '<')
+    .replace(/&gt;/gi, '>')
+    .replace(/&quot;/gi, '"')
+    .replace(/&#39;|&apos;/gi, "'")
+    .replace(/&amp;/gi, '&')
+    .split('\n')
+    .map(line => line.replace(/\s+/g, ' ').trim())
+    .filter(Boolean)
+
+/**
+ * An HTML template as a standard label. 1.0 drew these with a browser when its server had one, and otherwise put the
+ * text on the standard label: the first line as the title, up to 12 more below. Its production image never had a
+ * browser, so that is what people's HTML labels have always looked like. Values are filled after the tags are gone, so a
+ * value with "<" in it prints as written.
+ */
+export const htmlAsFields = (html: string | undefined, values: Record<string, string>): LabelLayout => {
+  const literal = (text: string) => text.replace(/\{\{/g, '{ {').replace(/\}\}/g, '} }')
+
+  const rows = htmlLines(html)
+    .map(line => literal(fillPlaceholders(line, values).trim()))
+    .filter(Boolean)
+
+  return { kind: 'FIELDS', title: rows[0] || 'Forge Label', lines: rows.slice(1, 13) }
+}
+
 /** A label as SVG. `frame` draws the label's edge, for previews on screen. */
 export const renderLabel = (
   layout: LabelLayout,
@@ -674,12 +708,10 @@ export const renderLabel = (
   const warnings: string[] = []
 
   if (layout.kind === 'HTML') {
-    const note = textEl(px(size.widthIn, size.dpi) / 2, px(size.heightIn, size.dpi) / 2, Math.round((10 * size.dpi) / 72), '400', 'middle', '#666666', 'HTML labels print in a later update.')
-
-    return { svg: svgDocument(size, [note], true), warnings: ['HTML labels from 1.0 print in a later update.'], printable: false }
+    warnings.push('An HTML label prints its text on the standard label, without its styling (as in 1.0).')
   }
 
-  const body = layout.kind === 'ELEMENTS' ? renderElements(layout, size, values, warnings) : renderFields(layout, size, values, warnings)
+  const body = layout.kind === 'ELEMENTS' ? renderElements(layout, size, values, warnings) : renderFields(layout.kind === 'HTML' ? htmlAsFields(layout.html, values) : layout, size, values, warnings)
 
   return { svg: svgDocument(size, body, options.frame), warnings, printable: true }
 }
@@ -696,7 +728,8 @@ const zplEscape = (value: string) =>
     .replace(/~/g, ' ')
 
 /** ZPL II for an elements layout, as 1.0 exported it. Standard layouts are exported as their text and QR code. */
-export const labelZpl = (layout: LabelLayout, size: LabelSize, values: Record<string, string>) => {
+export const labelZpl = (source: LabelLayout, size: LabelSize, values: Record<string, string>) => {
+  const layout = source.kind === 'HTML' ? htmlAsFields(source.html, values) : source
   const { dpi } = size
   const dots = (inches: number) => Math.max(0, Math.round(inches * dpi))
   const out = ['^XA', '^PW' + dots(size.widthIn), '^LL' + dots(size.heightIn)]
