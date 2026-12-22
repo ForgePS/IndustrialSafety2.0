@@ -21,7 +21,7 @@ type EffectivePermission = {
   featureKey: string | null
   allowed: boolean
   scope: string | null
-  source: 'role' | 'override_allow' | 'override_deny' | 'not_granted' | 'feature_unavailable'
+  source: 'role' | 'override_allow' | 'override_deny' | 'not_granted' | 'feature_unavailable' | 'support_read_only'
   assignedRoles: string[]
   overrideState: 'inherit' | 'allow' | 'deny'
   featureAvailable: boolean

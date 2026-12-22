@@ -20,6 +20,7 @@
   "dependencies": {
     "@aws-sdk/client-s3": "^3.1161.0",
     "@aws-sdk/s3-request-presigner": "^3.1161.0",
+    "@bradycorporation/brady-web-sdk": "3.3.3",
     "@hookform/resolvers": "^4.1.2",
     "@markdoc/markdoc": "^0.5.1",
     "@repo/auth": "workspace:*",
@@ -39,6 +40,7 @@
     "@tiptap/react": "^2.11.5",
     "@tiptap/starter-kit": "^2.11.5",
     "clsx": "^2.1.1",
+    "dexie": "^4",
     "jose": "^5.9.6",
     "mammoth": "1.12.3",
     "next": "^15.1.7",

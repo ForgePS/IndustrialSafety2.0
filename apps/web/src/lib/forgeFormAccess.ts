@@ -152,6 +152,35 @@ export const loadLatestTemplateVersion = async ({ organizationId, templateId }: 
   return data ? { ...data, schema: normalizeFormSchema(data.schema).schema } : null
 }
 
+/** How long a replaced version may still be sent by someone who filled it offline (as long as a phone keeps forms, plus a day). */
+export const SUPERSEDED_VERSION_DAYS = 8
+
+/**
+ * The version a new submission is saved on: the one it was filled on when that is still the latest, or was replaced
+ * no more than SUPERSEDED_VERSION_DAYS ago ('superseded' when longer). Without a version, the latest.
+ */
+export const loadFillableTemplateVersion = async ({ organizationId, templateId, versionId }: { organizationId: string; templateId: string; versionId?: string | null }) => {
+  const latest = await loadLatestTemplateVersion({ organizationId, templateId })
+
+  if (!latest || !versionId || versionId === latest.id) return latest
+  if (!/^[0-9a-f-]{36}$/i.test(versionId)) return 'superseded' as const
+
+  const { data } = await (createServiceRoleClient() as any)
+    .from('forge_form_template_versions')
+    .select('id, version, title, schema, published_at')
+    .eq('organization_id', organizationId)
+    .eq('template_id', templateId)
+    .order('version', { ascending: true })
+
+  const versions = (data || []) as any[]
+  const index = versions.findIndex(row => row.id === versionId)
+  const replacedAt = index >= 0 && versions[index + 1] ? Date.parse(versions[index + 1].published_at) : NaN
+
+  if (!Number.isFinite(replacedAt) || Date.now() - replacedAt > SUPERSEDED_VERSION_DAYS * 86_400_000) return 'superseded' as const
+
+  return { ...versions[index], schema: normalizeFormSchema(versions[index].schema).schema } as typeof latest
+}
+
 export const formSubmissionActivity = async ({
   organizationId,
   submissionId,

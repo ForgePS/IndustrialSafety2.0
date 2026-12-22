@@ -3,6 +3,7 @@ import Link from 'next/link'
 import { TbChevronRight } from 'react-icons/tb'
 
 import { FieldCompanySwitch, FieldSignOut } from '@/components/field/FieldMeControls'
+import { FIELD_UNSENT_PATH } from '@/lib/fieldOffline/rules'
 import { fieldPage, loadMyWork } from '@/lib/forgeField'
 import { currentCertifications, type CertificationState } from '@/lib/forgeFieldRules'
 import { getMyTraining } from '@/lib/forgeTraining'
@@ -82,6 +83,10 @@ const FieldMe = async () => {
             <span className='text-textPrimary flex-1 font-semibold'>My records</span>
             <TbChevronRight className='text-textSecondary text-xl' aria-hidden />
           </Link>
+          <Link href={FIELD_UNSENT_PATH} className={row} data-testid='field-offline-link'>
+            <span className='text-textPrimary flex-1 font-semibold'>Offline and unsent work</span>
+            <TbChevronRight className='text-textSecondary text-xl' aria-hidden />
+          </Link>
           <Link href='/my-profile' className={row}>
             <span className='text-textPrimary flex-1 font-semibold'>My profile and password</span>
             <TbChevronRight className='text-textSecondary text-xl' aria-hidden />
@@ -94,7 +99,7 @@ const FieldMe = async () => {
         <p className='text-textSecondary text-sm'>
           To keep the Field app on your phone&apos;s home screen: in Safari, tap Share then Add to Home Screen; in Chrome, open the menu and tap Install app or Add to Home screen.
         </p>
-        <FieldSignOut />
+        <FieldSignOut userId={session.userId} />
       </section>
     </div>
   )

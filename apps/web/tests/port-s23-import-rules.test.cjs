@@ -256,3 +256,87 @@ test('supervisor names drop a suffix wherever it stands', () => {
   assert.equal(rules.withoutNameSuffix('ponder jr'), 'ponder')
   assert.equal(rules.withoutNameSuffix('junior'), 'junior')
 })
+
+// Every column of an HR employee export has a field.
+
+const HR_HEADERS = [
+  'EMPLOYEE            NUMBER', 'FIRST               NAME', 'MIDDLE INIT', 'LAST                NAME', 'SUFFIX', 'ADDRESS', 'CITY', 'STATE', 'ZIP', 'PHONE', 'COMPANY PHONE', 'HIRE DATE', 'DATE OF BIRTH', 'SEX', 'EMAIL 1', 'EMAIL 2',
+  "EMERGENCY CONTACT'NAME", 'EMERGENCY CONTACT RELATIONSHIP', 'EMERGENCY CONTACT PHONE', "EMERGENCY CONTACT'NAME", 'EMERGENCY CONTACT RELATIONSHIP', 'EMERGENCY CONTACT CELL PHONE',
+  'LOCATION', 'DIVISION', 'DEPARTMENT', 'TITLE/POSITION', 'SUPERVISOR'
+]
+
+const HR_ROW = ['1002', 'Ann', 'B', 'Lee', 'JR', '12 MAIN ST,', 'STUTTGART', 'AR', '72160', '870-555-0100', '2469', '7/30/1987', '11/02/1963', 'F', 'ann@example.com', 'ann2@example.com', 'Bo Lee', 'S', '870-555-0101', 'Cy Lee', 'C', '870-555-0102', 'STUTTGART', 'PARBOIL', 'MILL', 'OPERATOR', 'SMITH,JOHN A']
+
+test('every column of the HR export maps to a field and keeps its value', () => {
+  const headers = rules.uniqueHeaders(HR_HEADERS)
+  const { mapping, unmapped } = rules.mapImportHeaders('personnel', headers)
+
+  assert.deepEqual(unmapped, [])
+  assert.equal(mapping["EMERGENCY CONTACT'NAME (2)"], 'emergency_2_name')
+  assert.equal(mapping['EMERGENCY CONTACT CELL PHONE'], 'emergency_2_phone')
+
+  const { mapped, problems, warnings } = rules.mapImportRow('personnel', headers, HR_ROW, mapping, 2)
+
+  assert.deepEqual(problems, [])
+  assert.deepEqual(warnings, [])
+  assert.equal(Object.keys(mapped).length, headers.length)
+  assert.equal(mapped.date_of_birth, '1963-11-02')
+  assert.equal(mapped.sex, 'female')
+  assert.equal(mapped.address_line1, '12 MAIN ST')
+  assert.equal(mapped.work_phone, '2469')
+  assert.equal(mapped.middle_name, 'B')
+  assert.deepEqual(rules.rowContacts(mapped).map(contact => [contact.name, contact.relationship, contact.phone]), [['Bo Lee', 'S', '870-555-0101'], ['Cy Lee', 'C', '870-555-0102']])
+})
+
+test('an emergency cell phone belongs to the first contact when the file has only one', () => {
+  const other = rules.mapImportHeaders('personnel', ['Emergency contact name', 'Emergency contact phone', 'Emergency contact cell phone']).mapping
+  const only = rules.mapImportHeaders('personnel', ['Emergency contact name', 'Emergency contact cell phone']).mapping
+  const saved = rules.mapImportHeaders('personnel', ['Emergency contact name', 'Emergency contact cell phone'], { 'Emergency contact cell phone': null }).mapping
+
+  assert.equal(other['Emergency contact cell phone'], 'emergency_1_alternate_phone')
+  assert.equal(only['Emergency contact cell phone'], 'emergency_1_phone')
+  assert.equal(saved['Emergency contact cell phone'], null, 'a saved choice wins')
+})
+
+test('private columns are left out for someone who may not import them, and can be hidden', () => {
+  const headers = rules.uniqueHeaders(HR_HEADERS)
+  const { mapping, unmapped } = rules.mapImportHeaders('personnel', headers, {}, { personalData: false })
+
+  assert.equal(rules.mapsPersonalData('personnel', mapping), false)
+  assert.equal(mapping['MIDDLE INIT'], 'middle_name')
+  assert.deepEqual([...rules.personalHeaders('personnel', headers, mapping)], unmapped, 'the unmapped columns are the private ones')
+  assert.equal(rules.mapsPersonalData('personnel', { A: 'date_of_birth' }), true)
+  assert.equal(rules.mapsPersonalData('locations', { A: 'city' }), false, 'a site address is not private')
+  assert.ok(rules.personalHeaders('personnel', ['X'], { X: 'sex' }).has('X'), 'mapped by hand counts too')
+})
+
+test('birth dates and nameless emergency contacts are checked', () => {
+  const headers = ['First name', 'Last name', 'Employee number', 'Date of birth', 'Emergency contact name', 'Emergency contact phone']
+  const { mapping } = rules.mapImportHeaders('personnel', headers)
+  const row = cells => rules.mapImportRow('personnel', headers, ['Ann', 'Lee', '1', ...cells], mapping, 2)
+
+  assert.deepEqual(row(['1/1/2999', '', '']).problems, ['Date of birth must be between 1900-01-01 and today.'])
+  assert.deepEqual(row(['', '', '555']).warnings, ['Emergency contact 1 has no name, so it is not saved.'])
+  assert.deepEqual(row(['', 'Bo', '']).warnings, ['Emergency contact 1 has no phone number.'])
+})
+
+test('emergency contacts merge by name, then by place, and keep the rest', () => {
+  const c = (name, phone = null, relationship = null) => ({ name, relationship, phone, alternate_phone: null, email: null })
+
+  assert.deepEqual(rules.mergeContacts([], [c('A'), c('B')]), [c('A'), c('B')])
+  assert.deepEqual(rules.mergeContacts([c('A', '1', 'Wife')], [c('a', '2')]), [c('A', '2', 'Wife')], 'a blank never clears a value')
+  assert.deepEqual(rules.mergeContacts([c('A'), c('B')], [c('C')]), [c('C'), c('B')])
+  assert.deepEqual(rules.mergeContacts([c('A'), c('B')], [c('B', '9')]), [c('A'), c('B', '9')])
+  assert.deepEqual(rules.mergeContacts([c('A'), c('B')], [c('B'), c('C')]), [c('A'), c('B'), c('C')])
+  assert.equal(rules.mergeContacts(['1', '2', '3', '4', '5'].map(n => c(n)), [c('5'), c('9')]).length, 5)
+
+  const twice = rules.rowContacts({ emergency_1_name: 'Bo Lee', emergency_1_phone: '1', emergency_2_name: 'BO LEE', emergency_2_phone: '2' })
+
+  assert.deepEqual(twice, [{ ...c('Bo Lee', '1'), alternate_phone: '2' }], 'the same person twice is one contact')
+  assert.equal(rules.sameContacts([c('A', '1')], [{ phone: '1', name: 'A' }]), true)
+  assert.equal(rules.sameContacts([c('A', '1')], [c('A', '2')]), false)
+})
+
+test('a division is matched by location and its own text', () => {
+  assert.equal(rules.rowValueKey('division', { location: 'STUTTGART', division: 'Parboil ' }), 'stuttgart|parboil')
+})

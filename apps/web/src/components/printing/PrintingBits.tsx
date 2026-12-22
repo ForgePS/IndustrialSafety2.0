@@ -11,8 +11,11 @@ const TABS = [
   { key: 'templates', label: 'Label templates', href: '/printing' },
   { key: 'jobs', label: 'Print jobs', href: '/printing/jobs' },
   { key: 'printers', label: 'Printers', href: '/printing/printers' },
+  { key: 'routing', label: 'Routing', href: '/printing/routing' },
+  { key: 'supplies', label: 'Supplies', href: '/printing/supplies' },
   { key: 'bridges', label: 'Bridges', href: '/printing/bridges' },
-  { key: 'media', label: 'Media profiles', href: '/printing/media' }
+  { key: 'media', label: 'Media profiles', href: '/printing/media' },
+  { key: 'analytics', label: 'Analytics', href: '/printing/analytics' }
 ]
 
 export const PrintingTabs = ({ active }: { active: string }) => (

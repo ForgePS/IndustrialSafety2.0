@@ -5,6 +5,7 @@ import { TbBell } from 'react-icons/tb'
 
 import FieldLocationPicker from '@/components/field/FieldLocationPicker'
 import FieldTabs from '@/components/field/FieldTabs'
+import FieldOfflineAgent from '@/components/field/offline/FieldOfflineAgent'
 import { loadFieldAlerts, loadMyWork, type FieldSession } from '@/lib/forgeField'
 import { matchesFieldLocation } from '@/lib/forgeFieldRules'
 
@@ -16,6 +17,7 @@ import { matchesFieldLocation } from '@/lib/forgeFieldRules'
 const FieldFrame = async ({ session, children }: { session: FieldSession; children: ReactNode }) => {
   const [work, alerts] = await Promise.all([loadMyWork(session), loadFieldAlerts(session)])
   const workCount = work.items.filter(item => matchesFieldLocation(item, session.locationId)).length
+  const user = session.user as any
 
   return (
     <div className='bg-background min-h-dvh pb-[calc(4.5rem+env(safe-area-inset-bottom))] md:pb-0 md:pl-24' data-field-app>
@@ -45,6 +47,13 @@ const FieldFrame = async ({ session, children }: { session: FieldSession; childr
           </Link>
         </div>
       </header>
+      <FieldOfflineAgent
+        organizationId={session.organizationId}
+        userId={session.userId}
+        organizationName={session.organizationName}
+        personName={user.user_metadata?.full_name || user.user_metadata?.name || user.email || ''}
+        locationId={session.locationId}
+      />
       <main id='field-main' className='mx-auto w-full max-w-3xl px-4 py-5'>
         {children}
       </main>

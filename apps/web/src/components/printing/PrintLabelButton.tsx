@@ -11,19 +11,21 @@ import type { DialogOptions } from '@/app/(back)/printing/record-label-actions'
 import { printDialogOptions, printRecordLabels } from '@/app/(back)/printing/record-label-actions'
 import { builtInValues, labelValues, renderLabel } from '@/lib/forgeLabelRender'
 import type { PrintItem } from '@/lib/forgeRecordLabels'
-import { BUILTIN_STOCK, choosableKeys, fieldName, includedValues, PRINT_MODULES, recordLayout } from '@/lib/forgeRecordLabels'
+import { BUILTIN_STOCK, choosableKeys, fieldName, includedValues, PRINT_MODULES, recordLayout, sharedPlace } from '@/lib/forgeRecordLabels'
 
 import { printLabelSvgs } from './printLabelSvgs'
 import { field } from './PrintingBits'
+import { firstTarget, useDestination } from './useDestination'
+import { useDirectPrint } from './useDirectPrint'
 
 /**
  * Port slice 32c: the Print label button and dialog a module puts on its records (1.0's ForgePrintButton and
  * ForgePrintDialog). Choose a printer (or this computer's print dialog), the label (the standard label at a stock
  * size, or a published template), copies, which of the record's details go on it, and the QR and text size. Several
- * records print as a batch, from any label on, optionally stopping at the first failure.
+ * records print as a batch, from any label on, optionally stopping at the first failure. Slice 32d: or to a printer
+ * group, to the printer routing rules pick, or over Bluetooth.
  */
 
-const BROWSER = 'browser'
 const STANDARD = 'standard'
 const LAST = { printer: 'forge.print.lastPrinterId', stock: 'forge.print.lastStockId', copies: 'forge.print.lastCopies' }
 
@@ -69,7 +71,6 @@ const PrintLabelButton = ({ module, recordType, items, label, defaultIncluded = 
   const [open, setOpen] = useState(false)
   const [options, setOptions] = useState<DialogOptions | null>(null)
   const [pending, startTransition] = useTransition()
-  const [target, setTarget] = useState(BROWSER)
   const [labelId, setLabelId] = useState(STANDARD)
   const [stockId, setStockId] = useState<string>(BUILTIN_STOCK[0].id)
   const [copies, setCopies] = useState(1)
@@ -80,6 +81,11 @@ const PrintLabelButton = ({ module, recordType, items, label, defaultIncluded = 
   const [textPct, setTextPct] = useState(100)
   const [done, setDone] = useState<{ jobId?: string; batchId?: string; failed?: string[] } | null>(null)
   const batch = items.length > 1
+  const ready = options?.ok ? options : null
+  const place = useMemo(() => sharedPlace(items), [items])
+  const to = useDestination(ready, { module, recordType, ...place })
+  const direct = useDirectPrint()
+  const working = pending || direct.busy
 
   // Every detail any record has, in first-seen order.
   const keys = useMemo(() => [...new Set(items.flatMap(item => choosableKeys(item.values)))], [items])
@@ -92,10 +98,10 @@ const PrintLabelButton = ({ module, recordType, items, label, defaultIncluded = 
       if (!live) return
       setOptions(result)
       if (!result.ok) return
-      const last = remembered(LAST.printer)
-      const printer = result.printers.find(p => p.id === last) || result.printers.find(p => p.isDefault) || result.printers[0]
+      const first = firstTarget(result, remembered(LAST.printer))
+      const printer = result.printers.find(p => p.id === first)
 
-      if (printer) setTarget(printer.id)
+      to.setTarget(first)
       const stockLast = remembered(LAST.stock)
       const loaded = printer?.mediaProfileId ? 'media:' + printer.mediaProfileId : null
       const known = (id: string | null) => Boolean(id && (BUILTIN_STOCK.some(s => s.id === id) || result.stock.some(s => 'media:' + s.id === id)))
@@ -109,9 +115,9 @@ const PrintLabelButton = ({ module, recordType, items, label, defaultIncluded = 
     return () => {
       live = false
     }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open, options])
 
-  const ready = options?.ok ? options : null
   const template = ready && labelId !== STANDARD ? ready.templates.find(t => t.id === labelId) || null : null
 
   const stock = useMemo(() => {
@@ -154,10 +160,10 @@ const PrintLabelButton = ({ module, recordType, items, label, defaultIncluded = 
   }, [template, run, included])
 
   const total = run.length * copies
-  const toPrinter = target !== BROWSER
+  const { toPrinter } = to
 
-  const submit = () => {
-    if (!run.length || missing.length || !preview?.printable) return
+  const submit = async () => {
+    if (!run.length || missing.length || !preview?.printable || !to.ready) return
     remember(LAST.stock, stockId)
     remember(LAST.copies, String(copies))
 
@@ -171,12 +177,15 @@ const PrintLabelButton = ({ module, recordType, items, label, defaultIncluded = 
       return
     }
 
-    remember(LAST.printer, target)
+    remember(LAST.printer, to.target)
+
+    // The browser opens its Bluetooth chooser only straight from the click, so connect before anything else.
+    if (to.route?.direct && !(await direct.connect(to.route.savedId))) return
     startTransition(async () => {
       const result = await printRecordLabels({
         module,
         recordType,
-        printerId: target,
+        ...to.fields,
         templateId: template?.id || null,
         widthIn: stock.widthIn,
         heightIn: stock.heightIn,
@@ -186,11 +195,17 @@ const PrintLabelButton = ({ module, recordType, items, label, defaultIncluded = 
         included,
         qrScale: qrPct / 100,
         textScale: textPct / 100,
-        items: items.map(item => ({ recordId: item.recordId, title: item.title, values: item.values }))
+        items
       })
 
-      if (result.error) return void toast('error', result.error)
-      toast('success', result.message || 'Sent.')
+      if (result.error) {
+        to.recheck()
+
+        return void toast('error', result.error)
+      }
+
+      if (result.direct) void direct.print(result.direct, { stopOnFail })
+      else toast('success', result.message || 'Sent.')
       if (result.warning) toast('warning', result.warning)
       setDone({ jobId: result.jobId, batchId: result.batchId, failed: result.failed })
     })
@@ -204,7 +219,8 @@ const PrintLabelButton = ({ module, recordType, items, label, defaultIncluded = 
       <Dialog
         open={open}
         onOpenChange={value => {
-          if (pending) return
+          // A Bluetooth run stops if its page goes away.
+          if (working || direct.paused) return
           setOpen(value)
           if (!value) setDone(null)
         }}
@@ -220,7 +236,8 @@ const PrintLabelButton = ({ module, recordType, items, label, defaultIncluded = 
             <p className='text-sm'>{options.error}</p>
           ) : done ? (
             <div className='flex flex-col gap-3' data-print-label-done>
-              <p className='text-sm'>{done.batchId ? 'The labels are on their way to the printer.' : 'The label is on its way to the printer.'}</p>
+              {direct.panel}
+              {direct.busy || direct.paused ? null : <p className='text-sm'>{done.batchId ? 'The labels are on their way to the printer.' : 'The label is on its way to the printer.'}</p>}
               {done.failed?.length ? (
                 <ul className='text-destructive list-disc pl-5 text-sm'>
                   {done.failed.slice(0, 10).map(line => (
@@ -228,7 +245,7 @@ const PrintLabelButton = ({ module, recordType, items, label, defaultIncluded = 
                   ))}
                 </ul>
               ) : null}
-              <div className='flex gap-2'>
+              <div className={direct.busy || direct.paused ? 'hidden' : 'flex gap-2'}>
                 <Button asChild size='sm'>
                   <Link href={done.batchId ? '/printing/batches/' + done.batchId : '/printing/jobs/' + done.jobId} data-print-label-follow>
                     {done.batchId ? 'Follow the batch' : 'Follow the job'}
@@ -244,25 +261,11 @@ const PrintLabelButton = ({ module, recordType, items, label, defaultIncluded = 
               className='grid gap-5 md:grid-cols-[minmax(0,1fr)_minmax(0,auto)]'
               onSubmit={event => {
                 event.preventDefault()
-                submit()
+                void submit()
               }}
             >
               <div className='flex flex-col gap-4'>
-                <label className='flex flex-col gap-1 text-sm font-medium'>
-                  Printer
-                  <select className={field} value={target} onChange={event => setTarget(event.target.value)} data-print-label-printer>
-                    {ready!.printers.map(printer => (
-                      <option key={printer.id} value={printer.id}>
-                        {printer.name}
-                        {printer.isDefault ? ' (default)' : ''}
-                      </option>
-                    ))}
-                    <option value={BROWSER}>This computer’s print dialog</option>
-                  </select>
-                  {toPrinter && ready!.printers.find(p => p.id === target)?.note ? (
-                    <span className='text-xs font-normal text-amber-700 dark:text-amber-300'>{ready!.printers.find(p => p.id === target)?.note}</span>
-                  ) : null}
-                </label>
+                {to.picker}
                 <div className='grid gap-3 sm:grid-cols-2'>
                   <label className='flex flex-col gap-1 text-sm font-medium'>
                     Label
@@ -366,7 +369,7 @@ const PrintLabelButton = ({ module, recordType, items, label, defaultIncluded = 
                 )}
                 {missing.length ? <p className='text-sm text-amber-700 dark:text-amber-300'>This template needs {missing.join(', ')}, which these records don’t have.</p> : null}
                 <div>
-                  <Button type='submit' disabled={pending || !run.length || missing.length > 0 || !preview?.printable} data-print-label-submit>
+                  <Button type='submit' disabled={working || !run.length || missing.length > 0 || !preview?.printable || !to.ready} data-print-label-submit>
                     {toPrinter ? (batch ? `Send ${run.length} labels` : 'Send to printer') : batch ? `Print ${run.length} labels` : 'Print'}
                   </Button>
                 </div>

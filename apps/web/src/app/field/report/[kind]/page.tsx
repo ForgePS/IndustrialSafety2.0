@@ -32,8 +32,8 @@ const FieldReportKindPage = async ({ params }: { params: Promise<{ kind: string 
       </div>
       <FieldReportRunner
         kind={kind}
+        organizationId={session.organizationId}
         userId={session.userId}
-        basePath={process.env.BASEPATH || ''}
         fields={loaded.form.fields}
         locations={loaded.locations}
         divisions={loaded.divisions}

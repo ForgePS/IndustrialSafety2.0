@@ -193,7 +193,7 @@ Migration: `20270128143000_f4_field_safety.sql`.
 | File | What |
 | --- | --- |
 | `tests/field-f4-safety-rules.test.cjs` (10) | Signature images and shown errors, the LOTO list, the revision key, JSA run actions and order, today's permits, roles on a permit, permit actions for a worker, a requester and an approver, and the Home quick actions. |
-| `tests/field-f4-safety-db.cjs` (41 checks) | The image rule and table check; LOTO: approved only, once per revision, a new revision signs again, evidence can't be changed; JSA: crew only, by login or personnel, once, not after completion, crew row and history; permits: named only, not removed, once, not draft or expired, history; members can't call the functions. |
+| `tests/field-f4-safety-db.cjs` (43 checks) | The image rule and table check; LOTO: approved only, once per revision, a new revision signs again, evidence can't be changed; JSA: no run on a draft, the fixture reaches active through the signed reviews (no lifecycle bypass), crew only, by login or personnel, once, not after completion, crew row and history; permits: named only, not removed, once, not draft or expired, history; members can't call the functions. |
 | `tests/field-f4-safety.spec.cjs` (5) | On an iPhone: the employee finds a machine, reads its steps and signs; admin starts a lockout from the Field app and runs it to return to service; the employee signs a JSA run and stops the work; the entrant signs a permit, then admin records a passing gas test, signs the entrant in, records a failing test (the permit is suspended) and signs them out; the printed permit's QR points at the Field page; on a tablet, the rail. |
 
 ```bash

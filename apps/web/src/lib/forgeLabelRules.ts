@@ -141,7 +141,7 @@ export const LAYOUT_KIND_LABELS: Record<string, string> = {
   ELEMENTS: 'Elements',
   FIELDS: 'Standard',
   TEST_PRINT: 'Test print',
-  HTML: 'HTML (from 1.0)'
+  HTML: 'HTML (prints its text)'
 }
 
 /** An empty media form (Brady i4311 stock, die-cut). */

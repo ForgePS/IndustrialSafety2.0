@@ -153,6 +153,14 @@ const validateTarget = async ({
     return { target: { type: targetType, id: row.id, label: targetType === 'loto_procedure' ? row.procedure_number + ' · ' + row.title : 'Nothing (Forge 1.0) · ' + row.name } }
   }
 
+  // The emergency text sign-up sticker (copied from 1.0) keeps its target: the company, so company-wide scope only.
+  if (targetType === 'sms_signup') {
+    if (targetId !== organizationId || current?.target_type !== targetType || current?.target_id !== targetId) return { error: 'QR codes copied from Forge 1.0 keep what they point at.' }
+    if (scope !== 'organization') return { error: 'This QR code is outside your QR Management scope.' }
+
+    return { target: { type: targetType, id: organizationId, label: 'Emergency text alert sign-up' } }
+  }
+
   // Port slice 28b: request station QRs are made on the station page; here they keep their target.
   if (targetType === 'supply_station') {
     if (!targetId || current?.target_type !== targetType || current?.target_id !== targetId) return { error: 'Make request station QR codes from the station page.' }

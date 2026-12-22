@@ -7,6 +7,7 @@ import { Button } from '@repo/ui/components/ui/button'
 import { toast } from '@repo/ui/utils/toast'
 
 import { inspectRack } from '@/app/(back)/warehouse/actions'
+import type { InspectionSubmission } from '@/app/(back)/warehouse/shared'
 import { scanInspectRack } from '@/app/scan/[token]/warehouse/actions'
 import DamageFields, { emptyDamage, rowProblems, rowSeverity } from '@/components/warehouse/DamageFields'
 import type { DamageRow, ForkliftOption } from '@/components/warehouse/DamageFields'
@@ -26,7 +27,8 @@ const RackInspectionForm = ({
   uploadUrl,
   doneHref,
   scanToken,
-  forklifts
+  forklifts,
+  submit
 }: {
   rackId: string
   today: string
@@ -34,6 +36,9 @@ const RackInspectionForm = ({
   doneHref: string
   scanToken?: string
   forklifts?: ForkliftOption[] | null
+
+  /** Field slice F8a: the Field app sends through its own connection check; same server action. */
+  submit?: (input: InspectionSubmission) => Promise<{ error?: string; message?: string; id?: string; result?: string }>
 }) => {
   const router = useRouter()
   const [pending, startTransition] = useTransition()
@@ -62,11 +67,11 @@ const RackInspectionForm = ({
         if (bad >= 0) return void toast('error', `Damage ${bad + 1}: ${rowProblems(damage[bad])[0]}`)
         startTransition(async () => {
           const input = { kind, inspected_on: inspectedOn, inspector_name: inspector, checklist: answers, notes, damage }
-          const result = scanToken ? await scanInspectRack(scanToken, input) : await inspectRack(rackId, input)
+          const result = submit ? await submit(input) : scanToken ? await scanInspectRack(scanToken, input) : await inspectRack(rackId, input)
 
           if (result.error) return void toast('error', result.error)
           toast('success', result.message || 'Inspection recorded.')
-          router.push(doneHref)
+          router.push(doneHref.replace('{id}', result.id || ''))
           router.refresh()
         })
       }}

@@ -17,12 +17,20 @@ const ScanMachineDefectForm = ({
   safeguards,
   criticalOutOfService,
   submit,
-  doneHref
+  doneHref,
+  doneLabel = 'Back to the scan menu',
+  noun = 'machine'
 }: {
   safeguards: { id: string; description: string }[]
   criticalOutOfService: boolean
   submit: (input: { label: string; description: string; critical: boolean; safeguardId: string | null }) => Promise<Result>
   doneHref: string
+
+  /** Field slice F8a: the Field app goes back to the machine, not a scan menu. */
+  doneLabel?: string
+
+  /** F8a: crane defects use the same form (without safeguards). */
+  noun?: 'machine' | 'crane'
 }) => {
   const [pending, startTransition] = useTransition()
   const [safeguardId, setSafeguardId] = useState('')
@@ -40,7 +48,7 @@ const ScanMachineDefectForm = ({
           {done.message}
         </p>
         <Link href={doneHref} className='text-primary text-base font-semibold hover:underline'>
-          Back to the scan menu
+          {doneLabel}
         </Link>
       </div>
     )
@@ -91,7 +99,7 @@ const ScanMachineDefectForm = ({
       </label>
       {isCritical && criticalOutOfService ? (
         <p className='text-sm text-red-700' data-scan-machine-defect-warning>
-          Reporting this takes the machine out of service until the defect is repaired.
+          Reporting this takes the {noun} out of service until the defect is repaired.
         </p>
       ) : null}
       {error ? (

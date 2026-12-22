@@ -7,6 +7,8 @@ import { createServiceRoleClient } from '@repo/supabase/server'
 import type { EffectivePermission } from '@/lib/forgeEffectiveAccess'
 import type { LabelField, LabelLayout } from '@/lib/forgeLabelRender'
 import { builtInValues, labelValues, normalizeLayout, renderLabel } from '@/lib/forgeLabelRender'
+import { takesJobs } from '@/lib/forgePrintingRules'
+import { LEGACY_DOCUMENTS_BUCKET, storage } from '@/lib/platform/storage'
 import { getTenantScopeAssignments } from '@/lib/forgeScope'
 
 /**
@@ -101,12 +103,14 @@ export type Printer = {
   enabled: boolean
   is_default: boolean
   archived_at: string | null
+  fallback_printer_id: string | null
+  bluetooth_saved_id: string | null
 }
 
 const BRIDGE_COLUMNS = 'id, name, location_id, device_id, status, enabled, computer_name, os_version, bridge_version, registered_at, last_seen_at, archived_at'
 
 const PRINTER_COLUMNS =
-  'id, bridge_id, location_id, media_profile_id, device_identifier, name, display_name, manufacturer, model, connection_type, transport_type, windows_queue_name, dpi, online, connected, ready, ribbon_ok, media_ok, battery_percent, supply_name, last_seen_at, last_health_at, enabled, is_default, archived_at'
+  'id, bridge_id, location_id, media_profile_id, device_identifier, name, display_name, manufacturer, model, connection_type, transport_type, windows_queue_name, dpi, online, connected, ready, ribbon_ok, media_ok, battery_percent, supply_name, last_seen_at, last_health_at, enabled, is_default, archived_at, fallback_printer_id, bluetooth_saved_id'
 
 export const listBridges = async (organizationId: string, grant: Grant): Promise<Bridge[]> => {
   const { data, error } = await inGrant(db().from('forge_printer_bridges').select(BRIDGE_COLUMNS).eq('organization_id', organizationId).is('archived_at', null), grant).order('name')
@@ -209,7 +213,7 @@ export const createPrintJob = async (job: NewJob): Promise<{ id: string; error: 
   const { values, missing } = job.exactValues ? { values: job.exactValues, missing: [] } : labelValues(job.fields, job.entered, nowValues())
 
   if (missing.length) return { id: null, error: 'Fill in ' + missing.join(', ') + '.' }
-  if (!job.printer.bridge_id) return { id: null, error: 'This printer has no bridge to print through.' }
+  if (!takesJobs(job.printer)) return { id: null, error: 'This printer has no bridge to print through.' }
   const dpi = job.dpi || job.printer.dpi || 300
   const rendered = renderLabel(normalizeLayout(job.layout), { widthIn: job.widthIn, heightIn: job.heightIn, dpi }, values)
 
@@ -302,6 +306,22 @@ export const byteaToBuffer = (value: unknown) => {
   if (typeof value === 'string') return Buffer.from(value, 'base64')
 
   return Buffer.alloc(0)
+}
+
+/**
+ * A job's label: the one 2.0 rendered, or for a job copied from 1.0 (port slice 32e), the one 1.0 rendered, read where
+ * 1.0 stored it. Null when neither is kept.
+ */
+export const jobLabel = async (jobId: string): Promise<{ bytes: Buffer; contentType: string } | null> => {
+  const { data } = await db().from('forge_print_job_artifacts').select('bytes, content_type').eq('job_id', jobId).maybeSingle()
+
+  if (data) return { bytes: byteaToBuffer(data.bytes), contentType: data.content_type }
+  const { data: job } = await db().from('forge_print_jobs').select('legacy_artifact_key, artifact_type').eq('id', jobId).maybeSingle()
+
+  if (!job?.legacy_artifact_key) return null
+  const { bytes } = await storage().download(LEGACY_DOCUMENTS_BUCKET, job.legacy_artifact_key)
+
+  return bytes?.length ? { bytes: Buffer.from(bytes), contentType: job.artifact_type === 'PDF' ? 'application/pdf' : 'image/png' } : null
 }
 
 export type PrintJob = {

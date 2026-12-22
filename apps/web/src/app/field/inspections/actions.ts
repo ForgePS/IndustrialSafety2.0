@@ -39,12 +39,6 @@ export const startFieldInspection = async ({ templateId, locationId }: { templat
   return { id: (created as { id: string }).id }
 }
 
-export const saveFieldInspectionAnswer = async ({ inspectionId, itemId, value, notes }: { inspectionId: string; itemId: string; value: string; notes: string }) => {
-  const result = await saveInspectionItem({ inspectionId, itemId, responseValue: String(value || ''), notes: String(notes || '').slice(0, 2000) })
-
-  return 'error' in result && result.error ? { error: result.error } : { ok: true as const }
-}
-
 const SIGNATURE = /^data:image\/png;base64,([A-Za-z0-9+/=]+)$/
 
 /** Store the inspector's signature (a PNG from the pad) as signature evidence on the inspection. */

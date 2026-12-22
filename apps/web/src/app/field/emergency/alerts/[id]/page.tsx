@@ -3,6 +3,7 @@ import Link from 'next/link'
 import { notFound } from 'next/navigation'
 
 import RespondPanel from '@/components/emergency/RespondPanel'
+import OnlineOnly from '@/components/field/offline/OnlineOnly'
 import { FieldScreenHeader, FieldSection } from '@/components/field/ops/FieldBits'
 import { fieldPage } from '@/lib/forgeField'
 import { alertUpdates, loadAlert, myResponse } from '@/lib/forgeEmergency'
@@ -51,7 +52,9 @@ const FieldAlert = async ({ params }: { params: Promise<{ id: string }> }) => {
 
       {isRecipient && active && alert.requires_response ? (
         <div className='bg-backgroundPaper border-divider rounded-lg border p-4'>
-          <RespondPanel alertId={alert.id} current={mine} />
+          <OnlineOnly reason='alert'>
+            <RespondPanel alertId={alert.id} current={mine} />
+          </OnlineOnly>
         </div>
       ) : null}
 

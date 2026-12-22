@@ -6,8 +6,9 @@ import { revalidatePath } from 'next/cache'
 import { createServiceRoleClient } from '@repo/supabase/server'
 
 import { writeForgeAudit } from '@/lib/forgeAudit'
+import { auditAutoSignature, withAutoSignature } from '@/lib/forgeFormAutoSign'
 import { getEffectiveTenantAccess } from '@/lib/forgeEffectiveAccess'
-import { formSubmissionActivity, loadFormSubmission, loadLatestTemplateVersion } from '@/lib/forgeFormAccess'
+import { formSubmissionActivity, loadFillableTemplateVersion, loadFormSubmission } from '@/lib/forgeFormAccess'
 import { submissionCompletesAssignment } from '@/lib/forgeFormAssignmentRules'
 import { completeFormAssignment, loadOwnOpenAssignment } from '@/lib/forgeFormAssignments'
 import { notifyFormPendingSignature } from '@/lib/forgeFormNotify'
@@ -46,6 +47,12 @@ export type SaveFormSubmissionInput = {
 
   /** Fill a new submission against this open assignment of the signed-in user (forms assigned to people). */
   assignmentId?: string | null
+
+  /**
+   * The published version a new submission was filled on. A form filled offline (field slice F7) may arrive after a
+   * newer version was published; it is saved on the version the person saw, for up to SUPERSEDED_VERSION_DAYS.
+   */
+  templateVersionId?: string
 
   /** Update this submission. */
   submissionId?: string
@@ -288,8 +295,9 @@ export const saveFormSubmission = async (request: SaveFormSubmissionInput): Prom
       if (!assignment) return { ok: false, error: 'This form is no longer assigned to you. It may have been completed or cancelled.' }
     }
 
-    const version = await loadLatestTemplateVersion({ organizationId, templateId: template.id })
+    const version = await loadFillableTemplateVersion({ organizationId, templateId: template.id, versionId: input.templateVersionId })
 
+    if (version === 'superseded') return { ok: false, error: 'This form was updated after you filled it out. Open it, check your answers against the new version, and send it again.' }
     if (!version) return { ok: false, error: 'This form has not been published yet.' }
 
     templateId = template.id
@@ -305,12 +313,17 @@ export const saveFormSubmission = async (request: SaveFormSubmissionInput): Prom
   const raw = input.answers && typeof input.answers === 'object' && !Array.isArray(input.answers) ? input.answers : {}
 
   const signed = applySignatureRules({ fields, incoming: raw, stored, userId: user.id, fallbackName })
-  const answers = normalizeAnswers(fields, signed.answers)
+  let answers = normalizeAnswers(fields, signed.answers)
   const photoErrors = await applyPhotoRules({ fields, answers, organizationId, submissionId })
   const final = mode === 'submit' || (existing && existing.status !== 'draft')
   const fieldErrors = [...signed.errors, ...photoErrors, ...validateAnswers(fields, answers, { final: Boolean(final) })]
 
   if (fieldErrors.length) return { ok: false, error: 'Fix the highlighted answers and try again.', fieldErrors }
+
+  // A form set to sign itself with the EHS Director's saved signature does so once the employee side has signed.
+  const auto = final ? await withAutoSignature({ organizationId, templateId, fields, answers, submitterUserId: user.id }) : null
+
+  if (auto) answers = auto.answers
 
   const current = (existing?.status || null) as FormSubmissionStatus | null
   const status = resolveSubmissionStatus(fields, answers, mode, current)
@@ -389,6 +402,10 @@ export const saveFormSubmission = async (request: SaveFormSubmissionInput): Prom
   }
 
   const activityBase = { organizationId, submissionId: saved.id, actorUserId: user.id }
+
+  if (auto?.signedFieldIds.length) {
+    await auditAutoSignature({ organizationId, submissionId: saved.id, signedFieldIds: auto.signedFieldIds, signerUserId: auto.signerUserId }).catch(() => {})
+  }
 
   if (!existing) {
     await formSubmissionActivity({ ...activityBase, type: 'created', message: `${versionTitle} started (${saved.submission_number}).`, metadata: { template_version_id: versionId } })

@@ -293,7 +293,7 @@ export const returnCraneToService = async (craneId: string, notes: string): Prom
 // Defects
 // ---------------------------------------------------------------------------
 
-export const reportCraneDefect = async (craneId: string, input: { label?: string; description?: string; critical?: boolean }): Promise<Result> => {
+export const reportCraneDefect = async (craneId: string, input: { label?: string; description?: string; critical?: boolean }): Promise<Result & { outOfService?: boolean }> => {
   const loaded = await withCrane(craneId)
 
   if ('error' in loaded) return { error: loaded.error }
@@ -326,7 +326,7 @@ export const reportCraneDefect = async (craneId: string, input: { label?: string
   await audit(loaded, 'crane_defect.reported', 'forge_crane_defect', result.data, { crane_id: loaded.crane.id, label, description, critical })
   refresh(loaded.crane.asset_id)
 
-  return { id: result.data, message: outOfService ? 'Defect reported. The crane is out of service.' : 'Defect reported.' }
+  return { id: result.data, outOfService, message: outOfService ? 'Defect reported. The crane is out of service.' : 'Defect reported.' }
 }
 
 export const resolveCraneDefect = async (defectId: string, input: { status?: string; note?: string; recordRepair?: boolean }): Promise<Result> => {

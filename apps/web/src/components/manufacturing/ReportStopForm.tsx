@@ -7,6 +7,7 @@ import { Button } from '@repo/ui/components/ui/button'
 import { toast } from '@repo/ui/utils/toast'
 
 import { reportStop } from '@/app/(back)/manufacturing/actions'
+import type { StopValues } from '@/app/(back)/manufacturing/shared'
 import { scanReportStop } from '@/app/scan/[token]/manufacturing/actions'
 import { field, uploadStopPhoto } from '@/components/manufacturing/MfgActionButtons'
 import { HOLDING_STOP_CATEGORIES, STOP_CATEGORY_LABELS, stopHoldsLine } from '@/lib/forgeManufacturingRules'
@@ -30,7 +31,8 @@ const ReportStopForm = ({
   uploadUrl,
   doneHref,
   scanToken,
-  needsName = false
+  needsName = false,
+  submit
 }: {
   lineId: string
   machines: { asset_id: string; label: string; station: string | null }[]
@@ -38,6 +40,9 @@ const ReportStopForm = ({
   doneHref: string
   scanToken?: string
   needsName?: boolean
+
+  /** Field slice F8a: the Field app sends through its own connection check; same server action. */
+  submit?: (input: StopValues) => Promise<{ error?: string; message?: string; id?: string; result?: string }>
 }) => {
   const router = useRouter()
   const [pending, startTransition] = useTransition()
@@ -60,7 +65,7 @@ const ReportStopForm = ({
         if (needsName && !values.stopped_by_name.trim()) return void toast('error', 'Give your name.')
         startTransition(async () => {
           const input = { ...values, occurred_at: values.occurred_at ? new Date(values.occurred_at).toISOString() : '', photo_paths: photos }
-          const result = scanToken ? await scanReportStop(scanToken, input) : await reportStop(lineId, input)
+          const result = submit ? await submit(input) : scanToken ? await scanReportStop(scanToken, input) : await reportStop(lineId, input)
 
           if (result.error) return void toast('error', result.error)
           toast('success', result.message || 'Safety stop reported.')
