@@ -1283,6 +1283,8 @@ test('print job events and batches', () => {
   assert.equal(map.mapPrintJobEvent({ event: 'x', source: 'api', metadata_json: { big: 'x'.repeat(20000) } }).metadata.truncated, true)
   assert.equal(map.mapPrintJobEvent({ event: 'x', source: 'api' }).source, 'system')
   assert.deepEqual(map.mapPrintBatch({ name: null, copies_per_item: 400, created_at: 'c', completed_at: 'd' }), { name: 'Batch from Forge 1.0', copies_per_item: 100, stop_on_fail: true, created_at: 'c', finished_at: 'd' })
+})
+
 test("autoEhsSignature reads 1.0's form setting; savedSignatureImage reads a person's saved signature", () => {
   const user = '019ffacf-684d-7531-9624-117246bbcf58'
 
@@ -1300,6 +1302,8 @@ test("autoEhsSignature reads 1.0's form setting; savedSignatureImage reads a per
   assert.match(map.savedSignatureImage({ signature_url: 'https://example.test/sig.png' }).reason, /isn't a PNG or JPEG image/)
   assert.match(map.savedSignatureImage({ signature_url: 'data:image/png;base64,' + 'A'.repeat(300000) }).reason, /larger than 2\.0 keeps/)
   assert.equal(map.savedSignatureImage({ signature_url: '' }), null)
+})
+
 // ---- calendar (port slice 31c) --------------------------------------------------------------------------------------
 
 const TZ = 'America/Chicago'
@@ -1566,6 +1570,8 @@ test("workers' comp forms: fields, the date signed, voiding and emails", () => {
     is_active: true,
     created_at: '2025-01-01T00:00:00.000Z'
   })
+})
+
 test('smsE164 reads phone numbers as 2.0 forge_sms_e164 does', () => {
   assert.equal(map.smsE164('(318) 555-0142'), '+13185550142')
   assert.equal(map.smsE164('1-318-555-0142'), '+13185550142')
