@@ -7,6 +7,7 @@ import { createServiceRoleClient } from '@repo/supabase/server'
 import type { EffectivePermission } from '@/lib/forgeEffectiveAccess'
 import type { LabelField, LabelLayout } from '@/lib/forgeLabelRender'
 import { builtInValues, labelValues, normalizeLayout, renderLabel } from '@/lib/forgeLabelRender'
+import { takesJobs } from '@/lib/forgePrintingRules'
 import { getTenantScopeAssignments } from '@/lib/forgeScope'
 
 /**
@@ -101,12 +102,14 @@ export type Printer = {
   enabled: boolean
   is_default: boolean
   archived_at: string | null
+  fallback_printer_id: string | null
+  bluetooth_saved_id: string | null
 }
 
 const BRIDGE_COLUMNS = 'id, name, location_id, device_id, status, enabled, computer_name, os_version, bridge_version, registered_at, last_seen_at, archived_at'
 
 const PRINTER_COLUMNS =
-  'id, bridge_id, location_id, media_profile_id, device_identifier, name, display_name, manufacturer, model, connection_type, transport_type, windows_queue_name, dpi, online, connected, ready, ribbon_ok, media_ok, battery_percent, supply_name, last_seen_at, last_health_at, enabled, is_default, archived_at'
+  'id, bridge_id, location_id, media_profile_id, device_identifier, name, display_name, manufacturer, model, connection_type, transport_type, windows_queue_name, dpi, online, connected, ready, ribbon_ok, media_ok, battery_percent, supply_name, last_seen_at, last_health_at, enabled, is_default, archived_at, fallback_printer_id, bluetooth_saved_id'
 
 export const listBridges = async (organizationId: string, grant: Grant): Promise<Bridge[]> => {
   const { data, error } = await inGrant(db().from('forge_printer_bridges').select(BRIDGE_COLUMNS).eq('organization_id', organizationId).is('archived_at', null), grant).order('name')
@@ -209,7 +212,7 @@ export const createPrintJob = async (job: NewJob): Promise<{ id: string; error: 
   const { values, missing } = job.exactValues ? { values: job.exactValues, missing: [] } : labelValues(job.fields, job.entered, nowValues())
 
   if (missing.length) return { id: null, error: 'Fill in ' + missing.join(', ') + '.' }
-  if (!job.printer.bridge_id) return { id: null, error: 'This printer has no bridge to print through.' }
+  if (!takesJobs(job.printer)) return { id: null, error: 'This printer has no bridge to print through.' }
   const dpi = job.dpi || job.printer.dpi || 300
   const rendered = renderLabel(normalizeLayout(job.layout), { widthIn: job.widthIn, heightIn: job.heightIn, dpi }, values)
 

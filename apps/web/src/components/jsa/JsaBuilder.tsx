@@ -1057,7 +1057,7 @@ const ApprovalSection = ({ workspace, rights, pending, run, base, options }: any
           <ul className='flex flex-col gap-1 text-sm'>
             {workspace.revisions.map((r: any) => (
               <li key={r.id}>
-                <a className={r.id === jsa.id ? 'font-semibold' : 'text-primary underline'} href={'/jsas/' + r.id + '/manage'}>
+                <a className={r.id === jsa.id ? 'font-semibold' : 'text-primary underline'} href={appPath('/jsas/' + r.id + '/manage')}>
                   Rev {r.revision_label}
                 </a>{' '}
                 · {String(r.status).replace(/_/g, ' ')}

@@ -21,6 +21,17 @@ export type PrintItem = {
   recordId: string | null
   title: string
   values: RecordValues
+
+  /** Slice 32d: where the record is, for routing rules. */
+  locationId?: string
+  divisionId?: string
+}
+
+/** What a batch's labels share: a location or division only when every record has the same one. */
+export const sharedPlace = (items: Pick<PrintItem, 'locationId' | 'divisionId'>[]) => {
+  const shared = (key: 'locationId' | 'divisionId') => (items.length && items[0][key] && items.every(item => item[key] === items[0][key]) ? (items[0][key] as string) : null)
+
+  return { locationId: shared('locationId'), divisionId: shared('divisionId') }
 }
 
 /** A record's values as strings, without empty ones and with sizes capped. */

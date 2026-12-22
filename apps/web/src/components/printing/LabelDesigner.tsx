@@ -105,7 +105,7 @@ const LabelDesigner = ({ templateId, templateName, version, initial, media }: { 
   const problems = layoutProblems(draft.layout, draft.fields, draft)
 
   const usedKeys = placeholderKeys(
-    JSON.stringify(draft.layout.kind === 'ELEMENTS' ? elements.map(element => element.content || '') : [draft.layout.brand, draft.layout.title, draft.layout.subtitle, draft.layout.lines, draft.layout.qrPayload, draft.layout.caption, draft.layout.footerLines])
+    JSON.stringify(draft.layout.kind === 'ELEMENTS' ? elements.map(element => element.content || '') : [draft.layout.brand, draft.layout.title, draft.layout.subtitle, draft.layout.lines, draft.layout.qrPayload, draft.layout.caption, draft.layout.footerLines, draft.layout.kind === 'HTML' ? draft.layout.html : ''])
   ).concat(elements.filter(element => element.type === 'dynamicText' && element.fieldKey).map(element => element.fieldKey as string))
 
   const missingFields = [...new Set(usedKeys)].filter(key => !key.includes('.current') && !draft.fields.some(item => item.key === key))
@@ -433,7 +433,22 @@ const LabelDesigner = ({ templateId, templateName, version, initial, media }: { 
               <p className='text-textSecondary text-xs'>Use {'{{field}}'} for a field&apos;s value. Text shrinks, then detail lines drop, until the label fits.</p>
             </section>
           ) : (
-            <p className='text-sm'>This layout came from 1.0 and can&apos;t be edited here yet.</p>
+            <section className='flex flex-col gap-3' data-html-editor>
+              <h2 className='text-lg font-semibold'>HTML layout</h2>
+              {draft.layout.kind === 'HTML' ? (
+                <>
+                  <label className='flex flex-col gap-1 text-xs font-medium'>
+                    HTML
+                    <textarea className={field + ' font-mono'} name='html' rows={12} maxLength={200000} value={draft.layout.html || ''} onChange={event => setLayout({ html: event.target.value })} />
+                  </label>
+                  <p className='text-textSecondary text-xs'>
+                    The first line is the label&apos;s title and the next lines its details; colors, sizes and pictures don&apos;t print, as in 1.0. For control over where things go, make an elements template instead.
+                  </p>
+                </>
+              ) : (
+                <p className='text-sm'>This layout came from 1.0 and can&apos;t be edited here.</p>
+              )}
+            </section>
           )}
 
           <section className='flex flex-col gap-3' data-field-editor>
