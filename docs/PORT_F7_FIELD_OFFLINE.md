@@ -24,6 +24,7 @@ F7 is in two parts:
   - out of service and return to service
   - incident, near miss and security reports (as in 1.0)
   - stop-work, signatures, alert answers, corrective action updates, starting an inspection
+  - crane, rigging, machine, warehouse and production line checks (F8a). Losing the connection on an open screen keeps the answers there; reopening the screen without one doesn't
   - the F7b writes, for now
 - **New version:** a strip offers **Update**. Nothing changes until it's tapped, and unsent work stays.
 
