@@ -220,6 +220,10 @@ const QR_NAMED = id()
 const QR_STATION = id()
 const QR_FORM = id()
 const QR_CHOSEN = id()
+const QR_SMS = id()
+const TOKEN_SMS = crypto.randomBytes(24).toString('base64url')
+const SMS_PAT = id()
+const SMS_KIM = id()
 const TOKEN_LOTO_DELETED = crypto.randomBytes(24).toString('base64url')
 const TOKEN_NOTHING = crypto.randomBytes(24).toString('base64url')
 const TOKEN_STATION = crypto.randomBytes(24).toString('base64url')
@@ -707,6 +711,16 @@ const seedSource = () => {
       (${q(QR_CHOSEN)}, ${q(T)}, null, 'Guarding document', 'ACTIVE', ${q(sha256('chosen-token-' + RUN))}, 'FORM', null, 'QR-00H1H2', null, 'PUBLIC_FORM_ONLY', ${json({ documentId: id() })}, null, null, 0, '{}'::jsonb, 'FORGE', '2025-04-06 12:00+00', '2025-04-06 12:00+00', null),
       (${q(QR_STATION)}, ${q(T)}, ${q(SITE_MILL)}, 'Main crib requests', 'ACTIVE', ${q(sha256(TOKEN_STATION))}, 'SUPPLY_REQUEST_STATION', ${q(R_MAIN)}, 'QR-00S1S2', 'Gloves and plugs', 'PUBLIC_ACTION',
        ${json({ supplyRequestStation: { allowAnonymous: true, requireEmployeeId: false, allowUrgent: false, catalogMode: 'ITEMS', itemIds: [IT_GLOVES, id()], inventoryVisibility: 'HIDDEN', notifyUserIds: [U_ADMIN], primaryRecipientUserId: U_ADMIN, workArea: 'Packing' } })}, ${q(U_ADMIN)}, null, 0, ${json({ portalTokenSealed: 'v1:sealed-station' })}, 'FORGE', '2025-04-05 12:00+00', '2025-04-05 12:00+00', null);
+    -- The company's emergency text sign-up sticker (no target, no site), and the text consents signed in 1.0: Pat on
+    -- the sticker; Sam authorized before 1.0 kept signed records; Kim recorded by an administrator, then opted out.
+    insert into qr_links (id, tenant_id, site_id, label, status, token_hash, target_type, target_id, display_code, description, access_mode, action_config, created_by_user_id, last_scanned_at, scan_count, metadata, source_system, created_at, updated_at, archived_at) values
+      (${q(QR_SMS)}, ${q(T)}, null, 'Emergency SMS Alerts', 'ACTIVE', ${q(sha256(TOKEN_SMS))}, 'EMERGENCY_SMS_SIGNUP', null, 'QR-00M1M2', 'Sign up for emergency texts', 'PUBLIC_ACTION', '{}'::jsonb, null, null, 4, '{}'::jsonb, 'FORGE', '2025-07-01 12:00+00', '2025-07-01 12:00+00', null);
+    update industrial_personnel set phone = '318-555-0142', sms_authorized_at = '2025-07-02 12:00+00' where id = ${q(P_PAT)};
+    update industrial_personnel set phone = '(318) 555-0177', sms_authorized_at = '2025-03-01 12:00+00' where id = ${q(P_SAM)};
+    update industrial_personnel set phone = '318-555-0188', sms_authorized_at = '2025-07-03 12:00+00', sms_opted_out_at = '2025-07-09 12:00+00' where id = ${q(P_CLASH)};
+    insert into industrial_personnel_sms_consents (id, tenant_id, personnel_id, action, method, phone_number, consent_text, consent_version, signature_name, employee_number, qr_link_id, actor_user_id, created_at) values
+      (${q(SMS_PAT)}, ${q(T)}, ${q(P_PAT)}, 'AUTHORIZED', 'QR_SELF_SERVICE', '(318) 555-0142', 'I authorize emergency texts.', '2026-09-v1', 'Pat Lee', 'EMP-0042', ${q(QR_SMS)}, null, '2025-07-02 12:00+00'),
+      (${q(SMS_KIM)}, ${q(T)}, ${q(P_CLASH)}, 'AUTHORIZED', 'ADMIN', '(318) 555-0188', 'I authorize emergency texts.', '2026-09-v1', 'Kim Diaz', '42', null, ${q(U_ADMIN)}, '2025-07-03 12:00+00');
     insert into industrial_qr_link_scan_events (id, tenant_id, qr_link_id, scanned_at, action, result, anonymous, personnel_id, metadata, source_system) values
       (${q(EV_OPEN)}, ${q(T)}, ${q(QR_LOC)}, '2025-08-01 12:00+00', 'CONTEXT', 'OK', true, null, '{}'::jsonb, 'FORGE'),
       (${q(EV_IDENTIFY)}, ${q(T)}, ${q(QR_LOC)}, '2025-08-03 11:59+00', 'IDENTIFY', 'OK', false, ${q(P_SAM)}, ${json({ employeeNumber: '7' })}, 'FORGE'),
@@ -1665,7 +1679,26 @@ const main = () => {
 
   // scan: the Packing QR with its scan log and Sam's issue report. The pump's QR waits for its equipment, the LOTO
   // procedure's for the procedure, the training board's for a decision; the retired kit QR and the deleted one are noted.
-  assert.deepEqual(report.counts.scan, { source: 19, copied: 0, toCopy: 11, skipped: 8 }, '12 QRs, 5 scans, 1 status change, 1 issue')
+  assert.deepEqual(report.counts.scan, { source: 20, copied: 0, toCopy: 12, skipped: 8 }, '13 QRs, 5 scans, 1 status change, 1 issue')
+
+  // The emergency text sign-up sticker opens 2.0's sign-up page, on the company itself, found by the 1.0 sticker's token.
+  assert.equal(
+    one(`select concat_ws('|', target_type, target_id = ${q(ORG)}, status, access_mode, scan_count, legacy_token_hash = ${q(sha256(TOKEN_SMS))}) from forge_qr_codes where id = ${q(linkOf('qr_links', QR_SMS))}`),
+    'sms_signup|t|active|employee_number|4|t'
+  )
+  // 2.0 texts the people 1.0 texts: Pat (signed on the sticker) and Sam (authorized before 1.0 kept signed records),
+  // not Kim, who opted out after an administrator recorded her consent.
+  assert.deepEqual(report.counts.text_consents, { source: 4, copied: 0, toCopy: 4, skipped: 0 }, '2 signed records, Sam\'s and Kim\'s 1.0 state')
+  const consents = personnel =>
+    rows(`select concat_ws('|', action, method, phone, coalesce(signature_name, '-'), consent_version) from forge_sms_consents where personnel_id = ${q(linkOf('industrial_personnel', personnel))} order by seq`)
+  const textable = personnel => one(`select eligible from forge_sms_status(${q(ORG)}, ${q(linkOf('industrial_personnel', personnel))}, 'emergency')`)
+
+  assert.deepEqual(consents(P_PAT), ['authorized|forge_1x|+13185550142|Pat Lee|2026-09-v1'])
+  assert.deepEqual(consents(P_SAM), ['authorized|forge_1x|+13185550177|-'])
+  assert.deepEqual(consents(P_CLASH), ['authorized|forge_1x|+13185550188|Kim Diaz|2026-09-v1', 'revoked|forge_1x|+13185550188|-'])
+  assert.deepEqual([textable(P_PAT), textable(P_SAM), textable(P_CLASH)], ['t', 't', 'f'])
+  assert.match(one(`select evidence_note from forge_sms_consents where personnel_id = ${q(linkOf('industrial_personnel', P_SAM))}`), /before 1\.0 kept signed records/)
+
   const packing = linkOf('qr_links', QR_LOC)
   const leakCapa = linkOf('industrial_corrective_actions', CA_QR)
 
@@ -1803,7 +1836,8 @@ const main = () => {
 
   assert.match(again, /equipment\s+5\s+3\s+1\s+1/, 'the restored pump')
   assert.match(again, /loto\s+5\s+3\s+1\s+1/, "the pump's procedure")
-  assert.match(again, /scan\s+19\s+11\s+5\s+3/, "the pump's QR and its procedure's, their scans and the status change")
+  assert.match(again, /scan\s+20\s+12\s+5\s+3/, "the pump's QR and its procedure's, their scans and the status change")
+  assert.match(again, /text_consents\s+2\s+2\s+0\s+0/, 'text consents are copied once')
   const pump = linkOf('industrial_equipment', EQ_PUMP)
 
   assert.equal(one(`select concat_ws('|', asset_number, status, location_id = ${q(northYard)}, description) from forge_assets where id = ${q(pump)}`), 'P-3|out_of_service|t|Out of service in 1.0: Leaking seal')
@@ -1951,7 +1985,7 @@ const main = () => {
   // location (the training board is at North Yard). The retired kit QR goes on its site too, disabled.
   assert.match(cli(['switch', '--module', 'scan', '--operator', 'Test Operator'], { fail: true }), /scan can't be switched: 1 active 1\.0 QR code/)
   fs.writeFileSync(mapPath, JSON.stringify({ ...JSON.parse(fs.readFileSync(mapPath, 'utf8')), scanUnplaced: 'location' }, null, 2))
-  assert.match(cli(['apply', '--operator', 'Test Operator']), /scan\s+19\s+16\s+2\s+1/)
+  assert.match(cli(['apply', '--operator', 'Test Operator']), /scan\s+20\s+17\s+2\s+1/)
   assert.equal(one(`select concat_ws('|', target_type, target_id = ${q(northYard)}, status, default_action) from forge_qr_codes where id = ${q(linkOf('qr_links', QR_TRAIN))}`), 'location|t|active|scan_menu')
   assert.equal(one(`select concat_ws('|', target_id = ${q(mill)}, status) from forge_qr_codes where id = ${q(linkOf('qr_links', QR_KIT))}`), 't|disabled')
   assert.doesNotMatch(cli(['verify', '--operator', 'Test Operator']), /before switching scan/)
@@ -1978,7 +2012,7 @@ const main = () => {
 
   assert.match(scanned, /\[scan\] 1 record\(s\) still to copy/)
   assert.doesNotMatch(scanned, /changed in 1\.0/, 'a scan is not a change to the QR')
-  assert.match(cli(['apply', '--operator', 'Test Operator']), /scan\s+20\s+18\s+1\s+1/)
+  assert.match(cli(['apply', '--operator', 'Test Operator']), /scan\s+21\s+19\s+1\s+1/)
   assert.equal(one(`select scan_count || '|' || (last_scanned_at at time zone 'UTC') from forge_qr_codes where id = ${q(packing)}`), '4|2025-09-01 12:00:00')
   assert.match(cli(['verify', '--operator', 'Test Operator']), /Verified/)
 

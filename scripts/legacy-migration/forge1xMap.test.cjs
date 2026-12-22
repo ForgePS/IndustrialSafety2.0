@@ -537,7 +537,8 @@ test('scan: where a 1.0 QR goes in 2.0, its status and access', () => {
   assert.equal(map.scanPlacement('VEHICLE', id).placement.targetTable, 'forge_fleet_vehicles')
   assert.deepEqual(map.scanPlacement('loto procedure', id).placement, { type: 'asset', sourceTable: 'industrial_loto_procedures', targetTable: 'forge_loto_procedures', waitsFor: 'LOTO procedure' })
   assert.match(map.scanPlacement('SUPPLY_KIT', id).reason, /request stations/)
-  assert.match(map.scanPlacement('EMERGENCY_SMS_SIGNUP', id).reason, /emergency text sign-up/)
+  // The emergency text sign-up sticker is placed on the company itself (migrate-tenant.cjs), not by scanPlacement.
+  assert.equal(map.scanTargetKey('emergency sms signup'), map.SMS_SIGNUP_TARGET)
   assert.match(map.scanPlacement('WIDGET', id).reason, /no QR code for a widget/)
   assert.match(map.scanPlacement('EQUIPMENT', '').reason, /points at nothing/)
 
@@ -1280,4 +1281,96 @@ test('print job events and batches', () => {
   assert.equal(map.mapPrintJobEvent({ event: 'x', source: 'api', metadata_json: { big: 'x'.repeat(20000) } }).metadata.truncated, true)
   assert.equal(map.mapPrintJobEvent({ event: 'x', source: 'api' }).source, 'system')
   assert.deepEqual(map.mapPrintBatch({ name: null, copies_per_item: 400, created_at: 'c', completed_at: 'd' }), { name: 'Batch from Forge 1.0', copies_per_item: 100, stop_on_fail: true, created_at: 'c', finished_at: 'd' })
+test('smsE164 reads phone numbers as 2.0 forge_sms_e164 does', () => {
+  assert.equal(map.smsE164('(318) 555-0142'), '+13185550142')
+  assert.equal(map.smsE164('1-318-555-0142'), '+13185550142')
+  assert.equal(map.smsE164('+44 20 7946 0958'), '+442079460958')
+  assert.equal(map.smsE164('555-0142'), null)
+  assert.equal(map.smsE164(null), null)
+})
+
+test('planSmsConsents copies 1.0 consent records, then 1.0 state where it differs', () => {
+  const person = { id: 'p1', phone: '(318) 555-0142', sms_authorized_at: '2026-10-01T12:00:00Z', sms_opted_out_at: null, updated_at: '2026-10-01T12:00:00Z' }
+  const signed = {
+    id: 'c1',
+    action: 'AUTHORIZED',
+    method: 'QR_SELF_SERVICE',
+    phone_number: '(318) 555-0142',
+    consent_text: 'I authorize…',
+    consent_version: '2026-09-v1',
+    signature_name: 'Pat Worker',
+    actor_user_id: null,
+    created_at: '2026-10-01T12:00:00Z'
+  }
+
+  // A signed record that matches 1.0's state: copied as it is, nothing more.
+  let plan = map.planSmsConsents(person, [signed], [])
+
+  assert.equal(plan.copies.length, 1)
+  assert.deepEqual(plan.copies[0], {
+    sourceTable: 'industrial_personnel_sms_consents',
+    sourceId: 'c1',
+    consent: {
+      action: 'authorized',
+      method: 'forge_1x',
+      phone: '+13185550142',
+      consent_text: 'I authorize…',
+      consent_version: '2026-09-v1',
+      signature_name: 'Pat Worker',
+      evidence_note: 'Copied from Forge 1.0, where it was signed on the sign-up QR code.',
+      actor_user_id: null,
+      created_at: '2026-10-01T12:00:00Z'
+    }
+  })
+
+  // Copied before: nothing to add.
+  plan = map.planSmsConsents(person, [], [{ action: 'authorized', method: 'forge_1x', phone: '+13185550142', created_at: '2026-10-01T12:00:00Z' }])
+  assert.deepEqual(plan, { copies: [], notes: [] })
+
+  // Authorized in 1.0 before it kept signed records: one state row, with no wording.
+  plan = map.planSmsConsents(person, [], [])
+  assert.equal(plan.copies.length, 1)
+  assert.equal(plan.copies[0].sourceTable, 'industrial_personnel_sms_state')
+  assert.equal(plan.copies[0].sourceId, 'p1|authorized|+13185550142|2026-10-01T12:00:00Z')
+  assert.equal(plan.copies[0].consent.consent_text, null)
+  assert.match(plan.copies[0].consent.evidence_note, /before 1\.0 kept signed records/)
+
+  // The number on the record changed since they signed: 1.0 texts the new one, so 2.0 does too.
+  plan = map.planSmsConsents({ ...person, phone: '318-555-0199' }, [signed], [])
+  assert.deepEqual(
+    plan.copies.map(copy => [copy.consent.action, copy.consent.phone]),
+    [
+      ['authorized', '+13185550142'],
+      ['authorized', '+13185550199']
+    ]
+  )
+  assert.match(plan.copies[1].consent.evidence_note, /number now on their record/)
+
+  // Opted out in 1.0 (a STOP): revoked, at the number they signed for.
+  plan = map.planSmsConsents({ ...person, sms_opted_out_at: '2026-11-02T08:00:00Z' }, [signed], [])
+  assert.deepEqual(
+    plan.copies.map(copy => [copy.consent.action, copy.consent.phone, copy.consent.created_at]),
+    [
+      ['authorized', '+13185550142', '2026-10-01T12:00:00Z'],
+      ['revoked', '+13185550142', '2026-11-02T08:00:00Z']
+    ]
+  )
+
+  // Never signed up and never signed: nothing.
+  assert.deepEqual(map.planSmsConsents({ id: 'p2', phone: '318-555-0100' }, [], []), { copies: [], notes: [] })
+
+  // Signed up in 1.0, but no usable mobile number on the record: not signed up, with a note.
+  plan = map.planSmsConsents({ ...person, phone: 'ext 12' }, [], [])
+  assert.deepEqual(plan.copies, [])
+  assert.match(plan.notes[0], /isn't a valid mobile number/)
+
+  // Signed in 2.0 since: older 1.0 records and state don't go over it.
+  plan = map.planSmsConsents(person, [signed], [{ action: 'revoked', method: 'self', phone: '+13185550142', created_at: '2026-12-01T00:00:00Z' }])
+  assert.deepEqual(plan.copies, [])
+  assert.match(plan.notes[0], /older than one made in 2\.0/)
+
+  // An administrator's 1.0 record names who recorded it.
+  plan = map.planSmsConsents(person, [{ ...signed, method: 'ADMIN', actor_user_id: 'u1', signature_name: null }], [])
+  assert.equal(plan.copies[0].consent.actor_user_id, 'u1')
+  assert.match(plan.copies[0].consent.evidence_note, /recorded by an administrator/)
 })

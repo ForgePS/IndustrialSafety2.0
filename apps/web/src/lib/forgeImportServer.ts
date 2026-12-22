@@ -7,7 +7,7 @@ import type { EffectivePermission } from '@/lib/forgeEffectiveAccess'
 import { getEffectiveTenantAccess } from '@/lib/forgeEffectiveAccess'
 import { fetchAllRows, inChunks } from '@/lib/forgeFetchAll'
 import type { AdapterContext, ImportOptions, StagedRow, ValueSurvey } from '@/lib/forgeImportAdapters'
-import { IMPORT_ADAPTERS, surveyImportValues, targetTable } from '@/lib/forgeImportAdapters'
+import { IMPORT_ADAPTERS, personalDataProblem, surveyImportValues, targetTable } from '@/lib/forgeImportAdapters'
 import { importRights, runProblem } from '@/lib/forgeImportAccess'
 import type { DuplicateMode, ImportSettings, ImportStatus, ImportType } from '@/lib/forgeImportRules'
 import { cleanValueMaps, DEFAULT_IMPORT_SETTINGS, DEFAULT_LOCATION_TYPES, IMPORT_TYPE_PERMISSION, IMPORT_TYPES, inFileDuplicates, mapImportRow, mappingProblems, parseCsv, plannedOperation, uniqueHeaders } from '@/lib/forgeImportRules'
@@ -430,6 +430,9 @@ export const stageImport = async (who: Who, job: ImportJob, mapping: Record<stri
     const problems = mappingProblems(type, cleanMapping)
 
     if (problems.length) return { error: problems[0] }
+    const personal = personalDataProblem(who.access, type, cleanMapping)
+
+    if (personal) return { error: personal }
   }
 
   const mapped = rows.map((cells, index) => mapImportRow(type, headers, cells, cleanMapping, index + 2))
@@ -499,6 +502,10 @@ const plain = (error: unknown) => {
  * row is left the job is finished. Returns what is left so the page can call again.
  */
 export const runImportBatch = async (who: Who, job: ImportJob) => {
+  const personal = personalDataProblem(who.access, job.import_type, job.mapping || {})
+
+  if (personal) return { error: personal }
+
   if (job.status === 'validated' || job.status === 'approved') {
     const started = await transitionImport(who, job.id, 'start')
 

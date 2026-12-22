@@ -11,8 +11,9 @@ import { selectAllPages, selectInChunks } from '@/lib/forgeInChunks'
 import { runFleetImport } from '@/lib/forgeFleetImport'
 import { mapCsvHeaders, mapCsvRow, VEHICLE_FIELD_BY_KEY } from '@/lib/forgeFleetImportRules'
 import { companyWideGrant } from '@/lib/forgeImportAccess'
-import type { DuplicateMode, ImportType, MappedImportRow, ValueMaps, ValueMatchField } from '@/lib/forgeImportRules'
-import { changedSince, containerUnit, DOCK_IMPORT_KEYS, DOCK_UPDATE_KEYS, fieldsFor, importMatchKeys, IMPORT_TARGET_TABLE, personNameKeys, ppeKeys, rowValueKey, valueMatchFor, RACK_IMPORT_KEYS, RACK_UPDATE_KEYS, SUPPLY_ITEM_SAVE_KEYS, SUPPLY_ITEM_UPDATE_KEYS, supplyTracking, updatePatch, warehouseRecordProblems, withoutNameSuffix } from '@/lib/forgeImportRules'
+import type { DuplicateMode, EmergencyContact, ImportType, MappedImportRow, ValueMaps, ValueMatchField } from '@/lib/forgeImportRules'
+import { changedSince, containerUnit, DOCK_IMPORT_KEYS, DOCK_UPDATE_KEYS, fieldsFor, importMatchKeys, IMPORT_TARGET_TABLE, mapsPersonalData, mergeContacts, PERSONAL_IMPORT_PERMISSION, personNameKeys, plainContact, ppeKeys, rowContacts, rowValueKey, sameContacts, SENSITIVE_IMPORT_KEYS, valueMatchFor, RACK_IMPORT_KEYS, RACK_UPDATE_KEYS, SUPPLY_ITEM_SAVE_KEYS, SUPPLY_ITEM_UPDATE_KEYS, supplyTracking, updatePatch, warehouseRecordProblems, withoutNameSuffix } from '@/lib/forgeImportRules'
+import { getEffectiveLookup } from '@/lib/forgeLookups'
 import { personnelWriteErrorMessage, validatePersonnelStructure } from '@/lib/forgePersonnelStructure'
 import { companyTimeZone as supplyTimeZone, supplyRpc } from '@/lib/forgeSupplyAccess'
 import { friendly as supplyFriendly, todayIn as supplyTodayIn } from '@/lib/forgeSupplyRules'
@@ -163,6 +164,15 @@ const chosenRecord = <T extends { id: string; is_active: boolean }>(ctx: Adapter
   return 'gone'
 }
 
+const loadDivisions = (ctx: AdapterContext) =>
+  cached(ctx, 'divisions', async () => {
+    const { data, error } = await db().from('divisions').select('id, name, code, is_active').eq('organization_id', ctx.organizationId).order('name')
+
+    if (error) throw new Error('Unable to load divisions: ' + error.message)
+
+    return (data || []) as Place[]
+  })
+
 /** Resolve the row's location (a hand match, else by code or name; or the default location) into mapped.location_id. */
 const resolveLocation = (ctx: AdapterContext, locations: Place[], row: PreparedRow, { required = false, useDefault = true } = {}) => {
   // Matched to "leave it blank": as if the cell were empty (so the default location applies).
@@ -212,6 +222,8 @@ const loadRecord = async (table: string, organizationId: string, id: string | nu
 
 const TABLE_NAMES: Record<string, string> = {
   forge_personnel: 'people',
+  forge_personnel_sensitive: 'private details',
+  forge_personnel_emergency_contacts: 'emergency contacts',
   forge_training_completions: 'training records',
   forge_training_assignments: 'training assignments',
   forge_training_attempts: 'quiz attempts',
@@ -636,7 +648,7 @@ const findSupervisor = (index: Map<string, Person[]>, text: unknown): { person?:
   return { warning: `Supervisor "${value}" isn't in Personnel yet, so the supervisor is left blank. Once everyone is in, run the file again with "Update it" to fill it in.` }
 }
 
-const PERSONNEL_COLUMNS = ['first_name', 'last_name', 'employee_number', 'email', 'phone', 'job_title', 'employment_status', 'employment_type', 'hire_date', 'location_id', 'department_id', 'position_id', 'supervisor_personnel_id', 'supervisor_user_id']
+const PERSONNEL_COLUMNS = ['first_name', 'middle_name', 'last_name', 'suffix', 'employee_number', 'email', 'secondary_email', 'phone', 'work_phone', 'job_title', 'employment_status', 'employment_type', 'hire_date', 'location_id', 'division_id', 'department_id', 'position_id', 'supervisor_personnel_id', 'supervisor_user_id']
 
 const personnelValues = (mapped: Record<string, any>) => Object.fromEntries(PERSONNEL_COLUMNS.map(key => [key, present(mapped[key]) ? mapped[key] : undefined]))
 
@@ -648,6 +660,12 @@ const checkPersonnel = async (ctx: AdapterContext, record: Record<string, any>, 
     const { data } = await supabase.from('locations').select('id').eq('id', record.location_id).eq('organization_id', ctx.organizationId).eq('is_active', true).maybeSingle()
 
     if (!data) throw new Error('The location is not an active location of this company.')
+  }
+
+  if (record.division_id && (!previous || previous.division_id !== record.division_id)) {
+    const { data } = await supabase.from('divisions').select('id').eq('id', record.division_id).eq('organization_id', ctx.organizationId).eq('is_active', true).maybeSingle()
+
+    if (!data) throw new Error('The division is not an active division of this company.')
   }
 
   const problem = await validatePersonnelStructure({
@@ -663,9 +681,124 @@ const checkPersonnel = async (ctx: AdapterContext, record: Record<string, any>, 
   if (problem) throw new Error(problem)
 }
 
+type PrivateData = { sensitive?: Record<string, unknown>; contacts?: EmergencyContact[] }
+
+const loadSensitive = async (ctx: AdapterContext, personId: string) => {
+  const { data, error } = await db().from('forge_personnel_sensitive').select('*').eq('organization_id', ctx.organizationId).eq('personnel_id', personId).maybeSingle()
+
+  if (error) throw new Error('Unable to load the private details.')
+
+  return (data as Record<string, any>) || null
+}
+
+const loadContacts = async (ctx: AdapterContext, personId: string) => {
+  const { data, error } = await db().from('forge_personnel_emergency_contacts').select('*').eq('organization_id', ctx.organizationId).eq('personnel_id', personId).order('priority')
+
+  if (error) throw new Error('Unable to load the emergency contacts.')
+
+  return ((data || []) as Record<string, unknown>[]).map(plainContact)
+}
+
+const saveSensitive = async (ctx: AdapterContext, personId: string, values: Record<string, unknown>) => {
+  const { data, error } = await db()
+    .from('forge_personnel_sensitive')
+    .upsert({ personnel_id: personId, organization_id: ctx.organizationId, ...values, updated_by: ctx.userId }, { onConflict: 'personnel_id' })
+    .select('*')
+    .single()
+
+  if (error || !data) throw new Error(dbMessage(error, 'Unable to save the private details.'))
+
+  // Put back to nothing: the row goes too, so it doesn't count as something that depends on the person.
+  if ([...SENSITIVE_IMPORT_KEYS, 'country_code'].every(key => !present(data[key]))) {
+    const { error: removeError } = await db().from('forge_personnel_sensitive').delete().eq('organization_id', ctx.organizationId).eq('personnel_id', personId)
+
+    if (removeError) throw new Error('Unable to save the private details.')
+  }
+}
+
+const saveContacts = async (ctx: AdapterContext, personId: string, contacts: EmergencyContact[]) => {
+  const { error } = await db().rpc('forge_replace_personnel_emergency_contacts', { p_organization_id: ctx.organizationId, p_personnel_id: personId, p_contacts: contacts, p_actor_user_id: ctx.userId })
+
+  if (error) throw new Error('Unable to save the emergency contacts.')
+}
+
+/** Write the private data given (only the parts present); if the contacts fail, the details go back as they were. */
+const writePrivate = async (ctx: AdapterContext, personId: string, next: PrivateData, previous: PrivateData) => {
+  if (next.sensitive) await saveSensitive(ctx, personId, next.sensitive)
+
+  try {
+    if (next.contacts) await saveContacts(ctx, personId, next.contacts)
+  } catch (error) {
+    if (next.sensitive && previous.sensitive) await saveSensitive(ctx, personId, previous.sensitive)
+    throw error
+  }
+
+  // Which fields changed, never the values themselves (as the person's page records it).
+  if (next.sensitive) await audit(ctx, 'personnel.sensitive_updated', 'personnel', personId, { changed_fields: Object.keys(next.sensitive) })
+  if (next.contacts) await audit(ctx, 'personnel.emergency_contacts_updated', 'personnel', personId, { contact_count: next.contacts.length })
+}
+
+/** A row's private data on top of what the person has: what was there before and what is written, changes only. */
+const applyPrivate = async (ctx: AdapterContext, personId: string, mapped: Record<string, any>): Promise<{ before: PrivateData; after: PrivateData } | null> => {
+  const values = defined(Object.fromEntries(SENSITIVE_IMPORT_KEYS.map(key => [key, present(mapped[key]) ? mapped[key] : undefined])))
+  const incoming = rowContacts(mapped)
+  const before: PrivateData = {}
+  const after: PrivateData = {}
+
+  if (!Object.keys(values).length && !incoming.length) return null
+
+  // The person who runs the import may not be the one who mapped the file.
+  if (!companyWideGrant(ctx.access, PERSONAL_IMPORT_PERMISSION)) throw new Error(`Private personnel details need the company-wide ${PERSONAL_IMPORT_PERMISSION} permission.`)
+
+  if (Object.keys(values).length) {
+    const existing = (await loadSensitive(ctx, personId)) || {}
+    const patch = updatePatch(existing, values)
+
+    if (Object.keys(patch).length) {
+      before.sensitive = pick(existing, Object.keys(patch))
+      after.sensitive = patch
+    }
+  }
+
+  if (incoming.length) {
+    const existing = await loadContacts(ctx, personId)
+    const merged = mergeContacts(existing, incoming)
+
+    if (!sameContacts(existing, merged)) {
+      before.contacts = existing
+      after.contacts = merged
+    }
+  }
+
+  if (!after.sensitive && !after.contacts) return null
+  await writePrivate(ctx, personId, after, before)
+
+  return { before, after }
+}
+
+/** Whether the private data an import wrote was changed since (rollback refuses to overwrite it). */
+const privateChanged = async (ctx: AdapterContext, personId: string, wrote: PrivateData) => {
+  const changed: string[] = []
+
+  if (wrote.sensitive) changed.push(...changedSince((await loadSensitive(ctx, personId)) || {}, wrote.sensitive, Object.keys(wrote.sensitive)))
+
+  if (wrote.contacts && !sameContacts(await loadContacts(ctx, personId), wrote.contacts)) changed.push('emergency_contacts')
+
+  return changed
+}
+
 const personnelAdapter: Adapter = {
   prepare: async (ctx, rows) => {
-    const [locations, departments, positions, people] = await Promise.all([loadLocations(ctx), loadDepartments(ctx), loadPositions(ctx), loadPeople(ctx)])
+    const wantsSex = rows.some(row => present(row.mapped.sex))
+
+    const [locations, departments, positions, people, divisions, sexes] = await Promise.all([
+      loadLocations(ctx),
+      loadDepartments(ctx),
+      loadPositions(ctx),
+      loadPeople(ctx),
+      loadDivisions(ctx),
+      wantsSex ? getEffectiveLookup({ organizationId: ctx.organizationId, lookupKey: 'personnel.sex' }) : null
+    ])
 
     const index = matchIndex(
       'personnel',
@@ -679,6 +812,19 @@ const personnelAdapter: Adapter = {
       const row: PreparedRow = { ...source, mapped: { ...source.mapped }, problems: [...source.problems], warnings: [...source.warnings], existing: null }
 
       resolveLocation(ctx, locations, row)
+
+      // An unknown division is left blank with a warning: the person can still be imported.
+      const division = present(row.mapped.division) ? chosenRecord(ctx, 'division', row, divisions, 'division') : null
+
+      if (division && division !== 'unset' && division !== 'gone') row.mapped.division_id = division.id
+      else if (division === 'unset') {
+        const found = findLocation(divisions, row.mapped.division)
+
+        if (found) row.mapped.division_id = found.id
+        else row.warnings.push(`Division "${row.mapped.division}" isn't set up, so the division is left as it is. Match it under "Match the values".`)
+      }
+
+      if (sexes && present(row.mapped.sex) && !sexes.options.some(option => option.key === row.mapped.sex)) row.problems.push("Sex isn't one of this company's options.")
 
       const department = present(row.mapped.department) ? chosenRecord(ctx, 'department', row, departments, 'department') : null
 
@@ -722,8 +868,8 @@ const personnelAdapter: Adapter = {
       return row
     })
   },
-  apply: (ctx, row) =>
-    simpleApply(ctx, row, {
+  apply: async (ctx, row) => {
+    const result = await simpleApply(ctx, row, {
       table: 'forge_personnel',
       values: personnelValues,
       stillNew: async mapped => {
@@ -788,23 +934,66 @@ const personnelAdapter: Adapter = {
 
         return record
       }
-    }),
-  rollback: (ctx, row) =>
-    simpleRollback(ctx, row, {
+    })
+
+    // Skipped here with an update planned means the person's own fields already match; the private ones may not.
+    const personId = result.outcome === 'created' || result.outcome === 'updated' ? result.targetId : result.outcome === 'skipped' && row.operation === 'update' ? row.duplicate_of : null
+
+    if (!personId || result.outcome === 'failed') return result
+    let wrote: Awaited<ReturnType<typeof applyPrivate>>
+
+    try {
+      wrote = await applyPrivate(ctx, personId, row.mapped)
+    } catch (error) {
+      // A row is applied whole or not at all, so it can be retried.
+      if (result.outcome === 'created') await deleteRecord('forge_personnel', ctx.organizationId, personId, 'Unable to undo the row.')
+      else if (result.outcome === 'updated' && result.before) await updateRecord('forge_personnel', ctx.organizationId, personId, result.before, 'Unable to undo the row.', personnelWriteErrorMessage)
+      throw error
+    }
+
+    if (!wrote) return result
+    if (result.outcome === 'created') return { ...result, after: { ...result.after, _private: wrote.after } }
+    const own = result.outcome === 'updated' ? result : { before: {}, after: {} }
+
+    return { outcome: 'updated', targetId: personId, before: { ...own.before, _private: wrote.before }, after: { ...own.after, _private: wrote.after }, rollbackClass: 'compensating' }
+  },
+  rollback: async (ctx, row) => {
+    const { _private: before, ...ownBefore } = (row.before_data || {}) as Record<string, any> & { _private?: PrivateData }
+    const { _private: wrote, ...ownAfter } = (row.after_data || {}) as Record<string, any> & { _private?: PrivateData }
+
+    if (wrote && row.target_id && (await loadRecord('forge_personnel', ctx.organizationId, row.target_id))) {
+      const changed = await privateChanged(ctx, row.target_id, wrote)
+
+      if (changed.length) return { reversed: false, note: changedNote(changed) }
+    }
+
+    const done = await simpleRollback(ctx, { ...row, before_data: row.before_data ? ownBefore : null, after_data: row.after_data ? ownAfter : null }, {
       table: 'forge_personnel',
 
-      // The "hired" event the database writes for every new person is its own history.
-      ignore: ['forge_personnel_employment_events'],
+      // The "hired" event the database writes for every new person is its own history, and private data the import
+      // itself wrote (unchanged since, checked above) goes with the person.
+      ignore: ['forge_personnel_employment_events', ...(wrote?.sensitive ? ['forge_personnel_sensitive'] : []), ...(wrote?.contacts ? ['forge_personnel_emergency_contacts'] : [])],
       remove: async record => {
         await deleteRecord('forge_personnel', ctx.organizationId, record.id, 'Unable to remove the person.')
         await audit(ctx, 'personnel.removed', 'personnel', record.id, null, record)
       },
-      restore: async (record, before) => {
-        await updateRecord('forge_personnel', ctx.organizationId, record.id, { ...before, updated_by: ctx.userId, updated_at: new Date().toISOString() }, 'Unable to restore the person.', personnelWriteErrorMessage)
-        await audit(ctx, 'personnel.updated', 'personnel', record.id, before, record)
+      restore: async (record, previous) => {
+        if (wrote && before) await writePrivate(ctx, record.id, before, wrote)
+        if (!Object.keys(previous).length) return
+        await updateRecord('forge_personnel', ctx.organizationId, record.id, { ...previous, updated_by: ctx.userId, updated_at: new Date().toISOString() }, 'Unable to restore the person.', personnelWriteErrorMessage)
+        await audit(ctx, 'personnel.updated', 'personnel', record.id, previous, record)
       }
     })
+
+    return done
+  }
 }
+
+/** Why this person can't check or run a file mapped this way, or null: private columns need their own permission. */
+export const personalDataProblem = (access: AdapterContext['access'], type: ImportType, mapping: Record<string, string | null>) =>
+  mapsPersonalData(type, mapping) && !companyWideGrant(access, PERSONAL_IMPORT_PERMISSION)
+    ? `Importing dates of birth, sex, home addresses or emergency contacts needs the company-wide ${PERSONAL_IMPORT_PERMISSION} permission. Set those columns to "Not imported", or ask someone who has it.`
+    : null
 
 // ---------------------------------------------------------------------------
 // Training records
@@ -1998,8 +2187,8 @@ export type ValueSurvey = { field: ValueMatchField; label: string; items: ValueS
 const MAX_SURVEY_ITEMS = 300
 
 /**
- * The location, department and position values of a file that don't match a record on their own (or that were
- * matched by hand), with how many rows carry each and the records they can be matched to. Departments and
+ * The location, division, department and position values of a file that don't match a record on their own (or that were
+ * matched by hand), with how many rows carry each and the records they can be matched to. Divisions, departments and
  * positions are personnel only; every type with a Location column gets locations.
  */
 export const surveyImportValues = async (ctx: AdapterContext, type: ImportType, rows: MappedImportRow[]): Promise<ValueSurvey> => {
@@ -2007,16 +2196,23 @@ export const surveyImportValues = async (ctx: AdapterContext, type: ImportType, 
   const fieldKeys = new Set(fieldsFor(type).map(field => field.key))
   const mappedFields = new Set(rows.flatMap(row => Object.keys(row.mapped)))
   const wantLocation = fieldKeys.has('location') && mappedFields.has('location')
+  const wantDivision = type === 'personnel' && mappedFields.has('division')
   const wantDepartment = type === 'personnel' && mappedFields.has('department')
   const wantPosition = type === 'personnel' && mappedFields.has('position')
 
-  if (!wantLocation && !wantDepartment && !wantPosition) return []
+  if (!wantLocation && !wantDivision && !wantDepartment && !wantPosition) return []
 
-  const [locations, departments, positions] = await Promise.all([loadLocations(ctx), wantDepartment || wantPosition ? loadDepartments(ctx) : [], wantPosition ? loadPositions(ctx) : []])
+  const [locations, departments, positions, divisions] = await Promise.all([
+    loadLocations(ctx),
+    wantDepartment || wantPosition ? loadDepartments(ctx) : [],
+    wantPosition ? loadPositions(ctx) : [],
+    wantDivision ? loadDivisions(ctx) : []
+  ])
+
   const locationName = new Map(locations.map(item => [item.id, item.name]))
   const departmentName = new Map(departments.map(item => [item.id, item.name]))
   const maps = ctx.options.value_maps
-  const found: Record<ValueMatchField, Map<string, ValueSurveyItem>> = { location: new Map(), department: new Map(), position: new Map() }
+  const found: Record<ValueMatchField, Map<string, ValueSurveyItem>> = { location: new Map(), division: new Map(), department: new Map(), position: new Map() }
 
   const note = (field: ValueMatchField, key: string, value: unknown, context: unknown[], near: string | null) => {
     const item = found[field].get(key)
@@ -2041,6 +2237,12 @@ export const surveyImportValues = async (ctx: AdapterContext, type: ImportType, 
       locationId = chosen === undefined ? (auto?.id ?? null) : chosen
       if (wantLocation && (chosen !== undefined || !auto)) note('location', key, mapped.location, [], null)
     } else if (ctx.options.default_location_id) locationId = ctx.options.default_location_id
+
+    if (wantDivision && present(mapped.division)) {
+      const key = rowValueKey('division', mapped) as string
+
+      if (valueMatchFor(maps, 'division', key) !== undefined || !findLocation(divisions, mapped.division)) note('division', key, mapped.division, [mapped.location], null)
+    }
 
     let departmentId: string | null = null
 
@@ -2067,6 +2269,10 @@ export const surveyImportValues = async (ctx: AdapterContext, type: ImportType, 
 
   if (found.location.size) {
     survey.push({ field: 'location', label: 'Locations', items: sorted('location'), choices: locations.filter(item => item.is_active).map(item => ({ id: item.id, label: item.code ? `${item.name} (${item.code})` : item.name, group: 'Locations' })) })
+  }
+
+  if (found.division.size) {
+    survey.push({ field: 'division', label: 'Divisions', items: sorted('division'), choices: divisions.filter(item => item.is_active).map(item => ({ id: item.id, label: item.code ? `${item.name} (${item.code})` : item.name, group: 'Divisions' })) })
   }
 
   if (found.department.size) {
