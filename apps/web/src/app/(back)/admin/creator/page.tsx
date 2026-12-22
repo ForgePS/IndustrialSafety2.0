@@ -9,6 +9,7 @@ import {
   TbCreditCard,
   TbGitBranch,
   TbKey,
+  TbLifebuoy,
   TbListDetails,
   TbRoute,
   TbSettingsAutomation,
@@ -30,6 +31,12 @@ const creatorAreas: { title: string; description: string; href: string; icon: ty
     description: 'Work support queues, manage SLAs, incidents, knowledge and development links across tenants.',
     href: '/help-desk/console',
     icon: TbHeadset
+  },
+  {
+    title: 'Forge Support Access',
+    description: 'Open read-only support sessions in companies whose administrators approved access, or ask them for it.',
+    href: '/admin/creator/support-access',
+    icon: TbLifebuoy
   },
   {
     title: 'Tenants',
