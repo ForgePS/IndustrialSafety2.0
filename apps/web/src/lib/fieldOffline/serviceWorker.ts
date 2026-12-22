@@ -1,8 +1,10 @@
 /**
- * Field slice F7a: the Field app's service worker, as text (app/field-sw.js/route.ts serves it). It does two things:
+ * Field slices F7a and F8b: the Field app's service worker, as text (app/field-sw.js/route.ts serves it). It does
+ * three things:
  *
  * - keeps the app's own files: the offline page and its scripts, styles and fonts, one set per build;
- * - shows that page when a Field address can't be reached.
+ * - shows that page when a Field address can't be reached;
+ * - shows push notifications, and opens the Field page one is about.
  *
  * It never keeps a signed-in page or an API answer: people's data lives in the per-person store (lib/fieldOffline/db).
  * It is registered for `<base>/field` and also checks every address itself, because a worker's scope is a plain prefix
@@ -64,6 +66,9 @@ self.addEventListener('message', event => {
 
   if (data.type === 'SKIP_WAITING') self.skipWaiting()
 
+  // Asked before notifications are turned on: a phone may still run a worker from before there were any.
+  if (data.type === 'CAN_PUSH' && event.ports[0]) event.ports[0].postMessage(true)
+
   // Files the open page has loaded by itself (languages, for example), which the offline page may need too.
   if (data.type === 'KEEP' && Array.isArray(data.paths)) {
     event.waitUntil(caches.open(CACHE).then(cache => Promise.all(data.paths.filter(path => typeof path === 'string' && path.startsWith(ASSETS)).slice(0, 200).map(path => keep(cache, path).catch(() => {})))))
@@ -75,6 +80,9 @@ const forgetIfSignedOut = async () => {
   const me = await fetch(BASE + '/field/offline/me', { cache: 'no-store' })
 
   if (me.status !== 401 && me.status !== 403) return
+
+  // Their notifications too. The server drops the phone when the push service next says it is gone.
+  if (self.registration.pushManager) await self.registration.pushManager.getSubscription().then(phone => phone && phone.unsubscribe()).catch(() => {})
   const db = await new Promise(resolve => {
     const request = indexedDB.open('forge-field-offline')
 
@@ -113,6 +121,63 @@ const navigate = async event => {
 
   return response
 }
+
+// A notification says only that there is something to read. What it opens is checked here: a Field address of this app.
+const fieldUrl = path => {
+  try {
+    const url = new URL(BASE + path, self.location.origin)
+
+    if (typeof path === 'string' && path.startsWith('/') && url.origin === self.location.origin && inField(url.pathname)) return url.href
+  } catch {}
+
+  return self.location.origin + BASE + '/field/alerts'
+}
+
+const notify = async event => {
+  let data = {}
+
+  try { data = event.data.json() || {} } catch {}
+
+  const tag = String(data.tag || 'forge-alert')
+  const at = Number(data.at) || 0
+  const shown = (await self.registration.getNotifications({ tag })).find(one => one.data && one.data.at > at)
+
+  // An older message that arrives after a newer one ("evacuate" after "all clear"): the newer one stays.
+  if (shown) return self.registration.showNotification(shown.title, { body: shown.body, tag, icon: shown.icon, badge: shown.badge, data: shown.data, silent: true })
+
+  await self.registration.showNotification(String(data.title || 'Forge Field'), {
+    body: String(data.body || 'Open Forge Field to see what is new.'),
+    tag,
+    icon: BASE + '/android-chrome-192x192.png',
+    badge: BASE + '/android-chrome-192x192.png',
+    data: { url: fieldUrl(data.url), at },
+    silent: Boolean(data.quiet),
+    renotify: !data.quiet,
+    requireInteraction: Boolean(data.urgent)
+  })
+}
+
+self.addEventListener('push', event => event.waitUntil(notify(event)))
+
+const open = async href => {
+  const pages = (await self.clients.matchAll({ type: 'window', includeUncontrolled: true })).filter(page => inField(new URL(page.url).pathname))
+  const page = pages.find(one => one.url === href) || pages.find(one => one.visibilityState === 'visible') || pages[0]
+
+  if (page) {
+    try {
+      const focused = await page.focus()
+
+      if (await focused.navigate(href)) return
+    } catch {}
+  }
+
+  await self.clients.openWindow(href)
+}
+
+self.addEventListener('notificationclick', event => {
+  event.notification.close()
+  event.waitUntil(open((event.notification.data && event.notification.data.url) || fieldUrl('/field/alerts')))
+})
 
 self.addEventListener('fetch', event => {
   const { request } = event

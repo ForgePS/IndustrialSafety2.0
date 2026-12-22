@@ -30,6 +30,12 @@
     "secret": "FORGE_CRON_SECRET"
   },
   {
+    "name": "push",
+    "path": "/api/notifications/push/cron",
+    "cadence": "frequent",
+    "secret": "FORGE_CRON_SECRET"
+  },
+  {
     "name": "imports",
     "path": "/api/imports/cron",
     "cadence": "frequent",

@@ -66,7 +66,7 @@ All new AWS resources go in a **new CDK stack**, `Forge-<Env>-V2`, deployed on i
 
 | Secret | What it holds |
 | --- | --- |
-| `forge-<env>-secrets-forge2-app` | `SESSION_SECRET`, `FORGE_CRON_SECRET`, `HELPDESK_CRON_SECRET`, `FORGE_AI_CRON_SECRET` |
+| `forge-<env>-secrets-forge2-app` | `SESSION_SECRET`, `FORGE_CRON_SECRET`, `HELPDESK_CRON_SECRET`, `FORGE_AI_CRON_SECRET`; for push notifications, `FORGE_PUSH_PUBLIC_KEY`, `FORGE_PUSH_PRIVATE_KEY` and `FORGE_PUSH_SUBJECT` ([how to make them](PORT_F8B_FIELD_PUSH.md#turning-it-on-in-production)) |
 | `forge-<env>-secrets-forge2-postgrest` | JWT secret, service key, `forge2_authenticator` password |
 | `forge-<env>-secrets-forge2-openai` | `OPENAI_API_KEY` |
 | `forge-<env>-secrets-forge2-migrator` | the `forge2_migrator` login (migrations and the 1.0 copy's writes) |

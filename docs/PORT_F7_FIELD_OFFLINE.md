@@ -104,13 +104,7 @@ The store is not encrypted beyond what the phone does itself. Someone with the u
 - **Never remove or renumber a Dexie version** in `db.ts`: a phone may hold unsent work from any earlier one. The worker opens the database by name, so `meta` and `cache` must keep their names.
 - **Keep accepting `v: 1` items** on the sync route. A phone may send one weeks after it was written.
 - Receipts can be deleted once no phone could still resend them; 90 days is ample. No job does this yet.
-- **Add push notifications (F8):** use this worker, not a second one. Two workers can't share the `/field` scope; the later one replaces the first.
-  - Add `push` and `notificationclick` listeners to the text in `serviceWorker.ts`. Leave `install`, `activate` and `fetch` as they are.
-  - Subscribe with the registration the app already has (`navigator.serviceWorker.ready`, in production builds only).
-  - `notificationclick` should open only addresses that pass `inField`, built with `BASE`: focus an open Field window or call `clients.openWindow`. On the same domain, an address without the base path is 1.0's.
-  - A phone is shared. Tie each subscription to its person and company on the server, and remove it in `forgetPerson` (`client.ts`) and in the worker's `forgetIfSignedOut`. Until then a push can arrive for someone who has signed out, so put nothing private in the message: say that there is something to read, and let the app show it after its own checks.
-  - Phones get the new listeners only after the person taps **Update**. Don't assume every phone has them.
-  - iPhones deliver web push only to an app added to the home screen, and permission must be asked for from a tap.
+- **Push notifications (F8b)** use this worker ([PORT_F8B_FIELD_PUSH.md](PORT_F8B_FIELD_PUSH.md)). Two workers can't share the `/field` scope; the later one replaces the first.
 
 ## Limits
 

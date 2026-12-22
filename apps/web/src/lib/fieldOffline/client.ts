@@ -2,6 +2,7 @@
 
 import { appPath } from '@/lib/appPath'
 import { ACTIVE_KEY, cacheKey, getActivePerson, offlineDb, queueStore, setActivePerson, type CachedDomain } from '@/lib/fieldOffline/db'
+import { turnPushOff } from '@/lib/fieldOffline/push'
 import { createQueue, type FlushStatus, type NewItem, type Owner, type Submitted } from '@/lib/fieldOffline/queue'
 import {
   cacheFresh,
@@ -316,10 +317,13 @@ export const readSaved = async <D extends OfflineDomain>(person: OfflineScope, d
 }
 
 /**
- * Signing out: the offline pages stop opening and the saved copies go. Unsent work stays on the phone, unseen by
+ * Signing out: notifications stop, the offline pages stop opening and the saved copies go. Unsent work stays on the phone, unseen by
  * anyone else, and is sent when the same person signs in here again.
  */
 export const forgetPerson = async () => {
+  // First, while the server still knows who this is. It never holds up signing out for long.
+  await turnPushOff().catch(() => {})
+
   const db = offlineDb()
 
   await db.transaction('rw', db.meta, db.cache, async () => {
