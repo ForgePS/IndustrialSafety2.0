@@ -1,6 +1,7 @@
 import { createServiceRoleClient } from '@repo/supabase/server'
 
 import type { FieldSession } from '@/lib/forgeField'
+import { moduleRecordSources } from '@/lib/forgeFieldModules'
 import type { MyRecord } from '@/lib/forgeFieldOpsRules'
 import { sortRecords } from '@/lib/forgeFieldOpsRules'
 
@@ -328,6 +329,9 @@ export const loadMyRecords = async (session: FieldSession, { limit = 50 } = {}) 
       }))
     )
   }
+
+  // F8a: crane, machine, warehouse and production line checks.
+  for (const source of moduleRecordSources(session, limit)) add(hasModule(session, source.route), source.label, source.load)
 
   const records = (await Promise.all(sources)).flat()
 

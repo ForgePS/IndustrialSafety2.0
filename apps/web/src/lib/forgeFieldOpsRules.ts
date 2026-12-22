@@ -230,7 +230,7 @@ export const FIELD_MESSAGE_PATHS = { list: '/field/messages', thread: '/field/me
 // My records
 // ---------------------------------------------------------------------------------------------------------------------
 
-export type RecordKind = 'inspection' | 'incident' | 'observation' | 'form' | 'jsa' | 'document' | 'dvir' | 'forklift_check' | 'spill' | 'concern'
+export type RecordKind = 'inspection' | 'incident' | 'observation' | 'form' | 'jsa' | 'document' | 'dvir' | 'forklift_check' | 'spill' | 'concern' | 'crane_check' | 'machine_check' | 'warehouse_check' | 'line_check'
 
 export const RECORD_KIND_LABELS: Record<RecordKind, string> = {
   inspection: 'Inspection',
@@ -242,7 +242,11 @@ export const RECORD_KIND_LABELS: Record<RecordKind, string> = {
   dvir: 'DVIR',
   forklift_check: 'Forklift check',
   spill: 'Spill report',
-  concern: 'Sanitation concern'
+  concern: 'Sanitation concern',
+  crane_check: 'Crane inspection',
+  machine_check: 'Machine inspection',
+  warehouse_check: 'Warehouse check',
+  line_check: 'Production line'
 }
 
 export type MyRecord = {

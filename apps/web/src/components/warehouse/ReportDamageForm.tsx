@@ -9,7 +9,7 @@ import { toast } from '@repo/ui/utils/toast'
 import { reportRackDamage } from '@/app/(back)/warehouse/actions'
 import { scanReportRackDamage } from '@/app/scan/[token]/warehouse/actions'
 import DamageFields, { emptyDamage, rowProblems } from '@/components/warehouse/DamageFields'
-import type { ForkliftOption } from '@/components/warehouse/DamageFields'
+import type { DamageRow, ForkliftOption } from '@/components/warehouse/DamageFields'
 
 /** Port slice 24: report damage on one rack, from the rack page or its QR code (scanToken). The QR form has no forklift list (24d). */
 const ReportDamageForm = ({
@@ -17,13 +17,17 @@ const ReportDamageForm = ({
   uploadUrl,
   doneHref,
   scanToken,
-  forklifts
+  forklifts,
+  submit
 }: {
   rackId: string
   uploadUrl: string | null
   doneHref: string
   scanToken?: string
   forklifts?: ForkliftOption[] | null
+
+  /** Field slice F8a: the Field app sends through its own connection check; same server action. */
+  submit?: (row: DamageRow) => Promise<{ error?: string; message?: string; id?: string; result?: string }>
 }) => {
   const router = useRouter()
   const [pending, startTransition] = useTransition()
@@ -39,11 +43,11 @@ const ReportDamageForm = ({
 
         if (problems.length) return void toast('error', problems[0])
         startTransition(async () => {
-          const result = scanToken ? await scanReportRackDamage(scanToken, row) : await reportRackDamage(rackId, row)
+          const result = submit ? await submit(row) : scanToken ? await scanReportRackDamage(scanToken, row) : await reportRackDamage(rackId, row)
 
           if (result.error) return void toast('error', result.error)
           toast('success', result.message || 'Damage reported.')
-          router.push(doneHref)
+          router.push(doneHref.replace('{id}', result.id || ''))
           router.refresh()
         })
       }}

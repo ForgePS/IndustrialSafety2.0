@@ -1,4 +1,5 @@
 import { fieldFormHrefFor } from './forgeFieldFormsRules.ts'
+import { fieldModuleScanLink } from './forgeFieldModuleRules.ts'
 
 /**
  * Field slice F1 (docs/PORT_F1_FIELD_SHELL.md): the rules of the Field app's frame, Home and My Work. Pure, so the
@@ -58,6 +59,10 @@ export const FIELD_QUICK_ACTIONS: FieldLink[] = [
   { key: 'supplies', label: 'Safety supplies', href: '/field/supplies', moduleRoute: null, permission: 'supplies.request' },
   { key: 'fleet', label: 'Fleet / DVIR', href: '/field/fleet', moduleRoute: '/fleet' },
   { key: 'forklifts', label: 'Forklifts', href: '/field/forklifts', moduleRoute: '/forklifts' },
+  { key: 'cranes', label: 'Cranes', description: 'Shift inspections, rigging', href: '/field/cranes', moduleRoute: '/cranes' },
+  { key: 'machines', label: 'Machines', description: 'Pre-use inspections', href: '/field/machines', moduleRoute: '/machines' },
+  { key: 'warehouse', label: 'Warehouse', description: 'Dock checks, racks', href: '/field/warehouse', moduleRoute: '/warehouse' },
+  { key: 'manufacturing', label: 'Production lines', description: 'Startup checks, stops', href: '/field/manufacturing', moduleRoute: '/manufacturing' },
   { key: 'emergency', label: 'Emergency', href: '/field/emergency', moduleRoute: null },
   { key: 'messages', label: 'Messages', href: '/field/messages', moduleRoute: '/messaging' }
 ]
@@ -292,6 +297,11 @@ export const fieldScanActions = <A extends FieldScanAction>(
     rewritten.push({ id: 'open_record', label: 'Location overview', description: 'Open work, permits, lockouts and equipment here.', href: fieldLocationPath(target.locationId) } as A)
   }
 
+  // F8a: a rack, dock door or line opens its Field page. The checks stay on the scan pages, which record the scan.
+  const modulePage = fieldModuleScanLink(target, view.moduleRoutes)
+
+  if (modulePage) rewritten.push({ id: 'open_record', ...modulePage } as A)
+
   return rewritten
 }
 
@@ -394,6 +404,7 @@ type FormFieldLike = { key: string; fieldType: string; sectionKey: string; secti
  */
 export const fieldReportSteps = <F extends FormFieldLike>(fields: F[], kind: FieldReportKind) => {
   const steps: Array<{ key: string; label: string; fields: F[] }> = []
+
   const ordered = fields
     .map((field, index) => ({ field, index }))
     .sort((a, b) => (a.field.sortOrder ?? a.index) - (b.field.sortOrder ?? b.index) || a.index - b.index)

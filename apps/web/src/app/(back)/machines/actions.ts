@@ -384,7 +384,7 @@ export const setSafeguardArchived = async (safeguardId: string, archived: boolea
 // Defects
 // ---------------------------------------------------------------------------
 
-export const reportMachineDefect = async (machineId: string, input: { label?: string; description?: string; critical?: boolean; safeguardId?: string | null }): Promise<Result> => {
+export const reportMachineDefect = async (machineId: string, input: { label?: string; description?: string; critical?: boolean; safeguardId?: string | null }): Promise<Result & { outOfService?: boolean }> => {
   const loaded = await withMachine(machineId)
 
   if ('error' in loaded) return { error: loaded.error }
@@ -416,7 +416,7 @@ export const reportMachineDefect = async (machineId: string, input: { label?: st
   await audit(loaded, 'machine_defect.reported', 'forge_machine_defect', result.data.defect_id, { machine_id: loaded.machine.id, label, description, critical: input.critical !== false, safeguard_id: safeguardId })
   refresh(loaded.machine.asset_id)
 
-  return { id: result.data.defect_id, message: result.data.out_of_service ? 'Defect reported. The machine is out of service.' : 'Defect reported.' }
+  return { id: result.data.defect_id, outOfService: result.data.out_of_service, message: result.data.out_of_service ? 'Defect reported. The machine is out of service.' : 'Defect reported.' }
 }
 
 /** The defect and its machine, for someone who manages machines at its location. */

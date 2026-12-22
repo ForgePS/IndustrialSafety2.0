@@ -2186,9 +2186,11 @@ const SCAN_NO_PLACE: Record<string, string> = {
   SUPPLY_KIT: "2.0's supply QR codes are request stations, not items, kits, units or rooms",
   SUPPLY_SERIAL: "2.0's supply QR codes are request stations, not items, kits, units or rooms",
   SUPPLY_LOCATION: "2.0's supply QR codes are request stations, not items, kits, units or rooms",
-  TRAINING: '2.0 has no QR code for a training assignment',
-  EMERGENCY_SMS_SIGNUP: '2.0 has no QR code for the emergency text sign-up'
+  TRAINING: '2.0 has no QR code for a training assignment'
 }
+
+/** 1.0's emergency text alert sign-up sticker (EMERGENCY_SMS_SIGNUP_QR_TARGET): 2.0's 'sms_signup' QR, on the company. */
+export const SMS_SIGNUP_TARGET = 'EMERGENCY_SMS_SIGNUP'
 
 export const scanTargetKey = (value: unknown) => text(value).toUpperCase().replace(/[\s-]+/g, '_')
 
@@ -2337,6 +2339,121 @@ export const scanEffectiveTarget = (row: Row): { type: string; id: string } => {
 
 /** 1.0's QR target for a safety supply request station (industrial-supply-request-qr.service.ts). */
 export const SUPPLY_STATION_TARGET = 'SUPPLY_REQUEST_STATION'
+
+// ---------------------------------------------------------------------------
+// Emergency text consents (1.0 industrial_personnel_sms_consents and the person's sms_authorized_at / sms_opted_out_at)
+// ---------------------------------------------------------------------------
+
+/** E.164, 10-digit numbers taken as US numbers: the same as 2.0's forge_sms_e164. Null when it isn't a phone number. */
+export const smsE164 = (value: unknown): string | null => {
+  const raw = text(value)
+  const digits = raw.replace(/[^0-9]/g, '')
+  const phone = raw.startsWith('+') ? '+' + digits : digits.length === 10 ? '+1' + digits : digits.length === 11 && digits.startsWith('1') ? '+' + digits : ''
+
+  return /^\+[1-9][0-9]{9,14}$/.test(phone) ? phone : null
+}
+
+/** A 2.0 consent row, as forge_sms_consents keeps it (only what the plan needs to compare). */
+export type SmsConsent2x = { action: 'authorized' | 'revoked'; method: string; phone: string; created_at: string }
+
+export type SmsConsentCopy = {
+  /** industrial_personnel_sms_consents (a 1.0 record), or industrial_personnel_sms_state (the person's 1.0 state). */
+  sourceTable: 'industrial_personnel_sms_consents' | 'industrial_personnel_sms_state'
+  sourceId: string
+  consent: SmsConsent2x & { consent_text: string | null; consent_version: string | null; signature_name: string | null; evidence_note: string; actor_user_id: string | null }
+}
+
+const SMS_1X_METHODS: Record<string, string> = { QR_SELF_SERVICE: 'signed on the sign-up QR code', ADMIN: 'recorded by an administrator' }
+const later = (a: string, b: string) => Date.parse(a) > Date.parse(b)
+
+/**
+ * What to add to 2.0 for one person's emergency text consent, so 2.0 texts them exactly when 1.0 does: 1.0's signed
+ * records (`rows`, the ones not copied yet, oldest first), then, when 1.0's state differs from where that leaves 2.0,
+ * one more row for it. 1.0 texts a person whose sms_authorized_at is set and sms_opted_out_at isn't, at the number on
+ * their record; some were authorized before 1.0 kept signed records. `existing` is the person's 2.0 rows, oldest
+ * first. A consent signed or revoked in 2.0 itself is newer than 1.0's: nothing older from 1.0 goes over it.
+ * Copied rows are method 'forge_1x', and keep 1.0's wording, version and signature when 1.0 has them.
+ */
+export const planSmsConsents = (person: Row, rows: Row[], existing: SmsConsent2x[]): { copies: SmsConsentCopy[]; notes: string[] } => {
+  const copies: SmsConsentCopy[] = []
+  const notes: string[] = []
+  const own = existing.filter(row => row.method !== 'forge_1x').map(row => row.created_at)
+  const ownLatest = own.length ? own.reduce((a, b) => (later(b, a) ? b : a)) : null
+  let latest: SmsConsent2x | null = existing.length ? existing[existing.length - 1] : null
+
+  for (const row of [...rows].sort((a, b) => Date.parse(text(a.created_at)) - Date.parse(text(b.created_at)))) {
+    const action = text(row.action).toUpperCase() === 'REVOKED' ? 'revoked' : text(row.action).toUpperCase() === 'AUTHORIZED' ? 'authorized' : null
+    const at = text(row.created_at)
+
+    if (ownLatest && !later(at, ownLatest)) {
+      notes.push(`A 1.0 text consent record of ${at.slice(0, 10)} is older than one made in 2.0; not copied.`)
+      continue
+    }
+
+    if (!action) {
+      notes.push(`A 1.0 text consent record has action "${text(row.action)}"; not copied.`)
+      continue
+    }
+
+    const phone = smsE164(row.phone_number) || (action === 'revoked' && latest ? latest.phone : null)
+
+    if (!phone) {
+      notes.push(`A 1.0 text consent record of ${at.slice(0, 10)} has no valid mobile number; not copied.`)
+      continue
+    }
+
+    const how = SMS_1X_METHODS[text(row.method).toUpperCase()] || text(row.method).toLowerCase() || 'recorded'
+    const consent = {
+      action,
+      method: 'forge_1x',
+      phone,
+      consent_text: text(row.consent_text) || null,
+      consent_version: text(row.consent_version) || null,
+      signature_name: text(row.signature_name).slice(0, 200) || null,
+      evidence_note: `Copied from Forge 1.0, where it was ${how}.`,
+      actor_user_id: text(row.actor_user_id) || null,
+      created_at: at
+    } as const
+
+    copies.push({ sourceTable: 'industrial_personnel_sms_consents', sourceId: text(row.id), consent })
+    latest = consent
+  }
+
+  const authorizedAt = text(person.sms_authorized_at)
+  const optedOutAt = text(person.sms_opted_out_at)
+  const stateAt = optedOutAt || authorizedAt || text(person.updated_at) || text(person.created_at)
+
+  // Signed or revoked in 2.0 since 1.0's last change: 2.0 decides.
+  if (ownLatest && (!stateAt || !later(stateAt, ownLatest))) return { copies, notes }
+
+  const state = (action: 'authorized' | 'revoked', phone: string, at: string, note: string): SmsConsentCopy => ({
+    sourceTable: 'industrial_personnel_sms_state',
+    sourceId: [text(person.id), action, phone, at].join('|'),
+    consent: { action, method: 'forge_1x', phone, consent_text: null, consent_version: null, signature_name: null, evidence_note: note, actor_user_id: null, created_at: at }
+  })
+
+  if (authorizedAt && !optedOutAt) {
+    const phone = smsE164(person.phone)
+
+    if (!phone) notes.push("1.0 sends them emergency texts, but the number on their record isn't a valid mobile number: not signed up in 2.0.")
+    else if (!(latest?.action === 'authorized' && latest.phone === phone)) {
+      copies.push(
+        state(
+          'authorized',
+          phone,
+          authorizedAt,
+          latest?.action === 'authorized'
+            ? `Copied from Forge 1.0: signed up there on ${authorizedAt.slice(0, 10)}, and 1.0 texts the number now on their record.`
+            : `Copied from Forge 1.0: signed up there on ${authorizedAt.slice(0, 10)}, before 1.0 kept signed records.`
+        )
+      )
+    }
+  } else if (latest?.action === 'authorized') {
+    copies.push(state('revoked', latest.phone, stateAt, optedOutAt ? `Copied from Forge 1.0: opted out there on ${optedOutAt.slice(0, 10)}.` : 'Copied from Forge 1.0, where they are not signed up for texts.'))
+  }
+
+  return { copies, notes }
+}
 
 const STATION_CATALOG: Record<string, string> = { ALL_SITE: 'requestable', CATEGORIES: 'categories', ITEMS: 'items', LOCATION_ONLY: 'in_stock' }
 const STATION_STOCK: Record<string, string> = { HIDDEN: 'hidden', AVAILABILITY: 'availability', EXACT: 'exact' }

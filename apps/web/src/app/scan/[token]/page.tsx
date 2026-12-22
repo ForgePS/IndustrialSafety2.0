@@ -3,10 +3,12 @@ import { redirect } from 'next/navigation'
 
 import ScanMenu from '@/components/scan/ScanMenu'
 import ScanPageShell from '@/components/scan/ScanPageShell'
+import ScanSmsSignup from '@/components/scan/ScanSmsSignup'
 import AreaBriefing from '@/components/waypoint/AreaBriefing'
 import { loadArea, loadAreaBriefing } from '@/lib/forgeWaypoint'
 import { fieldSessionForScan } from '@/lib/forgeField'
 import { fieldScanActions } from '@/lib/forgeFieldRules'
+import { SMS_CONSENTS } from '@/lib/forgeMessagingRules'
 import { optionalUserId } from '@/lib/platform/identity'
 import { findQrTokenForLegacyToken } from '@/lib/forgeScanContext'
 import { allowsEmployeeIdentification, scanMenuForViewer, scanPath } from '@/lib/forgeScanRules'
@@ -35,6 +37,17 @@ const ScanMenuPage = async ({ params, searchParams }: { params: Promise<{ token:
   }
 
   const { qr, target, viewer, actions } = context
+
+  // The company's emergency text sign-up sticker opens its sign-up form, as in 1.0, for anyone who scans it.
+  if (target.type === 'sms_signup') {
+    return (
+      <ScanPageShell qr={qr} target={target} viewer={viewer}>
+        {qr.description ? <p className='text-textSecondary text-sm'>{qr.description}</p> : null}
+        <ScanSmsSignup token={qr.token} consentText={SMS_CONSENTS.emergency.text} />
+      </ScanPageShell>
+    )
+  }
+
   const anonymous = viewer.kind === 'anonymous'
   const canIdentify = anonymous && allowsEmployeeIdentification(qr.accessMode)
   const allowed = scanMenuForViewer(actions, viewer, qr.accessMode, qr.config)

@@ -58,6 +58,9 @@ export const IMPORT_UPDATE_PERMISSION: Partial<Record<ImportType, string>> = {
   vehicles: 'fleet.edit'
 }
 
+/** Private columns of a personnel file (date of birth, home address, emergency contacts...) need this company-wide too. */
+export const PERSONAL_IMPORT_PERMISSION = 'personnel.edit_sensitive'
+
 /** The table each import type writes. */
 export const IMPORT_TARGET_TABLE: Record<ImportType, string> = {
   personnel: 'forge_personnel',
@@ -95,27 +98,51 @@ export type ImportField = {
   /** For an enum: other spellings of its options (for example the labels a CSV export writes), compared letters and digits only. */
   optionAliases?: Record<string, string>
   hint?: string
+
+  /** Private personnel data: importing it needs personnel.edit_sensitive as well (PERSONAL_IMPORT_PERMISSION). */
+  personal?: boolean
 }
 
 const f = (key: string, label: string, kind: ImportFieldKind, extra: Partial<ImportField> = {}): ImportField => ({ key, label, kind, max: kind === 'long' ? 4000 : 200, ...extra })
 
+const personal = (key: string, label: string, kind: ImportFieldKind, extra: Partial<ImportField> = {}): ImportField => f(key, label, kind, { ...extra, personal: true })
+
 export const IMPORT_FIELDS: Record<Exclude<ImportType, 'vehicles'>, ImportField[]> = {
   personnel: [
     f('first_name', 'First name', 'text', { required: true, max: 100, aliases: ['first', 'firstname', 'givenname', 'fname'] }),
+    f('middle_name', 'Middle name', 'text', { max: 100, aliases: ['middle', 'middleinit', 'middleinitial', 'mi'], hint: 'A name or an initial.' }),
     f('last_name', 'Last name', 'text', { required: true, max: 100, aliases: ['last', 'lastname', 'surname', 'familyname', 'lname'] }),
+    f('suffix', 'Suffix', 'text', { max: 20, aliases: ['namesuffix'], hint: 'Jr, Sr, III.' }),
     f('employee_number', 'Employee number', 'text', { max: 64, aliases: ['employeeid', 'employeeno', 'empno', 'empid', 'badge', 'badgenumber', 'employeenumber', 'payrollid'] }),
     f('email', 'Email', 'email', { max: 254, aliases: ['emailaddress', 'workemail', 'mail', 'email1', 'primaryemail'] }),
     f('phone', 'Phone', 'text', { max: 40, aliases: ['phonenumber', 'mobile', 'cell', 'telephone'] }),
+    f('secondary_email', 'Second email', 'email', { max: 254, aliases: ['email2', 'secondaryemail', 'alternateemail', 'otheremail'] }),
+    f('work_phone', 'Company phone', 'text', { max: 60, aliases: ['workphone', 'officephone', 'extension', 'ext'], hint: 'A number or an extension.' }),
     f('job_title', 'Job title', 'text', { max: 150, aliases: ['title', 'jobtitle', 'role', 'titleposition', 'jobposition'] }),
     f('employment_status', 'Employment status', 'enum', { options: ['active', 'inactive', 'leave', 'terminated'], aliases: ['status', 'employmentstatus'] }),
     f('employment_type', 'Employment type', 'text', { max: 64, aliases: ['employmenttype', 'type', 'worktype'], hint: 'For example full-time, part-time or seasonal.' }),
     f('hire_date', 'Hire date', 'date', { aliases: ['hired', 'hiredate', 'startdate', 'datehired'] }),
     f('location', 'Location', 'text', { aliases: ['site', 'sitename', 'sitecode', 'location', 'locationcode', 'facility', 'plant'], hint: 'Location name or code.' }),
-    f('division', 'Division', 'text', { aliases: ['division', 'divisionname'], hint: 'Only used to match departments (MILL in PARBOIL vs MILL in WHITE RICE MILL); not saved.' }),
+    f('division', 'Division', 'text', { aliases: ['division', 'divisionname'], hint: 'Division name or code. It also tells departments apart (MILL in PARBOIL vs MILL in WHITE RICE MILL).' }),
     f('department', 'Department', 'text', { aliases: ['department', 'dept', 'departmentname'] }),
     f('position', 'Position', 'text', { aliases: ['position', 'positionname'] }),
     f('supervisor', 'Supervisor', 'text', { aliases: ['supervisor', 'supervisorname', 'manager', 'managername', 'reportsto'], hint: 'Email, employee number or name (Last, First or First Last).' }),
-    f('supervisor_email', 'Supervisor email', 'email', { aliases: ['supervisoremail', 'manageremail'] })
+    f('supervisor_email', 'Supervisor email', 'email', { aliases: ['supervisoremail', 'manageremail'] }),
+    personal('date_of_birth', 'Date of birth', 'date', { aliases: ['dob', 'birthdate', 'birthday'] }),
+    personal('sex', 'Sex', 'enum', { options: ['male', 'female', 'not_specified'], aliases: ['gender'], optionAliases: { m: 'male', f: 'female' } }),
+    personal('address_line1', 'Home address', 'text', { max: 300, aliases: ['address', 'address1', 'street', 'streetaddress'] }),
+    personal('address_line2', 'Home address line 2', 'text', { max: 300, aliases: ['address2', 'addressline2', 'apartment', 'apt'] }),
+    personal('city', 'Home city', 'text', { max: 100, aliases: ['city'] }),
+    personal('state_region', 'Home state', 'text', { max: 100, aliases: ['state', 'province', 'stateprovince'] }),
+    personal('postal_code', 'Home ZIP', 'text', { max: 20, aliases: ['zip', 'zipcode', 'postalcode', 'postcode'] }),
+    personal('emergency_1_name', 'Emergency contact 1 name', 'text', { max: 300, aliases: ['emergencycontact', 'emergencycontactname'] }),
+    personal('emergency_1_relationship', 'Emergency contact 1 relationship', 'text', { max: 120, aliases: ['emergencycontactrelationship', 'emergencyrelationship'] }),
+    personal('emergency_1_phone', 'Emergency contact 1 phone', 'text', { max: 40, aliases: ['emergencycontactphone', 'emergencyphone', 'emergencycontactnumber'] }),
+    personal('emergency_1_alternate_phone', 'Emergency contact 1 other phone', 'text', { max: 40, aliases: ['emergencycontactalternatephone'] }),
+    personal('emergency_2_name', 'Emergency contact 2 name', 'text', { max: 300, aliases: ['emergencycontactname2', 'emergencycontact2'] }),
+    personal('emergency_2_relationship', 'Emergency contact 2 relationship', 'text', { max: 120, aliases: ['emergencycontactrelationship2'] }),
+    personal('emergency_2_phone', 'Emergency contact 2 phone', 'text', { max: 40, aliases: ['emergencycontactphone2', 'emergencycontactnumber2'] }),
+    personal('emergency_2_alternate_phone', 'Emergency contact 2 other phone', 'text', { max: 40 })
   ],
   locations: [
     f('name', 'Name', 'text', { required: true, max: 150, aliases: ['sitename', 'locationname', 'site', 'facility'] }),
@@ -296,14 +323,16 @@ export const IMPORT_FIELDS: Record<Exclude<ImportType, 'vehicles'>, ImportField[
   ]
 }
 
-export const fieldsFor = (type: ImportType): ImportField[] => (type === 'vehicles' ? [] : IMPORT_FIELDS[type])
+/** A type's fields; `personalData: false` leaves out the private ones, for someone who may not import them. */
+export const fieldsFor = (type: ImportType, { personalData = true }: { personalData?: boolean } = {}): ImportField[] =>
+  type === 'vehicles' ? [] : personalData ? IMPORT_FIELDS[type] : IMPORT_FIELDS[type].filter(field => !field.personal)
 
 export const headerToken = (header: string) =>
   header
     .replace(/^﻿/, '')
     .trim()
     .toLowerCase()
-    .replace(/[\s_\-./()#]+/g, '')
+    .replace(/[\s_\-./()#'’]+/g, '')
 
 /**
  * Headings made unique (slice 23f): HR exports repeat a heading (two "Emergency contact name" columns); the second
@@ -326,8 +355,8 @@ export const uniqueHeaders = (headers: string[]) => {
  * Map headers to field keys. A saved mapping (profile) wins, then an exact key or label, then an alias. A field is
  * mapped from one column only; later duplicates are left unmapped.
  */
-export const mapImportHeaders = (type: ImportType, headers: string[], saved: Record<string, string | null> = {}) => {
-  const fields = fieldsFor(type)
+export const mapImportHeaders = (type: ImportType, headers: string[], saved: Record<string, string | null> = {}, access: { personalData?: boolean } = {}) => {
+  const fields = fieldsFor(type, access)
   const byToken = new Map<string, string>()
 
   for (const field of fields) {
@@ -347,9 +376,37 @@ export const mapImportHeaders = (type: ImportType, headers: string[], saved: Rec
     if (mapping[header]) used.add(mapping[header] as string)
   }
 
+  // An "Emergency contact cell phone" is the second contact's phone when the file names one without a phone of its own,
+  // else the first contact's (their other phone when they already have one).
+  const cell = headers.find(header => headerToken(header) === 'emergencycontactcellphone' && !mapping[header] && !Object.prototype.hasOwnProperty.call(saved, header))
+
+  if (cell && fields.some(field => field.key === 'emergency_1_phone')) {
+    const key = used.has('emergency_2_name') && !used.has('emergency_2_phone') ? 'emergency_2_phone' : !used.has('emergency_1_phone') ? 'emergency_1_phone' : 'emergency_1_alternate_phone'
+
+    if (!used.has(key)) {
+      mapping[cell] = key
+      used.add(key)
+    }
+  }
+
   const missing = fields.filter(field => field.required && !used.has(field.key)).map(field => field.label)
 
   return { mapping, missing, unmapped: headers.filter(header => header.trim() && !mapping[header]) }
+}
+
+/** Whether a mapping brings in private personnel data. */
+export const mapsPersonalData = (type: ImportType, mapping: Record<string, string | null>) => {
+  const keys = new Set(fieldsFor(type).filter(field => field.personal).map(field => field.key))
+
+  return Object.values(mapping).some(key => Boolean(key) && keys.has(key as string))
+}
+
+/** The columns that hold private personnel data, by their mapping or their heading, for hiding their values. */
+export const personalHeaders = (type: ImportType, headers: string[], mapping: Record<string, string | null> = {}) => {
+  const keys = new Set(fieldsFor(type).filter(field => field.personal).map(field => field.key))
+  const recognised = mapImportHeaders(type, headers).mapping
+
+  return new Set(headers.filter(header => keys.has(mapping[header] || '') || keys.has(recognised[header] || '')))
 }
 
 /** Problems with a mapping as a whole (before any row is read). */
@@ -388,7 +445,7 @@ export const mappingProblems = (type: ImportType, mapping: Record<string, string
 // "PARBOIL" for "Parboil Mill - Stuttgart"). Kept in the job's options (and a saved mapping's) as value_maps.
 // ---------------------------------------------------------------------------
 
-export const VALUE_MATCH_FIELDS = ['location', 'department', 'position'] as const
+export const VALUE_MATCH_FIELDS = ['location', 'division', 'department', 'position'] as const
 export type ValueMatchField = (typeof VALUE_MATCH_FIELDS)[number]
 
 /** Field → the file value's key (valueMatchKey) → the chosen record's id, or '' for "leave it blank". */
@@ -404,13 +461,15 @@ const valueToken = (value: unknown) =>
     .replace(/\s+/g, ' ')
 
 /**
- * The key of a file value in its context: a location by its own text; a department by location, division and
+ * The key of a file value in its context: a location by its own text; a division by location and its own text; a
+ * department by location, division and
  * department (MILL means a different department in each division); a position by those and its own text.
  */
 export const valueMatchKey = (...parts: unknown[]) => parts.map(valueToken).join('|')
 
 export const VALUE_MATCH_PARTS: Record<ValueMatchField, readonly string[]> = {
   location: ['location'],
+  division: ['location', 'division'],
   department: ['location', 'division', 'department'],
   position: ['location', 'division', 'department', 'position']
 }
@@ -629,6 +688,23 @@ export const mapImportRow = (type: ImportType, headers: string[], cells: string[
   if (type === 'warehouse_racks' || type === 'warehouse_docks') problems.push(...warehouseRowProblems(type, mapped))
   if (type === 'supply_items' || type === 'supply_stock') problems.push(...supplyRowProblems(type, mapped))
 
+  if (type === 'personnel') {
+    if (mapped.date_of_birth && (String(mapped.date_of_birth) < '1900-01-01' || String(mapped.date_of_birth) > new Date().toISOString().slice(0, 10))) {
+      problems.push('Date of birth must be between 1900-01-01 and today.')
+    }
+
+    // HR exports leave the comma that stood before an apartment: "12 MAIN ST,".
+    if (mapped.address_line1) mapped.address_line1 = String(mapped.address_line1).replace(/[\s,]+$/, '')
+
+    for (const slot of EMERGENCY_SLOTS) {
+      const details = ['relationship', 'phone', 'alternate_phone'].some(part => mapped[`emergency_${slot}_${part}`])
+
+      if (!mapped[`emergency_${slot}_name`]) {
+        if (details) warnings.push(`Emergency contact ${slot} has no name, so it is not saved.`)
+      } else if (!mapped[`emergency_${slot}_phone`] && !mapped[`emergency_${slot}_alternate_phone`]) warnings.push(`Emergency contact ${slot} has no phone number.`)
+    }
+  }
+
   if (type === 'personnel' && !mapped.employee_number && !mapped.email) {
     warnings.push('No employee number or email, so this person can\'t be matched to an existing record and is always created.')
   }
@@ -714,6 +790,72 @@ export const inFileDuplicates = (type: ImportType, rows: { rowNumber: number; ma
       if (earlier === undefined) firstSeen.set(key, row.rowNumber)
     }
   }
+
+  return result
+}
+
+// ---------------------------------------------------------------------------
+// Private personnel data: forge_personnel_sensitive and the emergency contacts
+// ---------------------------------------------------------------------------
+
+export const SENSITIVE_IMPORT_KEYS = ['date_of_birth', 'sex', 'address_line1', 'address_line2', 'city', 'state_region', 'postal_code'] as const
+
+export const EMERGENCY_SLOTS = [1, 2] as const
+
+export const MAX_EMERGENCY_CONTACTS = 5
+
+export type EmergencyContact = { name: string; relationship: string | null; phone: string | null; alternate_phone: string | null; email: string | null }
+
+const cell = (value: unknown) => String(value ?? '').trim() || null
+
+/** A stored or imported contact with only its own fields, blanks as null. */
+export const plainContact = (contact: Record<string, unknown>): EmergencyContact => ({
+  name: String(contact.name ?? '').trim(),
+  relationship: cell(contact.relationship),
+  phone: cell(contact.phone),
+  alternate_phone: cell(contact.alternate_phone),
+  email: cell(contact.email)
+})
+
+/** The emergency contacts a row names, in order. The same person given twice is one contact with both numbers. */
+export const rowContacts = (mapped: Record<string, unknown>): EmergencyContact[] => {
+  const contacts = EMERGENCY_SLOTS.map(slot =>
+    plainContact({
+      name: mapped[`emergency_${slot}_name`],
+      relationship: mapped[`emergency_${slot}_relationship`],
+      phone: mapped[`emergency_${slot}_phone`],
+      alternate_phone: mapped[`emergency_${slot}_alternate_phone`]
+    })
+  ).filter(contact => contact.name)
+
+  const [first, second] = contacts
+
+  if (!second || norm(first.name) !== norm(second.name)) return contacts
+  const numbers = [...new Set([first.phone, first.alternate_phone, second.phone, second.alternate_phone].filter(Boolean))]
+
+  return [{ ...first, relationship: first.relationship || second.relationship, phone: numbers[0] ?? null, alternate_phone: numbers[1] ?? null }]
+}
+
+/** Two contact lists the same, field by field (jsonb doesn't keep the order of a contact's fields). */
+export const sameContacts = (a: Record<string, unknown>[], b: Record<string, unknown>[]) => JSON.stringify(a.map(plainContact)) === JSON.stringify(b.map(plainContact))
+
+/**
+ * A person's emergency contacts with the file's on top. A contact already listed by that name is updated in place
+ * (empty cells never clear a value); otherwise the file's first contact takes the first place and its second the
+ * second, unless that person is named in the file too. Everyone else stays.
+ */
+export const mergeContacts = (existing: EmergencyContact[], incoming: EmergencyContact[]): EmergencyContact[] => {
+  const result = existing.map(contact => ({ ...contact }))
+  const named = new Set(incoming.map(contact => norm(contact.name)))
+
+  incoming.forEach((contact, slot) => {
+    const at = result.findIndex(item => norm(item.name) === norm(contact.name))
+
+    if (at >= 0) {
+      Object.assign(result[at], Object.fromEntries(Object.entries(contact).filter(([key, value]) => key !== 'name' && value)))
+    } else if (slot < result.length && !named.has(norm(result[slot].name))) result[slot] = { ...contact }
+    else if (result.length < MAX_EMERGENCY_CONTACTS) result.push({ ...contact })
+  })
 
   return result
 }

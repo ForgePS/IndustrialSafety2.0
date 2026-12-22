@@ -111,6 +111,7 @@ export type ScanTarget =
       divisionId: string | null
     }
   | { type: 'unassigned'; id: string; name: string; locationId: string; locationName: string | null; divisionId: null }
+  | { type: 'sms_signup'; id: string; name: string; locationId: null; divisionId: null }
 
 /** The target fields buildScanActions needs (asset status, or vehicle status and DOT regulation). */
 export const scanMenuTargetInput = (target: ScanTarget) => ({
@@ -352,6 +353,11 @@ export const loadScanTarget = async (qr: ScanQr): Promise<ScanTarget | null> => 
     return data ? { type: 'unassigned', id: data.id, name: qr.name, locationId: data.id, locationName: data.name, divisionId: null } : null
   }
 
+  // The company's emergency text alert sign-up sticker (copied from 1.0): it points at the company itself.
+  if (qr.targetType === 'sms_signup') {
+    return qr.targetId === qr.organizationId ? { type: 'sms_signup', id: qr.organizationId, name: qr.name, locationId: null, divisionId: null } : null
+  }
+
   // Port slice 28b: a safety supply request station (archived stations are gone; inactive ones show but take nothing).
   if (qr.targetType === 'supply_station') {
     const { data } = await supabase
@@ -410,7 +416,7 @@ export const loadScanTarget = async (qr: ScanQr): Promise<ScanTarget | null> => 
   return data ? { type: 'form', id: data.id, name: data.title, status: data.status, currentVersion: data.current_version } : null
 }
 
-const clientIp = async () => {
+export const clientIp = async () => {
   const list = await headers()
 
   return (list.get('x-forwarded-for') || '').split(',')[0].trim() || list.get('x-real-ip') || 'unknown'

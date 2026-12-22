@@ -287,7 +287,10 @@ export const loadPreferences = async (organizationId: string, userId: string) =>
 // Text message consent
 // ---------------------------------------------------------------------------
 
-export type ConsentState = { reason: string | null; action: 'authorized' | 'revoked' | null; method: 'self' | 'admin' | 'carrier_stop' | null; at: string | null; stopped: boolean }
+/** self: signed in Forge. admin: from a signed form. carrier_stop: replied STOP. qr_self: on the sign-up sticker. forge_1x: copied from 1.0. */
+export type ConsentMethod = 'self' | 'admin' | 'carrier_stop' | 'qr_self' | 'forge_1x'
+
+export type ConsentState = { reason: string | null; action: 'authorized' | 'revoked' | null; method: ConsentMethod | null; at: string | null; stopped: boolean }
 
 export type ConsentPerson = {
   id: string
@@ -328,7 +331,7 @@ export type ConsentEntry = {
   id: string
   purpose: SmsPurpose
   action: 'authorized' | 'revoked'
-  method: 'self' | 'admin' | 'carrier_stop'
+  method: ConsentMethod
   phone: string
   version: string | null
   text: string | null
