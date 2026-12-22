@@ -7,6 +7,7 @@ import { Button } from '@repo/ui/components/ui/button'
 import { Input } from '@repo/ui/components/ui/input'
 
 import { approvePermit, closePermit, completePermitWork, issuePermit, recordPermitGasTest, resumePermit, signInEntrant, signOutEntrant } from '@/app/(back)/permits/workflowActions'
+import OnlineOnly from '@/components/field/offline/OnlineOnly'
 
 type Outcome = { error?: string; message?: string; passed?: boolean }
 
@@ -36,7 +37,13 @@ const OutcomeNote = ({ outcome }: { outcome: { tone: 'ok' | 'bad'; text: string 
   ) : null
 
 /** Field slice F4: record a gas test. A failing test on an active permit suspends it (S18's database rule). */
-export const FieldGasTestForm = ({ permitId, limits }: { permitId: string; limits: string }) => {
+export const FieldGasTestForm = (props: { permitId: string; limits: string }) => (
+  <OnlineOnly reason='gas_test'>
+    <GasTestForm {...props} />
+  </OnlineOnly>
+)
+
+const GasTestForm = ({ permitId, limits }: { permitId: string; limits: string }) => {
   const { pending, outcome, run } = useRun()
   const [values, setValues] = useState({ o2: '', lel: '', h2s: '', co: '', instrument: '', testPoint: '' })
   const [bump, setBump] = useState(false)
@@ -109,30 +116,32 @@ export const FieldEntryLog = ({
   const { pending, outcome, run } = useRun()
 
   return (
-    <div className='flex flex-col gap-2' data-testid='field-entry-log'>
-      <ul className='flex flex-col gap-2'>
-        {entrants.map(person => (
-          <li key={person.id} className='border-divider flex min-h-14 items-center gap-3 rounded-lg border p-3' data-entrant={person.name}>
-            <div className='min-w-0 flex-1'>
-              <p className='text-textPrimary font-semibold'>{person.name}</p>
-              <p className={'text-xs ' + (person.inside ? 'font-semibold text-amber-700' : 'text-textSecondary')}>{person.inside ? `Inside since ${person.since}` : 'Outside'}</p>
-            </div>
-            {person.inside ? (
-              canSignOut ? (
-                <Button type='button' variant='outline' className='min-h-11' disabled={pending} onClick={() => run(() => signOutEntrant(permitId, person.id))}>
-                  Sign out
+    <OnlineOnly reason='permit'>
+      <div className='flex flex-col gap-2' data-testid='field-entry-log'>
+        <ul className='flex flex-col gap-2'>
+          {entrants.map(person => (
+            <li key={person.id} className='border-divider flex min-h-14 items-center gap-3 rounded-lg border p-3' data-entrant={person.name}>
+              <div className='min-w-0 flex-1'>
+                <p className='text-textPrimary font-semibold'>{person.name}</p>
+                <p className={'text-xs ' + (person.inside ? 'font-semibold text-amber-700' : 'text-textSecondary')}>{person.inside ? `Inside since ${person.since}` : 'Outside'}</p>
+              </div>
+              {person.inside ? (
+                canSignOut ? (
+                  <Button type='button' variant='outline' className='min-h-11' disabled={pending} onClick={() => run(() => signOutEntrant(permitId, person.id))}>
+                    Sign out
+                  </Button>
+                ) : null
+              ) : canSignIn ? (
+                <Button type='button' className='min-h-11' disabled={pending} onClick={() => run(() => signInEntrant(permitId, person.id))}>
+                  Sign in
                 </Button>
-              ) : null
-            ) : canSignIn ? (
-              <Button type='button' className='min-h-11' disabled={pending} onClick={() => run(() => signInEntrant(permitId, person.id))}>
-                Sign in
-              </Button>
-            ) : null}
-          </li>
-        ))}
-      </ul>
-      <OutcomeNote outcome={outcome} />
-    </div>
+              ) : null}
+            </li>
+          ))}
+        </ul>
+        <OutcomeNote outcome={outcome} />
+      </div>
+    </OnlineOnly>
   )
 }
 
@@ -151,13 +160,15 @@ export const FieldPermitSteps = ({ permitId, steps }: { permitId: string; steps:
   if (!buttons.length) return null
 
   return (
-    <div className='flex flex-col gap-2' data-testid='field-permit-steps'>
-      {buttons.map(button => (
-        <Button key={button.key} type='button' size='lg' variant={button.key === 'close' ? 'outline' : 'default'} className='min-h-12' disabled={pending} onClick={() => run(button.action)} data-permit-step={button.key}>
-          {button.label}
-        </Button>
-      ))}
-      <OutcomeNote outcome={outcome} />
-    </div>
+    <OnlineOnly reason='permit'>
+      <div className='flex flex-col gap-2' data-testid='field-permit-steps'>
+        {buttons.map(button => (
+          <Button key={button.key} type='button' size='lg' variant={button.key === 'close' ? 'outline' : 'default'} className='min-h-12' disabled={pending} onClick={() => run(button.action)} data-permit-step={button.key}>
+            {button.label}
+          </Button>
+        ))}
+        <OutcomeNote outcome={outcome} />
+      </div>
+    </OnlineOnly>
   )
 }

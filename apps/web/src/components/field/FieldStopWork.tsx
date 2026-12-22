@@ -7,12 +7,19 @@ import { TbHandStop } from 'react-icons/tb'
 import { Button } from '@repo/ui/components/ui/button'
 import { Textarea } from '@repo/ui/components/ui/textarea'
 
+import OnlineOnly from '@/components/field/offline/OnlineOnly'
 import { stopJsaWork, stopPermitWork } from '@/app/field/safety-actions'
 
 const ACTIONS = { jsa: stopJsaWork, permit: stopPermitWork }
 
 /** Field slice F4: stop-work. One big button, then the reason, then confirm. */
-const FieldStopWork = ({ kind, id }: { kind: keyof typeof ACTIONS; id: string }) => {
+const FieldStopWork = (props: { kind: keyof typeof ACTIONS; id: string }) => (
+  <OnlineOnly reason='stop_work'>
+    <StopWork {...props} />
+  </OnlineOnly>
+)
+
+const StopWork = ({ kind, id }: { kind: keyof typeof ACTIONS; id: string }) => {
   const router = useRouter()
   const [open, setOpen] = useState(false)
   const [reason, setReason] = useState('')

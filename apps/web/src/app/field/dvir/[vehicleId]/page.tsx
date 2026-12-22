@@ -2,6 +2,7 @@ import type { Metadata } from 'next'
 import { notFound } from 'next/navigation'
 
 import { submitOfficeDvirAction } from '@/app/(back)/fleet/dvirs/actions'
+import OnlineOnly from '@/components/field/offline/OnlineOnly'
 import { FieldNotAllowed, FieldScreenHeader } from '@/components/field/ops/FieldBits'
 import DvirForm from '@/components/fleet/DvirForm'
 import { fieldPage } from '@/lib/forgeField'
@@ -49,15 +50,17 @@ const FieldDvir = async ({ params }: { params: Promise<{ vehicleId: string }> })
           This vehicle is out of service{vehicle.out_of_service_reason ? `: ${vehicle.out_of_service_reason}` : '.'}
         </p>
       ) : null}
-      <DvirForm
-        mode='scan'
-        submit={submitOfficeDvirAction.bind(null, vehicle.id)}
-        vehicle={{ name: vehicleDisplayName(vehicle), number: vehicle.vehicle_number, mileage: vehicle.mileage ?? null }}
-        today={todayIso()}
-        defaultDriverName={identity.name}
-        menuHref='/field/fleet'
-        menuLabel='Back to Fleet'
-      />
+      <OnlineOnly reason='dvir'>
+        <DvirForm
+          mode='scan'
+          submit={submitOfficeDvirAction.bind(null, vehicle.id)}
+          vehicle={{ name: vehicleDisplayName(vehicle), number: vehicle.vehicle_number, mileage: vehicle.mileage ?? null }}
+          today={todayIso()}
+          defaultDriverName={identity.name}
+          menuHref='/field/fleet'
+          menuLabel='Back to Fleet'
+        />
+      </OnlineOnly>
     </div>
   )
 }

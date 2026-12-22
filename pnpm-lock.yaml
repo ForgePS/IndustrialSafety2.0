@@ -96,6 +96,9 @@ importers:
       clsx:
         specifier: ^2.1.1
         version: 2.1.1
+      dexie:
+        specifier: ^4
+        version: 4.4.7
       jose:
         specifier: ^5.9.6
         version: 5.10.0

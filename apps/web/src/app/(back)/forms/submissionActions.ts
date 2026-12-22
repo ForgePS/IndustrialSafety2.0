@@ -8,7 +8,7 @@ import { createServiceRoleClient } from '@repo/supabase/server'
 import { writeForgeAudit } from '@/lib/forgeAudit'
 import { auditAutoSignature, withAutoSignature } from '@/lib/forgeFormAutoSign'
 import { getEffectiveTenantAccess } from '@/lib/forgeEffectiveAccess'
-import { formSubmissionActivity, loadFormSubmission, loadLatestTemplateVersion } from '@/lib/forgeFormAccess'
+import { formSubmissionActivity, loadFillableTemplateVersion, loadFormSubmission } from '@/lib/forgeFormAccess'
 import { submissionCompletesAssignment } from '@/lib/forgeFormAssignmentRules'
 import { completeFormAssignment, loadOwnOpenAssignment } from '@/lib/forgeFormAssignments'
 import { notifyFormPendingSignature } from '@/lib/forgeFormNotify'
@@ -47,6 +47,12 @@ export type SaveFormSubmissionInput = {
 
   /** Fill a new submission against this open assignment of the signed-in user (forms assigned to people). */
   assignmentId?: string | null
+
+  /**
+   * The published version a new submission was filled on. A form filled offline (field slice F7) may arrive after a
+   * newer version was published; it is saved on the version the person saw, for up to SUPERSEDED_VERSION_DAYS.
+   */
+  templateVersionId?: string
 
   /** Update this submission. */
   submissionId?: string
@@ -289,8 +295,9 @@ export const saveFormSubmission = async (request: SaveFormSubmissionInput): Prom
       if (!assignment) return { ok: false, error: 'This form is no longer assigned to you. It may have been completed or cancelled.' }
     }
 
-    const version = await loadLatestTemplateVersion({ organizationId, templateId: template.id })
+    const version = await loadFillableTemplateVersion({ organizationId, templateId: template.id, versionId: input.templateVersionId })
 
+    if (version === 'superseded') return { ok: false, error: 'This form was updated after you filled it out. Open it, check your answers against the new version, and send it again.' }
     if (!version) return { ok: false, error: 'This form has not been published yet.' }
 
     templateId = template.id

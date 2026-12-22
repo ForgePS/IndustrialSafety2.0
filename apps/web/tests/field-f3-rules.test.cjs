@@ -89,7 +89,8 @@ test('local date-times and the photo window', () => {
   const now = new Date('2026-12-18T12:00:00Z')
 
   assert.equal(rules.withinReportPhotoWindow('2026-12-18T11:30:00Z', now), true)
-  assert.equal(rules.withinReportPhotoWindow('2026-12-18T10:30:00Z', now), false)
+  assert.equal(rules.withinReportPhotoWindow('2026-12-17T12:30:00Z', now), true, 'photos taken offline may follow for a day (F7a)')
+  assert.equal(rules.withinReportPhotoWindow('2026-12-17T11:30:00Z', now), false)
   assert.equal(rules.withinReportPhotoWindow(null, now), false)
   assert.equal(rules.withinReportPhotoWindow('not a date', now), false)
 })

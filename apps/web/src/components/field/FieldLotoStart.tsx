@@ -5,13 +5,22 @@ import { useState } from 'react'
 import { TbLock } from 'react-icons/tb'
 import { Button } from '@repo/ui/components/ui/button'
 
+import OnlineOnly from '@/components/field/offline/OnlineOnly'
 import LotoIssueLockoutForm, { type LockHolderOption } from '@/app/(back)/loto/LotoIssueLockoutForm'
 
 /**
  * Field slice F4: start a lockout on this procedure. The S4 issue form, opening the Field lockout runner afterwards.
  * The S4 database function enforces the rules (approved procedure, one open lockout, holders, training).
  */
-const FieldLotoStart = ({ procedureId, personnel, trainingRequired, reviewOverdue }: { procedureId: string; personnel: LockHolderOption[]; trainingRequired: string | null; reviewOverdue: boolean }) => {
+type Props = { procedureId: string; personnel: LockHolderOption[]; trainingRequired: string | null; reviewOverdue: boolean }
+
+const FieldLotoStart = (props: Props) => (
+  <OnlineOnly reason='loto'>
+    <LotoStart {...props} />
+  </OnlineOnly>
+)
+
+const LotoStart = ({ procedureId, personnel, trainingRequired, reviewOverdue }: Props) => {
   const [open, setOpen] = useState(false)
 
   if (!open) {

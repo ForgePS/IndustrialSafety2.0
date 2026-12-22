@@ -1,6 +1,6 @@
 'use client'
 
-import { useCallback, useRef, useState } from 'react'
+import { useCallback, useRef, useState, type ReactNode } from 'react'
 
 import { Button } from '@repo/ui/components/ui/button'
 import { Input } from '@repo/ui/components/ui/input'
@@ -34,8 +34,17 @@ export type FormRendererProps = {
   /** The submission photos are attached to (a reserved id for a new form). Without it, photo fields cannot upload. */
   photoSubmissionId?: string | null
 
+  /** Where photos go instead of straight to the server (the Field app keeps them on the phone first, slice F7a). */
+  photoStore?: FormPhotoStore
+
   /** Prefilled signer name for 'any' signatures. */
   defaultSignerName?: string
+}
+
+export type FormPhotoStore = {
+  add: (file: File) => Promise<{ id: string } | { error: string }>
+  remove: (id: string) => void
+  show: (photo: { id: string; alt: string; serverPath: string; className: string }) => ReactNode
 }
 
 const fieldDomId = (id: string) => `form-field-${id}`
@@ -122,12 +131,14 @@ const PhotoInput = ({
   field,
   value,
   onChange,
-  submissionId
+  submissionId,
+  store
 }: {
   field: FormField
   value: unknown
   onChange: (ids: string[]) => void
   submissionId: string | null | undefined
+  store?: FormPhotoStore
 }) => {
   const ids = Array.isArray(value) ? value.map(String) : []
   const [busy, setBusy] = useState(false)
@@ -148,6 +159,18 @@ const PhotoInput = ({
     const added: string[] = []
 
     for (const file of chosen) {
+      if (store) {
+        const kept = await store.add(file)
+
+        if ('error' in kept) {
+          setError(kept.error)
+          break
+        }
+
+        added.push(kept.id)
+        continue
+      }
+
       const body = new FormData()
 
       body.set('submissionId', submissionId)
@@ -174,9 +197,21 @@ const PhotoInput = ({
         <div className='flex flex-wrap gap-3'>
           {ids.map(id => (
             <div key={id} className='flex flex-col items-start gap-1' data-form-photo={id}>
-              {/* eslint-disable-next-line @next/next/no-img-element */}
-              <img src={appPath(formPhotoUrl(id))} alt={`${field.label} photo`} className='h-24 w-24 rounded border object-cover' />
-              <Button type='button' size='sm' variant='outline' onClick={() => onChange(ids.filter(item => item !== id))}>
+              {store ? (
+                store.show({ id, alt: `${field.label} photo`, serverPath: formPhotoUrl(id), className: 'h-24 w-24 rounded border object-cover' })
+              ) : (
+                // eslint-disable-next-line @next/next/no-img-element
+                <img src={appPath(formPhotoUrl(id))} alt={`${field.label} photo`} className='h-24 w-24 rounded border object-cover' />
+              )}
+              <Button
+                type='button'
+                size='sm'
+                variant='outline'
+                onClick={() => {
+                  store?.remove(id)
+                  onChange(ids.filter(item => item !== id))
+                }}
+              >
                 Remove
               </Button>
             </div>
@@ -246,7 +281,7 @@ const ReadOnlyValue = ({ field, answers }: { field: FormField; answers: Record<s
   )
 }
 
-const FormRenderer = ({ schema, answers, onChange, errors = {}, readOnly = false, photoSubmissionId, defaultSignerName = '' }: FormRendererProps) => {
+const FormRenderer = ({ schema, answers, onChange, errors = {}, readOnly = false, photoSubmissionId, photoStore, defaultSignerName = '' }: FormRendererProps) => {
   const answersRef = useRef(answers)
 
   answersRef.current = answers
@@ -325,7 +360,7 @@ const FormRenderer = ({ schema, answers, onChange, errors = {}, readOnly = false
             control = <SignatureInput field={field} value={value} onChange={signatureSetter(field.id)} defaultSignerName={defaultSignerName} />
           }
         } else if (field.type === 'photo') {
-          control = <PhotoInput field={field} value={value} onChange={ids => set(field.id, ids)} submissionId={photoSubmissionId} />
+          control = <PhotoInput field={field} value={value} onChange={ids => set(field.id, ids)} submissionId={photoSubmissionId} store={photoStore} />
         } else if (field.type === 'yesno') {
           const notesId = yesNoNotesFieldId(field.id)
 

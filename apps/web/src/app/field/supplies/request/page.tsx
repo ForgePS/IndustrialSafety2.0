@@ -2,6 +2,7 @@ import type { Metadata } from 'next'
 
 import { submitMyRequest } from '@/app/(back)/supplies/requestActions'
 import { FieldNotAllowed, FieldScreenHeader } from '@/components/field/ops/FieldBits'
+import OnlineOnly from '@/components/field/offline/OnlineOnly'
 import { RequestForm } from '@/components/supplies/RequestForm'
 import { fieldPlace } from '@/lib/forgeFieldOpsRules'
 import { fieldPage } from '@/lib/forgeField'
@@ -31,17 +32,19 @@ const FieldSupplyRequest = async () => {
   return (
     <div className='flex flex-col gap-4'>
       <FieldScreenHeader title='Request supplies' back={{ href: '/field/supplies', label: 'Safety supplies' }} description='The safety team reviews your request and lets you know when it is ready.' />
-      <RequestForm
-        mode='self'
-        rooms={rooms}
-        itemsByRoom={offered}
-        stockDisplay='availability'
-        station={null}
-        forName={who.personnel.name}
-        initialRoomId={homeRooms.length === 1 ? homeRooms[0].id : undefined}
-        submit={submitMyRequest}
-        doneHref='/field/supplies?requested='
-      />
+      <OnlineOnly reason='supplies'>
+        <RequestForm
+          mode='self'
+          rooms={rooms}
+          itemsByRoom={offered}
+          stockDisplay='availability'
+          station={null}
+          forName={who.personnel.name}
+          initialRoomId={homeRooms.length === 1 ? homeRooms[0].id : undefined}
+          submit={submitMyRequest}
+          doneHref='/field/supplies?requested='
+        />
+      </OnlineOnly>
     </div>
   )
 }

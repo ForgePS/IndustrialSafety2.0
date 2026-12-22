@@ -185,8 +185,13 @@ const audit = async ({
 }
 
 export const createObservationAction = async (
-  values: ObservationFormValues
+  values: ObservationFormValues,
+  recordId?: string
 ): Promise<ObservationActionResult> => {
+  if (recordId !== undefined && !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(recordId)) {
+    return { error: 'Unable to file the report.' }
+  }
+
   const context = await requireTenantPermission('observations.create')
   const organizationId = context.activeOrganization.id
   const validation = await validateObservationForm({ organizationId, values })
@@ -269,6 +274,7 @@ export const createObservationAction = async (
   const result = await createObservation({
     organizationId,
     userId: context.user.id,
+    ...(recordId ? { id: recordId } : {}),
     input: {
       title,
       description,

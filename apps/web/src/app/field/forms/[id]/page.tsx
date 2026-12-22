@@ -96,6 +96,8 @@ const FieldFillForm = async ({ params, searchParams }: { params: Promise<{ id: s
         organizationId={organizationId}
         userId={userId}
         templateId={template.id}
+        templateVersionId={version.id}
+        title={version.title || template.title}
         submissionId={randomUUID()}
         isNew
         schema={version.schema}

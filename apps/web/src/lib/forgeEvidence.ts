@@ -104,7 +104,8 @@ export const createEvidenceMetadata = async ({
   uploadedBy,
   evidenceType = 'other',
   description = null,
-  authorizedResource = null
+  authorizedResource = null,
+  id
 }: {
   organizationId: string
   resourceType: ForgeResourceType | string
@@ -118,6 +119,8 @@ export const createEvidenceMetadata = async ({
   description?: string | null
   /** When the caller already authorized via requireForgeResource*, pass the resolved resource. */
   authorizedResource?: ResolvedForgeResource | null
+  /** The new row's id, when the caller chose one (field slice F7: a photo sent again is not stored twice). */
+  id?: string
 }) => {
   if (!isForgeResourceType(resourceType)) return { error: 'Unsupported resource type.' }
   if (!ALLOWED_MIME.has(contentType)) {
@@ -154,6 +157,7 @@ export const createEvidenceMetadata = async ({
   const { data, error } = await supabase
     .from('forge_record_evidence')
     .insert({
+      ...(id ? { id } : {}),
       organization_id: organizationId,
       resource_type: resourceType,
       resource_id: resourceId,

@@ -2,14 +2,24 @@
 
 import { useEffect, useRef, useState, useTransition } from 'react'
 
+import Link from 'next/link'
 import { useRouter } from 'next/navigation'
 
 import { saveFormSubmission } from '@/app/(back)/forms/submissionActions'
-import FormRenderer from '@/components/forms/FormRenderer'
+import OfflineFormPhoto from '@/components/field/offline/OfflineFormPhoto'
+import QueuedNotice from '@/components/field/offline/QueuedNotice'
+import FormRenderer, { type FormPhotoStore } from '@/components/forms/FormRenderer'
+import { discard, flush, newId, photoItem, submitWork, unsentItems } from '@/lib/fieldOffline/client'
+import { scopeKey } from '@/lib/fieldOffline/rules'
+import { appPath } from '@/lib/appPath'
 import { buildFieldFormSave, fieldSubmissionPath, hasAnswers, localDraftKey, readLocalDraft } from '@/lib/forgeFieldFormsRules'
 import type { FormSchema } from '@/lib/forgeFormRules'
 
 type Option = { id: string; label: string }
+
+const PHOTO_TYPES = ['image/jpeg', 'image/png', 'image/webp']
+const MAX_PHOTO_BYTES = 10 * 1024 * 1024
+const DRAFT_OFFLINE = 'Saving a draft to finish on another device needs a connection. Your answers are kept on this phone, and Submit works without one.'
 
 const timeOf = (iso: string) => new Date(iso).toLocaleString('en-US', { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })
 
@@ -27,13 +37,16 @@ const storage = () => {
  *
  * - **Kept on the phone:** every change is written to local storage, per company, person and form. Reopening the form
  *   brings the answers back until they're saved; a saved draft newer than the phone's copy wins.
- * - **One save request:** each save is `buildFieldFormSave`'s plain object with the submission id chosen here, so F7
- *   can queue it.
+ * - **One save request:** each save is `buildFieldFormSave`'s plain object with the submission id chosen here. Submit
+ *   goes through the offline queue (F7a), so it is on the phone before it is sent and arrives once; photos go the same
+ *   way as they are added. Save draft is for finishing on another device, so it needs a connection.
  */
 const FieldFormFiller = ({
   organizationId,
   userId,
   templateId,
+  templateVersionId = null,
+  title,
   submissionId: initialSubmissionId,
   isNew,
   schema,
@@ -50,6 +63,10 @@ const FieldFormFiller = ({
   organizationId: string
   userId: string
   templateId: string | null
+
+  /** The version on screen, for a new submission: a queued form is checked against it even if a newer one is published. */
+  templateVersionId?: string | null
+  title: string
   submissionId: string
   isNew: boolean
   schema: FormSchema
@@ -72,7 +89,10 @@ const FieldFormFiller = ({
   const [formError, setFormError] = useState<string | null>(null)
   const [restoredAt, setRestoredAt] = useState<string | null>(null)
   const [keptAt, setKeptAt] = useState<string | null>(null)
+  const [queuedId, setQueuedId] = useState<string | null>(null)
   const [pending, startTransition] = useTransition()
+  const person = { organizationId, userId }
+  const group = `form:${submissionId}`
 
   // True once the phone's copy has been checked (and the page is interactive).
   const [ready, setReady] = useState(false)
@@ -149,44 +169,116 @@ const FieldFormFiller = ({
     change(setAnswers)(next)
   }
 
-  const startOver = () => {
+  const startOver = async () => {
     storage()?.removeItem(key)
+
+    // Photos of these answers that haven't been sent have nothing to belong to.
+    await discard(scopeKey(person), item => item.group === group && item.kind === 'photo').catch(() => {})
     window.location.reload()
   }
 
-  const save = (mode: 'draft' | 'submit') =>
+  const here = () => window.location.pathname.slice(appPath('').length) + window.location.search
+
+  const photoStore: FormPhotoStore = {
+    add: async file => {
+      if (!PHOTO_TYPES.includes(file.type)) return { error: 'Photos must be JPEG, PNG or WebP.' }
+      if (file.size > MAX_PHOTO_BYTES) return { error: 'Each photo must be under 10 MB.' }
+
+      const id = newId()
+      const outcome = await submitWork(person, [await photoItem(file, { id, group, href: here(), target: 'form_submission', targetId: submissionId })])
+
+      if (outcome.status === 'failed') return { error: outcome.error }
+      if (outcome.status !== 'rejected') return { id }
+
+      await discard(scopeKey(person), item => item.id === id).catch(() => {})
+
+      return { error: outcome.error }
+    },
+    remove: id => void discard(scopeKey(person), item => item.id === id).catch(() => {}),
+    show: photo => <OfflineFormPhoto {...photo} />
+  }
+
+  const refuse = (error: string, fieldErrors: Array<{ fieldId: string; message: string }> = []) => {
+    const map: Record<string, string> = {}
+
+    for (const item of fieldErrors) if (!map[item.fieldId]) map[item.fieldId] = item.message
+
+    setErrors(map)
+    setFormError(error)
+
+    const first = Object.keys(map)[0]
+
+    if (first) document.getElementById(`form-field-${first}`)?.scrollIntoView({ behavior: 'smooth', block: 'center' })
+  }
+
+  const finished = (id?: string) => {
+    setErrors({})
+    dirty.current = false
+    storage()?.removeItem(key)
+    if (id) storage()?.removeItem(localDraftKey({ organizationId, userId, submissionId: id }))
+  }
+
+  const build = (mode: 'draft' | 'submit') => buildFieldFormSave({ isNew, templateId, templateVersionId, submissionId, assignmentId, rowVersion, answers, locationId, divisionId, mode })
+
+  const submit = () =>
     startTransition(async () => {
       setFormError(null)
 
-      const result = await saveFormSubmission(
-        buildFieldFormSave({ isNew, templateId, submissionId, assignmentId, rowVersion, answers, locationId, divisionId, mode })
-      )
+      // An earlier try that was refused: this replaces it.
+      await discard(scopeKey(person), item => item.group === group && item.kind === 'form.submit' && item.state === 'rejected').catch(() => {})
 
-      if (!result.ok) {
-        const map: Record<string, string> = {}
+      const outcome = await submitWork(person, [{ kind: 'form.submit', group, label: title, href: here(), payload: build('submit') }])
 
-        for (const item of result.fieldErrors || []) if (!map[item.fieldId]) map[item.fieldId] = item.message
+      if (outcome.status === 'failed') return refuse(outcome.error)
 
-        setErrors(map)
-        setFormError(result.error)
+      if (outcome.status === 'rejected') {
+        // Still on screen, and kept as a draft on this phone: the queue has nothing to hold.
+        await discard(scopeKey(person), item => item.id === outcome.id).catch(() => {})
 
-        const first = Object.keys(map)[0]
-
-        if (first) document.getElementById(`form-field-${first}`)?.scrollIntoView({ behavior: 'smooth', block: 'center' })
-
-        return
+        return refuse(outcome.error, outcome.detail?.fieldErrors)
       }
 
-      setErrors({})
-      dirty.current = false
-      storage()?.removeItem(key)
-      storage()?.removeItem(localDraftKey({ organizationId, userId, submissionId: result.id }))
-
-      const target = fieldSubmissionPath(result.id) + (result.status === 'draft' ? '?saved=1' : '?sent=1')
-
-      if (isNew || result.status !== 'draft') router.replace(target)
-      else router.refresh()
+      finished(submissionId)
+      if (outcome.status === 'queued') setQueuedId(outcome.id)
+      else router.replace(fieldSubmissionPath(submissionId) + '?sent=1')
+      window.scrollTo({ top: 0 })
     })
+
+  const saveDraft = () =>
+    startTransition(async () => {
+      setFormError(null)
+
+      try {
+        // The draft names its photos, so they go first.
+        await flush(scopeKey(person)).catch(() => {})
+        if ((await unsentItems(person).catch(() => [])).some(item => item.group === group)) return refuse(DRAFT_OFFLINE)
+
+        const result = await saveFormSubmission(build('draft'))
+
+        if (!result.ok) return refuse(result.error, result.fieldErrors)
+
+        finished(result.id)
+        if (isNew) router.replace(fieldSubmissionPath(result.id) + '?saved=1')
+        else router.refresh()
+      } catch {
+        refuse(DRAFT_OFFLINE)
+      }
+    })
+
+  if (queuedId) {
+    return (
+      <QueuedNotice
+        person={person}
+        id={queuedId}
+        what={`“${title}”`}
+        sent={
+          <Link href={fieldSubmissionPath(submissionId)} className='text-primary min-h-11 py-2 font-semibold'>
+            Open it
+          </Link>
+        }
+      />
+    )
+  }
 
   const select = 'border-input bg-background h-12 w-full rounded-md border px-3 text-base'
 
@@ -195,7 +287,7 @@ const FieldFormFiller = ({
       {restoredAt ? (
         <div role='status' className='flex flex-wrap items-center gap-2 rounded-lg border border-amber-300 bg-amber-50 p-3 text-sm text-amber-900' data-testid='field-form-restored'>
           <span className='flex-1'>Restored the answers you hadn&apos;t saved ({timeOf(restoredAt)}).</span>
-          <button type='button' onClick={startOver} className='min-h-11 font-semibold underline'>
+          <button type='button' onClick={() => void startOver()} className='min-h-11 font-semibold underline'>
             Start over
           </button>
         </div>
@@ -235,7 +327,7 @@ const FieldFormFiller = ({
       <div className='bg-backgroundPaper border-divider rounded-lg border p-4 [&_input]:min-h-11 [&_input]:text-base [&_select]:min-h-11 [&_textarea]:text-base'>
         {/* Mounted once the phone's copy is applied, so the renderer starts from the restored answers. */}
         {ready ? (
-          <FormRenderer schema={schema} answers={answers} onChange={changeAnswers} errors={errors} photoSubmissionId={submissionId} defaultSignerName={defaultSignerName} />
+          <FormRenderer schema={schema} answers={answers} onChange={changeAnswers} errors={errors} photoSubmissionId={submissionId} photoStore={photoStore} defaultSignerName={defaultSignerName} />
         ) : (
           <p className='text-textSecondary py-6 text-center text-sm'>Loading the form…</p>
         )}
@@ -248,13 +340,13 @@ const FieldFormFiller = ({
       ) : null}
 
       <div className='flex flex-col gap-2 sm:flex-row-reverse'>
-        <button type='button' disabled={pending} onClick={() => save('submit')} className='bg-primary min-h-12 flex-1 rounded-lg px-4 text-lg font-bold text-white disabled:opacity-60'>
+        <button type='button' disabled={pending} onClick={submit} className='bg-primary min-h-12 flex-1 rounded-lg px-4 text-lg font-bold text-white disabled:opacity-60'>
           {pending ? 'Sending…' : 'Submit'}
         </button>
         <button
           type='button'
           disabled={pending}
-          onClick={() => save('draft')}
+          onClick={saveDraft}
           className='border-divider bg-backgroundPaper text-textPrimary min-h-12 flex-1 rounded-lg border px-4 font-semibold disabled:opacity-60'
         >
           Save draft

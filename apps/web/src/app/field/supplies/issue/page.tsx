@@ -2,6 +2,7 @@ import type { Metadata } from 'next'
 
 import { stockFormData } from '@/app/(back)/supplies/formData'
 import { FieldNotAllowed, FieldScreenHeader } from '@/components/field/ops/FieldBits'
+import OnlineOnly from '@/components/field/offline/OnlineOnly'
 import { IssueForm } from '@/components/supplies/StockForms'
 import { fieldPlace } from '@/lib/forgeFieldOpsRules'
 import { fieldPage } from '@/lib/forgeField'
@@ -34,15 +35,17 @@ const FieldSupplyIssue = async () => {
   return (
     <div className='flex flex-col gap-4'>
       <FieldScreenHeader title='Issue supplies' back={{ href: '/field/supplies', label: 'Safety supplies' }} description='The person receiving them signs. PPE they keep stays assigned to them until it is returned.' />
-      <IssueForm
-        data={data}
-        people={people.map(person => ({ id: person.id, name: person.name, employee_number: person.employee_number, department_id: person.department_id }))}
-        departments={departments}
-        requireSignature={settings.require_signature}
-        canOverride={settings.allow_training_override && Boolean(who.rights.manage)}
-        initialRoomId={roomsHere.length === 1 ? roomsHere[0].id : undefined}
-        doneHref='/field/supplies?issued='
-      />
+      <OnlineOnly reason='supplies'>
+        <IssueForm
+          data={data}
+          people={people.map(person => ({ id: person.id, name: person.name, employee_number: person.employee_number, department_id: person.department_id }))}
+          departments={departments}
+          requireSignature={settings.require_signature}
+          canOverride={settings.allow_training_override && Boolean(who.rights.manage)}
+          initialRoomId={roomsHere.length === 1 ? roomsHere[0].id : undefined}
+          doneHref='/field/supplies?issued='
+        />
+      </OnlineOnly>
     </div>
   )
 }

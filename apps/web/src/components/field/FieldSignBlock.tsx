@@ -7,6 +7,7 @@ import { TbSignature } from 'react-icons/tb'
 import { Button } from '@repo/ui/components/ui/button'
 
 import SignaturePad from '@/components/common/SignaturePad'
+import OnlineOnly from '@/components/field/offline/OnlineOnly'
 import { signJsaRun, signLotoProcedure, signPermit } from '@/app/field/safety-actions'
 
 const ACTIONS = { loto: signLotoProcedure, jsa: signJsaRun, permit: signPermit }
@@ -15,7 +16,15 @@ const ACTIONS = { loto: signLotoProcedure, jsa: signJsaRun, permit: signPermit }
  * Field slice F4: sign a record with a drawn signature. The statement says what signing means; the pad is the app's
  * shared SignaturePad (components/common), and the image is kept with the acknowledgment as evidence.
  */
-const FieldSignBlock = ({ kind, id, statement, buttonLabel = 'Sign' }: { kind: keyof typeof ACTIONS; id: string; statement: string; buttonLabel?: string }) => {
+type Props = { kind: keyof typeof ACTIONS; id: string; statement: string; buttonLabel?: string }
+
+const FieldSignBlock = (props: Props) => (
+  <OnlineOnly reason='sign'>
+    <SignBlock {...props} />
+  </OnlineOnly>
+)
+
+const SignBlock = ({ kind, id, statement, buttonLabel = 'Sign' }: Props) => {
   const router = useRouter()
   const [signature, setSignature] = useState<string | null>(null)
   const [pending, startTransition] = useTransition()
