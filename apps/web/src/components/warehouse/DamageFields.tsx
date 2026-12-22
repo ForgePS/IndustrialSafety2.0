@@ -50,7 +50,11 @@ export const uploadRackPhoto = async (uploadUrl: string, file: File) => {
   const body = new FormData()
 
   body.append('file', file)
-  const response = await fetch(uploadUrl, { method: 'POST', body })
+
+  const response = await fetch(uploadUrl, { method: 'POST', body }).catch(() => {
+    throw new Error('No connection. The photo was not sent; try again when you have a signal.')
+  })
+
   const json = await response.json().catch(() => ({}))
 
   if (!response.ok || !json.path) throw new Error(json.error || 'Unable to upload the photo.')

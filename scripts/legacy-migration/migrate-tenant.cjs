@@ -60,7 +60,7 @@ const MODULES = ['structure', 'users', 'personnel', 'incidents', 'osha', 'correc
  * corrective actions and form answers) to corrective_actions and forms, certificates (on training records) and
  * training_people (people 1.0 knows only from training records, added to 2.0 as inactive personnel) to training.
  */
-const COUNTED = [...MODULES, 'files', 'photos', 'certificates', 'training_people']
+const COUNTED = [...MODULES, 'files', 'photos', 'certificates', 'training_people', 'text_consents']
 
 /** 1.0's document storage, which 2.0 keeps: files are recorded in 2.0 where 1.0 stored them (see storage.ts). */
 const LEGACY_DOCUMENTS_BUCKET = 'forge-1x-documents'
@@ -223,6 +223,10 @@ const loadSource = (db, tenantId) => {
     positions: db.rows(`select * from industrial_positions where tenant_id = ${t} order by created_at, id`),
     employmentTypes: db.rows(`select id, name from industrial_employment_types where tenant_id = ${t}`),
     personnel: db.rows(`select * from industrial_personnel where tenant_id = ${t} order by created_at, id`),
+    // Signed emergency text consents, when this 1.0 keeps them.
+    smsConsents: db.rows("select to_regclass('public.industrial_personnel_sms_consents') is not null as ok")[0]?.ok
+      ? db.rows(`select * from industrial_personnel_sms_consents where tenant_id = ${t} order by created_at, id`)
+      : [],
     incidents,
     // The stored files above (1.0 serves only those that belong to the company).
     documents: [...new Map(documents.map(row => [row.id, row])).values()],
@@ -600,6 +604,7 @@ const loadTarget = (db, organizationId) => {
     oshaCopies: db.rows(`select id, recordability, case_outcome, is_privacy_case, days_away, restricted_days from forge_osha_cases where organization_id = ${o}`),
     caseNumbers: db.rows(`select location_id, calendar_year, case_number from forge_osha_cases where organization_id = ${o}`),
     caseSequences: db.rows(`select location_id, case_year, next_value from forge_osha_case_sequences where organization_id = ${o}`),
+    smsConsents: db.rows(`select personnel_id, action, method, phone, created_at from forge_sms_consents where organization_id = ${o} order by seq`),
     capaNumbers: db.rows(`select action_number from forge_corrective_actions where organization_id = ${o}`).map(row => row.action_number),
     // Forms already brought in, by this tool or by 2.0's own import (Forms → Import from 1.0): both mark them forge_1x.
     importedForms: db.rows(`select id, source_id from forge_form_templates where organization_id = ${o} and source_system = 'forge_1x' and source_id is not null`),
@@ -1072,6 +1077,54 @@ const buildPlan = ({ source, target, mapping, runId, operator, today }) => {
 
   for (const { id, personnelId } of departmentContacts) {
     if (personnelIds.get(personnelId)) sql.push(`update public.forge_departments set contact_personnel_id = ${lit(personnelIds.get(personnelId))} where id = ${lit(id)};`)
+  }
+
+  // ---- emergency text consents ----------------------------------------------------------------------------------
+  // So 2.0 texts the people 1.0 texts: their signed 1.0 records, then their 1.0 state where it differs (see
+  // planSmsConsents). Only for people copied to 2.0.
+  const smsSource = new Map()
+  const smsTarget = new Map()
+
+  for (const row of source.smsConsents) {
+    counts.text_consents.source += 1
+    if (existing('industrial_personnel_sms_consents', row.id, 'forge_sms_consents')) counts.text_consents.copied += 1
+    else smsSource.set(String(row.personnel_id), [...(smsSource.get(String(row.personnel_id)) || []), row])
+  }
+
+  for (const row of target.smsConsents) smsTarget.set(row.personnel_id, [...(smsTarget.get(row.personnel_id) || []), row])
+
+  let smsAny = false
+
+  for (const person of source.personnel) {
+    const personnelId = personnelIds.get(person.id)
+    const waiting = smsSource.get(String(person.id)) || []
+
+    if (!personnelId) {
+      for (const row of waiting) {
+        problem('text_consents', 'industrial_personnel_sms_consents', row.id, 'Their 1.0 personnel record isn\'t copied, so this text consent isn\'t either.')
+        counts.text_consents.skipped += 1
+      }
+      continue
+    }
+
+    const { copies, notes } = map.planSmsConsents(person, waiting, smsTarget.get(personnelId) || [])
+
+    for (const note of notes) problem('text_consents', 'industrial_personnel', person.id, note)
+    counts.text_consents.skipped += waiting.length - copies.filter(copy => copy.sourceTable === 'industrial_personnel_sms_consents').length
+
+    for (const { sourceTable, sourceId, consent } of copies) {
+      if (existing(sourceTable, sourceId, 'forge_sms_consents')) continue
+
+      const id = crypto.randomUUID()
+      const actor = consent.actor_user_id && UUID.test(consent.actor_user_id) ? userTarget.get(consent.actor_user_id) : null
+
+      if (!smsAny) sql.push("select set_config('forge.msg_workflow', 'on', true);")
+      smsAny = true
+      sql.push(insert('public.forge_sms_consents', { id, organization_id: org, personnel_id: personnelId, purpose: 'emergency', ...consent, actor_user_id: actor ? raw(actor) : null }))
+      link(sourceTable, sourceTable === 'industrial_personnel_sms_consents' ? waiting.find(row => String(row.id) === sourceId) : { id: sourceId }, 'forge_sms_consents', id, { untimed: true })
+      counts.text_consents.toCopy += 1
+      if (sourceTable === 'industrial_personnel_sms_state') counts.text_consents.source += 1
+    }
   }
 
   // ---- incidents -------------------------------------------------------------------------------------------------
@@ -4114,7 +4167,11 @@ const buildPlan = ({ source, target, mapping, runId, operator, today }) => {
     let accessMode = map.scanAccessMode(row.access_mode)
     let stationNotes = []
 
-    if (pointsAt.type === map.SUPPLY_STATION_TARGET) {
+    if (map.scanTargetKey(pointsAt.type) === map.SMS_SIGNUP_TARGET) {
+      // The company's emergency text sign-up sticker: 2.0's sign-up page, for anyone who scans it, as in 1.0.
+      place = { type: 'sms_signup', id: org }
+      accessMode = 'employee_number'
+    } else if (pointsAt.type === map.SUPPLY_STATION_TARGET) {
       // A safety supply request station: in 1.0 the QR is the station. 2.0's station is its own record (at a supply
       // room), and its QR points at it. The sticker opens the request form, as 1.0's does.
       const made = existing('qr_links', row.id, 'forge_supply_stations')
@@ -5860,6 +5917,7 @@ const TARGET_TABLES = {
   forge_training_completion_files: 'public.forge_training_completion_files',
   forge_assets: 'public.forge_assets',
   forge_qr_codes: 'public.forge_qr_codes',
+  forge_sms_consents: 'public.forge_sms_consents',
   forge_asset_status_history: 'public.forge_asset_status_history',
   forge_qr_issue_reports: 'public.forge_qr_issue_reports',
   forge_personnel_disciplinary_actions: 'public.forge_personnel_disciplinary_actions',
@@ -5886,6 +5944,7 @@ const TARGET_TABLES = {
 }
 
 const MODULE_OF = { industrial_sites: 'structure', industrial_departments: 'structure', industrial_positions: 'structure', users: 'users', industrial_personnel: 'personnel', industrial_incidents: 'incidents', industrial_osha_cases: 'osha', osha_form300a: 'osha', forge_documents: 'files', industrial_corrective_actions: 'corrective_actions', industrial_form_definitions: 'forms', industrial_form_submissions: 'forms', inline_photos: 'photos', training_course_name: 'training', training_employee_number: 'training_people', industrial_personnel_disciplinary_actions: 'discipline', ...Object.fromEntries(Object.values(SUPPLY_SOURCE).map(table => [table, 'supplies'])), ...Object.fromEntries(Object.values(TRAINING_SOURCE).map(table => [table, 'training'])), ...Object.fromEntries(Object.values(SCAN_SOURCE).map(table => [table, 'scan'])), qr_issue_reports: 'scan', industrial_equipment: 'equipment', industrial_equipment_document_links: 'equipment', ...Object.fromEntries([...Object.values(LOTO_SOURCE), ...LOTO_COUNTED, 'loto_equipment'].map(table => [table, 'loto'])), ...Object.fromEntries(Object.values(SANITATION_SOURCE).map(table => [table, 'sanitation'])), ...Object.fromEntries(Object.values(CALENDAR_SOURCE).map(table => [table, 'calendar'])), ...Object.fromEntries(Object.values(WORKERS_COMP_SOURCE).map(table => [table, 'workers_comp'])) }
+const MODULE_OF = { industrial_personnel_sms_consents: 'text_consents', industrial_personnel_sms_state: 'text_consents', industrial_sites: 'structure', industrial_departments: 'structure', industrial_positions: 'structure', users: 'users', industrial_personnel: 'personnel', industrial_incidents: 'incidents', industrial_osha_cases: 'osha', osha_form300a: 'osha', forge_documents: 'files', industrial_corrective_actions: 'corrective_actions', industrial_form_definitions: 'forms', industrial_form_submissions: 'forms', inline_photos: 'photos', training_course_name: 'training', training_employee_number: 'training_people', industrial_personnel_disciplinary_actions: 'discipline', ...Object.fromEntries(Object.values(SUPPLY_SOURCE).map(table => [table, 'supplies'])), ...Object.fromEntries(Object.values(TRAINING_SOURCE).map(table => [table, 'training'])), ...Object.fromEntries(Object.values(SCAN_SOURCE).map(table => [table, 'scan'])), qr_issue_reports: 'scan', industrial_equipment: 'equipment', industrial_equipment_document_links: 'equipment', ...Object.fromEntries([...Object.values(LOTO_SOURCE), ...LOTO_COUNTED, 'loto_equipment'].map(table => [table, 'loto'])), ...Object.fromEntries(Object.values(SANITATION_SOURCE).map(table => [table, 'sanitation'])) }
 
 /**
  * Things only the company can decide, which block switching a module until they're decided (problems marked

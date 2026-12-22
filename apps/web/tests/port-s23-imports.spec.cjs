@@ -219,6 +219,80 @@ test('import personnel with a bad row and a duplicate, check the preview, run it
   await expect(page.locator('[data-import-list]')).toContainText(`${TAG}-people-${RUN}.csv`)
 })
 
+test('every HR export column is saved, updated in place and rolled back', async ({ page }) => {
+  const DIVISION = `${TAG} Div ${RUN}`
+  const [division] = await rest('divisions', { method: 'POST', body: { organization_id: ORG, name: DIVISION } })
+  const existing = fixture.existingId
+
+  try {
+    // The existing person already has a birth date, a contact kept by the import, and one the file updates.
+    await rest('forge_personnel_sensitive', { method: 'POST', body: { personnel_id: existing, organization_id: ORG, date_of_birth: '1970-01-01', country_code: 'US' } })
+    await rest('rpc/forge_replace_personnel_emergency_contacts', {
+      method: 'POST',
+      body: { p_organization_id: ORG, p_personnel_id: existing, p_actor_user_id: USER, p_contacts: [{ name: 'Kept Person', phone: '1' }, { name: 'Bo Lee', phone: '2', email: 'bo@example.com' }] }
+    })
+    await login(page)
+    const headings = [
+      'EMPLOYEE NUMBER', 'FIRST NAME', 'MIDDLE INIT', 'LAST NAME', 'SUFFIX', 'ADDRESS', 'CITY', 'STATE', 'ZIP', 'COMPANY PHONE', 'DATE OF BIRTH', 'SEX', 'EMAIL 2',
+      "EMERGENCY CONTACT'NAME", 'EMERGENCY CONTACT RELATIONSHIP', 'EMERGENCY CONTACT PHONE', "EMERGENCY CONTACT'NAME", 'EMERGENCY CONTACT RELATIONSHIP', 'EMERGENCY CONTACT CELL PHONE', 'DIVISION'
+    ]
+
+    await upload(page, 'personnel', `${TAG}-hr-${RUN}.csv`, [
+      headings,
+      [`PWS23-${RUN}-H`, `${TAG} Hana`, 'B', LAST, 'JR', '12 MAIN ST,', 'STUTTGART', 'AR', '72160', '2469', '11/02/1963', 'F', `hana.${RUN}@example.com`, 'Al Lee', 'S', '870-555-0101', 'Cy Lee', 'C', '870-555-0102', DIVISION.toUpperCase()],
+      [`PWS23-${RUN}-D`, `${TAG} Existing`, 'Q', LAST, '', '9 OAK', '', '', '', 'EXT 9', '3/4/1971', 'M', '', 'BO LEE', 'P', '870-555-0109', '', '', '', 'Nowhere']
+    ])
+    const mapping = page.locator('[data-import-mapping]')
+
+    // Nothing is left out.
+    for (const select of await mapping.locator('select[name^="map:"]').all()) await expect(select).not.toHaveValue('')
+    await mapping.locator('input[name="duplicate_mode"][value="update"]').check()
+    await checkFile(page)
+    await expect(page.locator('[data-import-line="3"] [data-row-warning]')).toContainText('Division "Nowhere" isn\'t set up')
+    await expect(page.locator('[data-value-group="division"]')).toContainText('Nowhere')
+    await page.locator('[data-import-run]').click()
+    await expect(page.locator('[data-import-status="completed"]')).toBeVisible({ timeout: 300000 })
+
+    const [hana] = await rest(`forge_personnel?organization_id=eq.${ORG}&employee_number=eq.PWS23-${RUN}-H&select=*`)
+    const sensitive = async id => (await rest(`forge_personnel_sensitive?personnel_id=eq.${id}&select=*`))[0]
+    const contacts = async id => (await rest(`forge_personnel_emergency_contacts?personnel_id=eq.${id}&select=*&order=priority`)).map(item => [item.name, item.relationship, item.phone, item.email])
+
+    expect([hana.middle_name, hana.suffix, hana.work_phone, hana.secondary_email, hana.division_id]).toEqual(['B', 'JR', '2469', `hana.${RUN}@example.com`, division.id])
+    expect(await sensitive(hana.id)).toMatchObject({ date_of_birth: '1963-11-02', sex: 'female', address_line1: '12 MAIN ST', city: 'STUTTGART', state_region: 'AR', postal_code: '72160' })
+    expect(await contacts(hana.id)).toEqual([['Al Lee', 'S', '870-555-0101', null], ['Cy Lee', 'C', '870-555-0102', null]])
+    expect(await sensitive(existing)).toMatchObject({ date_of_birth: '1971-03-04', sex: 'male', address_line1: '9 OAK', country_code: 'US' })
+    expect(await contacts(existing)).toEqual([['Kept Person', null, '1', null], ['Bo Lee', 'P', '870-555-0109', 'bo@example.com']])
+    const url = page.url()
+
+    // The person's page shows them.
+    await open(page, `/personnel/${hana.id}`)
+    await expect(page.locator('#work_phone')).toHaveValue('2469')
+    await expect(page.locator('#secondary_email')).toHaveValue(`hana.${RUN}@example.com`)
+    await expect(page.locator('#sensitive-date_of_birth')).toHaveValue('1963-11-02')
+    await expect(page.locator('#contact-1-name')).toHaveValue('Cy Lee')
+
+    // The audit log names the private fields that changed, never their values.
+    const log = await rest(`forge_creator_audit_log?entity_id=eq.${hana.id}&select=action,after_value`)
+
+    expect(log.map(item => item.action)).toContain('personnel.sensitive_updated')
+    expect(JSON.stringify(log)).not.toContain('1963-11-02')
+
+    await page.goto(url)
+    await page.waitForLoadState('networkidle')
+    await page.locator('[data-import-rollback] textarea[name="rollback_reason"]').fill('Test')
+    await page.locator('[data-import-rollback-start]').click()
+    await expect(page.locator('[data-import-status="rolled_back"]')).toBeVisible({ timeout: 300000 })
+    expect(await rest(`forge_personnel?id=eq.${hana.id}&select=id`)).toEqual([])
+    expect(await sensitive(existing)).toMatchObject({ date_of_birth: '1970-01-01', sex: null, address_line1: null, country_code: 'US' })
+    expect(await contacts(existing)).toEqual([['Kept Person', null, '1', null], ['Bo Lee', null, '2', 'bo@example.com']])
+    expect((await rest(`forge_personnel?id=eq.${existing}&select=middle_name,work_phone`))[0]).toEqual({ middle_name: null, work_phone: null })
+  } finally {
+    await rest(`forge_personnel_sensitive?personnel_id=eq.${existing}`, { method: 'DELETE' })
+    await rest(`forge_personnel_emergency_contacts?personnel_id=eq.${existing}`, { method: 'DELETE' })
+    await rest(`divisions?id=eq.${division.id}`, { method: 'DELETE' })
+  }
+})
+
 test('a chemicals CSV with Forge 1.0 columns lands in the catalog restricted to the listed location', async ({ page }) => {
   await login(page)
   await upload(page, 'chemicals', `${TAG}-chemicals-${RUN}.csv`, [

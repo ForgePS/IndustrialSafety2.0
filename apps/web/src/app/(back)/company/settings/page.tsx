@@ -1,4 +1,5 @@
 import type { Metadata } from 'next'
+import Link from 'next/link'
 import { createServiceRoleClient } from '@repo/supabase/server'
 
 import CompanyExperienceManager from './CompanyExperienceManager'
@@ -64,6 +65,20 @@ const CompanySettingsPage = async () => {
       </div>
 
       <CompanyLogoCard logo={logo ? companyLogoDataUrl(logo) : null} canManage={canManage} />
+
+      {!context.supportSession && context.access.effective.some(item => item.permissionKey === 'tenant.users.view' && item.allowed) ? (
+        <section className='bg-card flex flex-wrap items-center justify-between gap-3 rounded-lg border p-5'>
+          <div>
+            <h2 className='text-textPrimary text-lg font-semibold'>Forge Support access</h2>
+            <p className='text-textSecondary text-sm'>
+              Let Forge Support look inside your company (read-only, for a set time) and see everything they opened.
+            </p>
+          </div>
+          <Link className='text-primary text-sm font-semibold underline' href='/company/support-access'>
+            Manage support access
+          </Link>
+        </section>
+      ) : null}
 
       {canManage ? (
         <CompanyExperienceManager items={items} />
