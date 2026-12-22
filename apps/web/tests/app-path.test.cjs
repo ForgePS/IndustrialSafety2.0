@@ -79,7 +79,7 @@ const PREFIXED = /^(appPath\(|`\$\{(basePath|process\.env\.BASEPATH \|\| '')\}\/
 const NOT_APP_PATH = /^['"`](mailto:|tel:|https?:|#|\?)/
 // telHref() (lib/forgeFieldOpsRules.ts) always returns a tel: link. Only a lone call with a plain argument counts.
 const TEL_HREF = /^telHref\([\w.]+\)$/
-// r.source_url: a JSA regulatory reference's source, saved only as an https:// URL (forgeJsaManagement).
+// r.source_url: JSA regulatory references; custom ones must start with https:// (forgeJsaManagement.ts), library rows are seeded full URLs.
 const FULL_URLS = new Set(['issue.external_url', 'l.issue.external_url', 'part.href', 'photo.url', 'platformOrigin', '"${escapeHtml(link)}"', 'r.source_url'])
 const anchorOk = href => PREFIXED.test(href) || NOT_APP_PATH.test(href) || TEL_HREF.test(href) || FULL_URLS.has(href)
 
