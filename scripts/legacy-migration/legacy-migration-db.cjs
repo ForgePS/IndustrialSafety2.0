@@ -37,6 +37,7 @@ const { execFileSync } = require('child_process')
 
 const sourceDb = require('./dev-source-db.cjs')
 const { layoutNamed, toLayout, parseUrl, runPsql } = require('../aurora/connection.cjs')
+const { openDockerPsql } = require('./dockerPsqlSession.cjs')
 
 const CONTAINER = process.env.FORGE_DB_CONTAINER || 'supabase_db_forge-industrial-safety-2-0'
 const CLI = path.join(__dirname, 'migrate-tenant.cjs')
@@ -281,8 +282,20 @@ const asSuperuser = (sql, database) => {
 }
 // Local runs read 1.0 from the Supabase container's forge1x_source; URL runs from FORGE_1X_DATABASE_URL.
 const SOURCE_ARGS = URLS ? [] : ['--source-db', sourceDb.DATABASE]
-const rows = sql => (target(sql) ? target(sql).split('\n') : [])
-const one = sql => target(sql)
+// Local reads share one psql session: a `docker exec` for each of these hundreds of checks takes minutes.
+let localRead = null
+const read = sql => {
+  if (URLS || !/^\s*(select|with)\b/i.test(sql)) return target(sql)
+  localRead = localRead || openDockerPsql({ container: CONTAINER })
+
+  return localRead(sql).trim()
+}
+const rows = sql => {
+  const output = read(sql)
+
+  return output ? output.split('\n') : []
+}
+const one = read
 
 const cli = (args, { fail = false, env = {} } = {}) => {
   try {
@@ -1070,7 +1083,7 @@ const seedFleet = () =>
                                            out_of_service, out_of_service_reason, dot_regulated, dvir_public_token_hash, disposition_status, disposition_date, status, source_system, source_payload, created_at, updated_at, archived_at) values
       (${q(VEH.TRUCK)}, ${q(T)}, ${q(SITE_MILL)}, 'T-4', 'DUMP_TRUCK', 2019, 'Mack', 'Granite', ${q(VIN_TRUCK)}, 'ABC123', 'TX', '2026-03-31', 3,
        'North yard', ${q(P_PAT)}, 'Pat Lee', true, '$12,000', 120500, '2025-06-01 12:00+00', 300, '2025-06-01 12:00+00',
-       true, 'Brakes', true, 'SECRETDVIRHASH', null, null, 'OUT_OF_SERVICE', 'FORGE',
+       true, 'Brakes', true, 'SECRETDVIRHASH${RUN}', null, null, 'OUT_OF_SERVICE', 'FORGE',
        ${json({ insuranceCompany: 'Acme Mutual', insurancePolicyNumber: 'P-1', insuranceExpirationDate: '2026-01-01', dvirPublicToken: 'SECRETDVIRTOKEN', outOfService: true, outOfServiceReason: 'Brakes', outOfServiceAt: '2025-08-07T12:00:00Z', outOfServiceByName: 'Sam Ortiz' })},
        '2024-01-02 12:00+00', '2025-08-07 12:00+00', null),
       (${q(VEH.MATCHED)}, ${q(T)}, null, 'P-1', 'PASSENGER_VEHICLE', 2022, 'Ford', 'F-150', ${q(VIN_MATCHED)}, null, null, null, null, null, null, null, null, null, 51000, '2025-07-01 12:00+00', null, null,

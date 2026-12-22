@@ -42,6 +42,8 @@ const path = require('path')
 const crypto = require('crypto')
 const { execFileSync } = require('child_process')
 
+const { openDockerPsql } = require('./dockerPsqlSession.cjs')
+
 const { LAYOUTS, layoutNamed, toLayout, resolveConnection, describe, pgOptions, runPsql } = require('../aurora/connection.cjs')
 const files = require('../aurora/files.cjs')
 const { openEvidenceStore } = require('./evidence-store.cjs')
@@ -107,10 +109,14 @@ const psqlRunner = ({ connection, settings, database }) => (args, input) => {
  * layout its schema-qualified names are rewritten (string literals, which hold the copied data, never are) and
  * unqualified names resolve through the session's search_path.
  */
-const connect = (runner, layout = LAYOUTS.supabase) => ({
+const connect = (runner, layout = LAYOUTS.supabase, read = null) => ({
   layout,
   /** Rows of a query as objects (json_agg). */
-  rows: sql => JSON.parse(runner(['-At', '-v', 'ON_ERROR_STOP=1', '-c', `select coalesce(json_agg(x), '[]'::json) from (${toLayout(sql, layout)}) x`]).trim() || '[]'),
+  rows: sql => {
+    const query = `select coalesce(json_agg(x), '[]'::json) from (${toLayout(sql, layout)}) x`
+
+    return JSON.parse((read ? read(query) : runner(['-At', '-v', 'ON_ERROR_STOP=1', '-c', query])).trim() || '[]')
+  },
   /** A script on stdin, stopping at the first error. */
   run: sql => runner(['-q', '-v', 'ON_ERROR_STOP=1', '-f', '-'], toLayout(sql, layout))
 })
@@ -129,8 +135,12 @@ const openConnections = async ({ tenantId, sourceDatabase, env = process.env }) 
   // groups, routing rules and print supplies (its migrations 0097 and 0098) check app.tenant_id instead, so both name it.
   // 1.0 also hides medical visits and HIPAA forms unless a session asks for them: without that, they'd be left out
   // with nothing said.
-  const sourceDb = connect(psqlRunner({ connection: source, database: sourceDatabase, settings: { 'app.current_tenant_id': tenantId, 'app.tenant_id': tenantId, 'app.industrial_wc_medical_access': 'on' } }))
-  const targetDb = connect(psqlRunner({ connection: target, settings: { search_path: layout.searchPath, role: env.FORGE_2X_DATABASE_ROLE } }), layout)
+  const sourceSettings = { 'app.current_tenant_id': tenantId, 'app.tenant_id': tenantId, 'app.industrial_wc_medical_access': 'on' }
+  const targetSettings = { search_path: layout.searchPath, role: env.FORGE_2X_DATABASE_ROLE }
+  // A local container is read through one session instead of a `docker exec` for each query.
+  const localReader = (settings, database) => openDockerPsql({ container: DB_CONTAINER, database, pgOptions: pgOptions(settings, process.env.PGOPTIONS) })
+  const sourceDb = connect(psqlRunner({ connection: source, database: sourceDatabase, settings: sourceSettings }), undefined, source ? null : localReader(sourceSettings, sourceDatabase))
+  const targetDb = connect(psqlRunner({ connection: target, settings: targetSettings }), layout, target ? null : localReader(targetSettings))
   const [shape] = targetDb.rows(`select to_regclass('${layout.schema}.organizations') is not null as ok, to_regclass('${layout.authSchema}.users') is not null as users`)
 
   if (!shape.ok || !shape.users) {
