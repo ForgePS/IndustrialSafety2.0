@@ -55,6 +55,7 @@ Everything is filed under one person in one company (`organization:user`) in Ind
   - They are sent only when the same person signs in again on that phone, in the same company.
 - **Signing out elsewhere** (1.0, or an expired session): the first Field page opened afterwards finds no session, and the service worker deletes the saved copies. Until a page is opened online, an already signed-out phone can still show them, for at most the 7 days.
 - **Someone else signs in:** the previous person's saved copies are deleted at once.
+- **Forge Support sessions** have no Field access (`field.access` isn't a view permission), so a customer's data is never saved on a support person's device.
 - **Changing company:** items stay with the company they were written for, and wait until it is open again. The unsent list names it.
 - **On the server:** each item names its person and company. If they aren't the ones signed in, the answer is `409 other_person` and nothing is done.
 
@@ -66,7 +67,7 @@ The store is not encrypted beyond what the phone does itself. Someone with the u
 
 1. An item is written to the phone, with an id chosen there, **before** it is sent. This is also so when online, which is what makes a lost answer safe.
 2. Items are sent strictly in order, by one tab at a time (Web Locks). Sending starts when the app opens, comes to the front or comes back online, and every 15 seconds while something waits.
-3. An item leaves only when the server says it is **done**. No answer, a gateway page or a deployment in progress means "send again".
+3. An item leaves only when the server says it is **done**. No answer, a gateway page or a deployment in progress means "send again". An item the server itself fails on (500) 20 times is set aside as not accepted, so it can't hold back the rest.
 4. A **refused** item stays, and holds back only later items of the same record. A photo of a refused report waits; an unrelated form doesn't.
 5. Inspection answers gather into one waiting item. Each carries the answer it replaces, so the server can tell a stale write from a change.
 6. A changed item gets a new id, because the server may already know the old one.

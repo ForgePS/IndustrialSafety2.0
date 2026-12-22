@@ -173,10 +173,13 @@ export const queueSummary = (items: QueueItem[]) => {
 export type SendOutcome =
   | { status: 'done'; result: any }
   | { status: 'rejected'; error: string; detail?: any }
-  | { status: 'unreachable' }
+  | { status: 'unreachable'; failed?: boolean }
   | { status: 'busy' }
   | { status: 'signed_out' }
   | { status: 'other_person' }
+
+/** An item the server fails on this often is set aside (about five minutes), so it can't hold back the rest for good. */
+export const MAX_SERVER_FAILURES = 20
 
 /** What to do with an item after an answer. Only a clear "done" removes it. */
 export const applyOutcome = (item: QueueItem, outcome: SendOutcome): { remove: true } | { remove: false; item: QueueItem; stop: boolean } => {
@@ -184,6 +187,10 @@ export const applyOutcome = (item: QueueItem, outcome: SendOutcome): { remove: t
 
   if (outcome.status === 'rejected') {
     return { remove: false, stop: false, item: { ...item, state: 'rejected', error: outcome.error || 'The server refused this.', detail: outcome.detail ?? null } }
+  }
+
+  if (outcome.status === 'unreachable' && outcome.failed && item.attempts >= MAX_SERVER_FAILURES) {
+    return { remove: false, stop: false, item: { ...item, state: 'rejected', attempts: 0, error: 'The server has a problem with this. Try again later. If it keeps happening, tell your administrator.', detail: null } }
   }
 
   return { remove: false, stop: true, item: { ...item, state: 'waiting', error: null } }
@@ -196,6 +203,9 @@ export const outcomeOf = (status: number, body: any): SendOutcome => {
   if (status === 200 && body?.status === 'done') return { status: 'done', result: body.result ?? null }
   if (status === 200 && body?.status === 'busy') return { status: 'busy' }
   if (status === 200 && body?.status === 'rejected') return { status: 'rejected', error: String(body.error || 'The server refused this.'), detail: body.detail ?? null }
+
+  // The server was reached and broke. That is usually passing, but can be this item.
+  if (status === 500) return { status: 'unreachable', failed: true }
 
   // Anything else (a gateway page, a deploy in progress, a crash) is not an answer about the item.
   return { status: 'unreachable' }

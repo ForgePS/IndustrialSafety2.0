@@ -480,3 +480,22 @@ test('the worker never touches the queue', () => {
   assert.doesNotMatch(source, /objectStore\('(queue|photos)'\)|deleteDatabase/)
   assert.match(fs.readFileSync(path.join(SRC, 'middleware.ts'), 'utf8'), /field-sw\\\\\.js\$\|field-offline\$/)
 })
+
+test('a Forge Support session has no Field access, so a customer’s data is never saved on a support phone', async () => {
+  const { isSupportReadOnlyPermission } = await import('../src/lib/forgeSupportAccessRules.ts')
+
+  assert.equal(isSupportReadOnlyPermission({ permissionKey: 'field.access', action: 'access' }), false)
+  assert.equal(isSupportReadOnlyPermission({ permissionKey: 'field.access' }), false)
+})
+
+test('an item the server keeps failing on is set aside, not lost; a lost connection never does that', () => {
+  const item = { id: 'a', state: 'sending', attempts: rules.MAX_SERVER_FAILURES }
+  const failed = rules.outcomeOf(500, { error: 'crash' })
+  const early = rules.applyOutcome({ ...item, attempts: 3 }, failed)
+  const late = rules.applyOutcome(item, failed)
+
+  assert.deepEqual([early.remove, early.stop, early.item.state], [false, true, 'waiting'])
+  assert.deepEqual([late.remove, late.stop, late.item.state], [false, false, 'rejected'])
+
+  for (const status of [0, 404, 502, 503]) assert.equal(rules.applyOutcome({ ...item, attempts: 999 }, rules.outcomeOf(status, null)).item.state, 'waiting')
+})
