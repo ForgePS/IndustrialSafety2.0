@@ -57,7 +57,7 @@ Preferences: people get a push for what reaches their bell, so a muted conversat
 
 You need to do this yourself: the private key must not pass through a chat, a ticket or the repository.
 
-1. **Apply the migration** `20270220100000_f8b_field_push.sql` before deploying the code.
+1. **Apply the migration** `20270223100000_f8b_field_push.sql` before deploying the code.
 2. **Make a key pair**, once per environment, on your own computer from the repository's folder. Use an address someone reads; push services use it to report problems.
 
    ```powershell
@@ -94,7 +94,7 @@ If one is missing or the two keys aren't a pair, notifications are off and the s
 
 ## Files
 
-- **Database:** `20270220100000_f8b_field_push.sql`: `forge_push_subscriptions`, `forge_push_subscribe`, `forge_push_claim`, the `forge_push_queue` trigger, and `push` as a delivery channel
+- **Database:** `20270223100000_f8b_field_push.sql`: `forge_push_subscriptions`, `forge_push_subscribe`, `forge_push_claim`, the `forge_push_queue` trigger, and `push` as a delivery channel
 - **Rules (pure):** `lib/forgePushRules.ts`, `lib/forgeWebPush.ts`
 - **Server:** `lib/forgePush.ts`, `app/field/push/route.ts`, `app/api/notifications/push/cron/route.ts`
 - **Phone:** `lib/fieldOffline/push.ts`, `components/field/FieldPushSwitch.tsx`, and additions to `serviceWorker.ts`, `client.ts` (`forgetPerson`) and `FieldOfflineAgent.tsx`
