@@ -5,12 +5,14 @@ import { Badge } from '@repo/ui/components/ui/badge'
 import { Button } from '@repo/ui/components/ui/button'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@repo/ui/components/ui/card'
 import { createServiceRoleClient } from '@repo/supabase/server'
+
 import ObservationControls from '../ObservationControls'
 import ObservationCrossModuleActions from '../ObservationCrossModuleActions'
 import ObservationRecordForm from '../ObservationRecordForm'
 import type { ObservationFormValues } from '../actions'
 import RecordActivityTimeline from '@/components/workflow/RecordActivityTimeline'
 import RecordCommentsPanel from '@/components/workflow/RecordCommentsPanel'
+import FromForge1xCard from '@/components/workflow/FromForge1xCard'
 import RecordEvidencePanel from '@/components/workflow/RecordEvidencePanel'
 import RecordLinksPanel from '@/components/workflow/RecordLinksPanel'
 import WorkflowActionMenu from '@/components/workflow/WorkflowActionMenu'
@@ -39,9 +41,12 @@ export const metadata: Metadata = { title: 'Observation' }
 const toDatetimeLocal = (value: string | null | undefined) => {
   if (!value) return ''
   const date = new Date(value)
+
   if (Number.isNaN(date.getTime())) return ''
   const pad = (n: number) => String(n).padStart(2, '0')
-  return (
+
+  
+return (
     date.getFullYear() +
     '-' +
     pad(date.getMonth() + 1) +
@@ -88,6 +93,10 @@ const ObservationDetailPage = async ({
   if (!detail || !form) notFound()
 
   const record = detail.observation
+
+  // What Forge 1.0 recorded that 2.0 has no field for, on a record the 1.0 copy brought across (port slice 35b).
+  const legacy1x = (record.custom_data || {}) as Record<string, any>
+
   const permissions = new Map(
     context.access.effective
       .filter(item => item.allowed)
@@ -146,10 +155,12 @@ const ObservationDetailPage = async ({
     ])
 
   const scope = (assignPermission || editPermission || context.permission).scope
+
   const locations =
     scope === 'organization'
       ? allLocations || []
       : (allLocations || []).filter((item: any) => assignments.locationIds.includes(item.id))
+
   const divisions =
     scope === 'organization'
       ? allDivisions || []
@@ -158,7 +169,9 @@ const ObservationDetailPage = async ({
   const statusLabels = Object.fromEntries(
     statusLookup.options.map(option => [option.key, option.label])
   )
+
   const typeLabels = Object.fromEntries(typeLookup.options.map(option => [option.key, option.label]))
+
   const categoryLabels = Object.fromEntries(
     categoryLookup.options.map(option => [option.key, option.label])
   )
@@ -193,6 +206,7 @@ const ObservationDetailPage = async ({
     resourceType,
     resourceId: record.id
   })
+
   if (!workflowInstance) {
     workflowInstance = await ensureWorkflowInstance({
       organizationId,
@@ -251,9 +265,11 @@ const ObservationDetailPage = async ({
   const canManageLinks = context.access.effective.some(
     item => item.permissionKey === 'records.links.manage' && item.allowed
   )
+
   const canComment = context.access.effective.some(
     item => item.permissionKey === 'records.comments.create' && item.allowed
   )
+
   const canUploadEvidence = context.access.effective.some(
     item => item.permissionKey === 'records.evidence.upload' && item.allowed
   )
@@ -406,6 +422,26 @@ const ObservationDetailPage = async ({
           outbound={recordLinks.outbound}
           inbound={recordLinks.inbound}
           canManage={canManageLinks}
+        />
+
+        <FromForge1xCard
+          testId='observation-forge-1x'
+          customData={record.custom_data}
+          fields={[
+            ['Reported by', legacy1x.reported_by_name],
+            ['Assigned to', legacy1x.assigned_to_name],
+            ['Category in Forge 1.0', legacy1x.category_in_1x],
+            ['Place in Forge 1.0', legacy1x.place_in_1x],
+            [
+              'People observed',
+              Array.isArray(legacy1x.people_observed)
+                ? legacy1x.people_observed
+                    .map((person: any) => `${person?.name || 'Someone not named'}${person?.at_fault ? ' (at fault)' : ''}`)
+                    .join('\n')
+                : null
+            ],
+            ['Follow-up by', legacy1x.follow_up_by]
+          ]}
         />
 
         <RecordEvidencePanel

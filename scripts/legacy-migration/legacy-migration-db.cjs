@@ -37,6 +37,7 @@ const { execFileSync } = require('child_process')
 
 const sourceDb = require('./dev-source-db.cjs')
 const { layoutNamed, toLayout, parseUrl, runPsql } = require('../aurora/connection.cjs')
+const { openDockerPsql } = require('./dockerPsqlSession.cjs')
 
 const CONTAINER = process.env.FORGE_DB_CONTAINER || 'supabase_db_forge-industrial-safety-2-0'
 const CLI = path.join(__dirname, 'migrate-tenant.cjs')
@@ -281,8 +282,20 @@ const asSuperuser = (sql, database) => {
 }
 // Local runs read 1.0 from the Supabase container's forge1x_source; URL runs from FORGE_1X_DATABASE_URL.
 const SOURCE_ARGS = URLS ? [] : ['--source-db', sourceDb.DATABASE]
-const rows = sql => (target(sql) ? target(sql).split('\n') : [])
-const one = sql => target(sql)
+// Local reads share one psql session: a `docker exec` for each of these hundreds of checks takes minutes.
+let localRead = null
+const read = sql => {
+  if (URLS || !/^\s*(select|with)\b/i.test(sql)) return target(sql)
+  localRead = localRead || openDockerPsql({ container: CONTAINER })
+
+  return localRead(sql).trim()
+}
+const rows = sql => {
+  const output = read(sql)
+
+  return output ? output.split('\n') : []
+}
+const one = read
 
 const cli = (args, { fail = false, env = {} } = {}) => {
   try {
@@ -699,6 +712,7 @@ const seedSource = () => {
     insert into qr_links (id, tenant_id, site_id, label, status, token_hash, target_type, target_id, display_code, description, access_mode, action_config, created_by_user_id, last_scanned_at, scan_count, metadata, source_system, created_at, updated_at, archived_at) values
       (${q(QR_LOC)}, ${q(T)}, ${q(SITE_MILL)}, 'Packing  floor', 'ACTIVE', ${q(sha256(TOKEN_LOC))}, 'LOCATION', ${q(SITE_MILL)}, 'QR-00A1B2', 'By the north door', 'EMPLOYEE_NUMBER',
        ${json({ returnToService: true, viewLoto: false, dailyInspection: true, inspectionTemplates: { DAILY: id() }, jsaId: id() })}, ${q(U_ADMIN)}, '2025-08-03 12:00+00', 3, ${json({ portalTokenSealed: 'v1:sealed-token' })}, 'FORGE', '2025-07-01 12:00+00', '2025-08-03 12:00+00', null),
+      (${q(QR_TRUCK)}, ${q(T)}, null, 'Truck T-4', 'ACTIVE', ${q(sha256('truck-token-' + RUN))}, 'VEHICLE', ${q(VEH.TRUCK)}, 'QR-00V1V2', null, 'EMPLOYEE_NUMBER', '{}'::jsonb, null, '2025-08-07 12:00+00', 1, '{}'::jsonb, 'FORGE', '2025-07-01 12:00+00', '2025-08-07 12:00+00', null),
       (${q(QR_PUMP)}, ${q(T)}, null, 'Pump 3', 'ACTIVE', ${q(sha256(TOKEN_PUMP))}, 'EQUIPMENT', ${q(EQ_PUMP)}, 'QR-000001', null, 'PUBLIC_ACTION', '{}'::jsonb, null, '2025-08-05 12:00+00', 1, '{}'::jsonb, 'FORGE', '2025-07-01 12:00+00', '2025-08-05 12:00+00', null),
       (${q(QR_LOTO)}, ${q(T)}, null, 'Pump 3 lockout', 'ACTIVE', ${q(sha256('loto-token-' + RUN))}, 'LOTO_PROCEDURE', ${q(LP_PUMP)}, 'QR-00C3D4', null, 'PUBLIC_ACTION', '{}'::jsonb, null, '2025-08-06 12:00+00', 1, '{}'::jsonb, 'FORGE', '2025-07-01 12:00+00', '2025-08-06 12:00+00', null),
       (${q(QR_TRAIN)}, ${q(T)}, ${q(SITE_YARD)}, 'Training board', 'ACTIVE', ${q(sha256('train-token-' + RUN))}, 'TRAINING', ${q(id())}, 'QR-00T1T2', null, 'EMPLOYEE_NUMBER', '{}'::jsonb, null, null, 0, '{}'::jsonb, 'FORGE', '2025-07-01 12:00+00', '2025-07-01 12:00+00', null),
@@ -728,6 +742,7 @@ const seedSource = () => {
       (${q(EV_PUMP_OUT)}, ${q(T)}, ${q(QR_PUMP)}, '2025-08-05 12:00+00', 'OUT_OF_SERVICE', 'OK', false, ${q(P_SAM)}, '{}'::jsonb, 'FORGE'),
       (${q(EV_LOTO)}, ${q(T)}, ${q(QR_LOTO)}, '2025-08-06 12:00+00', 'VIEW_LOTO', 'OK', true, null, '{}'::jsonb, 'FORGE');
     insert into industrial_qr_link_audit_events (id, tenant_id, qr_link_id, event_type, event_at, actor_user_id, details) values
+      (${q(id())}, ${q(T)}, ${q(QR_TRUCK)}, 'ASSET_MARKED_OUT_OF_SERVICE', '2025-08-07 12:00+00', null, ${json({ reason: 'Brakes', notes: 'Soft pedal', personnelId: P_SAM, personnelName: 'Sam Ortiz', source: 'QR_SCAN' })}),
       (${q(AU_PUMP_OUT)}, ${q(T)}, ${q(QR_PUMP)}, 'ASSET_MARKED_OUT_OF_SERVICE', '2025-08-05 12:00+00', null, ${json({ reason: 'Leaking seal', personnelId: P_SAM, personnelName: 'Sam Ortiz', source: 'QR_SCAN' })}),
       (${q(id())}, ${q(T)}, ${q(QR_LOC)}, 'CREATED', '2025-07-01 12:00+00', ${q(U_ADMIN)}, '{}'::jsonb),
       (${q(id())}, ${q(T)}, ${q(QR_LOC)}, 'TOKEN_ISSUED', '2025-07-01 12:00+00', ${q(U_ADMIN)}, '{}'::jsonb);
@@ -951,6 +966,203 @@ const seedWorkersComp = () =>
   `)
 
 /** The company's own form PDF, as 2.0's Workers' comp settings records an uploaded one. */
+// Inspections (port slice 35a): 1.0's own template (and one with no questions), a shared EHS audit template one
+// inspection used and one nobody did, the company's own EHS copy (2.0 already has one of that name). A completed
+// inspection on the forklift, started from the Mill floor sticker: a "no" with a photo and the corrective action 1.0 opened, a close-out
+// token, a drawn signature. One in progress on the shared template, signed by typing, by someone 2.0 doesn't have. One
+// from the Firebase import (a JSON string, a wrapped date, no checklist), one deleted, a fleet one, and a demo one.
+const INS = Object.fromEntries(['TPL', 'TPL_EMPTY', 'EHS_USED', 'EHS_UNUSED', 'EHS_OWN', 'DONE', 'OPEN', 'FIREBASE', 'DELETED', 'FLEET', 'DEMO'].map(key => [key, id()]))
+
+const seedInspections = () =>
+  source(`
+    insert into industrial_inspections (id, tenant_id, title, status, inspection_type, source_system, source_collection, source_payload, created_at, updated_at) values
+      (${q(INS.TPL)}, ${q(T)}, 'Weekly walk', 'TEMPLATE', 'TEMPLATE', 'FORGE', 'inspectionTemplates',
+       ${json({ isTemplate: true, title: 'Weekly walk', items: [{ id: 'guards', label: 'Guards in place', section: 'Equipment', required: true }, { id: 'exits', label: 'Exits clear', required: true }] })}, '2025-01-02 12:00+00', '2025-01-02 12:00+00'),
+      (${q(INS.TPL_EMPTY)}, ${q(T)}, 'Blank', 'TEMPLATE', 'TEMPLATE', 'FORGE', 'inspectionTemplates', ${json({ isTemplate: true, title: 'Blank', items: [] })}, '2025-01-02 12:00+00', '2025-01-02 12:00+00');
+    insert into platform_ehs_audit_templates (id, tenant_id, ownership_scope, name, status, template_json, created_at, updated_at) values
+      (${q(INS.EHS_USED)}, null, 'PLATFORM_GLOBAL', 'Shared yard audit ${RUN}', 'ACTIVE', ${json({ sections: [{ title: 'Yard', questions: [{ question: 'Trip hazards removed?' }] }] })}, '2025-01-01 12:00+00', '2025-01-01 12:00+00'),
+      (${q(INS.EHS_UNUSED)}, null, 'PLATFORM_GLOBAL', 'Shared unused ${RUN}', 'ACTIVE', ${json({ items: [{ label: 'Nobody asks this' }] })}, '2025-01-01 12:00+00', '2025-01-01 12:00+00'),
+      (${q(INS.EHS_OWN)}, ${q(T)}, 'TENANT_COPY', 'Forklift daily', 'ACTIVE', ${json({ items: [{ label: 'Horn works' }] })}, '2025-01-01 12:00+00', '2025-01-01 12:00+00');
+    insert into industrial_inspections (id, tenant_id, site_id, department_id, title, status, template_id, inspection_type, completed_at, source_system, source_payload, created_at, updated_at, archived_at) values
+      (${q(INS.DONE)}, ${q(T)}, ${q(SITE_MILL)}, ${q(DEPT_PACK)}, '25-08-04 Mill, Packaging', 'COMPLETED', ${q(INS.TPL)}, 'AREA', '2025-08-04 16:00+00', 'FORGE',
+       ${json({
+         title: '25-08-04 Mill, Packaging', inspectionDate: '2025-08-04', templateId: INS.TPL, templateName: 'Weekly walk',
+         performerPersonnelId: P_PAT, performerName: 'Pat Lee', responsiblePersonnelId: P_SAM, responsibleName: 'Sam Ortiz',
+         signature: REFUSAL_SIGNATURE, signatureName: 'Pat Lee', targetType: 'EQUIPMENT', targetId: EQ_LIFT, qrLinkId: QR_LOC, inspectionFrequency: 'WEEKLY',
+         closeoutToken: 'SECRETTOKEN',
+         items: [
+           { id: 'guards', label: 'Guards in place', section: 'Equipment', required: true, answer: 'NO', notes: 'Tail pulley guard off', photos: [{ id: 'g1', fileName: 'pulley.png', contentType: 'image/png', dataUrl: PNG_URL }], correctiveActionId: CA_INSPECTION, closeoutUrl: 'https://x/closeout/?token=SECRETTOKEN', closeoutToken: 'SECRETTOKEN' },
+           { id: 'exits', label: 'Exits clear', required: true, answer: 'YES' },
+           { id: 'lights', label: 'Lights working', required: false, answer: 'NA' }
+         ]
+       })}, '2025-08-04 14:00+00', '2025-08-04 16:00+00', null),
+      (${q(INS.OPEN)}, ${q(T)}, ${q(SITE_YARD)}, null, 'Yard audit', 'IN_PROGRESS', ${q(INS.EHS_USED)}, 'AREA', null, 'FORGE',
+       ${json({ inspectionDate: '2025-09-01', templateId: INS.EHS_USED, performerPersonnelId: id(), performerName: 'Visiting Auditor', signature: 'typed:Visiting Auditor', items: [{ id: 'trip', label: 'Trip hazards removed?', answer: 'YES' }] })},
+       '2025-09-01 14:00+00', '2025-09-01 15:00+00', null),
+      (${q(INS.FIREBASE)}, ${q(T)}, null, null, 'Old walk', 'completed', null, null, null, 'FIREBASE',
+       ${json(JSON.stringify({ title: 'Old walk', site: 'Main Mill', completedAt: { type: 'timestamp', value: '2024-05-02T03:30:00Z' }, _import: { disposition: 'TRANSFORM' } }))}, '2024-05-02 03:00+00', '2024-05-02 03:30+00', null),
+      (${q(INS.DELETED)}, ${q(T)}, ${q(SITE_MILL)}, null, 'Started twice', 'DELETED', null, 'AREA', null, 'FORGE', ${json({ items: [] })}, '2025-08-05 14:00+00', '2025-08-05 14:00+00', '2025-08-05 15:00+00'),
+      (${q(INS.FLEET)}, ${q(T)}, null, null, 'Truck 4 pre-trip', 'OPEN', null, 'AREA', null, 'FORGE', ${json({ parentEntityType: 'FLEET_ASSET', parentEntityId: VEH.TRUCK, vehicleId: VEH.TRUCK, notes: 'Walkaround', defect: 'Mirror cracked' })}, '2025-08-06 14:00+00', '2025-08-06 14:00+00', null),
+      (${q(INS.DEMO)}, ${q(T)}, null, null, 'Demo walk', 'COMPLETED', null, 'AREA', '2025-08-07 14:00+00', 'FORGE_DEMO', ${json({ items: [] })}, '2025-08-07 14:00+00', '2025-08-07 14:00+00', null);
+  `)
+
+// Observations and the risk register (port slice 35b), one table in 1.0. A closed unsafe behavior with its follow-up
+// (root cause, coaching, an after photo, the supervisor's signature, the link hash), people observed and a photo. An
+// anonymous good catch from Dana (her 2.0 login is kept apart). One in progress on Ergonomics (no such 2.0 category),
+// assigned to Sam. A Firebase one (a JSON string, a type 2.0 doesn't have). One archived, one deleted, a demo one. Two
+// risk register rows (one owned by Pat, matched by name; one closed, owned by someone 2.0 doesn't have) and a deleted one.
+const OBS = Object.fromEntries(['CLOSED', 'ANON', 'OPEN', 'FIREBASE', 'ARCHIVED', 'DELETED', 'DEMO', 'RISK_OPEN', 'RISK_CLOSED', 'RISK_DELETED'].map(key => [key, id()]))
+
+const seedObservations = () =>
+  source(`
+    insert into industrial_observations (id, tenant_id, site_id, department_id, title, status, observation_type, observed_at, observer_personnel_id, source_system, source_payload, created_at, updated_at, archived_at) values
+      (${q(OBS.CLOSED)}, ${q(T)}, ${q(SITE_MILL)}, ${q(DEPT_PACK)}, 'Unsafe behavior · Lifting: Twisting while lifting', 'CLOSED', 'UNSAFE_BEHAVIOR', null, ${q(P_PAT)}, 'FORGE',
+       ${json({
+         observationType: 'UNSAFE_BEHAVIOR', category: 'PPE', description: 'No gloves at the bagger', riskLevel: 'high', observedAt: '2025-07-01T09:30', area: 'Bagger 2',
+         immediateActions: 'Stopped the job', reportedBy: 'Pat Lee', createdByUserId: U_ADMIN, assignedToPersonnelId: P_SAM, assignedToName: 'Sam Ortiz',
+         peopleObserved: [{ personnelId: P_JO, name: 'Jo Smith' }, { name: 'Kim Diaz', atFault: false }],
+         photos: [{ id: 'o1', fileName: 'bagger.png', contentType: 'image/png', dataUrl: PNG_URL }],
+         followUp: { rootCause: 'PPE not used', correctiveAction: 'Gloves at the station', employeeCoached: 'yes', completedByName: 'Sam Ortiz', completedDate: '2025-07-03', completedAt: '2025-07-03T14:00:00Z', completedVia: 'link', afterPhotos: [{ id: 'a1', fileName: 'after.png', dataUrl: `data:image/png;base64,${Buffer.concat([Buffer.from(PNG, 'base64'), Buffer.from([0, 0, 0])]).toString('base64')}` }], signatureDataUrl: REFUSAL_SIGNATURE },
+         followUpTokens: [{ hash: 'SECRETOBSHASH', expiresAt: '2025-07-10T00:00:00Z' }]
+       })}, '2025-07-01 15:00+00', '2025-07-03 14:00+00', null),
+      (${q(OBS.ANON)}, ${q(T)}, ${q(SITE_YARD)}, null, 'Good catch: frayed sling', 'OPEN', null, null, null, 'FORGE',
+       ${json({ observationType: 'GOOD_CATCH', description: 'Caught a frayed sling before the lift', anonymous: true, reportedBy: 'Dana Reyes', createdByUserId: U_ADMIN, riskLevel: 'medium' })}, '2025-08-01 15:00+00', '2025-08-01 15:00+00', null),
+      (${q(OBS.OPEN)}, ${q(T)}, ${q(SITE_MILL)}, null, 'Reaching overhead', 'IN_PROGRESS', 'UNSAFE_CONDITION', '2025-08-02 14:00+00', null, 'FORGE',
+       ${json({ observationType: 'Unsafe condition', category: 'Ergonomics', description: 'Bags stacked too high', assignedToPersonnelId: P_SAM, riskLevel: 'moderate' })}, '2025-08-02 15:00+00', '2025-08-02 16:00+00', null),
+      (${q(OBS.FIREBASE)}, ${q(T)}, null, null, null, 'ACTIVE', null, null, null, 'FIREBASE',
+       ${json(JSON.stringify({ observationType: 'Concern', description: 'Ladder left out', observedAt: '2024-11-05T16:00:00Z' }))}, '2024-11-05 16:30+00', '2024-11-05 16:30+00', null),
+      (${q(OBS.ARCHIVED)}, ${q(T)}, null, null, 'Old near miss', 'ARCHIVED', 'NEAR_MISS', null, null, 'FORGE', ${json({ observationType: 'NEAR_MISS', description: 'Forklift and walker' })}, '2025-02-01 15:00+00', '2025-03-01 15:00+00', null),
+      (${q(OBS.DELETED)}, ${q(T)}, null, null, 'Entered twice', 'OPEN', 'HAZARD', null, null, 'FORGE', ${json({ observationType: 'HAZARD', description: 'x' })}, '2025-02-01 15:00+00', '2025-02-01 15:00+00', '2025-02-01 16:00+00'),
+      (${q(OBS.DEMO)}, ${q(T)}, null, null, 'Demo observation', 'OPEN', 'HAZARD', null, null, 'FORGE_DEMO', ${json({ observationType: 'HAZARD', description: 'demo' })}, '2025-02-01 15:00+00', '2025-02-01 15:00+00', null),
+      (${q(OBS.RISK_OPEN)}, ${q(T)}, ${q(SITE_MILL)}, null, 'Silo entry', 'OPEN', null, null, null, 'FORGE', ${json({ title: 'Silo entry', status: 'OPEN', ownerName: 'Pat  Lee', details: {} })}, '2025-01-10 15:00+00', '2025-01-10 15:00+00', null),
+      (${q(OBS.RISK_CLOSED)}, ${q(T)}, null, null, 'Dust buildup', 'CLOSED', null, null, null, 'FORGE', ${json({ title: 'Dust buildup', status: 'CLOSED', ownerName: 'Lee Gone', details: { control: 'Weekly vacuum' } })}, '2024-03-01 12:00+00', '2024-05-01 12:00+00', null),
+      (${q(OBS.RISK_DELETED)}, ${q(T)}, null, null, 'Old risk', 'OPEN', null, null, null, 'FORGE', ${json({ title: 'Old risk', status: 'OPEN', details: {} })}, '2024-03-01 12:00+00', '2024-03-01 12:00+00', '2024-03-02 12:00+00');
+  `)
+
+// JSAs (port slice 35c). One acknowledged by the crew, with steps, two hazards, two controls, PPE as one string, and
+// three sign-offs: Pat drew hers, Sam typed his, and Lee isn't in 2.0. A Firebase one, archived, with one hazard and its
+// control. One with only a control. One deleted and a demo one.
+const JSA = Object.fromEntries(['FULL', 'ONE', 'BARE', 'DELETED', 'DEMO'].map(key => [key, id()]))
+
+const seedJsas = () =>
+  source(`
+    insert into industrial_jsas (id, tenant_id, site_id, department_id, title, status, source_system, source_payload, created_at, updated_at, archived_at) values
+      (${q(JSA.FULL)}, ${q(T)}, ${q(SITE_MILL)}, ${q(DEPT_PACK)}, 'Change the auger', 'ACKNOWLEDGED', 'FORGE',
+       ${json({
+         title: 'Change the auger', task: 'Replace the auger flighting', location: 'Bin 4',
+         steps: ['Lock out the auger', { label: 'Remove the cover' }], hazards: ['Pinch points', 'Falling parts'], controls: ['LOTO', 'Two-person lift'], ppe: 'Gloves\nSafety glasses',
+         acknowledgments: [
+           { personnelId: P_PAT, name: 'Pat Lee', signature: PNG_URL, acknowledgedAt: '2025-06-02T13:00:00.000Z' },
+           { personnelId: P_SAM, name: 'Sam Ortiz', signature: 'typed:Sam Ortiz', acknowledgedAt: '2025-06-02T13:05:00.000Z' },
+           { personnelId: id(), name: 'Lee Gone', signature: 'typed:Lee Gone', acknowledgedAt: '2025-06-02T13:06:00.000Z' }
+         ],
+         acknowledgment: { personnelId: P_PAT, name: 'Pat Lee', signature: PNG_URL }
+       })}, '2025-06-01 15:00+00', '2025-06-02 13:06+00', null),
+      (${q(JSA.ONE)}, ${q(T)}, null, null, 'Grease the bearings', 'ARCHIVED', 'FIREBASE',
+       ${json(JSON.stringify({ title: 'Grease the bearings', hazards: ['Hot surface'], controls: ['Let it cool'] }))}, '2024-04-01 15:00+00', '2024-05-01 15:00+00', null),
+      (${q(JSA.BARE)}, ${q(T)}, null, null, 'Sweep the floor', 'ACTIVE', 'FORGE', ${json({ title: 'Sweep the floor', controls: ['Gloves'] })}, '2025-09-01 15:00+00', '2025-09-01 15:00+00', null),
+      (${q(JSA.DELETED)}, ${q(T)}, null, null, 'Entered twice', 'ACTIVE', 'FORGE', ${json({ title: 'Entered twice' })}, '2025-02-01 15:00+00', '2025-02-01 15:00+00', '2025-02-01 16:00+00'),
+      (${q(JSA.DEMO)}, ${q(T)}, null, null, 'Demo JSA', 'ACTIVE', 'FORGE_DEMO', ${json({ title: 'Demo JSA' })}, '2025-02-01 15:00+00', '2025-02-01 15:00+00', null);
+  `)
+
+// Fleet (port slice 37a). A dump truck on the mill site with Pat driving (Sam before her), out of service from a scan of
+// its QR, its insurance in the payload, the DVIR sticker's token, mileage readings with a correction and a figure after
+// them, engine hours only as a figure, two maintenance entries (and a deleted one), a PDF title, a photo of the
+// registration and a document 1.0 kept no file for. A truck whose VIN 2.0 already has, one whose unit number 2.0 already
+// uses, a sold trailer with a state that isn't a state, a deleted one and a demo one.
+const VEH = Object.fromEntries(['TRUCK', 'MATCHED', 'UNIT', 'SOLD', 'ARCHIVED', 'DEMO'].map(key => [key, id()]))
+const QR_TRUCK = id()
+const VIN_TRUCK = '1M2AX04C7KM012345'
+const VIN_MATCHED = '1FTFW1E50NFA00001'
+const PDF_URL = `data:application/pdf;base64,${Buffer.from('%PDF-1.4 title').toString('base64')}`
+
+const seedFleet = () =>
+  source(`
+    insert into industrial_fleet_vehicles (id, tenant_id, site_id, asset_number, asset_type, year, make, model, vin, license_plate, license_state, renewal_date, registration_renewal_month,
+                                           location_name, assigned_driver_personnel_id, assigned_driver_name, insured, county_assessed, mileage, mileage_updated_at, engine_hours, engine_hours_updated_at,
+                                           out_of_service, out_of_service_reason, dot_regulated, dvir_public_token_hash, disposition_status, disposition_date, status, source_system, source_payload, created_at, updated_at, archived_at) values
+      (${q(VEH.TRUCK)}, ${q(T)}, ${q(SITE_MILL)}, 'T-4', 'DUMP_TRUCK', 2019, 'Mack', 'Granite', ${q(VIN_TRUCK)}, 'ABC123', 'TX', '2026-03-31', 3,
+       'North yard', ${q(P_PAT)}, 'Pat Lee', true, '$12,000', 120500, '2025-06-01 12:00+00', 300, '2025-06-01 12:00+00',
+       true, 'Brakes', true, 'SECRETDVIRHASH${RUN}', null, null, 'OUT_OF_SERVICE', 'FORGE',
+       ${json({ insuranceCompany: 'Acme Mutual', insurancePolicyNumber: 'P-1', insuranceExpirationDate: '2026-01-01', dvirPublicToken: 'SECRETDVIRTOKEN', outOfService: true, outOfServiceReason: 'Brakes', outOfServiceAt: '2025-08-07T12:00:00Z', outOfServiceByName: 'Sam Ortiz' })},
+       '2024-01-02 12:00+00', '2025-08-07 12:00+00', null),
+      (${q(VEH.MATCHED)}, ${q(T)}, null, 'P-1', 'PASSENGER_VEHICLE', 2022, 'Ford', 'F-150', ${q(VIN_MATCHED)}, null, null, null, null, null, null, null, null, null, 51000, '2025-07-01 12:00+00', null, null,
+       false, null, false, null, null, null, 'ACTIVE', 'FORGE', '{}'::jsonb, '2024-02-01 12:00+00', '2025-07-01 12:00+00', null),
+      (${q(VEH.UNIT)}, ${q(T)}, null, 'T-9', 'BOB_TRUCK', 2015, 'Isuzu', 'NPR', null, null, null, null, null, null, null, 'Lee Gone', null, null, null, null, null, null,
+       false, null, false, null, null, null, 'INACTIVE', 'FORGE', '{}'::jsonb, '2024-03-01 12:00+00', '2024-03-01 12:00+00', null),
+      (${q(VEH.SOLD)}, ${q(T)}, null, 'TR-2', 'TRAILER', 2010, 'Wabash', null, null, 'TRL1', 'Texas', null, null, null, null, null, null, null, null, null, null, null,
+       false, null, false, null, 'SOLD', '2025-04-15', 'SOLD', 'FORGE', '{}'::jsonb, '2024-04-01 12:00+00', '2025-04-15 12:00+00', null),
+      (${q(VEH.ARCHIVED)}, ${q(T)}, null, 'OLD-1', 'FLEET_VEHICLE', null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null,
+       false, null, false, null, null, null, 'ARCHIVED', 'FORGE', '{}'::jsonb, '2024-05-01 12:00+00', '2024-06-01 12:00+00', '2024-06-01 12:00+00'),
+      (${q(VEH.DEMO)}, ${q(T)}, null, 'DEMO-1', 'FLEET_VEHICLE', null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null,
+       false, null, false, null, null, null, 'ACTIVE', 'FORGE_DEMO', '{}'::jsonb, '2024-05-01 12:00+00', '2024-05-01 12:00+00', null);
+    insert into industrial_fleet_mileage_history (id, tenant_id, vehicle_id, mileage, recorded_at, notes) values
+      (${q(id())}, ${q(T)}, ${q(VEH.TRUCK)}, 118000, '2025-01-10 12:00+00', null),
+      (${q(id())}, ${q(T)}, ${q(VEH.TRUCK)}, 119000, '2025-03-01 12:00+00', 'Oil change'),
+      (${q(id())}, ${q(T)}, ${q(VEH.TRUCK)}, 117500, '2025-04-01 12:00+00', 'Odometer replaced'),
+      (${q(id())}, ${q(T)}, ${q(VEH.MATCHED)}, 49000, '2025-01-01 12:00+00', null),
+      (${q(id())}, ${q(T)}, ${q(VEH.MATCHED)}, 51000, '2025-07-01 12:00+00', null);
+    insert into industrial_fleet_assignment_history (id, tenant_id, vehicle_id, personnel_id, driver_name, action, effective_at, notes) values
+      (${q(id())}, ${q(T)}, ${q(VEH.TRUCK)}, ${q(P_SAM)}, 'Sam Ortiz', 'ASSIGN', '2025-01-01 12:00+00', null),
+      (${q(id())}, ${q(T)}, ${q(VEH.TRUCK)}, ${q(P_SAM)}, 'Sam Ortiz', 'UNASSIGN', '2025-02-01 12:00+00', null),
+      (${q(id())}, ${q(T)}, ${q(VEH.TRUCK)}, ${q(P_PAT)}, 'Pat Lee', 'ASSIGN', '2025-02-01 13:00+00', 'Day shift'),
+      (${q(id())}, ${q(T)}, ${q(VEH.UNIT)}, null, 'Lee Gone', 'ASSIGN', '2024-03-01 12:00+00', null);
+    insert into industrial_fleet_maintenance (id, tenant_id, vehicle_id, title, maintenance_type, status, due_date, completed_at, cost_cents, notes, source_system, source_payload, created_at, updated_at, archived_at) values
+      (${q(id())}, ${q(T)}, ${q(VEH.TRUCK)}, 'Oil change', 'PM', 'COMPLETED', null, '2025-03-01 18:00+00', 8999, 'Synthetic', 'FORGE', '{}'::jsonb, '2025-03-01 18:00+00', '2025-03-01 18:00+00', null),
+      (${q(id())}, ${q(T)}, ${q(VEH.TRUCK)}, 'Wash', 'WASH', 'OPEN', '2025-09-01', null, null, null, 'FORGE', '{}'::jsonb, '2025-05-01 18:00+00', '2025-05-01 18:00+00', null),
+      (${q(id())}, ${q(T)}, ${q(VEH.TRUCK)}, 'Entered twice', 'REPAIR', 'COMPLETED', null, '2025-03-02 18:00+00', null, null, 'FORGE', '{}'::jsonb, '2025-03-02 18:00+00', '2025-03-02 18:00+00', '2025-03-02 19:00+00'),
+      (${q(id())}, ${q(T)}, ${q(VEH.MATCHED)}, 'Tires', 'TIRES', 'COMPLETED', null, '2024-06-01 18:00+00', 60000, null, 'FORGE', '{}'::jsonb, '2024-06-01 18:00+00', '2024-06-01 18:00+00', null);
+    insert into industrial_fleet_documents (id, tenant_id, vehicle_id, title, document_type, storage_key, content_type, source_system, source_payload, created_at, updated_at) values
+      (${q(id())}, ${q(T)}, ${q(VEH.TRUCK)}, 'Title', 'TITLE', 'inline:t', 'application/pdf', 'FORGE', ${json({ fileName: 'title.pdf', contentType: 'application/pdf', dataUrl: PDF_URL })}, '2024-01-03 12:00+00', '2024-01-03 12:00+00'),
+      (${q(id())}, ${q(T)}, ${q(VEH.TRUCK)}, 'Registration 2025', 'REGISTRATION', 'inline:r', 'image/png', 'FORGE', ${json({ fileName: 'reg.png', contentType: 'image/png', dataUrl: PNG_URL })}, '2025-01-03 12:00+00', '2025-01-03 12:00+00'),
+      (${q(id())}, ${q(T)}, ${q(VEH.TRUCK)}, 'Old policy', 'INSURANCE_POLICY', 's3://old-bucket/policy.pdf', 'application/pdf', 'FORGE', '{}'::jsonb, '2024-01-04 12:00+00', '2024-01-04 12:00+00');
+  `)
+
+// Company drivers and DVIRs (port slice 37b). Pat on insurance, with her MVR report stored in 1.0, a license front kept
+// in the record, a license back only as a web address and a sample audit; a driver 1.0 removed (no person); a demo one.
+// DVIRs on the truck: an open one with a mirror defect, and a certified and reviewed one found by its truck number; an
+// older one with only defect lists on the trailer; one its import made from an inspection; one on a truck not in 2.0.
+const DRV = Object.fromEntries(['PAT', 'GONE', 'DEMO'].map(key => [key, id()]))
+const DVIR = Object.fromEntries(['OPEN', 'DONE', 'OLD', 'FROM_INSPECTION', 'NO_TRUCK', 'NOT_DVIR'].map(key => [key, id()]))
+const D_MVR = id()
+const SIG_JPG = `data:image/jpeg;base64,${Buffer.from('jpeg-signature-'.repeat(20)).toString('base64')}`
+const dvirItems = defect => [
+  { id: 'brakes', label: 'Brakes', section: 'truck', answer: 'YES', notes: '' },
+  { id: 'mirrors', label: 'Mirrors', section: 'truck', answer: defect ? 'NO' : 'YES', notes: defect ? 'Cracked' : '' },
+  { id: 'fire-extinguisher', label: 'Fire Extinguisher', section: 'safety', answer: 'NA', notes: '' }
+]
+
+const seedDrivers = () =>
+  source(`
+    insert into forge_documents (id, tenant_id, original_filename, stored_filename, object_key, bucket_name, mime_type, file_size_bytes, malware_scan_status, upload_status, uploaded_at, uploaded_by_user_id, source) values
+      (${q(D_MVR)}, ${q(T)}, 'mvr-2025.pdf', 'mvr-2025.pdf', ${q(`tenants/${T}/fleet/mvr-report/${P_PAT}/mvr-2025.pdf`)}, 'forge-docs-test', 'application/pdf', 30720, 'CLEAN', 'COMPLETE', '2025-02-01 16:00+00', ${q(U_ADMIN)}, 'INDUSTRIAL_MVR_REPORT');
+    insert into industrial_fleet_drivers (id, tenant_id, personnel_id, personnel_name, employee_number, license_number, license_state, date_of_birth, status, last_mvr_date, source_system, source_payload, created_at, updated_at, archived_at) values
+      (${q(DRV.PAT)}, ${q(T)}, ${q(P_PAT)}, 'Pat Lee', 'E-7', 'DL-SECRET-1', 'tx', '1980-02-03', 'ACTIVE', '2024-01-01', 'FORGE',
+       ${json({ status: 'on_insurance', lastMvrDate: '2025-02-01', mvrReleaseDate: '2025-01-15', insuranceEffectiveDate: '2024-02-01', notes: 'Day shift', sampleYear: 2025, sampleSelectedAt: '2025-03-01T12:00:00Z',
+         mvrUploads: [{ name: 'MVR 2025', fileName: 'mvr-2025.pdf', documentId: D_MVR, contentType: 'application/pdf', uploadedAt: '2025-02-01T16:00:00Z' }],
+         licenseFrontUpload: { dataUrl: PNG_URL, fileName: 'drivers-license-front.png', contentType: 'image/png' }, licenseBackUrl: 'https://example.invalid/back.jpg',
+         mvrAuditHistory: [{ year: 2024, auditedAt: '2024-03-05T00:00:00Z', auditedByName: 'Sam Ortiz', notes: 'Clean' }], dateOfBirth: '1980-02-03' })},
+       '2024-01-05 12:00+00', '2025-03-01 12:00+00', null),
+      (${q(DRV.GONE)}, ${q(T)}, null, 'Lee Gone', null, null, null, null, 'on_insurance', null, 'FORGE', '{}'::jsonb, '2023-01-05 12:00+00', '2024-06-01 12:00+00', '2024-06-01 12:00+00'),
+      (${q(DRV.DEMO)}, ${q(T)}, null, 'Demo Driver', null, null, null, null, 'on_insurance', null, 'FORGE_DEMO', '{}'::jsonb, '2023-01-05 12:00+00', '2023-01-05 12:00+00', null);
+    insert into industrial_fleet_driver_settings (id, tenant_id, insurer_name, insurer_email, email_on_removal, settings, created_at, updated_at) values
+      (${q(id())}, ${q(T)}, 'Acme Mutual', 'mvr@acme.invalid', true, ${json({ notificationRecipients: ['ops@mill.invalid'] })}, '2024-01-01 12:00+00', '2024-01-01 12:00+00');
+    insert into industrial_dot_compliance_records (id, tenant_id, title, status, record_date, source_system, source_collection, source_payload, created_at, updated_at, archived_at) values
+      (${q(DVIR.OPEN)}, ${q(T)}, 'Pre-trip DVIR T-4', 'OPEN', '2025-08-06', 'FORGE', 'dot',
+       ${json({ recordType: 'DVIR', category: 'dvirs', tripType: 'PRE_TRIP', inspectionDate: '2025-08-06', truckNumber: 'T-4', vehicleId: VEH.TRUCK, trailerNumbers: 'TR-2', items: dvirItems(true), truckDefects: ['mirrors'], remarks: 'Mirror loose', conditionSatisfactory: false, driverName: 'Pat Lee', workerName: 'Pat Lee', driverSignatureDataUrl: SIG_JPG, driverSignedAt: '2025-08-06T13:00:00Z', submittedVia: 'public-qr' })},
+       '2025-08-06 13:00+00', '2025-08-06 13:00+00', null),
+      (${q(DVIR.DONE)}, ${q(T)}, 'Post-trip DVIR T-4', 'CLOSED', '2025-07-01', 'FORGE', 'dvirs',
+       ${json({ recordType: 'DVIR', tripType: 'POST_TRIP', inspectionDate: '2025-07-01', truckNumber: 'T-4', items: dvirItems(true), conditionSatisfactory: false, driverName: 'Sam Ortiz', driverSignatureDataUrl: SIG_JPG, driverSignedAt: '2025-07-01T22:00:00Z',
+         defectsCorrected: true, defectsNeedNotBeCorrected: false, mechanicName: 'Max Wrench', mechanicSignatureDataUrl: SIG_JPG, mechanicSignedAt: '2025-07-02T15:00:00Z', driverReviewSignatureDataUrl: SIG_JPG, driverReviewSignedAt: '2025-07-03T12:00:00Z', submittedVia: 'office' })},
+       '2025-07-01 22:00+00', '2025-07-03 12:00+00', null),
+      (${q(DVIR.OLD)}, ${q(T)}, 'Pre-trip DVIR TR-2', 'OPEN', '2024-12-01', 'FORGE', 'dvirs',
+       ${json({ recordType: 'DVIR', tripType: 'PRE_TRIP', inspectionDate: '2024-12-01', truckNumber: 'TR-2', vehicleId: VEH.SOLD, trailerDefects: ['doors'], remarks: 'Latch broken', driverName: 'Sam Ortiz' })},
+       '2024-12-01 13:00+00', '2024-12-01 13:00+00', null),
+      (${q(DVIR.FROM_INSPECTION)}, ${q(T)}, 'Truck 4 pre-trip', 'OPEN', '2025-08-06', 'FORGE', 'dotDvirsFromInspections', ${json({ category: 'dvirs', inspectionId: INS.FLEET, seededFrom: 'industrial_inspections' })}, '2025-08-06 14:00+00', '2025-08-06 14:00+00', null),
+      (${q(DVIR.NO_TRUCK)}, ${q(T)}, 'Pre-trip DVIR T-77', 'CLOSED', '2025-08-01', 'FORGE', 'dvirs', ${json({ recordType: 'DVIR', tripType: 'PRE_TRIP', inspectionDate: '2025-08-01', truckNumber: 'T-77', items: dvirItems(false), conditionSatisfactory: true, driverName: 'Pat Lee', driverSignatureDataUrl: SIG_JPG })}, '2025-08-01 13:00+00', '2025-08-01 13:00+00', null),
+      (${q(DVIR.NOT_DVIR)}, ${q(T)}, 'Roadside inspection', 'CLOSED', '2025-05-01', 'FORGE', 'dot', ${json({ recordType: 'ROADSIDE', notes: 'Not a DVIR' })}, '2025-05-01 13:00+00', '2025-05-01 13:00+00', null);
+  `)
+
 const wcTemplate = key =>
   `insert into public.forge_wc_form_templates (organization_id, form_key, title, storage_path, file_name, size_bytes, sha256, page_count) values (${q(ORG)}, '${key}', 'Company form', '${ORG}/templates/${key}.pdf', '${key}.pdf', 1000, repeat('a', 64), 1);`
 
@@ -973,6 +1185,17 @@ const seedTarget = () => {
     select public.forge_calendar_default_categories(${q(ORG)});
     -- A workers' comp carrier 2.0 already has (1.0's "Acme Mutual" is matched to it), and one of the two form PDFs.
     insert into public.forge_wc_carriers (organization_id, name) values (${q(ORG)}, 'ACME Mutual');
+    -- An inspection template 2.0 already has (1.0's "Forklift daily" is matched to it), and an inspection number used.
+    insert into public.forge_inspection_templates (organization_id, name) values (${q(ORG)}, 'Forklift Daily');
+    insert into public.forge_inspections (organization_id, inspection_number, inspection_date, status) values (${q(ORG)}, 'INSP-2025-000003', '2025-01-05', 'draft');
+    -- An observation number 2.0 already used.
+    insert into public.forge_observations (organization_id, observation_number, title, description) values (${q(ORG)}, 'OBS-2025-000002', 'Made in 2.0', 'Made in 2.0');
+    -- A JSA number 2.0 already used.
+    insert into public.forge_jsas (organization_id, jsa_number, title) values (${q(ORG)}, 'JSA-2025-000002', 'Made in 2.0');
+    -- Two vehicles 2.0 already has: one with the VIN of a 1.0 truck, one with a 1.0 unit number.
+    insert into public.forge_fleet_vehicles (organization_id, vehicle_number, unit_number, vin, make, mileage, mileage_updated_at) values
+      (${q(ORG)}, 'VEH-000007', 'P-100', ${q(VIN_MATCHED)}, 'Made in 2.0', 50000, '2025-05-01 12:00+00'),
+      (${q(ORG)}, 'VEH-000008', 'T-9', null, 'Made in 2.0', null, null);
     ${wcTemplate('injury_guidelines_ack')}
     -- A corrective action 2.0 already has, numbered without the sequence (as an older import might): copies skip it.
     insert into public.forge_corrective_actions (organization_id, action_number, title) values (${q(ORG)}, 'CA-000002', 'Already in 2.0');
@@ -1019,7 +1242,8 @@ const cleanup = () => {
 
   try {
     asSuperuser(`begin; set local session_replication_role = replica;
-      ${['industrial_workers_comp_forms', 'industrial_workers_comp_weekly_updates', 'industrial_workers_comp_medical_encounters', 'industrial_workers_comp_restrictions', 'industrial_workers_comp_work_status_periods', 'industrial_workers_comp_cases', 'industrial_workers_comp_carriers', 'industrial_reminders', 'industrial_calendar_events', 'industrial_calendar_categories', 'industrial_tasks', 'industrial_print_job_events', 'industrial_print_jobs', 'industrial_print_batches', 'industrial_print_supplies', 'industrial_print_routing_rules', 'industrial_printer_group_members', 'industrial_printer_groups', 'industrial_printer_profiles', 'industrial_printers', 'industrial_printer_bridges', 'industrial_label_template_fields', 'industrial_label_template_versions', 'industrial_label_templates', 'industrial_printer_media_profiles', 'industrial_sanitation_concern_reports', 'industrial_sanitation_compressed_air_requests', 'industrial_sanitation_environmental_samples', 'industrial_sanitation_pest_findings', 'industrial_sanitation_pest_devices', 'industrial_sanitation_spills', 'industrial_sanitation_verifications', 'industrial_sanitation_cleaning_tasks', 'industrial_sanitation_master_schedule', 'industrial_sanitation_chemicals', 'industrial_sanitation_dust_measurements', 'industrial_sanitation_findings', 'industrial_sanitation_inspections', 'industrial_sanitation_templates', 'industrial_sanitation_locations', 'industrial_sanitation_zones', 'industrial_sanitation_facility_profiles', 'industrial_qr_link_audit_events', 'industrial_qr_link_scan_events', 'qr_link_versions', 'qr_links', 'industrial_scan_qr_codes', 'industrial_loto_records', 'industrial_loto_procedure_revisions', 'industrial_loto_steps', 'industrial_loto_isolation_points', 'industrial_loto_energy_sources', 'industrial_loto_procedures', 'industrial_equipment', 'industrial_personnel_disciplinary_actions', 'industrial_training_completions', 'industrial_training_assignment_assignees', 'industrial_training_assignments', 'industrial_training_sources', 'industrial_training_records', 'industrial_supply_audit_log', 'industrial_supply_recall_events', 'industrial_supply_settings', 'industrial_supply_inspections', 'industrial_supply_kit_items', 'industrial_supply_kits', 'industrial_supply_request_events', 'industrial_supply_request_items', 'industrial_supply_requests', 'industrial_supply_count_items', 'industrial_supply_counts', 'industrial_supply_receipts', 'industrial_supply_purchase_order_items', 'industrial_supply_purchase_orders', 'industrial_supply_transfers', 'industrial_supply_transactions', 'industrial_supply_employee_assignments', 'industrial_supply_serials', 'industrial_supply_lots', 'industrial_supply_location_inventory', 'industrial_supply_item_variants', 'industrial_supply_items', 'industrial_supply_vendors', 'industrial_supply_locations', 'industrial_supply_categories', 'industrial_form_submissions', 'industrial_form_definitions', 'industrial_corrective_actions', 'forge_documents', 'industrial_osha_cases', 'industrial_incidents', 'industrial_personnel', 'industrial_positions', 'industrial_employment_types', 'industrial_departments', 'industrial_sites', 'membership_role_assignments', 'roles', 'user_tenant_memberships', 'authentication_identities', 'users', 'persons', 'tenant_settings']
+      delete from platform_ehs_audit_templates where id in (${q(INS.EHS_USED)}, ${q(INS.EHS_UNUSED)});
+      ${['industrial_dot_compliance_records', 'industrial_fleet_driver_settings', 'industrial_fleet_drivers', 'industrial_fleet_documents', 'industrial_fleet_maintenance', 'industrial_fleet_mileage_history', 'industrial_fleet_engine_hours_history', 'industrial_fleet_assignment_history', 'industrial_fleet_vehicles', 'industrial_jsas', 'industrial_observations', 'industrial_inspections', 'platform_ehs_audit_templates', 'industrial_print_job_events', 'industrial_print_jobs', 'industrial_print_batches', 'industrial_print_supplies', 'industrial_print_routing_rules', 'industrial_printer_group_members', 'industrial_printer_groups', 'industrial_printer_profiles', 'industrial_printers', 'industrial_printer_bridges', 'industrial_label_template_fields', 'industrial_label_template_versions', 'industrial_label_templates', 'industrial_printer_media_profiles', 'industrial_workers_comp_forms', 'industrial_workers_comp_weekly_updates', 'industrial_workers_comp_medical_encounters', 'industrial_workers_comp_restrictions', 'industrial_workers_comp_work_status_periods', 'industrial_workers_comp_cases', 'industrial_workers_comp_carriers', 'industrial_reminders', 'industrial_calendar_events', 'industrial_calendar_categories', 'industrial_tasks', 'industrial_sanitation_concern_reports', 'industrial_sanitation_compressed_air_requests', 'industrial_sanitation_environmental_samples', 'industrial_sanitation_pest_findings', 'industrial_sanitation_pest_devices', 'industrial_sanitation_spills', 'industrial_sanitation_verifications', 'industrial_sanitation_cleaning_tasks', 'industrial_sanitation_master_schedule', 'industrial_sanitation_chemicals', 'industrial_sanitation_dust_measurements', 'industrial_sanitation_findings', 'industrial_sanitation_inspections', 'industrial_sanitation_templates', 'industrial_sanitation_locations', 'industrial_sanitation_zones', 'industrial_sanitation_facility_profiles', 'industrial_qr_link_audit_events', 'industrial_qr_link_scan_events', 'qr_link_versions', 'qr_links', 'industrial_scan_qr_codes', 'industrial_loto_records', 'industrial_loto_procedure_revisions', 'industrial_loto_steps', 'industrial_loto_isolation_points', 'industrial_loto_energy_sources', 'industrial_loto_procedures', 'industrial_equipment', 'industrial_personnel_disciplinary_actions', 'industrial_training_completions', 'industrial_training_assignment_assignees', 'industrial_training_assignments', 'industrial_training_sources', 'industrial_training_records', 'industrial_supply_audit_log', 'industrial_supply_recall_events', 'industrial_supply_settings', 'industrial_supply_inspections', 'industrial_supply_kit_items', 'industrial_supply_kits', 'industrial_supply_request_events', 'industrial_supply_request_items', 'industrial_supply_requests', 'industrial_supply_count_items', 'industrial_supply_counts', 'industrial_supply_receipts', 'industrial_supply_purchase_order_items', 'industrial_supply_purchase_orders', 'industrial_supply_transfers', 'industrial_supply_transactions', 'industrial_supply_employee_assignments', 'industrial_supply_serials', 'industrial_supply_lots', 'industrial_supply_location_inventory', 'industrial_supply_item_variants', 'industrial_supply_items', 'industrial_supply_vendors', 'industrial_supply_locations', 'industrial_supply_categories', 'industrial_form_submissions', 'industrial_form_definitions', 'industrial_corrective_actions', 'forge_documents', 'industrial_osha_cases', 'industrial_incidents', 'industrial_personnel', 'industrial_positions', 'industrial_employment_types', 'industrial_departments', 'industrial_sites', 'membership_role_assignments', 'roles', 'user_tenant_memberships', 'authentication_identities', 'users', 'persons', 'tenant_settings']
         .map(table => `delete from ${table} where tenant_id in (${q(T)}, ${q(OTHER_T)});`)
         .join('\n')}
       delete from tenants where id in (${q(T)}, ${q(OTHER_T)});
@@ -1051,6 +1275,11 @@ const main = () => {
   seedPrinting()
   seedCalendar()
   seedWorkersComp()
+  seedInspections()
+  seedObservations()
+  seedJsas()
+  seedFleet()
+  seedDrivers()
   seedTarget()
   seedPrintingTarget()
 
@@ -1386,6 +1615,230 @@ const main = () => {
 
   assert.equal(fs.readFileSync(signatureFile).toString('base64'), PNG, "the signature is in 2.0's forge-wc-forms storage")
   assert.equal(wcLink('forms', 'F_HIPAA'), '', "waits for the company's PDF")
+
+  // inspections: templates (1.0's own, the shared one used, the company's copy matched by name), then the inspections,
+  // numbered after 2.0's, with their checklist, a finding linked to the corrective action 1.0 opened, photos and the
+  // signature as evidence, the asset and QR sticker, and nothing of the close-out token anywhere.
+  assert.deepEqual(report.counts.inspections, { source: 9, copied: 0, toCopy: 6, skipped: 3 })
+  const insNotes = report.problems.filter(item => item.module === 'inspections').map(item => item.message).join('\n')
+
+  for (const expected of [/the template it has no questions/, /2\.0 already has an inspection template "Forklift daily"; the 1\.0 template is matched to it/, /Not copied: deleted in 1\.0/, /fleet vehicle inspection/, /Its inspector isn't in 2\.0/, /1\.0 kept no checklist for it/]) {
+    assert.match(insNotes, expected)
+  }
+
+  assert.doesNotMatch(insNotes, /Demo walk|Shared unused/)
+  const insLink = (key, targetTable = 'forge_inspections') => linkOf(key.startsWith('EHS') ? 'platform_ehs_audit_templates' : 'industrial_inspections', INS[key], targetTable)
+  const insRow = (key, columns) => one(`select concat_ws('|', ${columns}) from forge_inspections i where i.id = ${q(insLink(key))}`)
+  const weeklyWalk = insLink('TPL', 'forge_inspection_templates')
+
+  assert.deepEqual(rows(`select concat_ws('|', item_key, section_label, prompt, response_type, array_to_string(finding_on, ',')) from forge_inspection_template_items where template_id = ${q(weeklyWalk)} order by sort_order`), ['guards|Equipment|Guards in place|yes_no_na|no', 'exits|General|Exits clear|yes_no_na|no'])
+  assert.equal(insLink('EHS_OWN', 'forge_inspection_templates'), one(`select id from forge_inspection_templates where organization_id = ${q(ORG)} and name = 'Forklift Daily'`))
+  assert.equal(one(`select name from forge_inspection_templates where id = ${q(insLink('EHS_USED', 'forge_inspection_templates'))}`), `Shared yard audit ${RUN}`)
+  assert.equal(linkOf('platform_ehs_audit_templates', INS.EHS_UNUSED), '', "a shared template nobody used isn't copied")
+  assert.equal(
+    insRow('DONE', `inspection_number, status, result, inspection_date, template_id = ${q(weeklyWalk)}, template_name_snapshot, location_id = ${q(mill)}, (select name from divisions d where d.id = i.division_id), inspector_personnel_id = ${q(pat)}, asset_id = ${q(linkOf('industrial_equipment', EQ_LIFT))}, qr_code_id = ${q(linkOf('qr_links', QR_LOC))}, inspection_frequency, completed_at at time zone 'UTC', closed_at = completed_at, custom_data->>'signed_by_name', custom_data->>'responsible_name'`),
+    'INSP-2025-000004|closed|fail|2025-08-04|t|Weekly walk|t|Milling|t|t|t|weekly|2025-08-04 16:00:00|t|Pat Lee|Sam Ortiz'
+  )
+  const insDone = insLink('DONE')
+
+  assert.deepEqual(rows(`select concat_ws('|', item_key, section_label, response_value, coalesce(notes, '-')) from forge_inspection_items where inspection_id = ${q(insDone)} order by sort_order`), ['guards|Equipment|no|Tail pulley guard off', 'exits|General|yes|-', 'lights|General|na|-'])
+  const insFinding = one(`select id from forge_inspection_findings where inspection_id = ${q(insDone)}`)
+
+  assert.equal(one(`select concat_ws('|', f.title, f.description, f.status, i.item_key) from forge_inspection_findings f join forge_inspection_items i on i.id = f.inspection_item_id where f.id = ${q(insFinding)}`), 'Guards in place|Tail pulley guard off|closed|guards', 'closed, as its corrective action is')
+  assert.equal(one(`select source_id from forge_corrective_actions where id = ${q(linkOf('industrial_corrective_actions', CA_INSPECTION))}`), insFinding)
+  assert.equal(one(`select count(*) from forge_record_links where source_resource_type = 'inspection_finding' and source_resource_id = ${q(insFinding)} and target_resource_type = 'corrective_action' and relationship_type = 'generated_capa'`), '1')
+  assert.deepEqual(
+    rows(`select concat_ws('|', evidence_type, file_name, content_type, description) from forge_record_evidence where resource_type = 'inspection' and resource_id = ${q(insDone)} order by evidence_type`),
+    ['photo|pulley.png|image/png|Photo from Forge 1.0: Guards in place', 'signature|signature|image/jpeg|Signature from Forge 1.0: Pat Lee']
+  )
+  const insPhoto = one(`select storage_path from forge_record_evidence where resource_type = 'inspection' and resource_id = ${q(insDone)} and evidence_type = 'photo'`)
+
+  assert.equal(fs.readFileSync(path.join(EVIDENCE, 'forge-evidence', ...insPhoto.split('/'))).toString('base64'), PNG, 'the photo is in storage')
+  assert.equal(one(`select count(*) from forge_legacy_links where organization_id = ${q(ORG)} and source_table = 'industrial_inspections' and snapshot::text ~ 'SECRETTOKEN|base64'`), '0', "the links keep no close-out token, photo or signature")
+  assert.doesNotMatch(JSON.stringify(report), /SECRETTOKEN/)
+  assert.equal(
+    insRow('OPEN', `inspection_number, status, result is null, completed_at is null, template_id = ${q(insLink('EHS_USED', 'forge_inspection_templates'))}, inspector_personnel_id is null, custom_data->>'signed_by_name', custom_data->>'performed_by_name'`),
+    'INSP-2025-000005|in_progress|t|t|t|t|Visiting Auditor|Visiting Auditor'
+  )
+  assert.equal(insRow('FIREBASE', `inspection_number, status, result, inspection_date, completed_at at time zone 'UTC', (select count(*) from forge_inspection_items t where t.inspection_id = i.id)`), 'INSP-2024-000001|closed|pass|2024-05-01|2024-05-02 03:30:00|0')
+  assert.deepEqual(rows(`select concat_ws('|', inspection_year, next_value) from forge_inspection_sequences where organization_id = ${q(ORG)} order by inspection_year`), ['2024|2', '2025|6'])
+  assert.equal(one(`select count(*) from forge_inspection_activity where inspection_id = ${q(insDone)} and activity_type = 'copied'`), '1')
+
+  // observations and the risk register: numbered after 2.0's, with their type, category, band and follow-up; an
+  // anonymous report names no one; photos and the signature are evidence; the risk register rows are risks.
+  assert.deepEqual(report.counts.observations, { source: 9, copied: 0, toCopy: 7, skipped: 2 })
+  const obsNotes = report.problems.filter(item => item.module === 'observations').map(item => item.message).join('\n')
+
+  for (const expected of [/Not copied: deleted in 1\.0/, /1\.0's type "Concern" isn't one 2\.0 has; it is copied as unsafe/, /Its owner "Lee Gone" isn't matched to one person in 2\.0/]) assert.match(obsNotes, expected)
+  assert.doesNotMatch(obsNotes, /Demo observation|Owner "Pat Lee"/)
+  const obsRow = (key, columns, table = 'forge_observations') => one(`select concat_ws('|', ${columns}) from ${table} o where o.id = ${q(linkOf('industrial_observations', OBS[key]))}`)
+  const coreMatrix = one(`select id from forge_risk_matrices where organization_id = ${q(ORG)} and is_default and is_active order by version desc limit 1`) || one(`select id from forge_risk_matrices where organization_id is null and is_active limit 1`)
+
+  assert.equal(
+    obsRow('CLOSED', `observation_number, status, observation_type, category_key, initial_risk_band_key, risk_matrix_id = ${q(coreMatrix)}, work_area, immediate_action, occurred_at at time zone 'UTC', closed_at at time zone 'UTC', location_id = ${q(mill)}, (select name from divisions d where d.id = o.division_id), reported_by_personnel_id = ${q(pat)}, reported_by_user_id = ${q(dana)}, assigned_to_personnel_id = ${q(sam)}, reporting_mode`),
+    `OBS-2025-000004|closed|UNSAFE|ppe|high|t|Bagger 2|Stopped the job|2025-07-01 14:30:00|2025-07-03 14:00:00|t|Milling|t|t|t|named`
+  )
+  assert.equal(obsRow('CLOSED', 'closure_summary'), 'Root cause: PPE not used\nCorrective action: Gloves at the station\nEmployee coached: Yes\nCompleted by: Sam Ortiz\nCompleted: 2025-07-03')
+  assert.deepEqual(JSON.parse(obsRow('CLOSED', 'custom_data::text')).people_observed, [{ name: 'Jo Smith', at_fault: true }, { name: 'Kim Diaz', at_fault: false }])
+  assert.deepEqual(
+    rows(`select concat_ws('|', evidence_type, file_name, description) from forge_record_evidence where resource_type = 'observation' and resource_id = ${q(linkOf('industrial_observations', OBS.CLOSED))} order by evidence_type, description`),
+    ['photo|after.png|After photo from Forge 1.0', 'photo|bagger.png|Photo from Forge 1.0', 'signature|signature|Follow-up signature from Forge 1.0: Sam Ortiz']
+  )
+  assert.equal(
+    obsRow('ANON', `observation_number, status, observation_type, category_key, initial_risk_band_key, reporting_mode, reported_by_user_id is null, reported_by_personnel_id is null, created_by is null, custom_data ? 'reported_by_name', (select r.auth_user_id = ${q(dana)} from forge_observation_reporters r where r.observation_id = o.id)`),
+    'OBS-2025-000005|submitted|SAFE|positive_recognition|moderate|anonymous|t|t|t|f|t',
+    "an anonymous report names no one; 2.0 keeps who sent it apart, as it does its own"
+  )
+  assert.equal(obsRow('OPEN', `observation_number, status, observation_type, category_key, initial_risk_band_key, custom_data->>'category_in_1x', assigned_to_personnel_id = ${q(sam)}, occurred_at at time zone 'UTC'`), 'OBS-2025-000006|action_required|UNSAFE|unsafe_condition|moderate|Ergonomics|t|2025-08-02 14:00:00')
+  assert.equal(obsRow('FIREBASE', `observation_number, status, observation_type, title, occurred_at at time zone 'UTC'`), 'OBS-2024-000001|submitted|UNSAFE|Ladder left out|2024-11-05 16:00:00')
+  assert.equal(obsRow('ARCHIVED', `observation_number, status, observation_type, archived_at at time zone 'UTC'`), 'OBS-2025-000003|closed|NEAR_MISS|2025-03-01 15:00:00')
+  assert.equal(linkOf('industrial_observations', OBS.DEMO), '', "1.0's demo data isn't copied")
+  assert.deepEqual(rows(`select concat_ws('|', observation_year, next_value) from forge_observation_sequences where organization_id = ${q(ORG)} order by observation_year`), ['2024|2', '2025|7'])
+  assert.equal(
+    obsRow('RISK_OPEN', `risk_number, status, title, description, owner_personnel_id = ${q(pat)}, location_id = ${q(mill)}, source_type, source_reference`, 'forge_risks'),
+    'RISK-2025-000001|active|Silo entry|Silo entry|t|t|forge_1x|Risk register in Forge 1.0'
+  )
+  assert.equal(obsRow('RISK_CLOSED', `risk_number, status, description, owner_personnel_id is null, custom_data->>'owner_name', closed_at at time zone 'UTC'`, 'forge_risks'), 'RISK-2024-000001|closed|control: Weekly vacuum|t|Lee Gone|2024-05-01 12:00:00')
+  assert.equal(one(`select count(*) from forge_legacy_links where organization_id = ${q(ORG)} and source_table = 'industrial_observations' and snapshot::text ~ 'SECRETOBSHASH|base64'`), '0', 'the links keep no follow-up link hash, photo or signature')
+
+  // JSAs: drafts for review whatever 1.0 said, numbered after 2.0's, with steps, unscored hazards under a step to share
+  // out, controls, PPE and the crew's sign-offs as a record (the drawn one as evidence), not 2.0 acknowledgments.
+  assert.deepEqual(report.counts.jsas, { source: 4, copied: 0, toCopy: 3, skipped: 1 })
+  const jsaNotes = report.problems.filter(item => item.module === 'jsas').map(item => item.message).join('\n')
+
+  for (const expected of [/Not copied: deleted in 1\.0/, /didn't say which hazard each of its 2 control/, /Lee Gone signed it in 1\.0 but isn't in 2\.0/, /1\.0 kept no steps or hazards/]) assert.match(jsaNotes, expected)
+  assert.doesNotMatch(jsaNotes, /Demo JSA|Pat Lee|Sam Ortiz/)
+  const jsaOf = key => linkOf('industrial_jsas', JSA[key])
+  const jsaRow = (key, columns) => one(`select concat_ws('|', ${columns}) from forge_jsas j where j.id = ${q(jsaOf(key))}`)
+  const jsaList = (key, sql) => rows(sql.replaceAll('$JSA', q(jsaOf(key))))
+
+  assert.equal(
+    jsaRow('FULL', `jsa_number, status, version, source_type, title, task_name, work_area, location_id = ${q(mill)}, (select name from divisions d where d.id = j.division_id), risk_matrix_id is not null, archived_at is null, authorized_for_field_use is not true`),
+    'JSA-2025-000003|draft|1|custom|Change the auger|Replace the auger flighting|Bin 4|t|Milling|t|t|t'
+  )
+  assert.deepEqual(jsaList('FULL', `select concat_ws('|', step_number, title, (select count(*) from forge_jsa_hazards h where h.step_id = s.id)) from forge_jsa_steps s where jsa_id = $JSA order by step_number`), [
+    '1|Lock out the auger|0',
+    '2|Remove the cover|0',
+    '3|Hazards and controls from Forge 1.0 (move each to its step)|2'
+  ])
+  assert.deepEqual(jsaList('FULL', `select concat_ws('|', hazard_description, risk_score is null) from forge_jsa_hazards where jsa_id = $JSA order by sort_order`), ['Pinch points|t', 'Falling parts|t'])
+  assert.deepEqual(
+    jsaList('FULL', `select concat_ws('|', c.title, c.control_status, h.hazard_description, c.description is not null) from forge_jsa_controls c join forge_jsa_hazards h on h.id = c.hazard_id where c.jsa_id = $JSA order by c.sort_order`),
+    ['LOTO|proposed|Pinch points|t', 'Two-person lift|proposed|Pinch points|t']
+  )
+  assert.deepEqual(jsaList('FULL', `select concat_ws('|', label, required) from forge_jsa_ppe_items where jsa_id = $JSA order by sort_order`), ['Gloves|t', 'Safety glasses|t'])
+  assert.deepEqual(JSON.parse(jsaRow('FULL', 'custom_data::text')), {
+    source: 'forge_1x',
+    status_in_1x: 'ACKNOWLEDGED',
+    location_in_1x: 'Bin 4',
+    crew_sign_offs_1x: [
+      { name: 'Pat Lee', at: '2025-06-02T13:00:00.000Z', signed: 'drawn' },
+      { name: 'Sam Ortiz', at: '2025-06-02T13:05:00.000Z', signed: 'typed' },
+      { name: 'Lee Gone', at: '2025-06-02T13:06:00.000Z', signed: 'typed' }
+    ]
+  })
+  assert.deepEqual(jsaList('FULL', `select concat_ws('|', evidence_type, description) from forge_record_evidence where resource_type = 'jsa' and resource_id = $JSA`), ['signature|Crew sign-off in Forge 1.0: Pat Lee, 2025-06-02'])
+  assert.equal(one(`select count(*) from forge_jsa_acknowledgments where jsa_id = ${q(jsaOf('FULL'))}`), '0', '1.0 sign-offs are a record, not 2.0 acknowledgments of an approved revision')
+  assert.equal(one(`select count(*) from forge_jsa_activity where jsa_id = ${q(jsaOf('FULL'))} and activity_type = 'copied'`), '1')
+  assert.equal(jsaRow('ONE', `jsa_number, status, archived_at at time zone 'UTC', (select string_agg(title, ',') from forge_jsa_steps s where s.jsa_id = j.id), (select string_agg(coalesce(description, '-'), ',') from forge_jsa_controls c where c.jsa_id = j.id)`), 'JSA-2024-000001|draft|2024-05-01 15:00:00|Hazards and controls from Forge 1.0 (move each to its step)|-')
+  assert.equal(jsaRow('BARE', `jsa_number, status, (select string_agg(hazard_description, ',') from forge_jsa_hazards h where h.jsa_id = j.id)`), 'JSA-2025-000004|draft|Hazards not listed in Forge 1.0 (1.0 listed only controls)')
+  assert.equal(jsaOf('DEMO'), '', "1.0's demo data isn't copied")
+  assert.deepEqual(rows(`select concat_ws('|', jsa_year, next_value) from forge_jsa_sequences where organization_id = ${q(ORG)} order by jsa_year`), ['2024|2', '2025|5'])
+  assert.equal(one(`select count(*) from forge_legacy_links where organization_id = ${q(ORG)} and source_table = 'industrial_jsas' and snapshot::text ~ 'base64'`), '0', 'the links keep no drawn signature')
+
+  // fleet: vehicles numbered after 2.0's, the truck with its driver, insurance, meters replayed, status from its scan,
+  // maintenance, documents in forge-fleet storage, its 1.0 inspection in its activity and its QR on it; the VIN 2.0 has
+  // is that vehicle; a unit number 2.0 uses isn't repeated.
+  assert.deepEqual(report.counts.fleet, { source: 12, copied: 0, toCopy: 9, skipped: 3 }, 'vehicles 5/4/1, drivers 2/2/0, DVIRs 5/3/2')
+  const fleetNotes = report.problems.filter(item => item.module === 'fleet').map(item => item.message).join('\n')
+
+  for (const expected of [/deleted \(archived\) in 1\.0/, /2\.0 already has VEH-000007 with VIN 1FTFW1E50NFA00001/, /2\.0 already has unit number T-9/, /plate state "Texas"/, /maintenance type "WASH"/, /Document "Old policy" not copied: 1\.0 kept only a reference/, /Maintenance "Entered twice" not copied: deleted in 1\.0/, /1 mileage reading\(s\) from 1\.0 not copied/]) {
+    assert.match(fleetNotes, expected)
+  }
+  assert.doesNotMatch(fleetNotes, /DEMO-1/)
+  const truck = linkOf('industrial_fleet_vehicles', VEH.TRUCK)
+  const vehicleRow = (key, columns) => one(`select concat_ws('|', ${columns}) from forge_fleet_vehicles v where v.id = ${q(linkOf('industrial_fleet_vehicles', VEH[key]))}`)
+
+  assert.equal(
+    vehicleRow('TRUCK', `vehicle_number, unit_number, vehicle_type, vin, status, out_of_service_reason, location_id = ${q(mill)}, assigned_driver_personnel_id = ${q(pat)}, mileage, mileage_updated_at at time zone 'UTC', engine_hours, insurance_status, insurance_company, insurance_expires_on, county_assessment_notes, dot_regulated, source_system`),
+    'VEH-000009|T-4|dump_truck|1M2AX04C7KM012345|out_of_service|Brakes|t|t|120500|2025-06-01 12:00:00|300.0|insured|Acme Mutual|2026-01-01|Assessed: $12,000|t|forge_1x'
+  )
+  assert.match(vehicleRow('TRUCK', 'notes'), /From Forge 1\.0:\nLocation: North yard/)
+  assert.deepEqual(rows(`select concat_ws('|', meter, value::int, is_correction, source, recorded_at at time zone 'UTC') from forge_fleet_meter_readings where vehicle_id = ${q(truck)} order by meter desc, recorded_at`), [
+    'mileage|118000|f|import|2025-01-10 12:00:00',
+    'mileage|119000|f|import|2025-03-01 12:00:00',
+    'mileage|117500|t|import|2025-04-01 12:00:00',
+    'mileage|120500|f|import|2025-06-01 12:00:00',
+    'engine_hours|300|f|import|2025-06-01 12:00:00'
+  ])
+  assert.deepEqual(rows(`select concat_ws('|', action, coalesce((select first_name from forge_personnel p where p.id = h.personnel_id), '-'), effective_at at time zone 'UTC', notes) from forge_fleet_assignment_history h where vehicle_id = ${q(truck)} order by effective_at, action desc`), [
+    'assign|Sam|2025-01-01 12:00:00',
+    'unassign|Sam|2025-02-01 12:00:00',
+    'assign|Pat|2025-02-01 13:00:00|Day shift'
+  ])
+  assert.deepEqual(rows(`select concat_ws('|', from_status, to_status, replace(reason, E'\n', ' / '), source, actor_name, qr_code_id is not null, changed_at at time zone 'UTC') from forge_fleet_status_history where vehicle_id = ${q(truck)}`), ['active|out_of_service|Brakes / Soft pedal|qr_scan|Sam Ortiz|t|2025-08-07 12:00:00'], "one change, from the scan (the payload's copy of it isn't added)")
+  assert.equal(one(`select concat_ws('|', target_type, target_id = ${q(truck)}) from forge_qr_codes where id = ${q(linkOf('qr_links', QR_TRUCK))}`), 'vehicle|t')
+  assert.deepEqual(rows(`select concat_ws('|', maintenance_number, maintenance_type, status, coalesce(completed_on::text, '-'), coalesce(due_on::text, '-'), coalesce(cost_cents::text, '-'), (select vehicle_number from forge_fleet_vehicles v where v.id = m.vehicle_id)) from forge_fleet_maintenance m where organization_id = ${q(ORG)} order by maintenance_number`), [
+    'FM-2024-000001|tires|completed|2024-06-01|-|60000|VEH-000007',
+    'FM-2025-000001|pm|completed|2025-03-01|-|8999|VEH-000009',
+    'FM-2025-000002|other|open|-|2025-09-01|-|VEH-000009'
+  ])
+  const fleetDocs = rows(`select concat_ws('|', document_type, title, file_name, content_type, storage_path) from forge_fleet_documents where vehicle_id = ${q(truck)} order by document_type`)
+
+  assert.deepEqual(fleetDocs.map(row => row.split('|').slice(0, 4).join('|')), ['registration|Registration 2025|reg.png|image/png', 'title|Title|title.pdf|application/pdf'])
+  for (const row of fleetDocs) assert.ok(fs.existsSync(path.join(EVIDENCE, 'forge-fleet', ...row.split('|')[4].split('/'))), `uploaded: ${row}`)
+  assert.deepEqual(rows(`select concat_ws('|', activity_type, replace(message, E'\n', ' / ')) from forge_fleet_activity where vehicle_id = ${q(truck)} order by created_at`), [
+    'copied|Copied from Forge 1.0.',
+    'inspection_1x|Inspection in Forge 1.0: Truck 4 pre-trip (open) / Walkaround / Defect reported: Mirror cracked'
+  ])
+  assert.equal(one(`select concat_ws('|', v.vehicle_number, v.make, v.mileage, l.target_table) from forge_fleet_vehicles v join forge_legacy_links l on l.target_id = v.id and l.source_table = 'industrial_fleet_vehicles' where l.source_id = ${q(VEH.MATCHED)}`), 'VEH-000007|Made in 2.0|51000|forge_fleet_vehicles.merged', "2.0's own vehicle keeps its details and gets 1.0's newer reading")
+  assert.equal(vehicleRow('UNIT', `vehicle_number, unit_number is null, status, vehicle_type, notes`), 'VEH-000010|t|inactive|bob_truck|From Forge 1.0:\nDriver: Lee Gone')
+  assert.equal(vehicleRow('SOLD', `vehicle_number, status, vehicle_type, license_state is null, disposition_date`), 'VEH-000011|sold|trailer|t|2025-04-15')
+  assert.equal(linkOf('industrial_fleet_vehicles', VEH.DEMO), '', "1.0's demo data isn't copied")
+  assert.deepEqual(rows(`select concat_ws('|', kind, year, next_value) from forge_fleet_sequences where organization_id = ${q(ORG)} and kind <> 'dvir' order by kind, year`), ['maintenance|2024|2', 'maintenance|2025|3', 'vehicle|0|12'])
+  assert.equal(one(`select count(*) from forge_legacy_links where organization_id = ${q(ORG)} and source_table like 'industrial_fleet%' and snapshot::text ~ 'SECRETDVIR|base64'`), '0', 'the links keep no DVIR sticker token or document file')
+
+  // company drivers: Pat on 2.0's roster with her MVR dates, sample and audit, her MVR report read where 1.0 stored it and
+  // her license front uploaded; the license back (only a web address) noted; the removed driver stays removed; the
+  // insurer copied; links keep no license number, birth date or file.
+  for (const expected of [/License back "back\.jpg" of company driver Pat Lee not copied: 1\.0 kept only a web address/, /status "ACTIVE"|emails when a driver is removed/]) assert.match(fleetNotes, expected)
+  assert.doesNotMatch(fleetNotes, /Demo Driver/)
+  const roster = linkOf('industrial_fleet_drivers', DRV.PAT)
+
+  assert.equal(
+    one(`select concat_ws('|', driver_name, personnel_id = ${q(pat)}, employee_number, license_state, status, last_mvr_on, mvr_consent_on, insurance_effective_on, sample_year, notes, date_of_birth) from forge_dot_company_drivers where id = ${q(roster)}`),
+    'Pat Lee|t|E-7|TX|on_insurance|2025-02-01|2025-01-15|2024-02-01|2025|Day shift|1980-02-03'
+  )
+  assert.deepEqual(rows(`select concat_ws('|', kind, occurred_on, note) from forge_dot_mvr_events where company_driver_id = ${q(roster)}`), ['sample_completed|2024-03-05|MVR sample 2024 completed in Forge 1.0 by Sam Ortiz. Clean'])
+  const driverFiles = rows(`select concat_ws('|', slot, storage_bucket, file_name, content_type, storage_path) from forge_dot_files where company_driver_id = ${q(roster)} order by slot`)
+
+  assert.deepEqual(driverFiles.map(row => row.split('|').slice(0, 4).join('|')), ['license|forge-dot|drivers-license-front.png|image/png', 'mvr_report|forge-1x-documents|mvr-2025.pdf|application/pdf'])
+  assert.equal(driverFiles[1].split('|')[4], `tenants/${T}/fleet/mvr-report/${P_PAT}/mvr-2025.pdf`)
+  assert.ok(fs.existsSync(path.join(EVIDENCE, 'forge-dot', ...driverFiles[0].split('|')[4].split('/'))), 'the license front is uploaded')
+  assert.equal(one(`select concat_ws('|', driver_name, personnel_id is null, status) from forge_dot_company_drivers where id = ${q(linkOf('industrial_fleet_drivers', DRV.GONE))}`), 'Lee Gone|t|removed')
+  assert.equal(one(`select concat_ws('|', insurer_name, insurer_email) from forge_dot_settings where organization_id = ${q(ORG)}`), 'Acme Mutual|mvr@acme.invalid')
+  assert.equal(one(`select count(*) from forge_legacy_links where organization_id = ${q(ORG)} and (source_table = 'industrial_fleet_drivers' or source_table = 'inline_driver_files') and snapshot::text ~ 'DL-SECRET|1980-02-03|base64|example\\.invalid'`), '0', 'the links keep no license number, birth date or license image')
+
+  // DVIRs: numbered by year on the truck (found by id or truck number) and the trailer, 1.0's answers and signatures
+  // kept, defects with their follow-up; the one from an inspection, the one on a truck 2.0 hasn't and a non-DVIR aren't.
+  assert.match(fleetNotes, /Pre-trip DVIR T-77 of 2025-08-01 not copied: its vehicle \(T-77\) isn't copied/)
+  assert.equal(linkOf('industrial_dot_compliance_records', DVIR.FROM_INSPECTION), '')
+  assert.equal(linkOf('industrial_dot_compliance_records', DVIR.NOT_DVIR), '')
+  assert.deepEqual(
+    rows(`select concat_ws('|', d.dvir_number, v.vehicle_number, d.trip_type, d.inspection_date, d.status, d.condition_satisfactory, d.driver_name, coalesce(d.driver_signature->>'image' = ${q(SIG_JPG)}, false), coalesce(d.mechanic_action, '-'), coalesce(d.mechanic_name, '-'), d.reviewed_at is not null, d.submitted_via, jsonb_array_length(d.items))
+      from forge_fleet_dvirs d join forge_fleet_vehicles v on v.id = d.vehicle_id where d.organization_id = ${q(ORG)} order by d.dvir_number`),
+    [
+      'DVIR-2024-000001|VEH-000011|pre_trip|2024-12-01|open|f|Sam Ortiz|f|-|-|f|import|1',
+      'DVIR-2025-000001|VEH-000009|post_trip|2025-07-01|closed|f|Sam Ortiz|t|corrected|Max Wrench|t|import|3',
+      'DVIR-2025-000002|VEH-000009|pre_trip|2025-08-06|open|f|Pat Lee|t|-|-|f|import|3'
+    ]
+  )
+  assert.deepEqual(
+    rows(`select concat_ws('|', d.dvir_number, f.item_id, f.section, f.notes, f.status) from forge_fleet_dvir_defects f join forge_fleet_dvirs d on d.id = f.dvir_id where f.organization_id = ${q(ORG)} order by d.dvir_number`),
+    ['DVIR-2024-000001|doors|trailer|Latch broken|open', 'DVIR-2025-000001|mirrors|truck|Cracked|corrected', 'DVIR-2025-000002|mirrors|truck|Cracked|open']
+  )
+  assert.deepEqual(rows(`select concat_ws('|', kind, year, next_value) from forge_fleet_sequences where organization_id = ${q(ORG)} and kind = 'dvir' order by year`), ['dvir|2024|2', 'dvir|2025|3'])
+  assert.equal(one(`select count(*) from forge_legacy_links where organization_id = ${q(ORG)} and source_table = 'industrial_dot_compliance_records' and snapshot::text ~ 'base64'`), '0', 'the links keep no drawn signature')
   assert.equal(calLink('reminders', CAL.R_NOBODY), '')
 
   const sanLink = (table, sourceId) => linkOf(`industrial_sanitation_${table}`, sourceId)
@@ -1545,8 +1998,8 @@ const main = () => {
 
   assert.equal(
     capa(CA_INSPECTION, `action_number, status, severity, source_type, source_reference, location_id = ${q(mill)}, division_id = ${q(milling)}, assigned_personnel_id = ${q(pat)}, assigned_user_id = ${q(dana)}, due_at = '2025-08-15T23:59:00Z', closed_at = '2025-08-10T15:00:00Z', action_plan`),
-    `CA-000001|closed|moderate|inspection|Inspection in 1.0: Weekly walk|t|t|t|t|t|t|Fit a guard`,
-    'inspection CAPA: closed as completed in 1.0, owner and their login, place from the site and department'
+    `CA-000001|closed|moderate|inspection_finding|INSP-2025-000004 / Guards in place|t|t|t|t|t|t|Fit a guard`,
+    'inspection CAPA: closed as completed in 1.0, owner and their login, place from the site and department, and the finding of the copied inspection it came from'
   )
   assert.match(capa(CA_INSPECTION, 'closure_notes'), /Completed in Forge 1\.0 by Close-out link[\s\S]*Guard fitted/)
   assert.equal(capa(CA_MANUAL, 'action_number, status, severity, source_type, assigned_personnel_id is null'), 'CA-000003|open|high|manual|t', 'ACTIVE is open; CA-000002 was taken')
@@ -1710,7 +2163,7 @@ const main = () => {
   assert.match(plan, new RegExp(`NEEDS A DECISION before switching osha: 1 recordable OSHA case\\(s\\)[^]*industrial_osha_cases ${C_UNPLACED_RECORDABLE}`))
 
   // inline photos: stored as evidence on the CAPA and the submission; uploaded ones are in 2.0's storage
-  assert.deepEqual(report.counts.photos, { source: 10, copied: 0, toCopy: 8, skipped: 2 }, 'the close-out repeat of a photo counts once')
+  assert.deepEqual(report.counts.photos, { source: 16, copied: 0, toCopy: 14, skipped: 2 }, 'the close-out repeat of a photo counts once; an inspection photo and signature; an observation photo, after photo and signature; a crew sign-off')
   const inspectionCapa = linkOf('industrial_corrective_actions', CA_INSPECTION)
   const photoRows = rows(`select concat_ws('|', file_name, storage_bucket, content_type, size_bytes, evidence_type, description, uploaded_by is null, source_system, storage_path) from forge_record_evidence where resource_type = 'corrective_action' and resource_id = ${q(inspectionCapa)} order by file_name`)
 
@@ -1875,7 +2328,7 @@ const main = () => {
 
   // scan: the Packing QR with its scan log and Sam's issue report. The pump's QR waits for its equipment, the LOTO
   // procedure's for the procedure, the training board's for a decision; the retired kit QR and the deleted one are noted.
-  assert.deepEqual(report.counts.scan, { source: 20, copied: 0, toCopy: 12, skipped: 8 }, '13 QRs, 5 scans, 1 status change, 1 issue')
+  assert.deepEqual(report.counts.scan, { source: 22, copied: 0, toCopy: 14, skipped: 8 }, '14 QRs (one on a vehicle), 5 scans, 2 status changes, 1 issue')
 
   // The emergency text sign-up sticker opens 2.0's sign-up page, on the company itself, found by the 1.0 sticker's token.
   assert.equal(
@@ -2032,7 +2485,7 @@ const main = () => {
 
   assert.match(again, /equipment\s+5\s+3\s+1\s+1/, 'the restored pump')
   assert.match(again, /loto\s+5\s+3\s+1\s+1/, "the pump's procedure")
-  assert.match(again, /scan\s+20\s+12\s+5\s+3/, "the pump's QR and its procedure's, their scans and the status change")
+  assert.match(again, /scan\s+22\s+14\s+5\s+3/, "the pump's QR and its procedure's, their scans and the status change")
   assert.match(again, /text_consents\s+2\s+2\s+0\s+0/, 'text consents are copied once')
   const pump = linkOf('industrial_equipment', EQ_PUMP)
 
@@ -2117,6 +2570,7 @@ const main = () => {
   assert.match(again, /supplies\s+41\s+37\s+0\s+4/)
   assert.match(again, /training\s+15\s+11\s+0\s+6/, 'the merged course is not copied again')
   assert.match(again, /training_people\s+1\s+1\s+0\s+0/, 'the person added for training records is not added twice')
+  // An inspection, observation or JSA copied before is passed over whole, so its photos and signatures aren't counted again.
   assert.match(again, /photos\s+10\s+8\s+0\s+2/)
   assert.match(again, /certificates\s+3\s+2\s+0\s+1/)
   assert.equal(one(`select jsonb_array_length(answers->'photos') from forge_form_submissions where id = ${q(linkOf('industrial_form_submissions', S_SIGN))}`), '1', 'the photo answer is not added twice')
@@ -2128,6 +2582,10 @@ const main = () => {
   assert.match(again, /printing\s+21\s+17\s+0\s+4/)
   assert.equal(one(`select count(*) || '|' || (select count(*) from forge_print_job_events where organization_id = ${q(ORG)}) from forge_print_jobs where organization_id = ${q(ORG)}`), '4|3', 'print history is copied once')
   assert.match(again, /workers_comp\s+20\s+15\s+0\s+5/)
+  assert.match(again, /inspections\s+9\s+6\s+0\s+3/)
+  assert.match(again, /observations\s+9\s+7\s+0\s+2/)
+  assert.match(again, /jsas\s+4\s+3\s+0\s+1/)
+  assert.match(again, /fleet\s+12\s+9\s+0\s+3/, '5 vehicles, 2 drivers (and a demo one), 5 DVIRs')
   assert.match(again, /corrective_actions\s+4\s+4\s+0\s+1/)
   assert.equal(one(`select count(*) from forge_corrective_actions where organization_id = ${q(ORG)}`), '5')
   assert.match(again, /forms\s+8\s+8\s+0\s+2/)
@@ -2162,6 +2620,10 @@ const main = () => {
   assert.match(cli(['switch', '--module', 'training', '--operator', 'Test Operator']), /moved to 2\.0/)
   assert.match(cli(['switch', '--module', 'loto', '--operator', 'Test Operator']), /moved to 2\.0/)
   assert.match(cli(['switch', '--module', 'calendar', '--operator', 'Test Operator']), /moved to 2\.0/)
+  assert.match(cli(['switch', '--module', 'inspections', '--operator', 'Test Operator']), /moved to 2\.0/)
+  assert.match(cli(['switch', '--module', 'observations', '--operator', 'Test Operator']), /moved to 2\.0/)
+  assert.match(cli(['switch', '--module', 'jsas', '--operator', 'Test Operator']), /moved to 2\.0/)
+  assert.match(cli(['switch', '--module', 'fleet', '--operator', 'Test Operator']), /moved to 2\.0/)
   // A signed form with no company PDF in 2.0 blocks switching workers' comp. Once the PDF is there, the next apply copies
   // the form, voided as it was, onto its case, which is archived.
   assert.match(cli(['switch', '--module', 'workers_comp', '--operator', 'Test Operator'], { fail: true }), /workers_comp can't be switched: 1 signed workers' comp form/)
@@ -2202,7 +2664,7 @@ const main = () => {
   // location (the training board is at North Yard). The retired kit QR goes on its site too, disabled.
   assert.match(cli(['switch', '--module', 'scan', '--operator', 'Test Operator'], { fail: true }), /scan can't be switched: 1 active 1\.0 QR code/)
   fs.writeFileSync(mapPath, JSON.stringify({ ...JSON.parse(fs.readFileSync(mapPath, 'utf8')), scanUnplaced: 'location' }, null, 2))
-  assert.match(cli(['apply', '--operator', 'Test Operator']), /scan\s+20\s+17\s+2\s+1/)
+  assert.match(cli(['apply', '--operator', 'Test Operator']), /scan\s+22\s+19\s+2\s+1/)
   assert.equal(one(`select concat_ws('|', target_type, target_id = ${q(northYard)}, status, default_action) from forge_qr_codes where id = ${q(linkOf('qr_links', QR_TRAIN))}`), 'location|t|active|scan_menu')
   assert.equal(one(`select concat_ws('|', target_id = ${q(mill)}, status) from forge_qr_codes where id = ${q(linkOf('qr_links', QR_KIT))}`), 't|disabled')
   assert.doesNotMatch(cli(['verify', '--operator', 'Test Operator']), /before switching scan/)
@@ -2229,7 +2691,7 @@ const main = () => {
 
   assert.match(scanned, /\[scan\] 1 record\(s\) still to copy/)
   assert.doesNotMatch(scanned, /changed in 1\.0/, 'a scan is not a change to the QR')
-  assert.match(cli(['apply', '--operator', 'Test Operator']), /scan\s+21\s+19\s+1\s+1/)
+  assert.match(cli(['apply', '--operator', 'Test Operator']), /scan\s+23\s+21\s+1\s+1/)
   assert.equal(one(`select scan_count || '|' || (last_scanned_at at time zone 'UTC') from forge_qr_codes where id = ${q(packing)}`), '4|2025-09-01 12:00:00')
   assert.match(cli(['verify', '--operator', 'Test Operator']), /Verified/)
 

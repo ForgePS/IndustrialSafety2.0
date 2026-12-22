@@ -5,7 +5,10 @@ import { loadCompanyDriverInScope, loadDotRecordInScope, loadDriverFileInScope }
 import { tenantPermissionOrNull } from '@/lib/forgeLotoServer'
 import { storage } from '@/lib/platform/storage'
 
-/** Opens an uploaded DOT copy through a short-lived link, after the permission and scope checks. */
+/**
+ * Opens an uploaded DOT copy through a short-lived link, after the permission and scope checks. A copy brought from
+ * 1.0 (port slice 37b) is read where 1.0 stored it (storage_bucket 'forge-1x-documents').
+ */
 export async function GET(_request: Request, { params }: { params: Promise<{ id: string }> }) {
   const { id } = await params
   const context = await tenantPermissionOrNull('dot.view')
@@ -30,7 +33,7 @@ export async function GET(_request: Request, { params }: { params: Promise<{ id:
 
   if (!('ok' in loaded)) return NextResponse.json({ error: 'Not found.' }, { status: 404 })
 
-  const { url } = await storage().createSignedUrl('forge-dot', file.storage_path, 300)
+  const { url } = await storage().createSignedUrl(file.storage_bucket || 'forge-dot', file.storage_path, 300)
 
   if (!url) return NextResponse.json({ error: 'Unable to open the file.' }, { status: 500 })
 
