@@ -2,7 +2,7 @@ import type { Metadata } from 'next'
 
 import TrainingOverview from './TrainingOverview'
 import { requireTenantPermission } from '@/lib/forgeTenantAuth'
-import { getTrainingOverview } from '@/lib/forgeTraining'
+import { getTrainingPageData } from '@/lib/forgeTraining'
 import { getEffectiveLookup } from '@/lib/forgeLookups'
 import { trainingTodayIso } from '@/lib/forgeTrainingLms'
 import { assignmentFiltersFrom } from '@/lib/forgeTrainingManageRules'
@@ -14,18 +14,22 @@ const TrainingPage = async ({ searchParams }: { searchParams: Promise<Record<str
   const organizationId = context.activeOrganization.id
   const params = await searchParams
 
-  const [data, categoryLookup, deliveryLookup, statusLookup, resultLookup, approvalLookup] = await Promise.all([
-    getTrainingOverview({
-      organizationId,
-      userId: context.user.id,
-      permission: context.permission
-    }),
+  const [resultLookup, categoryLookup, deliveryLookup, statusLookup, approvalLookup] = await Promise.all([
+    getEffectiveLookup({ organizationId, lookupKey: 'training.result' }),
     getEffectiveLookup({ organizationId, lookupKey: 'training.category' }),
     getEffectiveLookup({ organizationId, lookupKey: 'training.delivery_method' }),
     getEffectiveLookup({ organizationId, lookupKey: 'training.status' }),
-    getEffectiveLookup({ organizationId, lookupKey: 'training.result' }),
     getEffectiveLookup({ organizationId, lookupKey: 'training.approval_status' })
   ])
+
+  const resultLabels = Object.fromEntries(resultLookup.options.map(option => [option.key, option.label]))
+
+  const data = await getTrainingPageData({
+    organizationId,
+    userId: context.user.id,
+    permission: context.permission,
+    resultLabels
+  })
 
   const has = (key: string) =>
     context.access.effective.some(item => item.permissionKey === key && item.allowed)
@@ -43,7 +47,7 @@ const TrainingPage = async ({ searchParams }: { searchParams: Promise<Record<str
       categoryLabels={Object.fromEntries(categoryLookup.options.map(option => [option.key, option.label]))}
       deliveryLabels={Object.fromEntries(deliveryLookup.options.map(option => [option.key, option.label]))}
       statusLabels={Object.fromEntries(statusLookup.options.map(option => [option.key, option.label]))}
-      resultLabels={Object.fromEntries(resultLookup.options.map(option => [option.key, option.label]))}
+      resultLabels={resultLabels}
       approvalLabels={Object.fromEntries(approvalLookup.options.map(option => [option.key, option.label]))}
       canCreateCourse={has('training.create_course')}
       canAssign={has('training.assign')}
