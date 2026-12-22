@@ -155,6 +155,12 @@ export const getWorkflowInstance = async ({
 
   if (workflowDefinitionId) query = query.eq('workflow_definition_id', workflowDefinitionId)
 
+  // During a server render Next.js memoizes identical GET fetches, and a record page can create the instance in the
+  // same render (ensureWorkflowInstance). A memoized "no instance" would then be served to the re-read after a
+  // concurrent insert (a duplicate-key 500) and to getAllowedTransitions (no workflow actions on the first load).
+  // A signal opts this read out of memoization.
+  query = query.abortSignal(new AbortController().signal)
+
   const { data, error } = await query.maybeSingle()
   if (error) throw new Error(error.message)
   return data as WorkflowInstance | null
