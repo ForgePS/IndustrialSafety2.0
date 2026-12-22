@@ -23,6 +23,9 @@ const SIZES = { phone: { width: 390, height: 844 }, tablet: { width: 820, height
 /** Not a module: Forge's own console, full-screen presenting (made for a wall screen) and print layouts. */
 const LEFT_OUT = [/^\/admin\//, /^\/help-desk\/console/, /^\/presentation\/play/, /\/print$/]
 
+/** Opened from a record that is named in the address; without it, not found is the right answer. */
+const NEEDS_RECORD = ['/contractors/workers/new']
+
 const pagesUnder = (folder, address = '') =>
   fs.readdirSync(folder, { withFileTypes: true }).flatMap(entry => {
     if (entry.name === 'page.tsx') return [address || '/']
@@ -34,7 +37,7 @@ const pagesUnder = (folder, address = '') =>
 const modules = new Map()
 
 for (const address of [...pagesUnder(path.join(APP, '(back)')), ...pagesUnder(path.join(APP, 'field'), '/field')].sort()) {
-  if (LEFT_OUT.some(pattern => pattern.test(address))) continue
+  if (LEFT_OUT.some(pattern => pattern.test(address)) || NEEDS_RECORD.includes(address)) continue
   const name = address.split('/')[1]
 
   modules.set(name, [...(modules.get(name) || []), address])
