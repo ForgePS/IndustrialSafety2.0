@@ -269,7 +269,7 @@ How references are handled:
 | Suite | Command | Result |
 | --- | --- | --- |
 | Rules and importer (risk engine, workflow, template planning, importer) | `node --experimental-strip-types --test apps/web/tests/jsa-management-rules.test.cjs` | 37 tests: 34 pass, 0 fail, 3 skipped (rice content BLOCKED). Added to CI. |
-| Database (lifecycle gates, immutability, server scoring, blockers, cross-tenant refusal, template copy independence, briefing guard, stop-work) | Aurora rehearsal, then `JSA_DB_DATABASE=forge2_rehearsal JSA_DB_SCHEMA=forge2 JSA_DB_AUTH_SCHEMA=forge2_auth node --test apps/web/tests/jsa-management-db.cjs` | 11 / 11 pass |
+| Database (lifecycle gates, immutability, server scoring, blockers, cross-tenant refusal, template copy independence, briefing guard, stop-work) | Aurora rehearsal, then `JSA_DB_DATABASE=forge2_rehearsal JSA_DB_SCHEMA=forge2 JSA_DB_AUTH_SCHEMA=forge2_auth node --test apps/web/tests/jsa-management-db.cjs` | 12 / 12 pass |
 | Type-check | `pnpm --filter forge-industrial-safety-2.0-web type-check` | Pass |
 | Portability / translation | `node scripts/portability/check-portability.cjs`; `translate-migrations.cjs --check` | Pass |
 
@@ -307,7 +307,9 @@ How references are handled:
    review decisions and publishes, the same way `jsa-management-db.cjs` does. The suites assert the
    gates: no execution before field authorization, no work before briefing authorization, no bare
    approve, and one open revision per lineage. They are still not in CI. The DB suites pass against
-   a seeded Aurora-shaped database; the specs have not been run in a browser yet.
+   a seeded Aurora-shaped database; the specs have not been run in a browser yet. The Field F4 tests
+   (`field-f4-safety-db.cjs`, `field-f4-safety.spec.cjs`) use the same helper for their JSA fixture
+   instead of the lifecycle bypass, and authorize the run before it goes active.
 6. **Not verified in this sprint:**
    - Supabase `db reset` with seeds (no Docker in the build environment)
    - `next build`
@@ -327,3 +329,10 @@ How references are handled:
 
    Covered by `jsa-management-db.cjs` ("status, site validation and approvals move only through the
    workflow and signed decisions") and the NX02 hardening suites.
+
+   Migration `20270201120000_jsa_transition_rpc_validation.sql` closes the last gap in the
+   transition RPC. `forge_perform_jsa_version_transition` now refuses any key that isn't an active
+   `jsa.lifecycle` transition from the JSA's current status to the target. Before, `submit` on a JSA
+   already in `site_validation` succeeded as a no-op that bumped `row_version` and wrote workflow
+   history, and `resubmit` was accepted on a draft. Covered by "the transition RPC accepts only real
+   workflow transitions, never a same-status no-op".

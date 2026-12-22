@@ -186,6 +186,10 @@ async function main() {
   assert(cur.status === 'draft' && cur.validation_status === 'not_validated', 'Refused writes must leave the draft untouched')
 
   await flow.submit(unsigned.id)
+  const submittedVersion = (await loadJsa(unsigned.id)).row_version
+  const repeatSubmit = await flow.transition(unsigned.id, 'site_validation', 'submit')
+  assert(repeatSubmit?.ok === false, 'Submitting a JSA already in site validation must be refused, not a no-op')
+  assert((await loadJsa(unsigned.id)).row_version === submittedVersion, 'A refused repeat submit must not bump row_version')
   await flow.completeValidationInputs(unsigned.id)
   const bareValidation = await flow.transition(unsigned.id, 'supervisor_review', 'complete_validation')
   assert(bareValidation?.ok === false, 'Bare complete_validation must be refused')
