@@ -9,6 +9,7 @@
  * - OSHA cases and 300A: legacy/forge-platform/apps/platform-api/src/modules/industrial/osha-helpers.ts
  */
 
+import { DVIR_ITEMS } from '../../apps/web/src/lib/forgeFleetRules.ts'
 import {
   MEDICAL_REFUSAL_INCIDENT_TYPE,
   isMedicalRefusalSignature,
@@ -5306,3 +5307,245 @@ export const fleetDocumentSnapshot = (row: Row) => {
 
   return { ...row, source_payload: { ...payload, ...(dataUrl ? { dataUrl: 'copied to 2.0 storage' } : {}) } }
 }
+
+// ---------------------------------------------------------------------------
+// Fleet: company drivers and DVIRs (port slice 37b)
+// ---------------------------------------------------------------------------
+
+const DRIVER_STATUSES = ['on_insurance', 'pending_mvr', 'suspended', 'removed']
+export const DOT_FILE_TYPES = ['application/pdf', 'image/jpeg', 'image/png', 'image/webp', 'image/heic', 'image/heif']
+export const DOT_FILE_MAX_BYTES = 12582912
+const safeIso = (value: unknown) => {
+  const raw = text(firestoreValue(value))
+  const date = raw ? new Date(raw) : null
+
+  return date && !Number.isNaN(date.getTime()) ? date.toISOString() : null
+}
+
+/** The last part of a web address's path, decoded when it can be. */
+const lastPathPart = (ref: string) => {
+  const part = ref.split(/[?#]/)[0].split('/').pop() || ''
+
+  try {
+    return decodeURIComponent(part)
+  } catch {
+    return part
+  }
+}
+
+export type DriverFile = { slot: 'mvr_report' | 'mvr_consent' | 'license'; label: string; documentId: string | null; dataUrl: string | null; url: string | null; fileName: string; contentType: string; uploadedAt: string | null }
+
+/** The files 1.0 kept on a company driver: MVR reports, MVR consents, and the license's two sides. */
+export const companyDriverFiles = (payload: Row): DriverFile[] => {
+  const files: DriverFile[] = []
+  const add = (slot: DriverFile['slot'], label: string, value: unknown) => {
+    if (!value) return
+    const entry: Row = typeof value === 'string' ? { url: value } : (value as Row)
+    const ref = text(entry.documentId) || text(entry.url) || text(entry.dataUrl) || text(entry.downloadURL) || text(entry.downloadUrl) || text(entry.src) || text(entry.href)
+
+    if (!ref) return
+    files.push({
+      slot,
+      label,
+      documentId: UUID_PATTERN.test(ref) ? ref : null,
+      dataUrl: ref.startsWith('data:') ? ref : null,
+      url: !UUID_PATTERN.test(ref) && !ref.startsWith('data:') ? ref : null,
+      fileName:
+        text(entry.fileName || entry.name || entry.originalFilename) ||
+        (!ref.startsWith('data:') ? lastPathPart(ref) : '') ||
+        label.toLowerCase().replace(/[^a-z0-9]+/g, '-'),
+      contentType: text(entry.contentType || entry.mimeType).toLowerCase().replace('image/jpg', 'image/jpeg'),
+      uploadedAt: safeIso(entry.uploadedAt)
+    })
+  }
+
+  for (const entry of Array.isArray(payload.mvrUploads) ? payload.mvrUploads : []) add('mvr_report', 'MVR report', entry)
+  for (const entry of Array.isArray(payload.mvrReleaseUploads) ? payload.mvrReleaseUploads : []) add('mvr_consent', 'MVR consent', entry)
+  add('license', 'License front', payload.licenseFrontUpload || payload.licenseFrontUrl)
+  add('license', 'License back', payload.licenseBackUpload || payload.licenseBackUrl)
+
+  return files
+}
+
+/**
+ * A 1.0 company driver (the insurance MVR roster) as a 2.0 roster entry. 1.0's roster shows the payload's status, dates
+ * and notes over the columns, and the columns' name, employee number and license; this reads them the same way. A
+ * driver 1.0 removed (archived) stays removed. Notes never repeat the license number or date of birth.
+ */
+export const mapCompanyDriver = (row: Row) => {
+  const payload = unwrapPayload(row.source_payload)
+  const notes: string[] = []
+  const name = cleanName(row.personnel_name || payload.personnelName || payload.driverName || payload.name)
+
+  if (!name) return { skip: 'it has no driver name' }
+  const date = (key: string, column?: string) => fleetDate(payload[key]) || (column ? fleetDate(row[column]) : null)
+  const insuranceEffective = date('insuranceEffectiveDate', 'insurance_effective_date')
+  const insuranceRemoved = date('insuranceRemovedDate', 'insurance_removed_date')
+  const rawStatus = text(payload.status || row.status)
+  const key = fleetKey(rawStatus)
+  let status = DRIVER_STATUSES.includes(key) ? key : insuranceEffective && !insuranceRemoved ? 'on_insurance' : 'pending_mvr'
+
+  if (row.archived_at) status = 'removed'
+  else if (!DRIVER_STATUSES.includes(key)) notes.push(`1.0's status "${rawStatus || 'none'}" isn't one 2.0 has; it is copied as ${status.replace(/_/g, ' ')}.`)
+  const rawState = text(row.license_state || payload.licenseState).toUpperCase()
+  const state = /^[A-Z]{2}$/.test(rawState) ? rawState : null
+
+  if (rawState && !state) notes.push(`1.0's license state "${rawState}" isn't a two-letter state; it is left off.`)
+  const sampleYear = Number(payload.sampleYear)
+  const audits = (Array.isArray(payload.mvrAuditHistory) ? payload.mvrAuditHistory : []).flatMap((entry: Row) => {
+    const on = fleetDate(entry?.auditedAt)
+
+    if (!on) return []
+    const by = cleanName(entry.auditedByName)
+
+    return [{ occurred_on: on, note: [`MVR sample${entry.year ? ` ${text(entry.year)}` : ''} completed in Forge 1.0${by ? ` by ${by}` : ''}.`, text(entry.notes)].filter(Boolean).join(' ') }]
+  })
+
+  return {
+    personnelId: text(row.personnel_id) || null,
+    driver: {
+      driver_name: name.slice(0, 200),
+      employee_number: text(row.employee_number || payload.employeeNumber) || null,
+      license_number: text(row.license_number || payload.licenseNumber) || null,
+      license_state: state,
+      license_expires_on: date('licenseExpiryDate') || date('licenseExpiry') || date('license_expiry_date', 'license_expiry_date'),
+      date_of_birth: date('dateOfBirth', 'date_of_birth'),
+      status,
+      mvr_consent_on: date('mvrReleaseDate'),
+      initial_mvr_on: date('initialMvrDate', 'initial_mvr_date'),
+      last_mvr_on: date('lastMvrDate', 'last_mvr_date'),
+      next_mvr_due_on: date('nextMvrDueDate', 'next_mvr_due_date'),
+      insurance_effective_on: insuranceEffective,
+      insurance_removed_on: insuranceRemoved,
+      sample_year: Number.isInteger(sampleYear) && sampleYear > 1990 ? sampleYear : null,
+      sample_selected_at: safeIso(payload.sampleSelectedAt),
+      sample_completed_at: safeIso(payload.sampleCompletedAt),
+      notes: text(payload.notes || row.notes) || null,
+      created_at: isoOf(row.created_at)
+    },
+    events: audits,
+    files: companyDriverFiles(payload),
+    notes
+  }
+}
+
+/** The 1.0 company driver a link keeps: no license number, date of birth, license images, MVR files or medical details. */
+export const companyDriverSnapshot = (row: Row) => {
+  const payload = unwrapPayload(row.source_payload)
+  const kept = Object.fromEntries(
+    Object.entries(payload).filter(([key]) => !/license(number|front|back)|dateofbirth|^dob$|mvr(release)?uploads|medical|ssn|social/i.test(key))
+  )
+  const { license_number, date_of_birth, ...rest } = row
+
+  void license_number
+  void date_of_birth
+
+  return { ...rest, source_payload: kept }
+}
+
+const DVIR_ITEM_BY_ID = new Map(DVIR_ITEMS.map(entry => [entry.id, entry]))
+
+/** A 1.0 DOT record that is a DVIR (1.0's own test: its collection, or the record type it saves). */
+export const isDvirRecord = (row: Row) => text(row.source_collection) === 'dvirs' || text(unwrapPayload(row.source_payload).recordType).toUpperCase() === 'DVIR'
+
+/** A DVIR seeded by 1.0's import from an inspection: the inspection itself is what's copied. */
+export const isDvirFromInspection = (row: Row) => text(row.source_collection) === 'dotDvirsFromInspections'
+
+const dvirSignature = (image: unknown, at: unknown, name: string) => {
+  const value = text(image)
+
+  return /^data:image\/(png|jpeg);base64,[A-Za-z0-9+/=]+$/.test(value)
+    ? { image: value, signedAt: safeIso(at), signedByName: name, signedByUserId: null, signedByPersonnelId: null, method: 'drawn' }
+    : null
+}
+
+/**
+ * A 1.0 DVIR as a 2.0 one: the same 54-item checklist (answers lowercased), each "no" a defect, the driver's, mechanic's
+ * and next driver's signatures as 1.0 drew them, and its follow-up status from what was signed. An older 1.0 DVIR with
+ * only defect lists gets its items from them, as 1.0 shows it. The vehicle is 1.0's id, or its truck number.
+ */
+export const mapDvir = (row: Row) => {
+  const payload = unwrapPayload(row.source_payload)
+  const notes: string[] = []
+  const tripRaw = text(payload.tripType).toUpperCase()
+  const tripType = tripRaw === 'POST_TRIP' || (!tripRaw && /post/i.test(text(row.title))) ? 'post_trip' : 'pre_trip'
+
+  if (tripRaw && tripRaw !== 'PRE_TRIP' && tripRaw !== 'POST_TRIP') notes.push(`1.0's trip type "${tripRaw}" isn't pre- or post-trip; it is copied as pre-trip.`)
+  const inspectionDate = fleetDate(payload.inspectionDate) || fleetDate(row.record_date) || fleetDate(isoOf(row.created_at))
+  const given = new Map<string, Row>()
+
+  for (const entry of Array.isArray(payload.items) ? payload.items : []) {
+    if (entry && DVIR_ITEM_BY_ID.has(text(entry.id))) given.set(text(entry.id), entry)
+  }
+  const remarks = text(payload.remarks) || null
+
+  if (!given.size) {
+    for (const id of [...(Array.isArray(payload.truckDefects) ? payload.truckDefects : []), ...(Array.isArray(payload.trailerDefects) ? payload.trailerDefects : [])]) {
+      if (DVIR_ITEM_BY_ID.has(text(id))) given.set(text(id), { id: text(id), answer: 'NO', notes: remarks || 'Defect reported in Forge 1.0' })
+    }
+  }
+  const items = DVIR_ITEMS.flatMap(entry => {
+    const answer = text(given.get(entry.id)?.answer).toLowerCase()
+
+    return answer === 'yes' || answer === 'no' || answer === 'na' ? [{ id: entry.id, answer, notes: text(given.get(entry.id)?.notes).slice(0, 1000) || null }] : []
+  })
+  const defects = items.filter(entry => entry.answer === 'no').map(entry => {
+    const item = DVIR_ITEM_BY_ID.get(entry.id)!
+
+    return { item_id: entry.id, item_label: item.label, section: item.section, notes: entry.notes || 'Defect reported in Forge 1.0' }
+  })
+
+  if (items.length < DVIR_ITEMS.length) notes.push(`${DVIR_ITEMS.length - items.length} of the ${DVIR_ITEMS.length} checklist items weren't answered in 1.0.`)
+  const driverName = (cleanName(payload.driverName || payload.workerName) || 'Driver not named in Forge 1.0').slice(0, 200)
+  const driverSignature = dvirSignature(payload.driverSignatureDataUrl, payload.driverSignedAt || row.created_at, driverName)
+
+  if (!driverSignature) notes.push("1.0 kept no driver's signature for it.")
+  const mechanicName = cleanName(payload.mechanicName) || null
+  const mechanicSignature = dvirSignature(payload.mechanicSignatureDataUrl, payload.mechanicSignedAt, mechanicName || 'Mechanic')
+  const mechanicAction = !mechanicSignature ? null : payload.defectsCorrected === true ? 'corrected' : payload.defectsNeedNotBeCorrected === true ? 'not_needed' : null
+  const reviewSignature = mechanicSignature ? dvirSignature(payload.driverReviewSignatureDataUrl, payload.driverReviewSignedAt, driverName) : null
+  const status = !defects.length ? 'closed' : !mechanicSignature ? 'open' : reviewSignature ? 'closed' : 'needs_review'
+
+  return {
+    vehicleId: text(payload.vehicleId) || null,
+    truckNumber: text(payload.truckNumber || payload.locationText) || null,
+    year: Number((inspectionDate || '').slice(0, 4)) || new Date().getUTCFullYear(),
+    dvir: {
+      trip_type: tripType,
+      inspection_date: inspectionDate,
+      trailer_numbers: text(payload.trailerNumbers) || null,
+      items,
+      remarks,
+      condition_satisfactory: !defects.length && payload.conditionSatisfactory !== false,
+      status,
+      driver_name: driverName,
+      driver_signature: driverSignature || { image: null, signedAt: safeIso(payload.driverSignedAt || row.created_at), signedByName: driverName, signedByUserId: null, signedByPersonnelId: null, method: 'none' },
+      mechanic_action: mechanicAction,
+      mechanic_name: mechanicSignature ? mechanicName : null,
+      mechanic_signature: mechanicSignature,
+      mechanic_signed_at: mechanicSignature ? mechanicSignature.signedAt : null,
+      review_signature: reviewSignature,
+      reviewed_at: reviewSignature ? reviewSignature.signedAt : null,
+      submitted_via: 'import',
+      source_system: 'forge_1x',
+      source_id: text(row.id),
+      archived_at: isoOf(row.archived_at),
+      created_at: isoOf(row.created_at)
+    },
+    defects: defects.map(defect => ({
+      ...defect,
+      status: mechanicAction === 'corrected' ? 'corrected' : mechanicAction === 'not_needed' ? 'not_needed' : 'open',
+      resolved_at: mechanicAction ? mechanicSignature!.signedAt : null
+    })),
+    notes
+  }
+}
+
+/** The 1.0 DVIR a link keeps: without its drawn signatures (they are on the 2.0 DVIR). */
+export const dvirSnapshot = (row: Row) => {
+  const payload = unwrapPayload(row.source_payload)
+  const kept = Object.fromEntries(Object.entries(payload).filter(([key]) => !/SignatureDataUrl$/.test(key)))
+
+  return { ...row, source_payload: kept }
+}
+

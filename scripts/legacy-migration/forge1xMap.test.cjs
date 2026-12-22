@@ -1811,3 +1811,97 @@ test('fleet maintenance, documents and inspections', () => {
   assert.deepEqual(inspection, { vehicleId: 'v1', message: 'Inspection in Forge 1.0: Truck 4 walkaround (open)\nTires low\nDefect reported: Left mirror cracked', at: '2025-04-01T00:00:00.000Z', deleted: false })
   assert.equal(map.fleetInspectionActivity({ id: 'i2', source_payload: {} }), null)
 })
+
+test('company drivers: the roster reads the payload first, keeps files and audits, and links keep no license or birth date', () => {
+  const PNG = `data:image/png;base64,${'iVBORw0KGgo'.padEnd(40, 'A')}`
+  const row = {
+    id: 'd1', personnel_id: 'p1', personnel_name: ' Pat  Lee ', employee_number: 'E7', license_number: 'D123', license_state: 'tx', date_of_birth: '1980-02-03',
+    status: 'ACTIVE', last_mvr_date: '2024-01-01', created_at: '2024-01-01T00:00:00Z', archived_at: null,
+    source_payload: JSON.stringify({
+      status: 'on_insurance', lastMvrDate: '2025-02-01', mvrReleaseDate: '2025-01-15', insuranceEffectiveDate: '2024-02-01', notes: 'Day shift', sampleYear: 2025,
+      sampleSelectedAt: '2025-03-01T12:00:00Z', sampleCompletedAt: '', licenseExpiryDate: '2027-05-01', dateOfBirth: '1980-02-03', licenseNumber: 'D123',
+      mvrUploads: [{ name: 'MVR 2025', fileName: 'mvr.pdf', documentId: '11111111-1111-4111-8111-111111111111', contentType: 'application/pdf', uploadedAt: '2025-02-01T00:00:00Z' }],
+      mvrReleaseUploads: [{ fileName: 'consent.pdf', documentId: '22222222-2222-4222-8222-222222222222', contentType: 'application/pdf' }],
+      licenseFrontUpload: { dataUrl: PNG, fileName: 'drivers-license-front.jpg', contentType: 'image/jpg' },
+      licenseBackUrl: 'https://example.invalid/back.jpg',
+      mvrAuditHistory: [{ year: 2024, auditedAt: '2024-03-05T00:00:00Z', auditedByName: 'Sam Ortiz', notes: 'Clean' }],
+      medicalCardExpires: '2026-01-01'
+    })
+  }
+  const mapped = map.mapCompanyDriver(row)
+
+  assert.deepEqual(mapped.notes, [])
+  assert.equal(mapped.personnelId, 'p1')
+  assert.deepEqual(
+    [mapped.driver.driver_name, mapped.driver.status, mapped.driver.license_state, mapped.driver.last_mvr_on, mapped.driver.mvr_consent_on, mapped.driver.license_expires_on, mapped.driver.sample_year, mapped.driver.sample_selected_at, mapped.driver.sample_completed_at, mapped.driver.notes],
+    ['Pat Lee', 'on_insurance', 'TX', '2025-02-01', '2025-01-15', '2027-05-01', 2025, '2025-03-01T12:00:00.000Z', null, 'Day shift']
+  )
+  assert.deepEqual(mapped.events, [{ occurred_on: '2024-03-05', note: 'MVR sample 2024 completed in Forge 1.0 by Sam Ortiz. Clean' }])
+  assert.deepEqual(mapped.files.map(file => [file.slot, file.label, Boolean(file.documentId), Boolean(file.dataUrl), Boolean(file.url), file.contentType]), [
+    ['mvr_report', 'MVR report', true, false, false, 'application/pdf'],
+    ['mvr_consent', 'MVR consent', true, false, false, 'application/pdf'],
+    ['license', 'License front', false, true, false, 'image/jpeg'],
+    ['license', 'License back', false, false, true, '']
+  ])
+  assert.equal(mapped.files[3].fileName, 'back.jpg', 'a web address names its file')
+
+  const removed = map.mapCompanyDriver({ ...row, archived_at: '2025-01-01T00:00:00Z' })
+  const odd = map.mapCompanyDriver({ ...row, license_state: 'Texas', source_payload: { status: '' } })
+
+  assert.equal(removed.driver.status, 'removed')
+  assert.equal(odd.driver.status, 'pending_mvr')
+  assert.equal(odd.driver.license_state, null)
+  assert.match(odd.notes.join('\n'), /status "ACTIVE" isn't one 2\.0 has; it is copied as pending mvr/)
+  assert.match(odd.notes.join('\n'), /license state "TEXAS"/)
+  assert.ok(map.mapCompanyDriver({ ...row, personnel_name: '', source_payload: {} }).skip)
+
+  const kept = JSON.stringify(map.companyDriverSnapshot(row))
+
+  for (const secret of ['D123', '1980-02-03', 'base64', 'example.invalid', '11111111', 'medicalCard']) assert.ok(!kept.includes(secret), `the link keeps no ${secret}`)
+  assert.match(kept, /Day shift/)
+})
+
+test('DVIRs: 1.0 answers, defects and signatures become a 2.0 DVIR with its follow-up status', () => {
+  const SIG = `data:image/jpeg;base64,${'/9j/4AAQ'.padEnd(60, 'A')}`
+  const base = {
+    id: 'r1', source_collection: 'dvirs', title: 'Pre-trip DVIR T-4', status: 'OPEN', record_date: '2025-08-01', created_at: '2025-08-01T13:00:00Z', archived_at: null
+  }
+  const payload = {
+    recordType: 'DVIR', tripType: 'PRE_TRIP', inspectionDate: '2025-08-01', truckNumber: 'T-4', vehicleId: 'v1', trailerNumbers: 'TR-2', remarks: 'Mirror loose',
+    items: [{ id: 'mirrors', answer: 'NO', notes: 'Cracked' }, { id: 'brakes', answer: 'YES' }, { id: 'horn', answer: 'NA' }, { id: 'not-an-item', answer: 'YES' }],
+    conditionSatisfactory: false, driverName: 'Pat Lee', driverSignatureDataUrl: SIG, driverSignedAt: '2025-08-01T13:00:00Z'
+  }
+
+  assert.ok(map.isDvirRecord(base))
+  assert.ok(map.isDvirRecord({ source_collection: 'dot', source_payload: { recordType: 'DVIR' } }))
+  assert.ok(!map.isDvirRecord({ source_collection: 'dot', source_payload: {} }))
+  const open = map.mapDvir({ ...base, source_payload: payload })
+
+  assert.deepEqual([open.vehicleId, open.truckNumber, open.year], ['v1', 'T-4', 2025])
+  assert.deepEqual(
+    [open.dvir.trip_type, open.dvir.inspection_date, open.dvir.status, open.dvir.condition_satisfactory, open.dvir.driver_name, open.dvir.driver_signature.image === SIG, open.dvir.mechanic_signature, open.dvir.submitted_via],
+    ['pre_trip', '2025-08-01', 'open', false, 'Pat Lee', true, null, 'import']
+  )
+  assert.deepEqual(open.dvir.items, [{ id: 'brakes', answer: 'yes', notes: null }, { id: 'horn', answer: 'na', notes: null }, { id: 'mirrors', answer: 'no', notes: 'Cracked' }])
+  assert.deepEqual(open.defects, [{ item_id: 'mirrors', item_label: 'Mirrors', section: 'truck', notes: 'Cracked', status: 'open', resolved_at: null }])
+  assert.match(open.notes.join('\n'), /51 of the 54 checklist items weren't answered/)
+
+  const certified = map.mapDvir({ ...base, source_payload: { ...payload, defectsCorrected: true, mechanicName: 'Max', mechanicSignatureDataUrl: SIG, mechanicSignedAt: '2025-08-02T10:00:00Z' } })
+
+  assert.deepEqual([certified.dvir.status, certified.dvir.mechanic_action, certified.dvir.mechanic_name, certified.dvir.mechanic_signed_at], ['needs_review', 'corrected', 'Max', '2025-08-02T10:00:00.000Z'])
+  assert.deepEqual([certified.defects[0].status, certified.defects[0].resolved_at], ['corrected', '2025-08-02T10:00:00.000Z'])
+  const reviewed = map.mapDvir({ ...base, source_payload: { ...payload, defectsNeedNotBeCorrected: true, mechanicName: 'Max', mechanicSignatureDataUrl: SIG, mechanicSignedAt: '2025-08-02T10:00:00Z', driverReviewSignatureDataUrl: SIG, driverReviewSignedAt: '2025-08-03T10:00:00Z' } })
+
+  assert.deepEqual([reviewed.dvir.status, reviewed.dvir.mechanic_action, reviewed.dvir.reviewed_at, reviewed.defects[0].status], ['closed', 'not_needed', '2025-08-03T10:00:00.000Z', 'not_needed'])
+
+  const legacy = map.mapDvir({ ...base, title: 'Post-trip DVIR', source_payload: { truckDefects: ['tires'], trailerDefects: ['doors'], remarks: 'Flat', driverName: 'Sam' } })
+
+  assert.deepEqual([legacy.dvir.trip_type, legacy.dvir.status, legacy.dvir.driver_signature.image, legacy.defects.map(defect => `${defect.section}:${defect.item_id}:${defect.notes}`)], ['post_trip', 'open', null, ['truck:tires:Flat', 'trailer:doors:Flat']])
+  assert.match(legacy.notes.join('\n'), /kept no driver's signature/)
+
+  const clean = map.mapDvir({ ...base, source_payload: { ...payload, items: [{ id: 'brakes', answer: 'YES' }], conditionSatisfactory: true } })
+
+  assert.deepEqual([clean.dvir.status, clean.dvir.condition_satisfactory, clean.defects.length], ['closed', true, 0])
+  assert.ok(map.isDvirFromInspection({ source_collection: 'dotDvirsFromInspections' }))
+  assert.ok(!JSON.stringify(map.dvirSnapshot({ ...base, source_payload: { ...payload, mechanicSignatureDataUrl: SIG } })).includes('base64'))
+})
