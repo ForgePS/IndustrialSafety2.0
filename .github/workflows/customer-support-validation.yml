@@ -292,6 +292,40 @@ jobs:
           FORGE_AI_CRON_SECRET: forge-test-cron-secret
         run: pnpm exec playwright test apps/web/tests/forge-ai-security.spec.cjs --reporter=line --workers=1
 
+      # NX-02: JSA management, observations and the risk register, end to end. Then the workflow-instance first-load
+      # race: simultaneous first loads of a new record must not 500 and must offer workflow actions.
+      - name: Run NX-02 JSA, observation and risk browser regression
+        env:
+          SMOKE_BASE_URL: http://127.0.0.1:3000
+        run: >-
+          pnpm exec playwright test --reporter=line --workers=1
+          apps/web/tests/nx02h-jsa-lifecycle.spec.cjs
+          apps/web/tests/nx02r-jsa-revision.spec.cjs
+          apps/web/tests/nx02r-jsa-create-tamper.spec.cjs
+          apps/web/tests/nx02h-jsa-template.spec.cjs
+          apps/web/tests/nx02r-jsa-template.spec.cjs
+          apps/web/tests/nx02h-anonymous-observation.spec.cjs
+          apps/web/tests/nx02h-risk-lifecycle.spec.cjs
+          apps/web/tests/nx02h-risk-matrix.spec.cjs
+          apps/web/tests/nx02r-incident-finding-risk.spec.cjs
+          apps/web/tests/workflow-instance-first-load.spec.cjs
+
+      # Adds a second location, personnel and crew to the seed company. These specs need it; the ones above and the
+      # suites before them expect one location, so it runs only here, after them.
+      - name: Prepare NX-02 execution and cross-tenant fixtures
+        run: node apps/web/tests/setup-nx02r-playwright.mjs
+
+      - name: Run NX-02 execution, cross-tenant and closed-record browser regression
+        env:
+          SMOKE_BASE_URL: http://127.0.0.1:3000
+        run: >-
+          pnpm exec playwright test --reporter=line --workers=1
+          apps/web/tests/nx02r-jsa-execution.spec.cjs
+          apps/web/tests/nx02r-cross-tenant-location.spec.cjs
+          apps/web/tests/nx02-risk-prevention-smoke.spec.cjs
+          apps/web/tests/nx02h-observation-lifecycle.spec.cjs
+          apps/web/tests/nx02r2-closed-record-locks.spec.cjs
+
       # Portability phase 1: 2.0 signed in through a local stand-in for 1.0's Cognito session, with
       # Supabase Auth unused. NEXT_PUBLIC_* values are fixed at build time, so this needs its own
       # build. Browser-facing URLs use localhost: Next rewrites loopback redirects to localhost.

@@ -9,6 +9,7 @@
 !scripts/legacy-migration/migrate-tenant.cjs
 !scripts/legacy-migration/forge1xMap.ts
 !scripts/legacy-migration/evidence-store.cjs
+!scripts/legacy-migration/dockerPsqlSession.cjs
 !scripts/aurora/connection.cjs
 !scripts/aurora/files.cjs
 !scripts/aurora/migrate-aurora.cjs
