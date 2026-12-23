@@ -109,6 +109,7 @@ const config: Omit<Config, 'content'> = {
       },
       colors: {
         background: 'hsl(var(--background))',
+        backgroundPaper: 'hsl(var(--card))',
         foreground: 'hsl(var(--foreground))',
         border: 'hsl(var(--border) / 0.1)',
         input: 'hsl(var(--input) /  0.4)',
@@ -138,6 +139,7 @@ const config: Omit<Config, 'content'> = {
           foreground: 'hsl(var(--destructive-foreground))',
           focus: 'hsl(var(--destructive-focus))'
         },
+
         // Ported modules use text-error, border-error and bg-error/10 for overdue, held and failed
         // states. Same red as destructive, so those classes render instead of silently doing nothing.
         error: {
