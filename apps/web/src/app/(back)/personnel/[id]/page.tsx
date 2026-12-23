@@ -42,11 +42,17 @@ const PersonnelDetailPage = async ({ params }: { params: Promise<{ id: string }>
   ] = await Promise.all([
     supabase.from('forge_personnel').select('*').eq('id', id).eq('organization_id', organizationId).maybeSingle(),
     getEffectiveForm({ organizationId, formKey: 'personnel.profile' }),
-    supabase.from('locations').select('id, name, code').eq('organization_id', organizationId).eq('is_active', true).order('name'),
-    supabase.from('divisions').select('id, name, code').eq('organization_id', organizationId).eq('is_active', true).order('name')
+    supabase.from('locations').select('id, name, code, is_active').eq('organization_id', organizationId).order('name'),
+    supabase.from('divisions').select('id, name, code, is_active').eq('organization_id', organizationId).order('name')
   ])
 
   if (!record || !form) notFound()
+
+  // Active ones, plus the one this person already has even if it was deactivated since.
+  const choices = (items: any[] | null, current: string | null) =>
+    (items || [])
+      .filter(item => item.is_active || item.id === current)
+      .map(item => ({ id: item.id, label: `${item.code ? `${item.name} (${item.code})` : item.name}${item.is_active ? '' : ' (inactive)'}` }))
 
   const mayView = await personnelRecordWithinScope({
     organizationId,
@@ -284,8 +290,8 @@ const PersonnelDetailPage = async ({ params }: { params: Promise<{ id: string }>
         form={form}
         personnelId={record.id}
         initialValues={initialValues}
-        locations={(locations || []).map((item: any) => ({ id: item.id, label: item.code ? `${item.name} (${item.code})` : item.name }))}
-        divisions={(divisions || []).map((item: any) => ({ id: item.id, label: item.code ? `${item.name} (${item.code})` : item.name }))}
+        locations={choices(locations, record.location_id)}
+        divisions={choices(divisions, record.division_id)}
         departments={structure.departments}
         positions={structure.positions}
         supervisors={structure.supervisors}

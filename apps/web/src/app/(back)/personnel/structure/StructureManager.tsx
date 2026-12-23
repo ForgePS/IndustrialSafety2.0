@@ -61,7 +61,7 @@ const StructureManager = ({
 }: {
   departments: DepartmentRow[]
   positions: PositionRow[]
-  locations: Option[]
+  locations: (Option & { isActive: boolean })[]
   divisions: DivisionRow[]
   people: Option[]
 }) => {
@@ -192,7 +192,7 @@ return
             <Label htmlFor='department-location'>Location</Label>
             <select id='department-location' className={selectClass} value={department.location_id} disabled={pending} onChange={event => setDepartment(current => ({ ...current, location_id: event.target.value }))}>
               <option value=''>All Locations</option>
-              {locations.map(item => <option key={item.id} value={item.id}>{item.label}</option>)}
+              {locations.filter(item => item.isActive || item.id === department.location_id).map(item => <option key={item.id} value={item.id}>{item.label}{item.isActive ? '' : ' (inactive)'}</option>)}
             </select>
           </div>
           <div className='md:col-span-6'>
