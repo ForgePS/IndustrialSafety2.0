@@ -4,6 +4,7 @@
  * code the pages use and checks that every row comes back, with no "URI too long" from a long .in() list:
  * - getScopedPersonnel (personnel list), getScopedIncidents (incident list), getTrainingOverview (training),
  *   getTrainingPageData and getTrainingCompletionPage (the Training page, which pages completions in the database),
+ *   getTrainingDashboardCounts (the dashboard, which counts training in the database),
  *   loadLibraryDocuments (document library);
  * - database function results, which the row cap applies to as well: trainingGapsFromDb (chemical training gaps),
  *   rackStandingFromDb (warehouse rack standing, one row per rack) and tier2FromDb (the Tier II report);
@@ -272,7 +273,7 @@ async function main() {
       Array.from({ length: DOCUMENTS }, (_, i) => ({ organization_id: ORG, document_number: `SC-${pad(i)}`, name: `Scale document ${pad(i)}`, created_by: ADMIN, updated_by: ADMIN }))
     )
 
-    const [{ getScopedPersonnel }, { getScopedIncidents }, { getTrainingOverview, getTrainingPageData, getTrainingCompletionPage, COMPLETIONS_PAGE_SIZE }, { loadLibraryDocuments }, { getDashboardData }, { trainingGapsFromDb, tier2FromDb, sdsDocumentChoices }, { rackStandingFromDb }, { recentIncidents }] =
+    const [{ getScopedPersonnel }, { getScopedIncidents }, { getTrainingOverview, getTrainingPageData, getTrainingCompletionPage, getTrainingDashboardCounts, COMPLETIONS_PAGE_SIZE }, { loadLibraryDocuments }, { getDashboardData }, { trainingGapsFromDb, tier2FromDb, sdsDocumentChoices }, { rackStandingFromDb }, { recentIncidents }, { trainingRenewals }, { assignmentOverdue }] =
       await Promise.all([
       lib('forgePersonnel'),
       lib('forgeIncidents'),
@@ -281,7 +282,9 @@ async function main() {
       lib('forgeDashboard'),
       lib('forgeChemicalAccess'),
       lib('forgeWarehouseAccess'),
-      lib('forgeCraneAccess')
+      lib('forgeCraneAccess'),
+      lib('forgeDashboardRules'),
+      lib('forgeTrainingManageRules')
     ])
     const permission = grants(['x'])[0]
     const scope = { organizationId: ORG, userId: ADMIN, permission }
@@ -350,6 +353,67 @@ async function main() {
     assert(without.completions.total === COMPLETIONS - COMPLETIONS_EACH && without.assignments.length === (PEOPLE - 1) * COURSES, 'the Training page leaves out archived people')
     await request(`/rest/v1/forge_personnel?id=eq.${people[0].id}`, { method: 'PATCH', body: { archived_at: null } })
     await request(`/rest/v1/forge_personnel?id=eq.${people[7].id}`, { method: 'PATCH', body: { auth_user_id: null } })
+
+    // The dashboard counts training in the database: the same numbers as the rules applied to the full list. Adds
+    // certifications that are expiring, expired, replaced by a newer record, tied, not approved and not passed.
+    const dayFrom = days => new Date(Date.parse(today) + days * 86400000).toISOString().slice(0, 10)
+    const extra = [
+      [0, -10, 5], [1, -10, 30], [2, -10, 31], [3, -10, 0], [4, -10, -1],
+      [5, -400, -35], [5, -20, 300],
+      [6, -400, 300], [6, -20, -2],
+      [7, -20, 10], [7, -20, 200],
+      [8, -20, 10, { approval_status: 'pending' }], [9, -20, 10, { result: 'failed' }],
+      [10, -182, null], [11, -183, null], [12, -365, null], [13, -366, null]
+    ]
+
+    await insertMany(
+      'forge_training_completions',
+      extra.map(([person, completed, expires, more]) => ({
+        organization_id: ORG,
+        course_id: courses[4].id,
+        personnel_id: people[person].id,
+        completed_at: dayFrom(completed) + 'T00:00:00Z',
+        expires_at: expires === null ? null : dayFrom(expires),
+        result: 'passed',
+        approval_status: 'approved',
+        ...more
+      }))
+    )
+
+    const dates = { today, renewBy: dayFrom(30), since: [dayFrom(-182), dayFrom(-365)] }
+
+    const expectedCounts = async input => {
+      const full = await getTrainingOverview(input)
+
+      return {
+        overdue: full.assignments.filter(row => assignmentOverdue(row, today)).length,
+        ...trainingRenewals(full.completions, today, 30),
+        completed: dates.since.map(from => full.completions.filter(row => row.completed_at.slice(0, 10) >= from && row.completed_at.slice(0, 10) <= today).length)
+      }
+    }
+
+    const sameCounts = async (input, message) => {
+      const [actual, expected] = [await getTrainingDashboardCounts({ ...input, ...dates }), await expectedCounts(input)]
+      const list = value => JSON.stringify([value.overdue, value.expiring, value.expired, value.completed])
+
+      assert(list(actual) === list(expected), `${message} (${list(actual)})`)
+
+      return actual
+    }
+
+    const everyone = await sameCounts(scope, 'dashboard training counts match the full list')
+
+    assert(everyone.expiring >= 3 && everyone.expired >= 2, 'expiring and expired certifications are both counted')
+    await request(`/rest/v1/forge_personnel?id=eq.${people[0].id}`, { method: 'PATCH', body: { archived_at: new Date().toISOString() } })
+    assert((await sameCounts(scope, 'dashboard training counts leave out archived people')).expiring === everyone.expiring - 1, "an archived person's certification is no longer counted")
+    await request(`/rest/v1/forge_personnel?id=eq.${people[0].id}`, { method: 'PATCH', body: { archived_at: null } })
+
+    const ownScope = { ...scope, permission: { ...permission, scope: 'own' } }
+
+    assert((await sameCounts(ownScope, 'a viewer with no one in scope')).overdue === 0, 'a viewer with no one in scope counts nothing')
+    await request(`/rest/v1/forge_personnel?id=eq.${people[6].id}`, { method: 'PATCH', body: { auth_user_id: ADMIN } })
+    assert((await sameCounts(ownScope, 'a viewer limited to their own records')).expired === 1, 'a viewer limited to their own records counts only those')
+    await request(`/rest/v1/forge_personnel?id=eq.${people[6].id}`, { method: 'PATCH', body: { auth_user_id: null } })
 
     const documents = await loadLibraryDocuments({
       user: { id: ADMIN },
