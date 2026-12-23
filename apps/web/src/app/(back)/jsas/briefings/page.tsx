@@ -2,9 +2,10 @@ import type { Metadata } from 'next'
 import Link from 'next/link'
 import { Card, CardContent, CardHeader, CardTitle } from '@repo/ui/components/ui/card'
 
+import ListCapNote from '@/components/common/ListCapNote'
 import { CreateBriefingForm } from '@/components/jsa/BriefingControls'
 import { jsaScopeFilter, db } from '@/lib/forgeJsaAccess'
-import { listBriefings } from '@/lib/forgeJsaBriefings'
+import { BRIEFING_LIST_LIMIT, listBriefings } from '@/lib/forgeJsaBriefings'
 import { loadJsaOptions, requireJsaPageActor } from '@/lib/forgeJsaPageData'
 
 export const metadata: Metadata = { title: 'Pre-job briefings' }
@@ -77,6 +78,7 @@ const BriefingsPage = async ({ searchParams }: { searchParams: Promise<Record<st
                 </tbody>
               </table>
             )}
+            <ListCapNote count={result.rows.length} limit={BRIEFING_LIST_LIMIT} what='briefings' hint='Older ones are on their JSA.' />
           </CardContent>
         </Card>
       )}
