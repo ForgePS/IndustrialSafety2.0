@@ -6,6 +6,7 @@ import CompanyExperienceManager from './CompanyExperienceManager'
 import CompanyLogoCard from './CompanyLogoCard'
 import { loadCompanyLogo } from '@/lib/forgeCompanyLogo'
 import { companyLogoDataUrl } from '@/lib/forgeCompanyLogoRules'
+import { companyWideGrant } from '@/lib/forgeImportAccess'
 import { requireTenantPermission } from '@/lib/forgeTenantAuth'
 
 export const metadata: Metadata = { title: 'Company Settings' }
@@ -65,6 +66,18 @@ const CompanySettingsPage = async () => {
       </div>
 
       <CompanyLogoCard logo={logo ? companyLogoDataUrl(logo) : null} canManage={canManage} />
+
+      {companyWideGrant(context.access, 'tenant.settings.manage') ? (
+        <section className='bg-card flex flex-wrap items-center justify-between gap-3 rounded-lg border p-5'>
+          <div>
+            <h2 className='text-textPrimary text-lg font-semibold'>Locations</h2>
+            <p className='text-textSecondary text-sm'>Add, edit or deactivate the sites your people and records belong to.</p>
+          </div>
+          <Link className='text-primary text-sm font-semibold underline' href='/company/locations'>
+            Manage locations
+          </Link>
+        </section>
+      ) : null}
 
       {!context.supportSession && context.access.effective.some(item => item.permissionKey === 'tenant.users.view' && item.allowed) ? (
         <section className='bg-card flex flex-wrap items-center justify-between gap-3 rounded-lg border p-5'>

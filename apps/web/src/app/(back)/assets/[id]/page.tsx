@@ -11,8 +11,10 @@ import { createServiceRoleClient } from '@repo/supabase/server'
 import { ASSET_DEFAULTS, assetLabel } from '@/lib/forgeModuleLabels'
 import RecordLabelButton, { canPrintLabels, qrLinks } from '@/components/printing/RecordLabelButton'
 import AssetRecordForm from '../AssetRecordForm'
+import AssetDocumentsCard from '../AssetDocumentsCard'
 import AssetRetireCard from '../AssetRetireCard'
 import type { AssetFormValues } from '../actions'
+import { loadAssetDocuments } from '@/lib/forgeAssetDocuments'
 import { assetWithinScope, getAssetDetailData } from '@/lib/forgeAssets'
 import { craneForAsset } from '@/lib/forgeCraneAccess'
 import { truckForAsset } from '@/lib/forgeForkliftAccess'
@@ -133,6 +135,9 @@ const AssetDetailPage = async ({ params }: { params: Promise<{ id: string }> }) 
   const lotoProcedures: any[] = (await within(lotoViewPermission))
     ? await getLotoProceduresForAsset({ organizationId, assetId: id })
     : []
+
+  // Slice 40: documents linked to the equipment that this person may open in Document Control.
+  const assetDocuments = await loadAssetDocuments(id, Boolean(canEdit) && !asset.retired_at)
 
   let relatedIncidents: Array<{ id: string; number: string; summary: string; status: string }> = []
 
@@ -359,6 +364,10 @@ return incident ? [{
             }) : <p className='text-textSecondary text-sm'>No LOTO procedures for this equipment yet.</p>}
           </CardContent>
         </Card>
+      ) : null}
+
+      {assetDocuments ? (
+        <AssetDocumentsCard assetId={asset.id} documents={assetDocuments.linked} options={assetDocuments.options} canEdit={Boolean(canEdit) && !asset.retired_at} />
       ) : null}
 
       {incidentViewPermission ? (

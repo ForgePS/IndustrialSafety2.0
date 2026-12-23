@@ -6683,3 +6683,104 @@ export const dotSnapshot = (row: Row) => {
     source_payload: Object.fromEntries(keep.filter(key => filled(payload[key]) && typeof payload[key] !== 'object').map(key => [key, payload[key]]))
   }
 }
+
+// ---------------------------------------------------------------------------
+// Document Control (port slice 40)
+// ---------------------------------------------------------------------------
+
+/** 1.0's largest controlled document (industrial-document-control.service.ts). */
+export const MAX_CONTROLLED_DOCUMENT_BYTES = 50_000_000
+
+/** 1.0's document status as its app reads it (document-control-workflow.ts, normalizeDocWorkflow). */
+export const documentWorkflow = (raw: unknown): 'draft' | 'in_review' | 'published' | 'obsolete' => {
+  const value = text(raw).toUpperCase()
+
+  if (value === 'IN_REVIEW') return 'in_review'
+  if (['PUBLISHED', 'ACTIVE', 'APPROVED'].includes(value)) return 'published'
+  if (['OBSOLETE', 'ARCHIVED'].includes(value)) return 'obsolete'
+
+  return 'draft'
+}
+
+/** Why a version's file can't be recorded in 2.0, or null. 1.0 serves only files in the company's own folder. */
+export const documentVersionProblem = (row: Row, tenantPrefix: string) => {
+  const size = Number(row.content_length)
+
+  if (row.archived_at) return 'deleted in 1.0'
+  if (text(row.status).toUpperCase() === 'PENDING_UPLOAD') return 'its upload never finished in 1.0'
+  if (!text(row.storage_key)) return '1.0 has no stored file for it'
+  if (!text(row.storage_key).startsWith(tenantPrefix)) return "its file isn't in this company's 1.0 storage"
+  if (!(size >= 1 && size <= MAX_CONTROLLED_DOCUMENT_BYTES)) return `its size (${row.content_length} bytes) isn't between 1 byte and 50 MB`
+
+  return null
+}
+
+export type PlannedDocument = {
+  /** The versions 2.0 can keep, in 1.0's order. */
+  versions: { row: Row; status: 'draft' | 'in_review' | 'approved' | 'superseded' }[]
+
+  /** Approved and superseded versions in the order they were published; the approved one, if any, is last. */
+  published: Row[]
+  currentId: string | null
+  status: 'draft' | 'in_review' | 'published' | 'obsolete'
+  notes: string[]
+}
+
+/**
+ * How a 1.0 document stands in 2.0, given the versions that can be copied. 2.0 allows one approved version and one in
+ * review, a published document always has an approved version, and an archived document keeps its status beside the
+ * archive date (1.0 made every archived document obsolete, even a draft).
+ */
+export const planDocument = (document: Row, usable: Row[]): PlannedDocument => {
+  const notes: string[] = []
+  const rows = [...usable].sort((a, b) => Number(a.version_number) - Number(b.version_number))
+  const statusOf = (row: Row) => text(row.workflow_status).toUpperCase()
+  const wanted = documentWorkflow(document.workflow_status)
+  const publishedAt = (row: Row) => Date.parse(text(row.approved_at)) || 0
+  const approved = rows.filter(row => statusOf(row) === 'APPROVED')
+  const pointer = document.current_approved_version_id ? String(document.current_approved_version_id) : null
+  const current = rows.find(row => pointer && String(row.id) === pointer) || (pointer ? null : [...approved].sort((a, b) => publishedAt(a) - publishedAt(b)).pop()) || null
+
+  if (pointer && !current) notes.push("its current version's file couldn't be copied")
+  const inReview = wanted === 'obsolete' || document.archived_at ? [] : rows.filter(row => statusOf(row) === 'IN_REVIEW' && row !== current)
+  // 2.0 reviews one version at a time: the newest submitted one.
+  const reviewing = inReview[inReview.length - 1] || null
+
+  if (inReview.length > 1) notes.push(`${inReview.length} versions were in review at once; 2.0 reviews one at a time, so only version ${reviewing!.version_number} still is and the others are drafts`)
+  const versions = rows.map(row => ({
+    row,
+    status: row === current ? ('approved' as const) : ['APPROVED', 'SUPERSEDED'].includes(statusOf(row)) ? ('superseded' as const) : row === reviewing ? ('in_review' as const) : ('draft' as const)
+  }))
+  const published = [
+    ...versions
+      .filter(item => item.status === 'superseded')
+      .map(item => item.row)
+      .sort((a, b) => publishedAt(a) - publishedAt(b) || Number(a.version_number) - Number(b.version_number)),
+    ...(current ? [current] : [])
+  ]
+  const obsolete = wanted === 'obsolete' && (Boolean(current || pointer) || !document.archived_at)
+
+  if (wanted === 'published' && !current) notes.push('1.0 shows it as published, but it has no approved version in 2.0; it is a draft')
+
+  return {
+    versions,
+    published,
+    currentId: current ? String(current.id) : null,
+    status: obsolete ? 'obsolete' : reviewing ? 'in_review' : current ? 'published' : 'draft',
+    notes
+  }
+}
+
+/**
+ * Whether 2.0 asks people to acknowledge a document. 1.0 asked for the versions approved with a requirement; a document
+ * not approved yet gets 2.0's default, as 1.0 would have asked on approval.
+ */
+export const documentNeedsAcknowledgment = (currentId: string | null, requirements: Row[]) =>
+  !currentId || requirements.some(row => String(row.version_id) === currentId && row.required !== false && !row.archived_at)
+
+/** 1.0's distribution scope as 2.0's, or null when it isn't one 1.0 used. */
+export const documentScope = (raw: unknown): 'organization' | 'location' | 'department' | 'role' | null =>
+  (({ TENANT: 'organization', SITE: 'location', DEPARTMENT: 'department', ROLE: 'role' }) as const)[text(raw).toUpperCase() as 'TENANT'] || null
+
+/** A folder name as 2.0 keeps it. */
+export const documentFolderName = (raw: unknown) => text(raw).replace(/\s+/g, ' ').slice(0, 120).trim() || null

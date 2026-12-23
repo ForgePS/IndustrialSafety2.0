@@ -2336,3 +2336,42 @@ test('quiz attempts keep 1.0\'s score, follow answers 2.0 trimmed, and never res
   assert.equal(map.kioskTokenHash('a'.repeat(64)), 'a'.repeat(64))
   assert.equal(map.kioskTokenHash('raw-token'), null)
 })
+
+test('a controlled document keeps its state, with the one approved and one reviewed version 2.0 allows', () => {
+  const v = (id, number, status, extra = {}) => ({ id, version_number: number, workflow_status: status, ...extra })
+  const plan = map.planDocument({ workflow_status: 'IN_REVIEW', current_approved_version_id: 'b' }, [
+    v('d', 4, 'IN_REVIEW'),
+    v('c', 3, 'IN_REVIEW'),
+    v('b', 2, 'APPROVED', { approved_at: '2025-02-01T00:00:00Z' }),
+    v('a', 1, 'SUPERSEDED', { approved_at: '2025-01-01T00:00:00Z' })
+  ])
+
+  assert.deepEqual(plan.versions.map(item => item.status), ['superseded', 'approved', 'draft', 'in_review'])
+  assert.deepEqual([plan.published.map(row => row.id), plan.currentId, plan.status, plan.notes.length], [['a', 'b'], 'b', 'in_review', 1])
+
+  // Published in 1.0, but its approved file can't come: not published in 2.0, and an older version isn't revived.
+  const lost = map.planDocument({ workflow_status: 'PUBLISHED', current_approved_version_id: 'gone' }, [v('a', 1, 'APPROVED')])
+
+  assert.deepEqual([lost.versions[0].status, lost.currentId, lost.status, lost.notes.length], ['superseded', null, 'draft', 2])
+  // An older version approved again is the current one, whatever its number.
+  assert.deepEqual(map.planDocument({ workflow_status: 'PUBLISHED', current_approved_version_id: 'a' }, [v('a', 1, 'APPROVED'), v('b', 2, 'SUPERSEDED')]).published.map(row => row.id), ['b', 'a'])
+  // Archiving in 1.0 made everything obsolete, drafts too.
+  assert.equal(map.planDocument({ workflow_status: 'OBSOLETE', archived_at: '2025-01-01' }, [v('a', 1, 'DRAFT')]).status, 'draft')
+  assert.equal(map.planDocument({ workflow_status: 'OBSOLETE', archived_at: '2025-01-01', current_approved_version_id: 'a' }, [v('a', 1, 'APPROVED')]).status, 'obsolete')
+  assert.deepEqual(map.planDocument({ workflow_status: 'OBSOLETE' }, [v('a', 1, 'IN_REVIEW')]).versions[0].status, 'draft')
+})
+
+test('document files, acknowledgment and distribution read as 1.0 kept them', () => {
+  const file = { status: 'ACTIVE', storage_key: 'tenants/t/documents/a.pdf', content_length: 10 }
+
+  assert.equal(map.documentVersionProblem(file, 'tenants/t/'), null)
+  assert.match(map.documentVersionProblem({ ...file, status: 'PENDING_UPLOAD' }, 'tenants/t/'), /never finished/)
+  assert.match(map.documentVersionProblem(file, 'tenants/other/'), /isn't in this company/)
+  assert.match(map.documentVersionProblem({ ...file, content_length: 0 }, 'tenants/t/'), /0 bytes/)
+  assert.equal(map.documentNeedsAcknowledgment(null, []), true)
+  assert.equal(map.documentNeedsAcknowledgment('a', [{ version_id: 'b', required: true }]), false)
+  assert.equal(map.documentNeedsAcknowledgment('a', [{ version_id: 'a', required: true }]), true)
+  assert.deepEqual(['TENANT', 'site', 'DEPARTMENT', 'ROLE', 'TEAM'].map(map.documentScope), ['organization', 'location', 'department', 'role', null])
+  assert.equal(map.documentWorkflow('active'), 'published')
+  assert.equal(map.documentFolderName('  Site   rules '), 'Site rules')
+})

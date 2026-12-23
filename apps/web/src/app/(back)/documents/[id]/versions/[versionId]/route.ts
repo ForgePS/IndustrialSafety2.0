@@ -40,7 +40,8 @@ export async function DELETE(request: Request, { params }: { params: Promise<{ i
 
   if (error) return fail(/draft/i.test(error.message || '') ? 'Only draft versions can be deleted.' : 'Unable to delete the version.', 400)
 
-  await storage().remove('forge-documents', [version.storage_path])
+  // A version copied from 1.0 stays in 1.0's storage.
+  if (version.storage_bucket === 'forge-documents') await storage().remove('forge-documents', [version.storage_path])
   await documentActivity({
     organizationId,
     documentId: doc.id,

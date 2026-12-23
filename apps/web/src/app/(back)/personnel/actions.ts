@@ -58,14 +58,18 @@ const validateAssignments = async ({
   supabase,
   organizationId,
   locationId,
-  divisionId
+  divisionId,
+  previous
 }: {
   supabase: any
   organizationId: string
   locationId: string | null
   divisionId: string | null
+
+  // The record as it is: a location or division deactivated since then may be kept, but not newly chosen.
+  previous?: { location_id: string | null; division_id: string | null }
 }) => {
-  if (locationId) {
+  if (locationId && locationId !== previous?.location_id) {
     const { data } = await supabase
       .from('locations')
       .select('id')
@@ -77,7 +81,7 @@ const validateAssignments = async ({
     if (!data) return 'Selected Location does not belong to this company.'
   }
 
-  if (divisionId) {
+  if (divisionId && divisionId !== previous?.division_id) {
     const { data } = await supabase
       .from('divisions')
       .select('id')
@@ -251,7 +255,8 @@ export const updatePersonnel = async ({
       supabase,
       organizationId,
       locationId: payload.location_id,
-      divisionId: payload.division_id
+      divisionId: payload.division_id,
+      previous: before
     })) ||
     (await validatePersonnelStructure({
       supabase,
