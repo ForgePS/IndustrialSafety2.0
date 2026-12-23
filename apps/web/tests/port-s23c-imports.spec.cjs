@@ -316,6 +316,23 @@ test('locations: preview, run and roll back', async ({ page }) => {
   expect((await jobRow(jobId)).rolled_back_count).toBe(1)
 })
 
+test('locations: rolling back keeps one that is in use', async ({ page }) => {
+  await login(page)
+  const [free, used] = [`${NAME} Free`, `${NAME} Used`]
+  const locations = () => rest(`locations?organization_id=eq.${ORG}&name=in.(${encodeURIComponent(`"${free}","${used}"`)})&select=id,name&order=name`)
+
+  await uploadCsv(page, 'locations', 'locations-used', [['Site Name', 'Site Code', 'City', 'State'], [free, `F${RUN}`, 'Tulsa', 'OK'], [used, `U${RUN}`, 'Tulsa', 'OK']])
+  await checkFile(page)
+  await runIt(page)
+  const created = await locations()
+
+  expect(created.map(item => item.name)).toEqual([free, used])
+  psql(`insert into public.forge_departments (organization_id, location_id, name) values ('${ORG}', '${created[1].id}', '${NAME} Used Dept');`)
+  await rollBack(page, { status: 'partially_rolled_back' })
+  expect((await locations()).map(item => item.name)).toEqual([used])
+  await expect(page.locator('main')).toContainText('Kept: other records depend on it (1 departments).')
+})
+
 test('divisions: preview, run, update and roll back; one that is in use is kept', async ({ page }) => {
   await login(page)
   const [mill, bran] = [`${NAME} Mill`, `${NAME} Bran`]
