@@ -1124,9 +1124,10 @@ const seedFleet = () =>
 // in the record, a license back only as a web address and a sample audit; a driver 1.0 removed (no person); a demo one.
 // DVIRs on the truck: an open one with a mirror defect, and a certified and reviewed one found by its truck number; an
 // older one with only defect lists on the trailer; one its import made from an inspection; one on a truck not in 2.0.
-const DRV = Object.fromEntries(['PAT', 'GONE', 'DEMO'].map(key => [key, id()]))
+const DRV = Object.fromEntries(['PAT', 'GONE', 'DEMO', 'SAM_OLD', 'SAM', 'KIM'].map(key => [key, id()]))
 const DVIR = Object.fromEntries(['OPEN', 'DONE', 'OLD', 'FROM_INSPECTION', 'NO_TRUCK', 'NOT_DVIR'].map(key => [key, id()]))
 const D_MVR = id()
+const D_LICENSE = id()
 const SIG_JPG = `data:image/jpeg;base64,${Buffer.from('jpeg-signature-'.repeat(20)).toString('base64')}`
 const dvirItems = defect => [
   { id: 'brakes', label: 'Brakes', section: 'truck', answer: 'YES', notes: '' },
@@ -2582,8 +2583,40 @@ const main = () => {
   // LOTO procedure, and then its QR, the procedure's QR, their scans and the status change made from the pump's.
   source(`update industrial_equipment set archived_at = null, status = 'OUT_OF_SERVICE', updated_at = now() where id = ${q(EQ_PUMP)}`)
 
+  // Company drivers found after their people were copied. 2.0 made each a blank roster entry when their person became a
+  // company driver: Sam's nobody touched, Kim's has a license someone entered in 2.0. 1.0 has Sam twice, once archived,
+  // and one license PDF, uploaded on the DQF, as front and back.
+  const [samPerson, kimPerson] = [P_SAM, P_CLASH].map(person => linkOf('industrial_personnel', person))
+
+  target(`update forge_personnel set is_company_driver = true where id in (${q(samPerson)}, ${q(kimPerson)});
+    update forge_dot_company_drivers set license_number = 'KEEP-20' where personnel_id = ${q(kimPerson)}`)
+  const blankEntry = one(`select id from forge_dot_company_drivers where personnel_id = ${q(samPerson)}`)
+
+  source(`
+    insert into forge_documents (id, tenant_id, original_filename, stored_filename, object_key, bucket_name, mime_type, file_size_bytes, malware_scan_status, upload_status, uploaded_at, uploaded_by_user_id, source) values
+      (${q(D_LICENSE)}, ${q(T)}, 'license.pdf', 'license.pdf', ${q(`tenants/${T}/dot/dqf/${P_SAM}/license.pdf`)}, 'forge-docs-test', 'application/pdf', 20480, 'CLEAN', 'COMPLETE', '2025-04-01 16:00+00', ${q(U_ADMIN)}, 'INDUSTRIAL_DOT_DQF');
+    insert into industrial_fleet_drivers (id, tenant_id, personnel_id, personnel_name, employee_number, license_number, license_state, date_of_birth, status, source_system, source_payload, created_at, updated_at, archived_at) values
+      (${q(DRV.SAM_OLD)}, ${q(T)}, ${q(P_SAM)}, 'Sam Ortiz', '7', 'OLD-1', 'TX', null, 'on_insurance', 'FORGE', '{}'::jsonb, '2022-01-05 12:00+00', '2023-01-05 12:00+00', '2023-01-05 12:00+00'),
+      (${q(DRV.SAM)}, ${q(T)}, ${q(P_SAM)}, 'Sam Ortiz', null, 'SAM-1', 'AR', '1975-05-06', 'on_insurance', 'FORGE',
+       ${json({ status: 'on_insurance', lastMvrDate: '2025-04-01', insuranceEffectiveDate: '2024-03-01', licenseFrontUpload: { documentId: D_LICENSE, fileName: 'license.pdf' }, licenseBackUpload: { documentId: D_LICENSE, fileName: 'license.pdf' },
+         mvrAuditHistory: [{ year: 2024, auditedAt: '2024-04-05T00:00:00Z', auditedByName: 'Pat Lee' }] })}, '2024-01-05 12:00+00', '2025-04-01 12:00+00', null),
+      (${q(DRV.KIM)}, ${q(T)}, ${q(P_CLASH)}, 'Kim Diaz', '42', 'KIM-10', 'AR', null, 'on_insurance', 'FORGE', '{}'::jsonb, '2024-01-05 12:00+00', '2024-01-05 12:00+00', null);
+  `)
+
   // apply again: only what's new
   const again = cli(['apply', '--operator', 'Test Operator'])
+
+  assert.equal(linkOf('industrial_fleet_drivers', DRV.SAM), blankEntry, "1.0's entry becomes the blank one 2.0 made")
+  assert.equal(
+    one(`select concat_ws('|', driver_name, employee_number, license_number, license_state, date_of_birth, status, last_mvr_on, insurance_effective_on, insurance_removed_on is null, created_at::date) from forge_dot_company_drivers where personnel_id = ${q(samPerson)}`),
+    'Sam Ortiz|7|SAM-1|AR|1975-05-06|on_insurance|2025-04-01|2024-03-01|t|2024-01-05',
+    "the blank entry gets the details of 1.0's current entry, and keeps the employee number 1.0's entry hasn't"
+  )
+  assert.equal(linkOf('industrial_fleet_drivers', DRV.SAM_OLD, 'forge_dot_company_drivers.merged'), blankEntry, "1.0's archived entry for the same person doesn't replace them")
+  assert.deepEqual(rows(`select concat_ws('|', kind, occurred_on) from forge_dot_mvr_events where company_driver_id = ${q(blankEntry)}`), ['sample_completed|2024-04-05'])
+  assert.deepEqual(rows(`select concat_ws('|', slot, storage_bucket, file_name) from forge_dot_files where company_driver_id = ${q(blankEntry)}`), ['license|forge-1x-documents|license.pdf'], 'a license uploaded on the DQF, once though it is front and back')
+  assert.equal(one(`select concat_ws('|', license_number, license_state is null, status) from forge_dot_company_drivers where personnel_id = ${q(kimPerson)}`), 'KEEP-20|t|pending_mvr', 'an entry filled in in 2.0 keeps its own details')
+  assert.ok(linkOf('industrial_fleet_drivers', DRV.KIM, 'forge_dot_company_drivers.merged'))
 
   assert.match(again, /equipment\s+5\s+3\s+1\s+1/, 'the restored pump')
   assert.match(again, /loto\s+5\s+3\s+1\s+1/, "the pump's procedure")
@@ -2688,7 +2721,7 @@ const main = () => {
   assert.match(again, /observations\s+9\s+7\s+0\s+2/)
   assert.match(again, /jsas\s+4\s+3\s+0\s+1/)
   assert.match(again, /\ndot\s+11\s+8\s+0\s+3/, '5 DQF rows and 6 other records')
-  assert.match(again, /fleet\s+12\s+9\s+0\s+3/, '5 vehicles, 2 drivers (and a demo one), 5 DVIRs')
+  assert.match(again, /fleet\s+15\s+9\s+3\s+3/, '5 vehicles, 2 drivers and 3 new ones (and a demo one), 5 DVIRs')
   assert.match(again, /corrective_actions\s+4\s+4\s+0\s+1/)
   assert.equal(one(`select count(*) from forge_corrective_actions where organization_id = ${q(ORG)}`), '5')
   assert.match(again, /forms\s+8\s+8\s+0\s+2/)

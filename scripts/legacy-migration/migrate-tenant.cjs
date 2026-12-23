@@ -781,7 +781,10 @@ const loadTarget = (db, organizationId) => {
     fleetMaintenanceNumbers: db.rows(`select maintenance_number from forge_fleet_maintenance where organization_id = ${o}`).map(row => row.maintenance_number),
     fleetInspectionActivity: db.rows(`select metadata->>'forge_1x_id' as id from forge_fleet_activity where organization_id = ${o} and activity_type = 'inspection_1x' and metadata ? 'forge_1x_id'`).map(row => row.id),
     // The company-driver roster (one entry a person), DVIR numbers used, and the DOT settings (insurer).
-    companyDrivers: db.rows(`select id, personnel_id from forge_dot_company_drivers where organization_id = ${o}`),
+    // `blank`: still as 2.0 made it from the person (name, number, pending MVR), with nothing entered since.
+    companyDrivers: db.rows(`select id, personnel_id, (updated_by is null and status = 'pending_mvr' and num_nonnulls(license_number, license_state, license_expires_on, date_of_birth, mvr_consent_on, initial_mvr_on, last_mvr_on, next_mvr_due_on, insurance_effective_on, insurance_removed_on, sample_year, sample_selected_at, sample_completed_at, notes) = 0
+      and not exists (select 1 from forge_dot_mvr_events e where e.company_driver_id = d.id) and not exists (select 1 from forge_dot_files f where f.company_driver_id = d.id)
+      and not exists (select 1 from forge_legacy_links l where l.organization_id = d.organization_id and l.source_table = 'industrial_fleet_drivers' and l.target_id = d.id)) as blank from forge_dot_company_drivers d where organization_id = ${o}`),
     dvirNumbers: db.rows(`select dvir_number from forge_fleet_dvirs where organization_id = ${o}`).map(row => row.dvir_number),
     driverFiles: db.rows(`select id, personnel_id, file_number, archived_at from forge_dot_driver_files where organization_id = ${o}`),
     dotRecordNumbers: db.rows(`select record_number from forge_dot_records where organization_id = ${o}`).map(row => row.record_number),
@@ -4490,11 +4493,15 @@ const buildPlan = ({ source, target, mapping, runId, operator, today }) => {
 
     // ---- fleet (port slice 37b): the company-driver roster, its MVR and license files, and DVIRs ------------------
     // 1.0's roster becomes 2.0's (DOT > Company drivers), one entry a person: a 1.0 driver whose person 2.0's roster
-    // already has is that entry. MVR reports, consents and license copies 1.0 stored stay where 1.0 stored them; a
-    // license image 1.0 kept inside the record goes to forge-dot, where 2.0 keeps its own.
-    const rosterByPerson = new Map(target.companyDrivers.filter(row => row.personnel_id).map(row => [row.personnel_id, row.id]))
+    // already has is that entry. An entry nobody has filled in (2.0 makes one for each company driver when the person is
+    // copied, maybe in an earlier run) gets 1.0's details; any other keeps its own. MVR reports, consents
+    // and license copies 1.0 stored stay where 1.0 stored them; a license image 1.0 kept inside the record goes to
+    // forge-dot, where 2.0 keeps its own.
+    const rosterByPerson = new Map(target.companyDrivers.filter(row => row.personnel_id && !row.blank).map(row => [row.personnel_id, row.id]))
+    const blankRoster = new Map(target.companyDrivers.filter(row => row.personnel_id && row.blank).map(row => [row.personnel_id, row.id]))
 
-    for (const row of source.fleetDrivers) {
+    // One person can have two 1.0 entries: the one still on 1.0's roster gives the details, not an archived one.
+    for (const row of [...source.fleetDrivers].sort((a, b) => Number(Boolean(a.archived_at)) - Number(Boolean(b.archived_at)))) {
       count.source += 1
       if (existing('industrial_fleet_drivers', row.id, 'forge_dot_company_drivers')) {
         count.copied += 1
@@ -4521,18 +4528,21 @@ const buildPlan = ({ source, target, mapping, runId, operator, today }) => {
         link('industrial_fleet_drivers', row, 'forge_dot_company_drivers.merged', same)
       } else {
         for (const message of mapped.notes) note('industrial_fleet_drivers', row.id, `Company driver ${label}: ${message}`)
-        driverId = crypto.randomUUID()
+        const blank = (person && blankRoster.get(person)) || null
+
+        driverId = blank || crypto.randomUUID()
         created = true
-        // A person copied as a company driver already got a bare roster entry from 2.0 (its personnel trigger), earlier in
-        // this run: that entry (made in this transaction, so created now()) becomes this one. The guard fills today's
-        // insurance dates when that changes the status, so 1.0's are set again after.
+        // A person copied as a company driver already got a bare roster entry from 2.0 (its personnel trigger): made earlier
+        // in this run (in this transaction, so created now()), it becomes this one; made by an earlier run and still
+        // blank, it is filled in. The guard fills today's insurance dates when that changes the status, so 1.0's are set
+        // again after.
         const columns = Object.keys(mapped.driver).filter(column => column !== 'created_at')
 
         sql.push(
           insert(
             'public.forge_dot_company_drivers',
             { id: driverId, organization_id: org, personnel_id: person, ...mapped.driver },
-            ` on conflict (organization_id, personnel_id) where personnel_id is not null do update set id = excluded.id, ${columns.map(column => `${column} = excluded.${column}`).join(', ')}, created_at = excluded.created_at where public.forge_dot_company_drivers.created_at = now()`
+            ` on conflict (organization_id, personnel_id) where personnel_id is not null do update set id = excluded.id, ${columns.map(column => `${column} = excluded.${column}`).join(', ')}, created_at = excluded.created_at where public.forge_dot_company_drivers.created_at = now()${blank ? ` or public.forge_dot_company_drivers.id = ${lit(blank)}` : ''}`
           ),
           `update public.forge_dot_company_drivers set insurance_effective_on = ${lit(mapped.driver.insurance_effective_on)}, insurance_removed_on = ${lit(mapped.driver.insurance_removed_on)} where id = ${lit(driverId)};`
         )
@@ -4554,8 +4564,8 @@ const buildPlan = ({ source, target, mapping, runId, operator, today }) => {
           const contentType = (map.text(document?.mime_type) || file.contentType).toLowerCase().replace('image/jpg', 'image/jpeg')
           const why =
             documentProblem(document, map.DOT_FILE_MAX_BYTES) ||
-            (!['INDUSTRIAL_MVR_REPORT', 'INDUSTRIAL_MVR_CONSENT', 'INDUSTRIAL_PERSONNEL_LICENSE'].includes(map.text(document.source).toUpperCase())
-              ? "it isn't an MVR or license upload in 1.0"
+            (!['INDUSTRIAL_MVR_REPORT', 'INDUSTRIAL_MVR_CONSENT', 'INDUSTRIAL_PERSONNEL_LICENSE', 'INDUSTRIAL_DOT_DQF'].includes(map.text(document.source).toUpperCase())
+              ? "it isn't a DOT, MVR or license upload in 1.0"
               : !map.DOT_FILE_TYPES.includes(contentType)
                 ? `2.0 doesn't keep "${contentType}" files on the roster`
                 : legacyPaths.has(document.object_key)
