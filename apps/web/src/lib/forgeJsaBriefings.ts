@@ -4,7 +4,7 @@ import { createCapaForSource } from '@/lib/forgeCapaCreate'
 import { createExecution } from '@/lib/forgeJsa'
 import {
   actorPersonnel,
-  applyJsaScope,
+  jsaScopeFilter,
   can,
   cleanText,
   db,
@@ -417,7 +417,7 @@ export const listBriefings = async (actor: JsaActor, filters: { status?: string 
   const supabase = db()
   let jsaQuery = supabase.from('forge_jsas').select('id').eq('organization_id', actor.organizationId)
 
-  jsaQuery = await applyJsaScope(jsaQuery, actor, 'jsa_jha.view')
+  jsaQuery = (await jsaScopeFilter(actor, 'jsa_jha.view'))(jsaQuery)
   const { data: jsas } = await jsaQuery.limit(5000)
   const ids = (jsas || []).map((j: any) => j.id)
 
@@ -687,7 +687,7 @@ export const listJsaCorrectiveActions = async (actor: JsaActor, filters: { open?
   if (!can(actor, 'jsa_jha.view')) return fail('You do not have permission to view JSA corrective actions.', 403)
   let jsaQuery = db().from('forge_jsas').select('id').eq('organization_id', actor.organizationId)
 
-  jsaQuery = await applyJsaScope(jsaQuery, actor, 'jsa_jha.view')
+  jsaQuery = (await jsaScopeFilter(actor, 'jsa_jha.view'))(jsaQuery)
   const { data: jsas } = await jsaQuery.limit(5000)
   const ids = (jsas || []).map((j: any) => j.id)
 

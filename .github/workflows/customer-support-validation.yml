@@ -334,6 +334,7 @@ jobs:
           SMOKE_BASE_URL: http://127.0.0.1:3000
         run: >-
           pnpm exec playwright test --reporter=line --workers=1
+          apps/web/tests/jsa-pages.spec.cjs
           apps/web/tests/nx02h-jsa-lifecycle.spec.cjs
           apps/web/tests/nx02r-jsa-revision.spec.cjs
           apps/web/tests/nx02r-jsa-create-tamper.spec.cjs

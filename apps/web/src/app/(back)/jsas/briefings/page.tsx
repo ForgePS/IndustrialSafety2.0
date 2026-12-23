@@ -3,7 +3,7 @@ import Link from 'next/link'
 import { Card, CardContent, CardHeader, CardTitle } from '@repo/ui/components/ui/card'
 
 import { CreateBriefingForm } from '@/components/jsa/BriefingControls'
-import { applyJsaScope, db } from '@/lib/forgeJsaAccess'
+import { jsaScopeFilter, db } from '@/lib/forgeJsaAccess'
 import { listBriefings } from '@/lib/forgeJsaBriefings'
 import { loadJsaOptions, requireJsaPageActor } from '@/lib/forgeJsaPageData'
 
@@ -14,7 +14,7 @@ const BriefingsPage = async ({ searchParams }: { searchParams: Promise<Record<st
   const sp = await searchParams
   let fieldQuery = db().from('forge_jsas').select('id, jsa_number, title, revision_label').eq('organization_id', actor.organizationId).eq('authorized_for_field_use', true).order('jsa_number').limit(1000)
 
-  fieldQuery = await applyJsaScope(fieldQuery, actor, 'jsa_jha.execute')
+  fieldQuery = (await jsaScopeFilter(actor, 'jsa_jha.execute'))(fieldQuery)
   const [result, options, { data: fieldJsas }] = await Promise.all([listBriefings(actor, { status: sp.status || 'open' }), loadJsaOptions(actor.organizationId), fieldQuery])
 
   return (

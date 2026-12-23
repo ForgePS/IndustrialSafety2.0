@@ -1,6 +1,6 @@
 import { writeForgeAudit } from '@/lib/forgeAudit'
 import { selectInChunks } from '@/lib/forgeInChunks'
-import { applyJsaScope, can, db, fail, isUuid, type JsaActor } from '@/lib/forgeJsaAccess'
+import { jsaScopeFilter, can, db, fail, isUuid, type JsaActor } from '@/lib/forgeJsaAccess'
 import { loadJsaWorkspace } from '@/lib/forgeJsaManagement'
 import { renderJsaPdf, type JsaPdfDocument } from '@/lib/forgeJsaPdf'
 import { JSA_LIKELIHOOD_LEVELS, JSA_SEVERITY_LEVELS } from '@/lib/forgeJsaRiskRules'
@@ -139,7 +139,7 @@ const scopedJsas = async (actor: JsaActor, filters: ExportFilters, columns: stri
   query = filters.includeAll ? query.not('status', 'in', '(superseded,retired,archived)') : query.eq('status', 'active')
   if (filters.locationId && isUuid(filters.locationId)) query = query.eq('location_id', filters.locationId)
   if (filters.departmentId && isUuid(filters.departmentId)) query = query.eq('department_id', filters.departmentId)
-  query = await applyJsaScope(query, actor, 'jsa_jha.export')
+  query = (await jsaScopeFilter(actor, 'jsa_jha.export'))(query)
   
 return query.order('jsa_number').limit(limit)
 }
