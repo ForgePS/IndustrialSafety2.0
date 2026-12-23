@@ -90,40 +90,42 @@ const TemplatesPage = async ({ searchParams }: { searchParams: Promise<Record<st
             {result.templates.length === 0 ? (
               <p className='text-sm text-slate-600'>No templates are available for these filters.</p>
             ) : (
-              <table className='w-full text-sm'>
-                <thead>
-                  <tr className='text-left text-slate-500'>
-                    {canCopy ? <th className='w-8' /> : null}
-                    <th>Code</th>
-                    <th>Title</th>
-                    <th>Category</th>
-                    <th>Rev</th>
-                    <th>Steps</th>
-                    <th>Source</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {result.templates.map((t: any) => (
-                    <tr key={t.id} className='border-t'>
-                      {canCopy ? (
-                        <td>
-                          <input type='checkbox' name='templateIds' value={t.id} aria-label={'Select ' + t.template_code} />
-                        </td>
-                      ) : null}
-                      <td className='font-mono'>{t.template_code}</td>
-                      <td>
-                        <Link className='text-primary underline' href={'/jsas/templates/' + t.id}>
-                          {t.title}
-                        </Link>
-                      </td>
-                      <td>{categoryName(t.category_key)}</td>
-                      <td>{t.revision_number}</td>
-                      <td>{t.step_count}</td>
-                      <td>{t.organization_id ? 'My organization' : 'Global'}</td>
+              <div className='overflow-x-auto'>
+                <table className='w-full text-sm'>
+                  <thead>
+                    <tr className='text-left text-slate-500'>
+                      {canCopy ? <th className='w-8' /> : null}
+                      <th>Code</th>
+                      <th>Title</th>
+                      <th>Category</th>
+                      <th>Rev</th>
+                      <th>Steps</th>
+                      <th>Source</th>
                     </tr>
-                  ))}
-                </tbody>
-              </table>
+                  </thead>
+                  <tbody>
+                    {result.templates.map((t: any) => (
+                      <tr key={t.id} className='border-t'>
+                        {canCopy ? (
+                          <td>
+                            <input type='checkbox' name='templateIds' value={t.id} aria-label={'Select ' + t.template_code} />
+                          </td>
+                        ) : null}
+                        <td className='font-mono'>{t.template_code}</td>
+                        <td>
+                          <Link className='text-primary underline' href={'/jsas/templates/' + t.id}>
+                            {t.title}
+                          </Link>
+                        </td>
+                        <td>{categoryName(t.category_key)}</td>
+                        <td>{t.revision_number}</td>
+                        <td>{t.step_count}</td>
+                        <td>{t.organization_id ? 'My organization' : 'Global'}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
             )}
             {canCopy && result.templates.length ? (
               <div className='mt-3'>

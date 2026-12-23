@@ -159,3 +159,24 @@ test('no <img src> to an app URL without appPath', () => {
 
   assert.deepEqual(offenders, [], 'Wrap the src in appPath(). A variable that always holds a full or data URL goes in FULL_IMAGE_URLS.')
 })
+
+// An address kept in a url variable or passed as uploadUrl={...}: the fetch that uses it can't be seen on the same line.
+const RAW_URL_VALUE = /(?:\b(?:const|let) \w*(?:url|Url|URL)\w* = |\b\w*(?:url|Url|URL)=\{?[^}\n]*?)(?:['"`]\/[a-zA-Z]|`\$\{scanPath)/
+const rawUrlValue = line => RAW_URL_VALUE.test(line) && !line.includes('appPath(')
+
+// Wrapped where they are used: uploadPhoto() (components/sanitation/FieldForms.tsx) and the workers' comp PDF links.
+const WRAPPED_LATER = ['const photoUrl = `/sanitation/tasks/', "const PHOTO_URL = '/sanitation/reports/photos'", 'const pdfUrl = `/api/workers-comp/forms/']
+
+test('no address held in a url variable without appPath', () => {
+  const bad = ['const url = `/messaging/t/${id}/messages`', '<Form uploadUrl={`/warehouse/racks/${id}/photos`} />', '<Form uploadUrl={`${scanPath(token)}/photos`} />', "<Form uploadUrl='/x' />"]
+  const good = ['const url = appPath(`/messaging/t/${id}`)', '<Form uploadUrl={appPath(`/x/${id}`)} />', '<Form uploadUrl={uploadUrl} />', "const url = 'https://example.com/x'"]
+
+  for (const line of bad) assert.equal(rawUrlValue(line), true, line)
+  for (const line of good) assert.equal(rawUrlValue(line), false, line)
+
+  const offenders = offendersIn(text =>
+    text.split('\n').flatMap((line, index) => (rawUrlValue(line) && !WRAPPED_LATER.some(known => line.includes(known)) ? [`${index + 1} ${line.trim()}`] : []))
+  )
+
+  assert.deepEqual(offenders, [], 'Wrap the address in appPath().')
+})

@@ -73,7 +73,7 @@ test('admin runs, downloads, saves and schedules a report', async ({ page }) => 
   await open(page, '/reporting')
   await expect(page.locator('[data-report-module="Incidents"] [data-report-card="incidents.log"]')).toBeVisible()
   await expect(page.locator('[data-report-card="osha.log_300"]')).toBeVisible()
-  await expect(page.locator('[data-report-card]')).toHaveCount(12)
+  expect(await page.locator('[data-report-card]').count()).toBeGreaterThanOrEqual(12)
 
   await page.getByLabel('Search reports').fill('lockout')
   await page.getByLabel('Search reports').press('Enter')

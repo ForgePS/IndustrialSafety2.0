@@ -3,6 +3,7 @@ import { redirect } from 'next/navigation'
 
 import ScanPageShell from '@/components/scan/ScanPageShell'
 import ReportDamageForm from '@/components/warehouse/ReportDamageForm'
+import { appPath } from '@/lib/appPath'
 import { recordScanEvent } from '@/lib/forgeScanContext'
 import { scanPath } from '@/lib/forgeScanRules'
 
@@ -52,7 +53,7 @@ const ScanRackDamagePage = async ({ params }: { params: Promise<{ token: string 
           <strong>OUT OF SERVICE.</strong> Do not load or unload this rack. You can still report more damage.
         </p>
       ) : null}
-      <ReportDamageForm rackId={rack.id} scanToken={qr.token} uploadUrl={`${scanPath(qr.token)}/warehouse/photos`} doneHref={scanPath(qr.token)} />
+      <ReportDamageForm rackId={rack.id} scanToken={qr.token} uploadUrl={appPath(`${scanPath(qr.token)}/warehouse/photos`)} doneHref={scanPath(qr.token)} />
     </div>
   )
 }

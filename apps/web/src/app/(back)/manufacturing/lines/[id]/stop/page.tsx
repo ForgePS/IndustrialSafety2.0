@@ -3,6 +3,7 @@ import Link from 'next/link'
 import { notFound } from 'next/navigation'
 
 import ReportStopForm from '@/components/manufacturing/ReportStopForm'
+import { appPath } from '@/lib/appPath'
 import { rightsAt } from '@/lib/forgeManufacturingAccess'
 import { lineMachines, loadLine, mfgPage } from '@/lib/forgeManufacturingServer'
 
@@ -33,7 +34,7 @@ const ReportStopPage = async ({ params }: { params: Promise<{ id: string }> }) =
         <h1 className='text-textPrimary text-3xl font-bold'>Report a safety stop</h1>
         <p className='text-textSecondary mt-2'>Stop the line first. If someone is hurt, get help before you fill this in.</p>
       </div>
-      <ReportStopForm lineId={line.id} machines={machines} uploadUrl={`/manufacturing/lines/${line.id}/photos`} doneHref='/manufacturing/stops/{id}' />
+      <ReportStopForm lineId={line.id} machines={machines} uploadUrl={appPath(`/manufacturing/lines/${line.id}/photos`)} doneHref='/manufacturing/stops/{id}' />
     </div>
   )
 }
