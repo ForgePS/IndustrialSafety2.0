@@ -1,5 +1,6 @@
 import { createServiceRoleClient } from '@repo/supabase/server'
 
+import { recordMvrConsentForm } from '@/lib/forgeDotConsent'
 import { getEffectiveTenantAccess } from '@/lib/forgeEffectiveAccess'
 import { formSubmissionActivity, formSubmissionWithinScope, loadFormSubmission } from '@/lib/forgeFormAccess'
 import type { LoadedFormSubmission } from '@/lib/forgeFormAccess'
@@ -453,6 +454,11 @@ export const signFormField = async ({
       metadata
     })
     await audit({ actorUserId: actor?.userId || null, organizationId, action: 'form_submission.signed', submissionId, before: { status: current }, after: metadata })
+
+    // The last signature on an MVR consent dates the company driver's roster consent.
+    if (status === 'submitted' && current !== 'submitted') {
+      await recordMvrConsentForm({ organizationId, submissionId, versionTitle: loaded.version.title }).catch(() => {})
+    }
 
     return { ok: true, status, previousStatus: current }
   }

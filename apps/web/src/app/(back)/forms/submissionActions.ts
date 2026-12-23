@@ -6,6 +6,8 @@ import { revalidatePath } from 'next/cache'
 import { createServiceRoleClient } from '@repo/supabase/server'
 
 import { writeForgeAudit } from '@/lib/forgeAudit'
+import { recordMvrConsentForm } from '@/lib/forgeDotConsent'
+import { dotContext, loadCompanyDriverInScope } from '@/lib/forgeDotServer'
 import { auditAutoSignature, withAutoSignature } from '@/lib/forgeFormAutoSign'
 import { getEffectiveTenantAccess } from '@/lib/forgeEffectiveAccess'
 import { formSubmissionActivity, loadFillableTemplateVersion, loadFormSubmission } from '@/lib/forgeFormAccess'
@@ -47,6 +49,9 @@ export type SaveFormSubmissionInput = {
 
   /** Fill a new submission against this open assignment of the signed-in user (forms assigned to people). */
   assignmentId?: string | null
+
+  /** A new submission about this company driver (MVR consent opened from the DOT roster); needs DOT edit on them. */
+  companyDriverId?: string | null
 
   /**
    * The published version a new submission was filled on. A form filled offline (field slice F7) may arrive after a
@@ -253,6 +258,7 @@ export const saveFormSubmission = async (request: SaveFormSubmissionInput): Prom
   let versionTitle: string
   let fields: FormField[]
   let assignment: Awaited<ReturnType<typeof loadOwnOpenAssignment>> = null
+  let driverPersonnelId: string | null = null
 
   if (input.submissionId) {
     if (!UUID.test(input.submissionId)) return { ok: false, error: 'Form submission not found.' }
@@ -295,6 +301,16 @@ export const saveFormSubmission = async (request: SaveFormSubmissionInput): Prom
       if (!assignment) return { ok: false, error: 'This form is no longer assigned to you. It may have been completed or cancelled.' }
     }
 
+    if (input.companyDriverId) {
+      const driver = UUID.test(input.companyDriverId)
+        ? await loadCompanyDriverInScope(await dotContext('dot.edit', { forRoute: true }), input.companyDriverId)
+        : { error: 'Company driver not found.' }
+
+      if (!('ok' in driver)) return { ok: false, error: 'You cannot file forms for this company driver.' }
+
+      driverPersonnelId = driver.row.personnel_id || null
+    }
+
     const version = await loadFillableTemplateVersion({ organizationId, templateId: template.id, versionId: input.templateVersionId })
 
     if (version === 'superseded') return { ok: false, error: 'This form was updated after you filled it out. Open it, check your answers against the new version, and send it again.' }
@@ -328,15 +344,19 @@ export const saveFormSubmission = async (request: SaveFormSubmissionInput): Prom
   const current = (existing?.status || null) as FormSubmissionStatus | null
   const status = resolveSubmissionStatus(fields, answers, mode, current)
 
-  // Subject person from the employee number answer, else the person the form is assigned to; default the
-  // location / division from them.
+  // Subject person from the employee number answer, else the person the form is assigned to or the company driver
+  // it was opened for; default the location / division from them. A later save keeps a subject the answers cannot
+  // have set (assignment, company driver, or a form with no employee number field).
   const assignmentId: string | null = existing ? existing.assignment_id || null : assignment?.id || null
   const assigneeId: string | null = existing ? null : assignment?.personnel_id || null
 
   const subject =
     (await findSubjectPersonnel({ organizationId, employeeNumber: employeeNumberFromAnswers(fields, answers) })) ||
     (assigneeId ? await loadPersonnel(organizationId, assigneeId) : null) ||
-    (existing?.subject_personnel_id && existing.assignment_id ? await loadPersonnel(organizationId, existing.subject_personnel_id) : null)
+    (driverPersonnelId ? await loadPersonnel(organizationId, driverPersonnelId) : null) ||
+    (existing?.subject_personnel_id && (existing.assignment_id || !fields.some(field => field.type === 'employee_number'))
+      ? await loadPersonnel(organizationId, existing.subject_personnel_id)
+      : null)
 
   const locationId = await validPlacement(organizationId, 'locations', input.locationId)
   const divisionId = await validPlacement(organizationId, 'divisions', input.divisionId)
@@ -445,6 +465,11 @@ export const saveFormSubmission = async (request: SaveFormSubmissionInput): Prom
       revalidatePath('/forms/assigned')
       revalidatePath('/forms/assignments')
     }
+  }
+
+  // A fully signed MVR consent about a company driver dates their roster consent (like uploading a signed copy).
+  if (status === 'submitted' && current !== 'submitted') {
+    await recordMvrConsentForm({ organizationId, submissionId: saved.id, versionTitle }).catch(() => {})
   }
 
   // Ask the EHS Director to sign when a form first lands waiting for their signature.

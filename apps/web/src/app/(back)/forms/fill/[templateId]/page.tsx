@@ -10,6 +10,8 @@ import { createServiceRoleClient } from '@repo/supabase/server'
 import FormSubmissionEditor from '@/components/forms/FormSubmissionEditor'
 import { loadLatestTemplateVersion } from '@/lib/forgeFormAccess'
 import { loadOwnOpenAssignment } from '@/lib/forgeFormAssignments'
+import { prefillFormAnswers } from '@/lib/forgeFormRules'
+import { dotContext, loadCompanyDriverInScope } from '@/lib/forgeDotServer'
 import { formPlacementOptions } from '@/lib/forgeFormSubmissions'
 import { getUserNames } from '@/lib/forgeLoto'
 import { requireTenantPermission } from '@/lib/forgeTenantAuth'
@@ -29,6 +31,7 @@ const FillFormPage = async ({
   const { templateId } = await params
   const query = await searchParams
   const assignmentParam = typeof query.assignment === 'string' ? query.assignment : null
+  const companyDriverParam = typeof query.companyDriver === 'string' && UUID.test(query.companyDriver) ? query.companyDriver : null
   const organizationId = context.activeOrganization.id
 
   if (!UUID.test(templateId)) notFound()
@@ -76,6 +79,20 @@ const FillFormPage = async ({
   // Filling a form assigned to you: the submission completes the assignment.
   const assignment = assignmentParam ? await loadOwnOpenAssignment({ organizationId, userId: context.user.id, assignmentId: assignmentParam, templateId }) : null
 
+  // Opened from a company driver (MVR consent): the submission is about that driver, and what the roster knows
+  // about them starts the answers. Needs DOT edit on that driver.
+  const driverLoaded = companyDriverParam ? await loadCompanyDriverInScope(await dotContext('dot.edit', { forRoute: true }), companyDriverParam) : null
+  const companyDriver = driverLoaded && 'ok' in driverLoaded ? driverLoaded.row : null
+
+  const initialAnswers = companyDriver
+    ? prefillFormAnswers(version.schema.fields, {
+        employeeNumber: companyDriver.employee_number,
+        name: companyDriver.driver_name,
+        licenseNumber: companyDriver.license_number,
+        licenseState: companyDriver.license_state
+      })
+    : {}
+
   const [placement, names] = await Promise.all([
     formPlacementOptions({ organizationId, userId: context.user.id, scope: context.permission.scope ?? null }),
     getUserNames({ organizationId, userIds: [context.user.id, assignment?.assigned_by] })
@@ -101,12 +118,23 @@ const FillFormPage = async ({
           </div>
         )
       ) : null}
+      {companyDriver ? (
+        <div className='bg-card rounded-lg border p-4 text-sm' data-testid='form-company-driver-banner'>
+          <div className='text-textPrimary font-semibold'>For company driver {companyDriver.driver_name}</div>
+          <p className='text-textSecondary mt-1'>
+            The submission is filed on this driver. Their MVR consent is recorded once every signature on it is in.{' '}
+            <Link className='text-primary hover:underline' href={'/dot/company-drivers/' + companyDriver.id}>
+              Back to the driver
+            </Link>
+          </p>
+        </div>
+      ) : null}
       <FormSubmissionEditor
         templateId={template.id}
         submissionId={randomUUID()}
         isNew
         schema={version.schema}
-        initialAnswers={{}}
+        initialAnswers={initialAnswers}
         status={null}
         rowVersion={null}
         locations={placement.locations}
@@ -115,6 +143,7 @@ const FillFormPage = async ({
         initialDivisionId={null}
         defaultSignerName={names[context.user.id] || context.user.email || ''}
         assignmentId={assignment?.id || null}
+        companyDriverId={companyDriver?.id || null}
       />
     </div>
   )

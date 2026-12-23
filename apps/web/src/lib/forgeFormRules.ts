@@ -584,6 +584,47 @@ export const employeeNumberFromAnswers = (fields: FormField[], answers: Record<s
   return null
 }
 
+const PERSON_NAME_LABEL = /\b(employee|driver|operator|worker|print(ed)?)\b.*\bname\b|^\s*(full\s+)?name\s*:?\s*$/i
+const NOT_PERSON_NAME_LABEL = /supervisor|manager|witness|director|company|employer|insurer|examiner|signature/i
+const LICENSE_NUMBER_LABEL = /licen[cs]e\s*(number|no\.?|#)|\b(cdl|dl)\s*(number|no\.?|#)/i
+const LICENSE_STATE_LABEL = /(licen[cs]e|issuing)\s+state|state\s+(of\s+)?(issue|licen[cs]e)/i
+
+/**
+ * Answers to start a new submission with, for a form filled about a known person (an MVR consent opened from a
+ * company driver): employee number fields get their number, which also links the submission to them, and
+ * plainly labelled name / license fields get the rest. A date of birth is never filled in: it is private, and more
+ * people can open a submission than may see it.
+ */
+export const prefillFormAnswers = (
+  fields: FormField[],
+  person: { employeeNumber?: string | null; name?: string | null; licenseNumber?: string | null; licenseState?: string | null }
+) => {
+  const answers: Record<string, string> = {}
+
+  const put = (id: string, value: string | null | undefined) => {
+    if (value && !(id in answers)) answers[id] = value
+  }
+
+  for (const field of fields) {
+    const label = field.label || ''
+
+    if (field.type === 'employee_number') put(field.id, person.employeeNumber)
+    else if (field.type !== 'text') continue
+    else if (LICENSE_STATE_LABEL.test(label)) put(field.id, person.licenseState)
+    else if (LICENSE_NUMBER_LABEL.test(label)) put(field.id, person.licenseNumber)
+    else if (PERSON_NAME_LABEL.test(label) && !NOT_PERSON_NAME_LABEL.test(label)) put(field.id, person.name)
+  }
+
+  return answers
+}
+
+/** True when an MVR consent / company-vehicle acknowledgement template (1.0's Producers form and its renames). */
+export const isMvrConsentTemplateTitle = (title: string | null | undefined) => {
+  const value = String(title || '').toLowerCase()
+
+  return value.includes('acknowledgement for driving company vehicles') || value.includes('acknowledgment for driving company vehicles') || /\bmvr\b.*\b(consent|release|authori[sz]ation)\b/.test(value)
+}
+
 /**
  * The matching key for an employee number. Same as SQL forge_employee_number_key (the generated
  * forge_personnel.employee_number_key column): "EMP-0042", "emp 42" and "42" all give "42".
