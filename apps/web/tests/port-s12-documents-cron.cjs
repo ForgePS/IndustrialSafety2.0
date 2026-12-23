@@ -75,7 +75,8 @@ const cron = async (secret = SECRET) => {
   return { status: response.status, body: await response.json().catch(() => null) }
 }
 
-const psql = sql => execSync('docker exec -i supabase_db_forge-industrial-safety-2-0 psql -U postgres -d postgres -v ON_ERROR_STOP=1 -q', { input: sql })
+// Clean-up turns triggers off, which the local postgres login may not do.
+const psql = sql => execSync('docker exec -i supabase_db_forge-industrial-safety-2-0 psql -U supabase_admin -d postgres -v ON_ERROR_STOP=1 -q', { input: sql })
 
 const createDocument = async (label, patch = {}) => {
   const number = await rpc('next_forge_document_number', { p_organization_id: ORG })

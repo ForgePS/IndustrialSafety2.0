@@ -55,7 +55,7 @@ const formSchema = require('../../apps/web/src/lib/forgeFormRules.ts')
 // 2.0's own count of days away and restricted, to compare with the days 1.0 had typed in.
 const wcRules = require('../../apps/web/src/lib/forgeWorkersCompRules.ts')
 
-const MODULES = ['structure', 'users', 'personnel', 'incidents', 'osha', 'corrective_actions', 'forms', 'supplies', 'training', 'equipment', 'loto', 'scan', 'discipline', 'sanitation', 'printing', 'calendar', 'workers_comp', 'inspections', 'observations', 'jsas', 'fleet', 'dot']
+const MODULES = ['structure', 'users', 'personnel', 'incidents', 'osha', 'corrective_actions', 'forms', 'supplies', 'training', 'equipment', 'loto', 'scan', 'discipline', 'sanitation', 'printing', 'calendar', 'workers_comp', 'inspections', 'observations', 'jsas', 'fleet', 'dot', 'documents']
 
 /**
  * Counted apart in reports. Files belong to the incidents module when it's switched, photos (kept inside 1.0's
@@ -215,6 +215,9 @@ const loadSource = (db, tenantId) => {
   const isDvir = row => map.isDvirRecord(row) || map.isDvirFromInspection(row)
   const dotRecords = dotRows.filter(row => !isDvir(row))
 
+  // Document Control (port slice 40), and the documents 1.0 linked to equipment.
+  const controlled = loadDocumentSource(db, t)
+
   // Stored files records point at: incident attachments, training certificates, and photos kept as a document or a
   // storage key inside corrective actions, form answers and supply inspections (looked up for their size and state).
   const photos = [
@@ -231,6 +234,7 @@ const loadSource = (db, tenantId) => {
       ...photos.filter(photo => photo.kind === 'document').map(photo => photo.documentId),
       ...disciplinaryActions.flatMap(row => map.disciplineAttachments(row).map(file => file.documentId)),
       ...fleetDrivers.flatMap(row => map.companyDriverFiles(map.unwrapPayload(row.source_payload)).map(file => file.documentId).filter(Boolean)),
+      ...controlled.companyDocuments.filter(row => !row.archived_at).map(row => row.document_id),
       ...dotRecords.filter(row => map.dotKind(row) === 'dqf').flatMap(row => map.dqfFiles(row).map(file => file.documentId).filter(Boolean))
     ])
   ]
@@ -260,6 +264,7 @@ const loadSource = (db, tenantId) => {
     formDefinitions: db.rows(`select * from industrial_form_definitions where tenant_id = ${t} order by created_at, id`),
     formSubmissions,
     ...training,
+    ...controlled,
     trainingKioskOn: map.unwrapPayload(kioskSetting?.value_json).portalEnabled !== false,
     ...supplies,
     // Equipment, when this 1.0 has it.
@@ -468,6 +473,31 @@ const loadCalendarSource = (db, t) => {
   )
 }
 
+/** Document Control (port slice 40), 1.0's company setup uploads, and the documents linked to equipment. */
+const DOCUMENT_SOURCE = {
+  documentFolders: 'platform_document_folders',
+  controlledDocuments: 'platform_documents',
+  documentVersions: 'platform_document_versions',
+  documentDistributions: 'platform_document_distributions',
+  documentRequirements: 'platform_document_ack_requirements',
+  documentAcknowledgments: 'platform_document_acknowledgments',
+  companyDocuments: 'platform_company_documents',
+  equipmentDocumentLinks: 'industrial_equipment_document_links'
+}
+
+const loadDocumentSource = (db, t) => {
+  const tables = Object.values(DOCUMENT_SOURCE)
+  const present = new Set(db.rows(`select t from unnest(array[${tables.map(lit).join(', ')}]) t where to_regclass('public.' || t) is not null`).map(row => row.t))
+
+  return {
+    ...Object.fromEntries(
+      Object.entries(DOCUMENT_SOURCE).map(([key, table]) => [key, present.has(table) ? db.rows(`select to_jsonb(x) as row from ${table} x where tenant_id = ${t} order by created_at, id`).map(item => item.row) : []])
+    ),
+    // What a document distributed to a role was for.
+    documentRoles: present.size ? db.rows(`select id, code from roles where tenant_id = ${t} or tenant_id is null`) : []
+  }
+}
+
 /** Workers' comp (port slice 34): 1.0's carriers and cases, and what hangs off a case. */
 const WORKERS_COMP_SOURCE = {
   wcCarriers: 'industrial_workers_comp_carriers',
@@ -530,18 +560,14 @@ const loadPrintingSource = (db, t) => {
   )
 }
 
-/**
- * Equipment, when this 1.0 has it: 1.0's equipment records (industrial_equipment). Its links to documents are counted:
- * 1.0's documents aren't copied yet.
- */
+/** Equipment, when this 1.0 has it: 1.0's equipment records (its links to documents come with Document Control). */
 const EQUIPMENT_SOURCE = { equipment: 'industrial_equipment' }
 
 const loadEquipmentSource = (db, t) => {
-  const present = new Set(db.rows("select t from unnest(array['industrial_equipment', 'industrial_equipment_document_links']) t where to_regclass('public.' || t) is not null").map(row => row.t))
+  const present = new Set(db.rows("select t from unnest(array['industrial_equipment']) t where to_regclass('public.' || t) is not null").map(row => row.t))
 
   return {
-    equipment: present.has('industrial_equipment') ? db.rows(`select to_jsonb(x) as row from industrial_equipment x where tenant_id = ${t} order by created_at, id`).map(item => item.row) : [],
-    equipmentDocumentLinks: present.has('industrial_equipment_document_links') ? Number(db.rows(`select count(*)::int as n from industrial_equipment_document_links where tenant_id = ${t} and archived_at is null`)[0].n) : 0
+    equipment: present.has('industrial_equipment') ? db.rows(`select to_jsonb(x) as row from industrial_equipment x where tenant_id = ${t} order by created_at, id`).map(item => item.row) : []
   }
 }
 
@@ -749,6 +775,13 @@ const loadTarget = (db, organizationId) => {
     qrSequence: Number(db.rows(`select next_value from forge_qr_sequences where organization_id = ${o}`)[0]?.next_value || 1),
     qrCodes: db.rows(`select id, target_type, target_id from forge_qr_codes where organization_id = ${o} and id in (select target_id from forge_legacy_links where organization_id = ${o} and target_table = 'forge_qr_codes')`),
     assetLocations: db.rows(`select id, location_id from forge_assets where organization_id = ${o} and id in (select target_id from forge_legacy_links where organization_id = ${o} and target_table = 'forge_assets')`),
+    // Document Control: its folders and numbers, and what is published and acknowledged of the documents copied before.
+    documentFolders: db.rows(`select id, name from forge_document_folders where organization_id = ${o}`),
+    documentNumbers: db.rows(`select document_number from forge_documents where organization_id = ${o}`).map(row => row.document_number),
+    documentSequence: Number(db.rows(`select next_value from forge_document_sequences where organization_id = ${o}`)[0]?.next_value || 1),
+    documentsPublished: db.rows(`select id, current_version_id from forge_documents where organization_id = ${o} and status = 'published' and archived_at is null`),
+    documentAcknowledgments: db.rows(`select version_id, user_id from forge_document_acknowledgments where organization_id = ${o}`),
+    assetDocuments: db.rows(`select id, asset_id, document_id from forge_asset_documents where organization_id = ${o}`),
     // LOTO: procedure numbers 2.0 uses, its next LOTO- number, and the procedures copied before (for their QR codes).
     lotoNumbers: db.rows(`select procedure_number from forge_loto_procedures where organization_id = ${o}`).map(row => row.procedure_number),
     lotoSequence: Number(db.rows(`select next_value from forge_loto_sequences where organization_id = ${o}`)[0]?.next_value || 1),
@@ -4514,10 +4547,6 @@ const buildPlan = ({ source, target, mapping, runId, operator, today }) => {
     assetsAdded += 1
   }
 
-  if (source.equipmentDocumentLinks) {
-    problem('equipment', 'industrial_equipment_document_links', null, `${source.equipmentDocumentLinks} document link(s) on 1.0 equipment aren't copied: 1.0's documents aren't copied yet. Each copied asset keeps its whole 1.0 record.`)
-  }
-
 
   // ---- loto: 1.0's LOTO procedures, on the 2.0 asset of their equipment ----------------------------------------------
   // After equipment (2.0 keeps a procedure on its equipment's asset) and before scan (a LOTO procedure's QR goes on that
@@ -5642,6 +5671,354 @@ const buildPlan = ({ source, target, mapping, runId, operator, today }) => {
     }
     fileNumbers.save()
     recordNumbers.save()
+  }
+
+  // ---- documents (port slice 40): folders, controlled documents with their versions, acknowledgments, equipment links --
+  // Each document is walked through 2.0's own steps (draft, review, approval, the next version), so its guards hold and
+  // an acknowledgment goes in while its version is the current one, as it was given.
+  {
+    const count = counts.documents
+    const skip = (table, row, message) => {
+      problem('documents', table, row.id, message)
+      count.skipped += 1
+    }
+    const userRef = value => (value ? userTarget.get(String(value)) || null : null)
+    const userValue = value => (userRef(value) ? raw(userRef(value)) : null)
+    const userName = new Map(source.users.map(user => [String(user.id), map.text(user.name) || map.text(user.email)]))
+    const folderIds = new Map(target.documentFolders.map(row => [map.nameKey(row.name), row.id]))
+    const usedNumbers = new Set(target.documentNumbers.map(number => number.toUpperCase()))
+    let next = target.documentSequence
+    let added = 0
+    const nextNumber = () => {
+      let number = null
+
+      do number = `DOC-${String(next++).padStart(6, '0')}`
+      while (usedNumbers.has(number))
+      usedNumbers.add(number)
+
+      return number
+    }
+    const group = (rows, key) => {
+      const lists = new Map()
+
+      for (const row of rows) lists.set(String(row[key]), [...(lists.get(String(row[key])) || []), row])
+
+      return value => lists.get(String(value)) || []
+    }
+    const activity = (documentId, versionId, type, message, at, actor = null) =>
+      insert('public.forge_document_activity', { organization_id: org, document_id: documentId, version_id: versionId, actor_user_id: actor, activity_type: type, message, metadata: { source: 'forge_1x' }, created_at: at })
+    const workflow = statements => sql.push("set local forge.document_workflow = 'on';", ...statements, "set local forge.document_workflow = '';")
+
+    for (const row of source.documentFolders) {
+      count.source += 1
+      if (existing('platform_document_folders', row.id, 'forge_document_folders')) {
+        count.copied += 1
+        continue
+      }
+      const name = map.documentFolderName(row.name)
+
+      if (!name) {
+        skip('platform_document_folders', row, 'Folder not copied: it has no name.')
+        continue
+      }
+      let id = folderIds.get(map.nameKey(name))
+
+      if (!id) {
+        id = crypto.randomUUID()
+        sql.push(insert('public.forge_document_folders', { id, organization_id: org, name, created_by: userValue(row.created_by_user_id), created_at: row.created_at }))
+        folderIds.set(map.nameKey(name), id)
+      }
+      link('platform_document_folders', row, 'forge_document_folders', id)
+      count.toCopy += 1
+    }
+
+    const versionsOf = group(source.documentVersions, 'document_id')
+    const scopesOf = group(source.documentDistributions, 'document_id')
+    const requirementsOf = group(source.documentRequirements, 'document_id')
+    const acknowledgmentsOf = group(source.documentAcknowledgments, 'document_id')
+    const roleCode = new Map(source.documentRoles.map(row => [String(row.id), row.code]))
+    const publishedNow = new Map(target.documentsPublished.map(row => [row.id, row.current_version_id]))
+    const acknowledged = new Set(target.documentAcknowledgments.map(row => `${row.version_id}|${lit(row.user_id)}`))
+    const targetDocument = new Map()
+    let noFile = 0
+
+    /** What 2.0 knows of a scope 1.0 distributed to: { scope_type, scope_id }, or null when it isn't in 2.0. */
+    const scopeOf = row => {
+      const type = map.documentScope(row.scope_type)
+
+      if (type === 'organization') return { scope_type: type, scope_id: null }
+      const code = type === 'role' ? roleCode.get(String(row.scope_id)) : null
+      const id = type === 'location' ? siteLocation.get(row.scope_id) : type === 'department' ? sourceDepartment.get(row.scope_id) : code ? target.roles[mapping.roles[code]] : null
+
+      return type && id ? { scope_type: type, scope_id: id } : null
+    }
+
+    /** An acknowledgment: 2.0's own when the person signs in to 2.0 and the version is the current one, else kept in the history. */
+    const acknowledge = (row, documentId, versionId, number, isCurrent) => {
+      const user = userRef(row.user_id)
+      const key = `${versionId}|${user}`
+
+      if (user && isCurrent && !acknowledged.has(key)) {
+        const id = crypto.randomUUID()
+
+        acknowledged.add(key)
+        sql.push(insert('public.forge_document_acknowledgments', { id, organization_id: org, document_id: documentId, version_id: versionId, user_id: raw(user), personnel_id: personnelIds.get(personnelByLogin.get(String(row.user_id))) || null, acknowledged_at: row.accepted_at }))
+        link('platform_document_acknowledgments', row, 'forge_document_acknowledgments', id)
+      } else {
+        const id = crypto.randomUUID()
+        const who = userName.get(String(row.user_id)) || 'someone no longer in this company'
+
+        sql.push(insert('public.forge_document_activity', { id, organization_id: org, document_id: documentId, version_id: versionId, actor_user_id: user ? raw(user) : null, activity_type: 'acknowledged', message: `${number ? `Version ${number}` : 'A version that was not copied'} acknowledged in Forge 1.0 by ${who}.`, metadata: { source: 'forge_1x', forge_1x_user_id: String(row.user_id) }, created_at: row.accepted_at }))
+        link('platform_document_acknowledgments', row, 'forge_document_activity', id)
+        if (!user) problem('documents', 'platform_document_acknowledgments', row.id, `Acknowledgment by ${who} is kept in the document's history: they have no 2.0 login.`)
+      }
+      count.toCopy += 1
+    }
+    const acknowledgmentDone = row => existing('platform_document_acknowledgments', row.id, 'forge_document_acknowledgments') || existing('platform_document_acknowledgments', row.id, 'forge_document_activity')
+
+    // Active documents first, so one of them keeps a number an archived document also had.
+    for (const row of [...source.controlledDocuments].sort((a, b) => Number(Boolean(a.archived_at)) - Number(Boolean(b.archived_at)))) {
+      const name = map.cleanName(row.name).slice(0, 300) || 'Document'
+      const versions = versionsOf(row.id)
+      const acknowledgments = acknowledgmentsOf(row.id)
+      const usable = []
+
+      count.source += 1 + versions.length + acknowledgments.length
+      const done = existing('platform_documents', row.id, 'forge_documents')
+
+      if (done) {
+        targetDocument.set(String(row.id), done)
+        count.copied += 1
+      }
+      for (const version of versions) {
+        const why = map.documentVersionProblem(version, tenantPrefix)
+
+        if (existing('platform_document_versions', version.id, 'forge_document_versions')) count.copied += 1
+        else if (why) skip('platform_document_versions', version, `Version ${version.version_number} of "${name}" not copied: ${why}.`)
+        else if (done) skip('platform_document_versions', version, `Version ${version.version_number} of "${name}" was added in 1.0 after the document was copied; add it in 2.0.`)
+        else usable.push(version)
+      }
+
+      if (done) {
+        for (const item of acknowledgments) {
+          if (acknowledgmentDone(item)) {
+            count.copied += 1
+            continue
+          }
+          const versionId = existing('platform_document_versions', item.version_id, 'forge_document_versions')
+
+          acknowledge(item, done, versionId, versions.find(version => version.id === item.version_id && versionId)?.version_number, Boolean(versionId) && publishedNow.get(done) === versionId)
+        }
+        continue
+      }
+
+      const id = crypto.randomUUID()
+      const plan = map.planDocument(row, usable)
+      const note = message => problem('documents', 'platform_documents', row.id, `"${name}": ${message}.`)
+      const wanted = map.text(row.document_number)
+      let number = wanted.length <= 60 ? wanted : ''
+
+      for (const message of plan.notes) note(message)
+      if (!number || usedNumbers.has(number.toUpperCase())) {
+        const taken = number
+
+        number = nextNumber()
+        if (taken) note(`another document already has number ${taken}; this one is ${number}`)
+        else if (wanted) note(`its 1.0 number is longer than 60 characters; it is ${number}`)
+      } else usedNumbers.add(number.toUpperCase())
+
+      const locationId = row.site_id ? siteLocation.get(row.site_id) || null : null
+      const owner = userValue(row.owner_user_id)
+      const description = map.text(row.description)
+
+      if (row.site_id && !locationId) note("its site isn't in 2.0; it is company-wide")
+      if (row.owner_user_id && !owner) note(`its owner, ${userName.get(String(row.owner_user_id)) || 'someone no longer in this company'}, has no 2.0 login; choose another`)
+      if (description.length > 4000) note('its description is cut to 4,000 characters')
+      if (!versions.length) noFile += 1
+
+      targetDocument.set(String(row.id), id)
+      sql.push(
+        insert('public.forge_documents', {
+          id,
+          organization_id: org,
+          document_number: number,
+          name,
+          description: description.slice(0, 4000) || null,
+          category: map.documentFolderName(row.category),
+          location_id: locationId,
+          owner_user_id: owner,
+          review_due_on: map.localDate(row.review_due_at, 'UTC'),
+          requires_acknowledgment: map.documentNeedsAcknowledgment(plan.currentId, requirementsOf(row.id)),
+          created_at: row.created_at
+        }),
+        activity(id, null, 'created', 'Copied from Forge 1.0.', row.created_at)
+      )
+      link('platform_documents', row, 'forge_documents', id)
+      count.toCopy += 1
+      added += 1
+
+      // 1.0 treats a document with no distribution switched on as everyone's, as 2.0 treats one with none.
+      const scopes = new Map()
+
+      for (const scope of scopesOf(row.id)) {
+        if (scope.enabled === false) continue
+        const found = scopeOf(scope)
+
+        if (found) scopes.set(`${found.scope_type}|${found.scope_id}`, found)
+        else note(`it was for a ${map.text(scope.scope_type).toLowerCase() || 'group'} that isn't in 2.0; check who it is for`)
+      }
+      for (const scope of scopes.values()) sql.push(insert('public.forge_document_distributions', { organization_id: org, document_id: id, ...scope }))
+
+      const versionIds = new Map()
+
+      for (const { row: version } of plan.versions) {
+        const versionId = crypto.randomUUID()
+
+        versionIds.set(String(version.id), versionId)
+        sql.push(
+          insert('public.forge_document_versions', {
+            id: versionId,
+            organization_id: org,
+            document_id: id,
+            version_number: Number(version.version_number),
+            file_name: map.evidenceFileName(version.filename),
+            content_type: map.text(version.content_type).toLowerCase() || 'application/octet-stream',
+            size_bytes: Number(version.content_length),
+            storage_bucket: LEGACY_DOCUMENTS_BUCKET,
+            storage_path: map.text(version.storage_key),
+            change_summary: map.text(version.change_summary).slice(0, 2000) || null,
+            created_at: version.created_at
+          })
+        )
+        link('platform_document_versions', version, 'forge_document_versions', versionId)
+        count.toCopy += 1
+      }
+
+      const handled = new Set()
+      const submit = version => `update public.forge_document_versions set status = 'in_review', submitted_by = ${lit(userValue(version.submitted_by_user_id))}, submitted_at = ${lit(version.submitted_at || version.updated_at)} where id = ${lit(versionIds.get(String(version.id)))};`
+
+      plan.published.forEach((version, index) => {
+        const versionId = versionIds.get(String(version.id))
+        const approvedAt = version.approved_at || version.updated_at
+        const effective = map.localDate(approvedAt, timeZone)
+        const previous = plan.published[index - 1]
+        const approver = userValue(version.approved_by_user_id)
+
+        workflow([
+          ...(previous ? [`update public.forge_document_versions set status = 'superseded', superseded_at = ${lit(approvedAt)} where id = ${lit(versionIds.get(String(previous.id)))};`] : []),
+          submit(version),
+          `update public.forge_document_versions set status = 'approved', approved_by = ${lit(approver)}, approved_at = ${lit(approvedAt)}, effective_on = ${lit(effective)} where id = ${lit(versionId)};`,
+          `update public.forge_documents set status = 'published', current_version_id = ${lit(versionId)}, last_reviewed_on = ${lit(effective)}, last_reviewed_by = ${lit(approver)} where id = ${lit(id)};`
+        ])
+        sql.push(activity(id, versionId, 'approved', `Version ${version.version_number} approved in Forge 1.0, effective ${effective}.`, approvedAt, approver))
+        for (const item of acknowledgments) {
+          if (String(item.version_id) !== String(version.id)) continue
+          handled.add(item.id)
+          acknowledge(item, id, versionId, version.version_number, true)
+        }
+      })
+
+      const last = plan.published[plan.published.length - 1]
+
+      if (last && !plan.currentId) {
+        workflow([
+          `update public.forge_documents set status = 'draft', current_version_id = null where id = ${lit(id)};`,
+          `update public.forge_document_versions set status = 'superseded', superseded_at = ${lit(row.updated_at)} where id = ${lit(versionIds.get(String(last.id)))};`
+        ])
+      }
+      for (const item of acknowledgments) if (!handled.has(item.id)) acknowledge(item, id, versionIds.get(String(item.version_id)) || null, plan.versions.find(({ row: version }) => version.id === item.version_id)?.row.version_number, false)
+
+      const reviewing = plan.versions.find(item => item.status === 'in_review')?.row
+      const finish = []
+
+      if (reviewing) finish.push(submit(reviewing))
+      if (plan.status === 'in_review') finish.push(`update public.forge_documents set status = 'in_review' where id = ${lit(id)};`)
+      if (plan.status === 'obsolete') finish.push(`update public.forge_documents set status = 'obsolete', obsolete_reason = 'Obsolete in Forge 1.0.', obsoleted_at = ${lit(row.archived_at || row.updated_at)} where id = ${lit(id)};`)
+      if (finish.length) workflow(finish)
+      if (row.archived_at) sql.push(`update public.forge_documents set archived_at = ${lit(row.archived_at)} where id = ${lit(id)};`)
+    }
+
+    if (noFile) problem('documents', 'platform_documents', null, `${noFile} document(s) have no file in 1.0 (most came from the Firebase import, which kept only their names); they are drafts in 2.0 until a file is uploaded.`)
+
+    // Files uploaded during 1.0's company setup were on no approval: they are drafts, which only document managers see.
+    for (const row of source.companyDocuments) {
+      if (row.archived_at) continue
+      count.source += 1
+      if (existing('platform_company_documents', row.id, 'forge_documents')) {
+        count.copied += 1
+        continue
+      }
+      const document = documents.get(row.document_id)
+      const why = documentProblem(document, map.MAX_FILE_BYTES) || (map.text(document.source).toUpperCase() !== 'COMPANY_DOCUMENT' ? "it isn't a company document upload in 1.0" : null)
+
+      if (why) {
+        skip('platform_company_documents', row, `Company document "${row.title}" not copied: ${why}.`)
+        continue
+      }
+      const id = crypto.randomUUID()
+
+      sql.push(
+        insert('public.forge_documents', {
+          id,
+          organization_id: org,
+          document_number: nextNumber(),
+          name: map.cleanName(row.title).slice(0, 300) || 'Company document',
+          description: `Uploaded during company setup in Forge 1.0${map.text(row.category) ? ` (${map.text(row.category)})` : ''}.`,
+          category: 'Company documents',
+          owner_user_id: userValue(row.created_by_user_id),
+          created_at: row.created_at
+        }),
+        insert('public.forge_document_versions', {
+          organization_id: org,
+          document_id: id,
+          version_number: 1,
+          file_name: map.evidenceFileName(row.original_filename || document.original_filename),
+          content_type: map.text(document.mime_type).toLowerCase() || map.text(row.mime_type).toLowerCase() || 'application/octet-stream',
+          size_bytes: Number(document.file_size_bytes),
+          storage_bucket: LEGACY_DOCUMENTS_BUCKET,
+          storage_path: document.object_key,
+          created_at: row.created_at
+        }),
+        activity(id, null, 'created', 'Copied from Forge 1.0.', row.created_at)
+      )
+      link('platform_company_documents', row, 'forge_documents', id)
+      count.toCopy += 1
+      added += 1
+    }
+
+    if (added) {
+      sql.push(
+        `insert into public.forge_document_sequences (organization_id, next_value) select ${lit(org)}, coalesce(max((substring(document_number from '^DOC-(\\d{1,9})$'))::integer), 0) + 1 from public.forge_documents where organization_id = ${lit(org)}` +
+          ' on conflict (organization_id) do update set next_value = greatest(public.forge_document_sequences.next_value, excluded.next_value);'
+      )
+    }
+
+    const linkedPairs = new Map(target.assetDocuments.map(row => [`${row.asset_id}|${row.document_id}`, row.id]))
+
+    for (const row of source.equipmentDocumentLinks) {
+      if (row.archived_at) continue
+      count.source += 1
+      if (existing('industrial_equipment_document_links', row.id, 'forge_asset_documents')) {
+        count.copied += 1
+        continue
+      }
+      const assetId = existing('industrial_equipment', row.equipment_id, 'forge_assets')
+      const documentId = targetDocument.get(String(row.document_id))
+
+      if (!assetId || !documentId) {
+        skip('industrial_equipment_document_links', row, `Document link not copied: its ${assetId ? 'document' : 'equipment'} isn't in 2.0.`)
+        continue
+      }
+      let id = linkedPairs.get(`${assetId}|${documentId}`)
+
+      if (!id) {
+        id = crypto.randomUUID()
+        sql.push(insert('public.forge_asset_documents', { id, organization_id: org, asset_id: assetId, document_id: documentId, link_role: map.text(row.link_role).slice(0, 120).trim() || null, created_at: row.created_at }))
+        linkedPairs.set(`${assetId}|${documentId}`, id)
+      }
+      link('industrial_equipment_document_links', row, 'forge_asset_documents', id)
+      count.toCopy += 1
+    }
   }
 
   // ---- scan: QR codes, their scan log, equipment status changes and issue reports --------------------------------
@@ -8466,6 +8843,15 @@ const TARGET_TABLES = {
   forge_training_progress: ['public.forge_training_progress', 'assignment_id'],
   forge_training_portal_links: 'public.forge_training_portal_links',
   forge_fleet_dvirs: 'public.forge_fleet_dvirs',
+  forge_document_folders: 'public.forge_document_folders',
+  'forge_document_folders.merged': 'public.forge_document_folders',
+  forge_documents: 'public.forge_documents',
+  forge_document_versions: 'public.forge_document_versions',
+  forge_document_acknowledgments: 'public.forge_document_acknowledgments',
+  // An acknowledgment 2.0 can't hold as one (no login, or an older version) is in the document's history.
+  forge_document_activity: 'public.forge_document_activity',
+  forge_asset_documents: 'public.forge_asset_documents',
+  'forge_asset_documents.merged': 'public.forge_asset_documents',
   'forge_sanitation_zones.merged': 'public.forge_sanitation_zones',
   'forge_label_media_profiles.merged': 'public.forge_label_media_profiles',
   'forge_printers.merged': 'public.forge_printers',
@@ -8477,7 +8863,7 @@ const TARGET_TABLES = {
   )
 }
 
-const MODULE_OF = { industrial_sites: 'structure', industrial_departments: 'structure', industrial_positions: 'structure', users: 'users', industrial_personnel: 'personnel', industrial_incidents: 'incidents', industrial_osha_cases: 'osha', osha_form300a: 'osha', forge_documents: 'files', industrial_corrective_actions: 'corrective_actions', industrial_form_definitions: 'forms', industrial_form_submissions: 'forms', inline_photos: 'photos', training_course_name: 'training', training_employee_number: 'training_people', industrial_personnel_disciplinary_actions: 'discipline', ...Object.fromEntries(Object.values(SUPPLY_SOURCE).map(table => [table, 'supplies'])), ...Object.fromEntries(Object.values(TRAINING_SOURCE).map(table => [table, 'training'])), ...Object.fromEntries(Object.values(SCAN_SOURCE).map(table => [table, 'scan'])), qr_issue_reports: 'scan', industrial_equipment: 'equipment', industrial_equipment_document_links: 'equipment', ...Object.fromEntries([...Object.values(LOTO_SOURCE), ...LOTO_COUNTED, 'loto_equipment'].map(table => [table, 'loto'])), ...Object.fromEntries(Object.values(SANITATION_SOURCE).map(table => [table, 'sanitation'])), ...Object.fromEntries(Object.values(PRINT_SOURCE).map(table => [table, 'printing'])), ...Object.fromEntries(Object.values(CALENDAR_SOURCE).map(table => [table, 'calendar'])), ...Object.fromEntries(Object.values(WORKERS_COMP_SOURCE).map(table => [table, 'workers_comp'])), industrial_personnel_sms_consents: 'text_consents', industrial_personnel_sms_state: 'text_consents', industrial_inspections: 'inspections', platform_ehs_audit_templates: 'inspections', industrial_observations: 'observations', industrial_jsas: 'jsas', industrial_fleet_vehicles: 'fleet', industrial_fleet_mileage_history: 'fleet', industrial_fleet_engine_hours_history: 'fleet', industrial_fleet_assignment_history: 'fleet', industrial_fleet_maintenance: 'fleet', industrial_fleet_documents: 'fleet', industrial_fleet_drivers: 'fleet', industrial_dot_compliance_records: 'fleet', inline_driver_files: 'fleet' }
+const MODULE_OF = { ...Object.fromEntries(Object.values(DOCUMENT_SOURCE).map(table => [table, 'documents'])), industrial_sites: 'structure', industrial_departments: 'structure', industrial_positions: 'structure', users: 'users', industrial_personnel: 'personnel', industrial_incidents: 'incidents', industrial_osha_cases: 'osha', osha_form300a: 'osha', forge_documents: 'files', industrial_corrective_actions: 'corrective_actions', industrial_form_definitions: 'forms', industrial_form_submissions: 'forms', inline_photos: 'photos', training_course_name: 'training', training_employee_number: 'training_people', industrial_personnel_disciplinary_actions: 'discipline', ...Object.fromEntries(Object.values(SUPPLY_SOURCE).map(table => [table, 'supplies'])), ...Object.fromEntries(Object.values(TRAINING_SOURCE).map(table => [table, 'training'])), ...Object.fromEntries(Object.values(SCAN_SOURCE).map(table => [table, 'scan'])), qr_issue_reports: 'scan', industrial_equipment: 'equipment', industrial_equipment_document_links: 'equipment', ...Object.fromEntries([...Object.values(LOTO_SOURCE), ...LOTO_COUNTED, 'loto_equipment'].map(table => [table, 'loto'])), ...Object.fromEntries(Object.values(SANITATION_SOURCE).map(table => [table, 'sanitation'])), ...Object.fromEntries(Object.values(PRINT_SOURCE).map(table => [table, 'printing'])), ...Object.fromEntries(Object.values(CALENDAR_SOURCE).map(table => [table, 'calendar'])), ...Object.fromEntries(Object.values(WORKERS_COMP_SOURCE).map(table => [table, 'workers_comp'])), industrial_personnel_sms_consents: 'text_consents', industrial_personnel_sms_state: 'text_consents', industrial_inspections: 'inspections', platform_ehs_audit_templates: 'inspections', industrial_observations: 'observations', industrial_jsas: 'jsas', industrial_fleet_vehicles: 'fleet', industrial_fleet_mileage_history: 'fleet', industrial_fleet_engine_hours_history: 'fleet', industrial_fleet_assignment_history: 'fleet', industrial_fleet_maintenance: 'fleet', industrial_fleet_documents: 'fleet', industrial_fleet_drivers: 'fleet', industrial_dot_compliance_records: 'fleet', inline_driver_files: 'fleet' }
 
 /** The module a link counts in: its 1.0 table's, except 1.0's one DOT table, which two modules copy, and course content. */
 const moduleOfLink = (sourceTable, targetTable) =>
@@ -8561,7 +8947,7 @@ const verify = async ({ source, targetDb, organizationId, plan, acceptChanged, e
 
   const current = new Map()
 
-  for (const [table, rows] of [...['trainingVersions', 'trainingSections', 'trainingQuestions', 'trainingMaterials', 'trainingFolders', 'trainingGroups'].map(key => [TRAINING_SOURCE[key], source[key]]), ['industrial_sites', source.sites], ['industrial_departments', source.departments], ['industrial_positions', source.positions], ['industrial_personnel', source.personnel], ['industrial_incidents', source.incidents], ['industrial_osha_cases', source.oshaCases], ['users', source.users], ['forge_documents', source.documents], ['industrial_corrective_actions', source.correctiveActions], ['industrial_form_definitions', source.formDefinitions], ['industrial_form_submissions', source.formSubmissions], ...Object.entries(SUPPLY_SOURCE).map(([key, table]) => [table, source[key]]), ...Object.entries(TRAINING_SOURCE).map(([key, table]) => [table, source[key]]), ...Object.entries(EQUIPMENT_SOURCE).map(([key, table]) => [table, source[key]]), [LOTO_SOURCE.lotoProcedures, source.lotoProcedures], ...Object.entries(SCAN_SOURCE).map(([key, table]) => [table, source[key]]), ...Object.entries(SANITATION_SOURCE).map(([key, table]) => [table, source[key]]), ['industrial_inspections', source.inspections], ['platform_ehs_audit_templates', source.ehsTemplates], ['industrial_observations', source.observations], ['industrial_jsas', source.jsas], ['industrial_fleet_vehicles', source.fleetVehicles], ['industrial_fleet_maintenance', source.fleetMaintenance], ['industrial_fleet_documents', source.fleetDocuments], ['industrial_fleet_drivers', source.fleetDrivers], ['industrial_dot_compliance_records', [...source.dvirs, ...source.dotRecords]], ...Object.entries(PRINT_SOURCE).map(([key, table]) => [table, source[key]]), ...Object.entries(CALENDAR_SOURCE).map(([key, table]) => [table, source[key]]), ...Object.entries(WORKERS_COMP_SOURCE).map(([key, table]) => [table, source[key]])]) {
+  for (const [table, rows] of [...['documentFolders', 'controlledDocuments', 'documentVersions', 'companyDocuments', 'equipmentDocumentLinks'].map(key => [DOCUMENT_SOURCE[key], source[key]]), ...['trainingVersions', 'trainingSections', 'trainingQuestions', 'trainingMaterials', 'trainingFolders', 'trainingGroups'].map(key => [TRAINING_SOURCE[key], source[key]]), ['industrial_sites', source.sites], ['industrial_departments', source.departments], ['industrial_positions', source.positions], ['industrial_personnel', source.personnel], ['industrial_incidents', source.incidents], ['industrial_osha_cases', source.oshaCases], ['users', source.users], ['forge_documents', source.documents], ['industrial_corrective_actions', source.correctiveActions], ['industrial_form_definitions', source.formDefinitions], ['industrial_form_submissions', source.formSubmissions], ...Object.entries(SUPPLY_SOURCE).map(([key, table]) => [table, source[key]]), ...Object.entries(TRAINING_SOURCE).map(([key, table]) => [table, source[key]]), ...Object.entries(EQUIPMENT_SOURCE).map(([key, table]) => [table, source[key]]), [LOTO_SOURCE.lotoProcedures, source.lotoProcedures], ...Object.entries(SCAN_SOURCE).map(([key, table]) => [table, source[key]]), ...Object.entries(SANITATION_SOURCE).map(([key, table]) => [table, source[key]]), ['industrial_inspections', source.inspections], ['platform_ehs_audit_templates', source.ehsTemplates], ['industrial_observations', source.observations], ['industrial_jsas', source.jsas], ['industrial_fleet_vehicles', source.fleetVehicles], ['industrial_fleet_maintenance', source.fleetMaintenance], ['industrial_fleet_documents', source.fleetDocuments], ['industrial_fleet_drivers', source.fleetDrivers], ['industrial_dot_compliance_records', [...source.dvirs, ...source.dotRecords]], ...Object.entries(PRINT_SOURCE).map(([key, table]) => [table, source[key]]), ...Object.entries(CALENDAR_SOURCE).map(([key, table]) => [table, source[key]]), ...Object.entries(WORKERS_COMP_SOURCE).map(([key, table]) => [table, source[key]])]) {
     for (const row of rows) current.set(`${table}|${row.id}`, row.updated_at)
   }
 

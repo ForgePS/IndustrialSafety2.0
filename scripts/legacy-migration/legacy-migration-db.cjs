@@ -1289,6 +1289,103 @@ const seedDot = () => {
   `)
 }
 
+// Document Control (port slice 40). A policy with a replaced, a current and a submitted version, and one whose upload never
+// finished; read by Dana (both versions) and by someone with no 2.0 login. A procedure using the same number in other
+// letters, for one site, department and role (and a department that is gone), approved without asking anyone to read it.
+// A name with no file, from the Firebase import. One archived. Two company setup uploads. Links from equipment: the lift,
+// and the pump, which 2.0 has only once it is restored.
+const DC = Object.fromEntries(['FOLDER', 'POLICY', 'P1', 'P2', 'P3', 'P4', 'SITE', 'S1', 'STUB', 'OLD', 'O1', 'ACK_1', 'ACK_2', 'ACK_GONE', 'ACK_LATE', 'CO', 'CO_PENDING', 'CO_FILE', 'CO_PENDING_FILE', 'L_LIFT', 'L_PUMP'].map(key => [key, id()]))
+const docKey = (documentId, version) => `tenants/${T}/documents/${documentId}/${version}/file.pdf`
+
+const seedDocuments = () => {
+  const version = (key, documentId, number, status, extra = {}) =>
+    `(${q(DC[key])}, ${q(T)}, ${q(documentId)}, ${number}, 'v${number}.pdf', 'application/pdf', ${1000 * number}, 'forge-docs-test', ${q(docKey(documentId, key))}, ${q(extra.file || 'ACTIVE')}, ${q(status)}, ${extra.summary ? q(extra.summary) : 'null'}, 'FORGE',
+      ${extra.at ? `${q(U_ADMIN)}, ${q(extra.at)}` : 'null, null'}, ${extra.at && status !== 'IN_REVIEW' ? `${q(U_SUSPENDED)}, ${q(extra.at)}` : 'null, null'}, '2025-01-01 12:00+00', '2025-03-01 12:00+00')`
+
+  source(`
+    insert into platform_document_folders (id, tenant_id, name, created_by_user_id, created_at, updated_at) values (${q(DC.FOLDER)}, ${q(T)}, 'Safety Policies', ${q(U_ADMIN)}, '2025-01-01 12:00+00', '2025-01-01 12:00+00');
+    insert into platform_documents (id, tenant_id, site_id, name, description, category, status, workflow_status, document_number, owner_user_id, review_due_at, source_system, source_payload, created_at, updated_at, archived_at) values
+      (${q(DC.POLICY)}, ${q(T)}, null, 'Lockout policy', 'Who may lock out', 'Safety  Policies', 'ACTIVE', 'IN_REVIEW', 'EHS-1', ${q(U_ADMIN)}, '2027-01-15 00:00+00', 'FORGE', '{}'::jsonb, '2025-01-01 12:00+00', '2025-03-01 12:00+00', null),
+      (${q(DC.SITE)}, ${q(T)}, ${q(SITE_MILL)}, 'Mill evacuation', null, 'GENERAL', 'ACTIVE', 'PUBLISHED', 'ehs-1', ${q(U_SUSPENDED)}, null, 'FORGE', '{}'::jsonb, '2025-01-02 12:00+00', '2025-03-01 12:00+00', null),
+      (${q(DC.STUB)}, ${q(T)}, null, 'lift-manual.pdf', null, 'equipment_document', 'ACTIVE', 'DRAFT', null, null, null, 'FIREBASE', '{"publicDocumentId":"x"}'::jsonb, '2025-01-03 12:00+00', '2025-01-03 12:00+00', null),
+      (${q(DC.OLD)}, ${q(T)}, null, 'Old respirator plan', null, null, 'ARCHIVED', 'OBSOLETE', 'EHS-1', null, null, 'FORGE', '{}'::jsonb, '2024-01-01 12:00+00', '2025-02-01 12:00+00', '2025-02-01 12:00+00');
+    insert into platform_document_versions (id, tenant_id, document_id, version_number, filename, content_type, content_length, storage_bucket, storage_key, status, workflow_status, change_summary, source_system, submitted_by_user_id, submitted_at, approved_by_user_id, approved_at, created_at, updated_at) values
+      ${[
+        version('P1', DC.POLICY, 1, 'SUPERSEDED', { at: '2025-01-10 03:00+00' }),
+        version('P2', DC.POLICY, 2, 'APPROVED', { at: '2025-02-10 15:00+00', summary: 'Adds group lockout' }),
+        version('P3', DC.POLICY, 3, 'IN_REVIEW', { at: '2025-03-01 12:00+00' }),
+        version('P4', DC.POLICY, 4, 'DRAFT', { file: 'PENDING_UPLOAD' }),
+        version('S1', DC.SITE, 1, 'APPROVED', { at: '2025-02-01 15:00+00' }),
+        version('O1', DC.OLD, 1, 'APPROVED', { at: '2024-02-01 15:00+00' })
+      ].join(',\n      ')};
+    update platform_documents set current_approved_version_id = ${q(DC.P2)} where id = ${q(DC.POLICY)};
+    update platform_documents set current_approved_version_id = ${q(DC.S1)} where id = ${q(DC.SITE)};
+    update platform_documents set current_approved_version_id = ${q(DC.O1)} where id = ${q(DC.OLD)};
+    insert into platform_document_distributions (id, tenant_id, document_id, scope_type, scope_id, enabled) values
+      (${q(id())}, ${q(T)}, ${q(DC.POLICY)}, 'TENANT', null, true),
+      (${q(id())}, ${q(T)}, ${q(DC.SITE)}, 'TENANT', null, false),
+      (${q(id())}, ${q(T)}, ${q(DC.SITE)}, 'SITE', ${q(SITE_MILL)}, true),
+      (${q(id())}, ${q(T)}, ${q(DC.SITE)}, 'DEPARTMENT', ${q(DEPT_PACK)}, true),
+      (${q(id())}, ${q(T)}, ${q(DC.SITE)}, 'DEPARTMENT', ${q(id())}, true);
+    insert into platform_document_distributions (id, tenant_id, document_id, scope_type, scope_id, enabled)
+      select ${q(id())}, ${q(T)}, ${q(DC.SITE)}, 'ROLE', id, true from roles where tenant_id = ${q(T)} and code = 'tenant_admin';
+    insert into platform_document_ack_requirements (id, tenant_id, document_id, version_id, required) values (${q(id())}, ${q(T)}, ${q(DC.POLICY)}, ${q(DC.P2)}, true);
+    insert into platform_document_acknowledgments (id, tenant_id, document_id, version_id, user_id, accepted_at) values
+      (${q(DC.ACK_1)}, ${q(T)}, ${q(DC.POLICY)}, ${q(DC.P1)}, ${q(U_ADMIN)}, '2025-01-12 15:00+00'),
+      (${q(DC.ACK_2)}, ${q(T)}, ${q(DC.POLICY)}, ${q(DC.P2)}, ${q(U_ADMIN)}, '2025-02-12 15:00+00'),
+      (${q(DC.ACK_GONE)}, ${q(T)}, ${q(DC.POLICY)}, ${q(DC.P2)}, ${q(U_SUSPENDED)}, '2025-02-13 15:00+00');
+    insert into forge_documents (id, tenant_id, original_filename, stored_filename, object_key, bucket_name, mime_type, file_size_bytes, malware_scan_status, upload_status, uploaded_at, uploaded_by_user_id, source) values
+      (${q(DC.CO_FILE)}, ${q(T)}, 'handbook.pdf', 'handbook.pdf', ${q(`tenants/${T}/company-documents/handbook.pdf`)}, 'forge-docs-test', 'application/pdf', 5000, 'PENDING', 'COMPLETE', '2025-01-01 16:00+00', ${q(U_ADMIN)}, 'COMPANY_DOCUMENT'),
+      (${q(DC.CO_PENDING_FILE)}, ${q(T)}, 'lost.pdf', 'lost.pdf', ${q(`tenants/${T}/company-documents/lost.pdf`)}, 'forge-docs-test', 'application/pdf', 5000, 'PENDING', 'INITIALIZED', null, ${q(U_ADMIN)}, 'COMPANY_DOCUMENT');
+    insert into platform_company_documents (id, tenant_id, document_id, title, category, mime_type, original_filename, byte_size, status, created_by_user_id, created_at, updated_at) values
+      (${q(DC.CO)}, ${q(T)}, ${q(DC.CO_FILE)}, 'Employee handbook', 'HR', 'application/pdf', 'handbook.pdf', 5000, 'ACTIVE', ${q(U_ADMIN)}, '2025-01-01 12:00+00', '2025-01-01 12:00+00'),
+      (${q(DC.CO_PENDING)}, ${q(T)}, ${q(DC.CO_PENDING_FILE)}, 'Lost upload', 'HR', 'application/pdf', 'lost.pdf', 5000, 'PENDING_UPLOAD', ${q(U_ADMIN)}, '2025-01-01 12:00+00', '2025-01-01 12:00+00');
+    insert into industrial_equipment_document_links (id, tenant_id, equipment_id, document_id, link_role, source_system, source_payload, created_at, updated_at) values
+      (${q(DC.L_LIFT)}, ${q(T)}, ${q(EQ_LIFT)}, ${q(DC.STUB)}, 'Operator manual', 'FIREBASE', '{}'::jsonb, '2025-02-01 12:00+00', '2025-02-01 12:00+00'),
+      (${q(DC.L_PUMP)}, ${q(T)}, ${q(EQ_PUMP)}, ${q(DC.POLICY)}, null, 'FIREBASE', '{}'::jsonb, '2025-02-01 12:00+00', '2025-02-01 12:00+00');
+  `)
+}
+
+const checkDocuments = report => {
+  const [policy, site, stub, old] = [DC.POLICY, DC.SITE, DC.STUB, DC.OLD].map(key => linkOf('platform_documents', key))
+  const dana = linkOf('users', U_ADMIN)
+  const doc = documentId => one(`select concat_ws('|', document_number, status, category, location_id is not null, owner_user_id is not null, review_due_on, requires_acknowledgment, archived_at is not null, current_version_id is not null) from forge_documents where id = ${q(documentId)}`)
+
+  assert.deepEqual(report.counts.documents, { source: 18, copied: 0, toCopy: 15, skipped: 3 })
+  assert.equal(doc(policy), 'EHS-1|in_review|Safety Policies|f|t|2027-01-15|t|f|t')
+  assert.equal(doc(site), 'DOC-000001|published|GENERAL|t|f|f|f|t', 'its number was taken, and 1.0 asked nobody to read it')
+  assert.equal(doc(stub), 'DOC-000002|draft|equipment_document|f|f|t|f|f')
+  assert.equal(doc(old), 'DOC-000003|obsolete|f|f|f|t|t')
+  assert.deepEqual(
+    rows(`select concat_ws('|', version_number, status, storage_bucket, storage_path, effective_on, submitted_by = ${q(dana)}, approved_by is null, superseded_at at time zone 'UTC') from forge_document_versions where document_id = ${q(policy)} order by version_number`),
+    [
+      `1|superseded|forge-1x-documents|${docKey(DC.POLICY, 'P1')}|2025-01-09|t|t|2025-02-10 15:00:00`,
+      `2|approved|forge-1x-documents|${docKey(DC.POLICY, 'P2')}|2025-02-10|t|t`,
+      `3|in_review|forge-1x-documents|${docKey(DC.POLICY, 'P3')}|t|t`
+    ],
+    "read where 1.0 stored them; approved on the company's own date"
+  )
+  assert.equal(linkOf('platform_document_versions', DC.P2), one(`select current_version_id from forge_documents where id = ${q(policy)}`))
+  assert.deepEqual(
+    rows(`select concat_ws('|', v.version_number, a.user_id = ${q(dana)}, a.personnel_id = ${q(linkOf('industrial_personnel', P_PAT))}, a.acknowledged_at at time zone 'UTC') from forge_document_acknowledgments a join forge_document_versions v on v.id = a.version_id where a.document_id = ${q(policy)} order by 1`),
+    ['1|t|t|2025-01-12 15:00:00', '2|t|t|2025-02-12 15:00:00'],
+    'for the replaced version too'
+  )
+  assert.match(one(`select message from forge_document_activity where id = ${q(linkOf('platform_document_acknowledgments', DC.ACK_GONE, 'forge_document_activity'))}`), /^Version 2 acknowledged in Forge 1\.0 by .+\.$/)
+  assert.deepEqual(rows(`select scope_type from forge_document_distributions where document_id = ${q(policy)}`), ['organization'])
+  assert.deepEqual(rows(`select scope_type from forge_document_distributions where document_id = ${q(site)} order by 1`), ['department', 'location', 'role'])
+  assert.equal(
+    one(`select concat_ws('|', d.name, d.category, d.status, v.status, v.storage_path) from forge_documents d join forge_document_versions v on v.document_id = d.id where d.id = ${q(linkOf('platform_company_documents', DC.CO))}`),
+    `Employee handbook|Company documents|draft|draft|tenants/${T}/company-documents/handbook.pdf`
+  )
+  assert.equal(one(`select concat_ws('|', asset_id = ${q(linkOf('industrial_equipment', EQ_LIFT))}, document_id = ${q(stub)}, link_role) from forge_asset_documents where organization_id = ${q(ORG)}`), 't|t|Operator manual')
+  assert.equal(one(`select next_value from forge_document_sequences where organization_id = ${q(ORG)}`), '5')
+  assert.equal(one(`select name from forge_document_folders where id = ${q(linkOf('platform_document_folders', DC.FOLDER))}`), 'Safety Policies')
+  const notes = report.problems.filter(item => item.module === 'documents').map(item => item.message).join('\n')
+
+  for (const expected of [/Version 4 of "Lockout policy" not copied: its upload never finished/, /already has number ehs-1; this one is DOC-000001/, /it was for a department that isn't in 2\.0/, /1 document\(s\) have no file in 1\.0/, /"Lost upload" not copied/, /its equipment isn't in 2\.0/, /they have no 2\.0 login/]) assert.match(notes, expected)
+}
+
 const wcTemplate = key =>
   `insert into public.forge_wc_form_templates (organization_id, form_key, title, storage_path, file_name, size_bytes, sha256, page_count) values (${q(ORG)}, '${key}', 'Company form', '${ORG}/templates/${key}.pdf', '${key}.pdf', 1000, repeat('a', 64), 1);`
 
@@ -1371,7 +1468,7 @@ const cleanup = () => {
   try {
     asSuperuser(`begin; set local session_replication_role = replica;
       delete from platform_ehs_audit_templates where id in (${q(INS.EHS_USED)}, ${q(INS.EHS_UNUSED)});
-      ${['industrial_training_access_links', 'industrial_training_acknowledgements', 'industrial_training_progress', 'industrial_training_source_groups', 'industrial_training_group_members', 'industrial_training_groups', 'industrial_training_materials', 'industrial_training_source_folders', 'industrial_training_questions', 'industrial_training_course_sections', 'industrial_training_course_versions', 'industrial_dot_compliance_records', 'industrial_fleet_driver_settings', 'industrial_fleet_drivers', 'industrial_fleet_documents', 'industrial_fleet_maintenance', 'industrial_fleet_mileage_history', 'industrial_fleet_engine_hours_history', 'industrial_fleet_assignment_history', 'industrial_fleet_vehicles', 'industrial_jsas', 'industrial_observations', 'industrial_inspections', 'platform_ehs_audit_templates', 'industrial_print_job_events', 'industrial_print_jobs', 'industrial_print_batches', 'industrial_print_supplies', 'industrial_print_routing_rules', 'industrial_printer_group_members', 'industrial_printer_groups', 'industrial_printer_profiles', 'industrial_printers', 'industrial_printer_bridges', 'industrial_label_template_fields', 'industrial_label_template_versions', 'industrial_label_templates', 'industrial_printer_media_profiles', 'industrial_workers_comp_forms', 'industrial_workers_comp_weekly_updates', 'industrial_workers_comp_medical_encounters', 'industrial_workers_comp_restrictions', 'industrial_workers_comp_work_status_periods', 'industrial_workers_comp_cases', 'industrial_workers_comp_carriers', 'industrial_reminders', 'industrial_calendar_events', 'industrial_calendar_categories', 'industrial_tasks', 'industrial_sanitation_concern_reports', 'industrial_sanitation_compressed_air_requests', 'industrial_sanitation_environmental_samples', 'industrial_sanitation_pest_findings', 'industrial_sanitation_pest_devices', 'industrial_sanitation_spills', 'industrial_sanitation_verifications', 'industrial_sanitation_cleaning_tasks', 'industrial_sanitation_master_schedule', 'industrial_sanitation_chemicals', 'industrial_sanitation_dust_measurements', 'industrial_sanitation_findings', 'industrial_sanitation_inspections', 'industrial_sanitation_templates', 'industrial_sanitation_locations', 'industrial_sanitation_zones', 'industrial_sanitation_facility_profiles', 'industrial_qr_link_audit_events', 'industrial_qr_link_scan_events', 'qr_link_versions', 'qr_links', 'industrial_scan_qr_codes', 'industrial_loto_records', 'industrial_loto_procedure_revisions', 'industrial_loto_steps', 'industrial_loto_isolation_points', 'industrial_loto_energy_sources', 'industrial_loto_procedures', 'industrial_equipment', 'industrial_personnel_disciplinary_actions', 'industrial_training_completions', 'industrial_training_attempts', 'industrial_training_quizzes', 'industrial_training_assignment_assignees', 'industrial_training_assignments', 'industrial_training_sources', 'industrial_training_records', 'industrial_supply_audit_log', 'industrial_supply_recall_events', 'industrial_supply_settings', 'industrial_supply_inspections', 'industrial_supply_kit_items', 'industrial_supply_kits', 'industrial_supply_request_events', 'industrial_supply_request_items', 'industrial_supply_requests', 'industrial_supply_count_items', 'industrial_supply_counts', 'industrial_supply_receipts', 'industrial_supply_purchase_order_items', 'industrial_supply_purchase_orders', 'industrial_supply_transfers', 'industrial_supply_transactions', 'industrial_supply_employee_assignments', 'industrial_supply_serials', 'industrial_supply_lots', 'industrial_supply_location_inventory', 'industrial_supply_item_variants', 'industrial_supply_items', 'industrial_supply_vendors', 'industrial_supply_locations', 'industrial_supply_categories', 'industrial_form_submissions', 'industrial_form_definitions', 'industrial_corrective_actions', 'forge_documents', 'industrial_osha_cases', 'industrial_incidents', 'industrial_personnel', 'industrial_positions', 'industrial_employment_types', 'industrial_departments', 'industrial_sites', 'membership_role_assignments', 'roles', 'user_tenant_memberships', 'authentication_identities', 'users', 'persons', 'tenant_settings']
+      ${['industrial_equipment_document_links', 'platform_document_acknowledgments', 'platform_document_ack_requirements', 'platform_document_distributions', 'platform_document_versions', 'platform_documents', 'platform_document_folders', 'platform_company_documents', 'industrial_training_access_links', 'industrial_training_acknowledgements', 'industrial_training_progress', 'industrial_training_source_groups', 'industrial_training_group_members', 'industrial_training_groups', 'industrial_training_materials', 'industrial_training_source_folders', 'industrial_training_questions', 'industrial_training_course_sections', 'industrial_training_course_versions', 'industrial_dot_compliance_records', 'industrial_fleet_driver_settings', 'industrial_fleet_drivers', 'industrial_fleet_documents', 'industrial_fleet_maintenance', 'industrial_fleet_mileage_history', 'industrial_fleet_engine_hours_history', 'industrial_fleet_assignment_history', 'industrial_fleet_vehicles', 'industrial_jsas', 'industrial_observations', 'industrial_inspections', 'platform_ehs_audit_templates', 'industrial_print_job_events', 'industrial_print_jobs', 'industrial_print_batches', 'industrial_print_supplies', 'industrial_print_routing_rules', 'industrial_printer_group_members', 'industrial_printer_groups', 'industrial_printer_profiles', 'industrial_printers', 'industrial_printer_bridges', 'industrial_label_template_fields', 'industrial_label_template_versions', 'industrial_label_templates', 'industrial_printer_media_profiles', 'industrial_workers_comp_forms', 'industrial_workers_comp_weekly_updates', 'industrial_workers_comp_medical_encounters', 'industrial_workers_comp_restrictions', 'industrial_workers_comp_work_status_periods', 'industrial_workers_comp_cases', 'industrial_workers_comp_carriers', 'industrial_reminders', 'industrial_calendar_events', 'industrial_calendar_categories', 'industrial_tasks', 'industrial_sanitation_concern_reports', 'industrial_sanitation_compressed_air_requests', 'industrial_sanitation_environmental_samples', 'industrial_sanitation_pest_findings', 'industrial_sanitation_pest_devices', 'industrial_sanitation_spills', 'industrial_sanitation_verifications', 'industrial_sanitation_cleaning_tasks', 'industrial_sanitation_master_schedule', 'industrial_sanitation_chemicals', 'industrial_sanitation_dust_measurements', 'industrial_sanitation_findings', 'industrial_sanitation_inspections', 'industrial_sanitation_templates', 'industrial_sanitation_locations', 'industrial_sanitation_zones', 'industrial_sanitation_facility_profiles', 'industrial_qr_link_audit_events', 'industrial_qr_link_scan_events', 'qr_link_versions', 'qr_links', 'industrial_scan_qr_codes', 'industrial_loto_records', 'industrial_loto_procedure_revisions', 'industrial_loto_steps', 'industrial_loto_isolation_points', 'industrial_loto_energy_sources', 'industrial_loto_procedures', 'industrial_equipment', 'industrial_personnel_disciplinary_actions', 'industrial_training_completions', 'industrial_training_attempts', 'industrial_training_quizzes', 'industrial_training_assignment_assignees', 'industrial_training_assignments', 'industrial_training_sources', 'industrial_training_records', 'industrial_supply_audit_log', 'industrial_supply_recall_events', 'industrial_supply_settings', 'industrial_supply_inspections', 'industrial_supply_kit_items', 'industrial_supply_kits', 'industrial_supply_request_events', 'industrial_supply_request_items', 'industrial_supply_requests', 'industrial_supply_count_items', 'industrial_supply_counts', 'industrial_supply_receipts', 'industrial_supply_purchase_order_items', 'industrial_supply_purchase_orders', 'industrial_supply_transfers', 'industrial_supply_transactions', 'industrial_supply_employee_assignments', 'industrial_supply_serials', 'industrial_supply_lots', 'industrial_supply_location_inventory', 'industrial_supply_item_variants', 'industrial_supply_items', 'industrial_supply_vendors', 'industrial_supply_locations', 'industrial_supply_categories', 'industrial_form_submissions', 'industrial_form_definitions', 'industrial_corrective_actions', 'forge_documents', 'industrial_osha_cases', 'industrial_incidents', 'industrial_personnel', 'industrial_positions', 'industrial_employment_types', 'industrial_departments', 'industrial_sites', 'membership_role_assignments', 'roles', 'user_tenant_memberships', 'authentication_identities', 'users', 'persons', 'tenant_settings']
         .map(table => `delete from ${table} where tenant_id in (${q(T)}, ${q(OTHER_T)});`)
         .join('\n')}
       delete from tenants where id in (${q(T)}, ${q(OTHER_T)});
@@ -1409,6 +1506,7 @@ const main = () => {
   seedFleet()
   seedDrivers()
   seedDot()
+  seedDocuments()
   seedTarget()
   seedPrintingTarget()
 
@@ -1600,6 +1698,7 @@ const main = () => {
     assert.match(notes, expected)
   }
 
+  checkDocuments(report)
   assert.deepEqual(report.counts.users, { source: 3, copied: 0, toCopy: 1, skipped: 2 })
   assert.deepEqual(report.counts.incidents, { source: 4, copied: 0, toCopy: 4, skipped: 1 })
   assert.deepEqual(report.counts.files, { source: 7, copied: 0, toCopy: 3, skipped: 4 })
@@ -2753,6 +2852,9 @@ const main = () => {
       (${q(DRV.KIM)}, ${q(T)}, ${q(P_CLASH)}, 'Kim Diaz', '42', 'KIM-10', 'AR', null, 'on_insurance', 'FORGE', '{}'::jsonb, '2024-01-05 12:00+00', '2024-01-05 12:00+00', null);
   `)
 
+  // A document read after the copy is added; the policy goes on the pump once the pump is in 2.0.
+  source(`insert into platform_document_acknowledgments (id, tenant_id, document_id, version_id, user_id, accepted_at) values (${q(DC.ACK_LATE)}, ${q(T)}, ${q(DC.SITE)}, ${q(DC.S1)}, ${q(U_ADMIN)}, '2025-09-01 15:00+00')`)
+
   // apply again: only what's new
   const again = cli(['apply', '--operator', 'Test Operator'])
 
@@ -2769,6 +2871,9 @@ const main = () => {
   assert.ok(linkOf('industrial_fleet_drivers', DRV.KIM, 'forge_dot_company_drivers.merged'))
 
   assert.match(again, /equipment\s+5\s+3\s+1\s+1/, 'the restored pump')
+  assert.match(again, /\ndocuments\s+19\s+15\s+2\s+2/, 'the late acknowledgment, and the document on the pump')
+  assert.equal(one(`select version_id = ${q(linkOf('platform_document_versions', DC.S1))} from forge_document_acknowledgments where id = ${q(linkOf('platform_document_acknowledgments', DC.ACK_LATE, 'forge_document_acknowledgments'))}`), 't')
+  assert.equal(one(`select asset_id = ${q(linkOf('industrial_equipment', EQ_PUMP))} from forge_asset_documents where id = ${q(linkOf('industrial_equipment_document_links', DC.L_PUMP))}`), 't')
   assert.match(again, /loto\s+5\s+3\s+1\s+1/, "the pump's procedure")
   assert.match(again, /scan\s+22\s+14\s+5\s+3/, "the pump's QR and its procedure's, their scans and the status change")
   assert.match(again, /text_consents\s+2\s+2\s+0\s+0/, 'text consents are copied once')
@@ -2937,6 +3042,7 @@ const main = () => {
   assert.match(cli(['switch', '--module', 'corrective_actions', '--operator', 'Test Operator']), /moved to 2\.0/)
   assert.match(cli(['switch', '--module', 'forms', '--operator', 'Test Operator']), /moved to 2\.0/)
   assert.match(cli(['switch', '--module', 'training', '--operator', 'Test Operator']), /moved to 2\.0/)
+  assert.match(cli(['switch', '--module', 'documents', '--operator', 'Test Operator']), /moved to 2\.0/)
   assert.match(cli(['switch', '--module', 'loto', '--operator', 'Test Operator']), /moved to 2\.0/)
   assert.match(cli(['switch', '--module', 'calendar', '--operator', 'Test Operator']), /moved to 2\.0/)
   assert.match(cli(['switch', '--module', 'inspections', '--operator', 'Test Operator']), /moved to 2\.0/)

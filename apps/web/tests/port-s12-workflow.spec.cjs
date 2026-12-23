@@ -60,7 +60,8 @@ const rest = async (pathname, { method = 'GET', body, prefer } = {}) => {
 
 const rpc = (name, args) => rest('rpc/' + name, { method: 'POST', body: args })
 
-const psql = sql => execSync(`docker exec -i ${DB_CONTAINER} psql -U postgres -d postgres -v ON_ERROR_STOP=1 -q`, { input: sql, stdio: ['pipe', 'pipe', 'pipe'] }).toString()
+// Clean-up turns triggers off, which the local postgres login may not do.
+const psql = sql => execSync(`docker exec -i ${DB_CONTAINER} psql -U supabase_admin -d postgres -v ON_ERROR_STOP=1 -q`, { input: sql, stdio: ['pipe', 'pipe', 'pipe'] }).toString()
 
 /** yyyy-mm-dd plus whole months, clamped to the month's last day (Postgres date + interval). */
 const addMonths = (value, months) => {
