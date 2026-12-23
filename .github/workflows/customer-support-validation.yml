@@ -185,6 +185,41 @@ jobs:
       - name: Run real company size database regression
         run: node --experimental-strip-types apps/web/tests/scale-db.cjs
 
+      # NX-02: JSA management, observations, the risk matrix and register, workflows, AI capabilities and lifecycle
+      # locks, through Supabase REST with the service role key. All use 2.0's Supabase layout (none needs the Aurora
+      # one). The two suites that add locations remove them again, so the NX-02 browser specs still find the seed's
+      # single location until setup-nx02r-playwright.mjs runs.
+      - name: Run NX-02 JSA, observation, risk and workflow database regression
+        run: |
+          set -e
+          for suite in \
+            nx02-jsa-db \
+            nx02-observations-db \
+            nx02-risk-matrix-db \
+            nx02-risk-register-db \
+            nx02-workflow-transitions-db \
+            nx02-workflows-db \
+            nx02h-ai-capabilities-db \
+            nx02h-jsa-atomic-db \
+            nx02h-observation-atomic-db \
+            nx02h-relationship-attacks-db \
+            nx02h-risk-atomic-db \
+            nx02r-ai-scope-db \
+            nx02r-jsa-hardening-db \
+            nx02r2-lifecycle-locks-db; do
+            echo "::group::$suite"
+            node "apps/web/tests/$suite.cjs"
+            echo "::endgroup::"
+          done
+          # Guard for the browser specs: Tenant A must still have exactly one location.
+          locations=$(curl -fsS "$API_URL/rest/v1/locations?organization_id=eq.20000000-0000-4000-8000-000000000100&select=id" \
+            -H "apikey: $SERVICE_ROLE_KEY" -H "Authorization: Bearer $SERVICE_ROLE_KEY")
+          count=$(echo "$locations" | jq length)
+          if [ "$count" -ne 1 ]; then
+            echo "Expected one Tenant A location after the NX-02 database suites, found $count: $locations"
+            exit 1
+          fi
+
       - name: Install Playwright Chromium
         run: pnpm exec playwright install --with-deps chromium
 
@@ -299,6 +334,7 @@ jobs:
           SMOKE_BASE_URL: http://127.0.0.1:3000
         run: >-
           pnpm exec playwright test --reporter=line --workers=1
+          apps/web/tests/jsa-pages.spec.cjs
           apps/web/tests/nx02h-jsa-lifecycle.spec.cjs
           apps/web/tests/nx02r-jsa-revision.spec.cjs
           apps/web/tests/nx02r-jsa-create-tamper.spec.cjs

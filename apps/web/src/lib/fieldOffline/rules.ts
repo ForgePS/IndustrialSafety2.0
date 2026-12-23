@@ -112,6 +112,7 @@ export const ONLINE_ONLY = {
   dvir: 'Vehicle inspections need a connection for now.',
   forklift: 'Forklift checks need a connection for now.',
   supplies: 'Supply requests need a connection for now.',
+  module_check: 'Crane, rigging, machine, warehouse and production line checks and reports need a connection. If something is unsafe, stop using it, tag it by hand and tell your supervisor now.',
   other: 'This needs a connection.'
 } as const
 
@@ -324,6 +325,7 @@ export const offlineView = (path: string): OfflineView => {
   if (area === 'dvir' || area === 'fleet') return { view: 'online_only', reason: 'dvir' }
   if (area === 'forklifts') return { view: 'online_only', reason: 'forklift' }
   if (area === 'supplies') return { view: 'online_only', reason: 'supplies' }
+  if (['cranes', 'machines', 'warehouse', 'manufacturing'].includes(area)) return { view: 'online_only', reason: 'module_check' }
 
   return { view: 'online_only', reason: 'other' }
 }

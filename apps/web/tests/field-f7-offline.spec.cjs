@@ -11,6 +11,7 @@
  * - A shared phone: signing out with unsent work warns first; the next person sees and sends none of it, and the saved
  *   copies are gone; the first person's report goes out, as theirs, when they are back.
  * - Online-only actions say they need a connection and are off; nothing of them is queued.
+ * - Module checks (F8a) keep their answers when the connection drops and are never queued.
  * - A new version waits for Update and keeps the unsent work. The worker keeps no page or data of anyone's.
  *
  * Needs a production build: service workers are off in development. Rows are tagged "PW-F7 <run>" and removed.
@@ -72,6 +73,9 @@ const startProxy = () =>
       if (drop) line.dropAnswers--
 
       const forward = http.request({ host: upstream.hostname, port: upstream.port, path: request.url, method: request.method, headers: request.headers }, answer => {
+        // Cut off part-way: the browser must see that too, rather than wait for the rest.
+        answer.on('aborted', () => request.socket.destroy())
+
         if (drop) {
           // The server has done the work; the phone never hears.
           answer.resume()
@@ -236,6 +240,10 @@ test.beforeAll(async () => {
   fx.inspectionTemplate = first(psql(`insert into public.forge_inspection_templates (organization_id, name, inspection_type) values ('${ORG}', '${TAG} checklist', 'general') returning id;`))
   fx.inspection = makeInspection(`PWF7-${RUN}-1`, `${TAG} line 1`)
   fx.shared = makeInspection(`PWF7-${RUN}-2`, `${TAG} line 2`)
+  fx.crane = first(
+    psql(`with a as (insert into public.forge_assets (organization_id, asset_number, asset_type, name, status, location_id) values ('${ORG}', 'PWF7-${RUN}-C', 'equipment', '${TAG} crane', 'active', '${LOCATION}') returning id)
+          insert into public.forge_cranes (organization_id, asset_id, crane_type, rated_capacity_lb, created_by) select '${ORG}', id, 'overhead_bridge', 10000, '${ADMIN}' from a returning id;`)
+  )
   fx.asset = first(psql(`insert into public.forge_assets (organization_id, asset_number, name, status, location_id) values ('${ORG}', 'PWF7-${RUN}', '${TAG} press', 'active', '${LOCATION}') returning id;`))
 })
 
@@ -258,6 +266,12 @@ test.afterAll(() => {
     delete from public.forge_observations where id in (select id from c_obs);
     delete from public.forge_form_templates where id in ('${fx.form}', '${fx.refusedForm}');
     delete from public.forge_assets where id = '${fx.asset}';
+    set session_replication_role = replica;
+    delete from public.forge_crane_activity where crane_id = '${fx.crane}';
+    delete from public.forge_crane_inspections where crane_id = '${fx.crane}';
+    delete from public.forge_cranes where id = '${fx.crane}';
+    delete from public.forge_asset_status_history where asset_id in (select id from public.forge_assets where asset_number = 'PWF7-${RUN}-C');
+    delete from public.forge_assets where asset_number = 'PWF7-${RUN}-C';
   `)
 })
 
@@ -536,6 +550,51 @@ test('online-only actions say they need a connection, are off, and are never que
   expect(await stored(page, 'queue')).toEqual([])
   await goOnline(context)
   expect(psql(`select status from public.forge_assets where id = '${fx.asset}';`)).toBe('active')
+})
+
+test('module checks (F8a) keep their answers when the connection drops, are never queued, and are sent once', async ({ page, context }) => {
+  const checks = () => psql(`select count(*) from public.forge_crane_inspections where crane_id = '${fx.crane}';`)
+
+  await prepare(page, 'user@forge2.local')
+  await open(page)(`/field/cranes/${fx.crane}/inspect`)
+
+  const form = page.locator('[data-inspection-form="frequent"]')
+  const notes = form.locator('textarea[name="notes"]')
+  const submit = form.getByRole('button', { name: 'Submit inspection' })
+
+  await form.locator('[data-all-ok]').click()
+  await notes.fill('Before the drop')
+
+  // The phone knows it is offline.
+  await goOffline(context)
+  await expect(page.getByTestId('field-offline-note')).toContainText('can only be sent online')
+  await submit.click()
+  await expect(form.locator('[data-inspection-error]')).toContainText('No connection')
+
+  // The phone says it is online, but nothing gets through.
+  await context.setOffline(false)
+  await submit.click()
+  await expect(form.locator('[data-inspection-error]')).toContainText('may or may not have been saved', { timeout: 30000 })
+  await expect(notes).toHaveValue('Before the drop')
+  expect(checks()).toBe('0')
+  expect(await stored(page, 'queue')).toEqual([])
+
+  await goOnline(context)
+  await submit.click()
+  await page.waitForURL(/\/field\/cranes\/[0-9a-f-]+\?done=/, { timeout: 60000 })
+  expect(checks()).toBe('1')
+
+  // Opened without a connection.
+  await goOffline(context)
+
+  for (const address of [`/field/cranes/${fx.crane}/inspect`, '/field/machines', '/field/warehouse', '/field/manufacturing']) {
+    await open(page)(address)
+    await expect(page.getByTestId('field-online-only')).toHaveAttribute('data-reason', 'module_check', { timeout: 30000 })
+  }
+
+  expect(await stored(page, 'queue')).toEqual([])
+  await goOnline(context)
+  expect(checks()).toBe('1')
 })
 
 test('a new version waits for Update and keeps unsent work; the worker keeps nothing of anyone’s', async ({ page, context }) => {

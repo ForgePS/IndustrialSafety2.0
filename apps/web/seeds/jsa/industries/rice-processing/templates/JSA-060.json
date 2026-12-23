@@ -1,0 +1,230 @@
+{
+  "code": "JSA-060",
+  "title": "Ladder and Elevated Platform Work",
+  "category": "maintenance-repair",
+  "description": "Primary hazards: Fatal fall and dropped tools.",
+  "source_reference": "Forge_Rice_JSA_Manual.docx (FIS-RICE-JSA-MAN-001, Rev 00, prepared 17 December 2026), JSA-060; Forge_Rice_JSA_Master_Register.xlsx",
+  "authorized_personnel": "Trained worker; fall-protection authorized user",
+  "training_requirements": [
+    "Trained worker; fall-protection authorized user",
+    "New assignment and annual grain handling training per 1910.272(e), plus task-specific qualifications and retraining when conditions change. Communicate hazards to contractors. Assess OSHA/state/federal applicability, pesticide label and licensing, boiler/rail requirements, and local fire code."
+  ],
+  "emergency_procedures": "Stop activity, protect area below, summon EMS and activate site fall-rescue plan if suspended. No improvised rescue.",
+  "stop_work_criteria": [
+    "Damaged access, inadequate anchorage/rescue, unsafe weather, dropped object, loss of barriers or unexpected movement."
+  ],
+  "site_validation_requirements": [
+    "Access type, anchorage, clearance and weather",
+    "Verify actual SOP, equipment and risk scores",
+    "Record equipment/location",
+    "Maximum draft risk: initial 25 (Critical) / residual 10 (High). HOLD: reduce and reassess before work."
+  ],
+  "ppe": [
+    {
+      "type": "safety_glasses",
+      "requirement": "Safety glasses",
+      "mandatory": true
+    },
+    {
+      "type": "safety_footwear",
+      "requirement": "Safety-toe footwear",
+      "mandatory": true
+    },
+    {
+      "type": "hard_hat",
+      "requirement": "Hard hat",
+      "mandatory": true
+    },
+    {
+      "type": "full_body_harness",
+      "requirement": "Fall/retrieval harness",
+      "mandatory": false,
+      "conditional": "Applicable fall/retrieval equipment (verify system and rescue)"
+    },
+    {
+      "type": "lifeline_lanyard",
+      "requirement": "Fall/retrieval lifeline or lanyard",
+      "mandatory": false,
+      "conditional": "Applicable fall/retrieval equipment (verify system and rescue)"
+    }
+  ],
+  "permits": [
+    {
+      "type": "working_at_heights",
+      "required": false,
+      "conditional": "Work-at-height authorization and rescue plan as applicable",
+      "verification": "Permit / authorization per source manual: \"Work-at-height authorization and rescue plan as applicable\""
+    }
+  ],
+  "permits_note": "Source manual: Work-at-height authorization and rescue plan as applicable",
+  "regulatory_references": [
+    {
+      "authority": "OSHA",
+      "standard_number": "29 CFR 1910.28",
+      "facility_scope": "all",
+      "applicability": "Verify exact paragraphs and current applicability during site validation."
+    },
+    {
+      "authority": "OSHA",
+      "standard_number": "29 CFR 1910.29",
+      "facility_scope": "verify",
+      "applicability": "Verify exact paragraphs and current applicability during site validation."
+    },
+    {
+      "authority": "OSHA",
+      "standard_number": "29 CFR 1910.140",
+      "facility_scope": "verify",
+      "applicability": "Verify exact paragraphs and current applicability during site validation."
+    },
+    {
+      "authority": "OSHA",
+      "standard_number": "29 CFR 1910.132",
+      "facility_scope": "all",
+      "applicability": "Verify exact paragraphs and current applicability during site validation."
+    }
+  ],
+  "steps": [
+    {
+      "number": 1,
+      "title": "Choose access",
+      "hazards": [
+        {
+          "description": "Wrong ladder or defective surface",
+          "initial": {
+            "likelihood": 4,
+            "severity": 5
+          },
+          "residual": {
+            "likelihood": 2,
+            "severity": 5
+          },
+          "controls": [
+            {
+              "type": "engineering",
+              "description": "Prefer guarded platform",
+              "mandatory": true,
+              "verification_required": true
+            },
+            {
+              "type": "administrative",
+              "description": "Select rated access and inspect feet, rungs, rails and anchors",
+              "mandatory": true,
+              "verification_required": true
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "number": 2,
+      "title": "Set up and secure",
+      "hazards": [
+        {
+          "description": "Ladder shift, electrical contact",
+          "initial": {
+            "likelihood": 4,
+            "severity": 5
+          },
+          "residual": {
+            "likelihood": 2,
+            "severity": 5
+          },
+          "controls": [
+            {
+              "type": "administrative",
+              "description": "Level secure footing, barricade below",
+              "mandatory": true,
+              "verification_required": true
+            },
+            {
+              "type": "administrative",
+              "description": "Maintain electrical clearance",
+              "mandatory": true,
+              "verification_required": true
+            },
+            {
+              "type": "administrative",
+              "description": "Use appropriate ladder securing method",
+              "mandatory": true,
+              "verification_required": true
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "number": 3,
+      "title": "Climb and work",
+      "hazards": [
+        {
+          "description": "Fall, overreach",
+          "initial": {
+            "likelihood": 5,
+            "severity": 5
+          },
+          "residual": {
+            "likelihood": 2,
+            "severity": 5
+          },
+          "controls": [
+            {
+              "type": "administrative",
+              "description": "Maintain three-point contact when climbing",
+              "mandatory": true,
+              "verification_required": true
+            },
+            {
+              "type": "ppe",
+              "description": "Use required fall protection on exposed work and approved anchorage",
+              "mandatory": true,
+              "verification_required": true
+            },
+            {
+              "type": "administrative",
+              "description": "Hoist tools separately",
+              "mandatory": true,
+              "verification_required": true
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "number": 4,
+      "title": "Descend and close",
+      "hazards": [
+        {
+          "description": "Dropped tools, unsafe return",
+          "initial": {
+            "likelihood": 4,
+            "severity": 5
+          },
+          "residual": {
+            "likelihood": 2,
+            "severity": 5
+          },
+          "controls": [
+            {
+              "type": "administrative",
+              "description": "Secure tools, descend facing ladder",
+              "mandatory": true,
+              "verification_required": true
+            },
+            {
+              "type": "administrative",
+              "description": "Inspect equipment, report damage",
+              "mandatory": true,
+              "verification_required": true
+            },
+            {
+              "type": "administrative",
+              "description": "Maintain rescue readiness during exposure",
+              "mandatory": true,
+              "verification_required": true
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

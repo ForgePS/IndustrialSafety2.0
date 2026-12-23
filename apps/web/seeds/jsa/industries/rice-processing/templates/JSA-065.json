@@ -1,0 +1,188 @@
+{
+  "code": "JSA-065",
+  "title": "Manual Material Handling",
+  "category": "sanitation-general",
+  "description": "Primary hazards: Strains, struck-by.",
+  "source_reference": "Forge_Rice_JSA_Manual.docx (FIS-RICE-JSA-MAN-001, Rev 00, prepared 17 December 2026), JSA-065; Forge_Rice_JSA_Master_Register.xlsx",
+  "authorized_personnel": "Trained receiving/warehouse staff",
+  "training_requirements": [
+    "Trained receiving/warehouse staff",
+    "New assignment and annual grain handling training per 1910.272(e), plus task-specific qualifications and retraining when conditions change. Communicate hazards to contractors. Assess OSHA/state/federal applicability, pesticide label and licensing, boiler/rail requirements, and local fire code."
+  ],
+  "emergency_procedures": "Stop equipment safely; isolate hazardous energy without creating additional exposure, call supervisor/EMS and provide trained first aid only when safe. For fire or dust alarm evacuate; no unauthorized rescue.",
+  "stop_work_criteria": [
+    "Missing guard or control, unverified isolation, unexpected energy/motion, damaged tools, unsafe access or any change in conditions."
+  ],
+  "site_validation_requirements": [
+    "Load weight, frequency, reach and workstation",
+    "Verify actual SOP, equipment and risk scores",
+    "Record equipment/location",
+    "Maximum draft risk: initial 12 (High) / residual 4 (Low). Verify all controls and ratings before approval."
+  ],
+  "ppe": [
+    {
+      "type": "safety_glasses",
+      "requirement": "Safety glasses",
+      "mandatory": true
+    },
+    {
+      "type": "safety_footwear",
+      "requirement": "Safety-toe footwear",
+      "mandatory": true
+    },
+    {
+      "type": "task_rated_gloves",
+      "requirement": "Task-rated gloves for stationary work only; no loose gloves near rotation",
+      "mandatory": true
+    }
+  ],
+  "permits": [
+    {
+      "type": "other",
+      "required": false,
+      "conditional": "Mechanical lift authorization if used",
+      "verification": "Permit / authorization per source manual: \"None routine; mechanical lift authorization if used\""
+    }
+  ],
+  "permits_note": "Source manual: None routine; mechanical lift authorization if used",
+  "regulatory_references": [
+    {
+      "authority": "OSHA",
+      "standard_number": "29 CFR 1910.176",
+      "facility_scope": "verify",
+      "applicability": "Verify exact paragraphs and current applicability during site validation."
+    },
+    {
+      "authority": "OSHA",
+      "standard_number": "29 CFR 1910.132",
+      "facility_scope": "all",
+      "applicability": "Verify exact paragraphs and current applicability during site validation."
+    }
+  ],
+  "steps": [
+    {
+      "number": 1,
+      "title": "Assess load",
+      "hazards": [
+        {
+          "description": "Overexertion, sharp edge",
+          "initial": {
+            "likelihood": 3,
+            "severity": 4
+          },
+          "residual": {
+            "likelihood": 1,
+            "severity": 4
+          },
+          "controls": [
+            {
+              "type": "administrative",
+              "description": "Check weight, grip and travel path",
+              "mandatory": true,
+              "verification_required": true
+            },
+            {
+              "type": "engineering",
+              "description": "Use mechanical aid or team lift where assessment requires",
+              "mandatory": true,
+              "verification_required": true
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "number": 2,
+      "title": "Prepare lift",
+      "hazards": [
+        {
+          "description": "Awkward posture, trip",
+          "initial": {
+            "likelihood": 3,
+            "severity": 3
+          },
+          "residual": {
+            "likelihood": 1,
+            "severity": 3
+          },
+          "controls": [
+            {
+              "type": "administrative",
+              "description": "Clear route, position load close, use stable footing and appropriate grip",
+              "mandatory": true,
+              "verification_required": true
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "number": 3,
+      "title": "Move material",
+      "hazards": [
+        {
+          "description": "Twist, dropped load",
+          "initial": {
+            "likelihood": 3,
+            "severity": 4
+          },
+          "residual": {
+            "likelihood": 1,
+            "severity": 4
+          },
+          "controls": [
+            {
+              "type": "administrative",
+              "description": "Avoid twisting, sudden force and excessive reach",
+              "mandatory": true,
+              "verification_required": true
+            },
+            {
+              "type": "administrative",
+              "description": "Keep view clear and set down if grip fails",
+              "mandatory": true,
+              "verification_required": true
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "number": 4,
+      "title": "Place and repeat",
+      "hazards": [
+        {
+          "description": "Finger pinch, cumulative strain",
+          "initial": {
+            "likelihood": 3,
+            "severity": 3
+          },
+          "residual": {
+            "likelihood": 1,
+            "severity": 3
+          },
+          "controls": [
+            {
+              "type": "administrative",
+              "description": "Use stable surface, keep fingers clear",
+              "mandatory": true,
+              "verification_required": true
+            },
+            {
+              "type": "administrative",
+              "description": "Rotate/recover as needed",
+              "mandatory": true,
+              "verification_required": true
+            },
+            {
+              "type": "administrative",
+              "description": "Report pain early",
+              "mandatory": true,
+              "verification_required": true
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

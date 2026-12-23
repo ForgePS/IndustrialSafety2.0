@@ -1,0 +1,217 @@
+{
+  "code": "JSA-043",
+  "title": "Warehouse Stacking",
+  "category": "packaging-distribution",
+  "description": "Primary hazards: Falling loads, blocked exits.",
+  "source_reference": "Forge_Rice_JSA_Manual.docx (FIS-RICE-JSA-MAN-001, Rev 00, prepared 17 December 2026), JSA-043; Forge_Rice_JSA_Master_Register.xlsx",
+  "authorized_personnel": "Warehouse crew and qualified forklift operator",
+  "training_requirements": [
+    "Warehouse crew and qualified forklift operator",
+    "New assignment and annual grain handling training per 1910.272(e), plus task-specific qualifications and retraining when conditions change. Communicate hazards to contractors. Assess OSHA/state/federal applicability, pesticide label and licensing, boiler/rail requirements, and local fire code."
+  ],
+  "emergency_procedures": "Stop vehicle movement and secure area. Call supervisor/EMS; do not move trapped casualty or enter unstable load zone.",
+  "stop_work_criteria": [
+    "Loss of agreed signal/visibility, pedestrian in exclusion zone, restraint/guard failure, unstable load or unexpected movement."
+  ],
+  "site_validation_requirements": [
+    "Rack capacity, pallet condition and aisle clearances",
+    "Verify actual SOP, equipment and risk scores",
+    "Record equipment/location",
+    "Maximum draft risk: initial 20 (Critical) / residual 5 (Moderate). Verify all controls and ratings before approval."
+  ],
+  "ppe": [
+    {
+      "type": "safety_glasses",
+      "requirement": "Safety glasses",
+      "mandatory": true
+    },
+    {
+      "type": "safety_footwear",
+      "requirement": "Safety-toe footwear",
+      "mandatory": true
+    },
+    {
+      "type": "high_visibility_vest",
+      "requirement": "High-visibility apparel",
+      "mandatory": true
+    },
+    {
+      "type": "hard_hat",
+      "requirement": "Hard hat",
+      "mandatory": true
+    },
+    {
+      "type": "full_body_harness",
+      "requirement": "Fall/retrieval harness",
+      "mandatory": false,
+      "conditional": "Applicable fall/retrieval equipment (verify system and rescue)"
+    },
+    {
+      "type": "lifeline_lanyard",
+      "requirement": "Fall/retrieval lifeline or lanyard",
+      "mandatory": false,
+      "conditional": "Applicable fall/retrieval equipment (verify system and rescue)"
+    }
+  ],
+  "permits": [
+    {
+      "type": "other",
+      "required": true,
+      "verification": "Storage authorization. Permit / authorization per source manual: \"Storage authorization\""
+    }
+  ],
+  "permits_note": "Source manual: Storage authorization",
+  "regulatory_references": [
+    {
+      "authority": "OSHA",
+      "standard_number": "29 CFR 1910.176",
+      "facility_scope": "verify",
+      "applicability": "Verify exact paragraphs and current applicability during site validation."
+    },
+    {
+      "authority": "OSHA",
+      "standard_number": "29 CFR 1910.178",
+      "facility_scope": "verify",
+      "applicability": "Verify exact paragraphs and current applicability during site validation.",
+      "source_url": "https://www.osha.gov/laws-regs/regulations/standardnumber/1910/1910.178"
+    },
+    {
+      "authority": "OSHA",
+      "standard_number": "29 CFR 1910.38",
+      "facility_scope": "verify",
+      "applicability": "Verify exact paragraphs and current applicability during site validation."
+    },
+    {
+      "authority": "OSHA",
+      "standard_number": "29 CFR 1910.132",
+      "facility_scope": "all",
+      "applicability": "Verify exact paragraphs and current applicability during site validation."
+    }
+  ],
+  "steps": [
+    {
+      "number": 1,
+      "title": "Inspect pallet and rack",
+      "hazards": [
+        {
+          "description": "Collapse, broken boards",
+          "initial": {
+            "likelihood": 4,
+            "severity": 5
+          },
+          "residual": {
+            "likelihood": 1,
+            "severity": 5
+          },
+          "controls": [
+            {
+              "type": "administrative",
+              "description": "Check rated capacity, rack damage and load integrity",
+              "mandatory": true,
+              "verification_required": true
+            },
+            {
+              "type": "administrative",
+              "description": "Quarantine damaged equipment",
+              "mandatory": true,
+              "verification_required": true
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "number": 2,
+      "title": "Position load",
+      "hazards": [
+        {
+          "description": "Crush between load/rack",
+          "initial": {
+            "likelihood": 4,
+            "severity": 5
+          },
+          "residual": {
+            "likelihood": 1,
+            "severity": 5
+          },
+          "controls": [
+            {
+              "type": "administrative",
+              "description": "Use trained operator",
+              "mandatory": true,
+              "verification_required": true
+            },
+            {
+              "type": "administrative",
+              "description": "Restrict pedestrians and keep clear of elevated load",
+              "mandatory": true,
+              "verification_required": true
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "number": 3,
+      "title": "Stack to approved height",
+      "hazards": [
+        {
+          "description": "Instability, sprinkler obstruction",
+          "initial": {
+            "likelihood": 4,
+            "severity": 5
+          },
+          "residual": {
+            "likelihood": 1,
+            "severity": 5
+          },
+          "controls": [
+            {
+              "type": "administrative",
+              "description": "Follow engineered rack/stack limits and fire clearances",
+              "mandatory": true,
+              "verification_required": true
+            },
+            {
+              "type": "administrative",
+              "description": "No leaning or overhang",
+              "mandatory": true,
+              "verification_required": true
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "number": 4,
+      "title": "Inspect and retrieve",
+      "hazards": [
+        {
+          "description": "Falling stack",
+          "initial": {
+            "likelihood": 4,
+            "severity": 5
+          },
+          "residual": {
+            "likelihood": 1,
+            "severity": 5
+          },
+          "controls": [
+            {
+              "type": "administrative",
+              "description": "Report damage, barricade unsafe rack",
+              "mandatory": true,
+              "verification_required": true
+            },
+            {
+              "type": "administrative",
+              "description": "Remove loads in approved sequence without climbing rack",
+              "mandatory": true,
+              "verification_required": true
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

@@ -37,9 +37,9 @@ const FieldSyncBanner = ({ organizationId, userId, offlinePage = false }: Offlin
       ) : null}
 
       {!connected && !waiting && !offlinePage ? (
-        <div className={row + ' bg-slate-200 text-slate-900'} data-testid='field-offline-note'>
+        <div className={row + ' bg-slate-200 text-slate-900'} data-testid='field-no-connection'>
           <TbCloudOff className='shrink-0 text-xl' aria-hidden />
-          <span className='flex-1'>No connection. Forms, inspections, and hazard and observation reports still work.</span>
+          <span className='flex-1'>No connection. Forms, your assigned inspections, and hazard and observation reports still work.</span>
         </div>
       ) : null}
 

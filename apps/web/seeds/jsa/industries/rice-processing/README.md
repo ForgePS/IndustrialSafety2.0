@@ -1,31 +1,32 @@
 # Rice Storage and Processing JSA package (`forge.rice-processing`)
 
-**Status: BLOCKED — awaiting source documents.**
+**Status: transcribed and validated.** 70 templates (JSA-001 to JSA-070), 283 job steps, six categories. Each environment
+still needs the import below.
 
-The package is defined by `manifest.json`: 70 templates (JSA-001 … JSA-070) in six categories, 283 authored job
-steps in total. The authored content must come from:
+Source: `Forge_Rice_JSA_Manual.docx` (FIS-RICE-JSA-MAN-001, Rev 00, 17 December 2026) and
+`Forge_Rice_JSA_Master_Register.xlsx`. The two agree on every step, hazard, control and score. They are not in the repository.
 
-| File | Provides |
-| --- | --- |
-| `Forge_Rice_JSA_Manual.docx` | Steps, hazards, controls, PPE, permits, emergency procedures, stop-work criteria, site-validation requirements and regulatory references for every template |
-| `Forge_Rice_JSA_Master_Register.xlsx` | Template identifiers, step counts and initial / residual risk ratings |
+## How the source was mapped
 
-Neither file was in the repository or supplied with the sprint request. `templates/` is therefore empty. No template
-content has been invented: the importer refuses title-only templates and generic boilerplate, and refuses a package
-that does not hold all 70 templates with exactly 283 steps.
+- **Verbatim:** steps, hazards, risk ratings, authorized personnel, emergency procedures and stop-work criteria.
+- **Titles:** the manifest's title case. "If equipped" on JSA-068 is in its description.
+- **Controls:** the source has one control paragraph per step, split here at its semicolons into 654 controls. All are
+  mandatory and need verification, as the manual requires.
+- **Control types: assigned, not in the source.** Administrative unless the wording names a physical safeguard
+  (engineering), PPE, or removing the exposure (elimination). Lockout and isolation are administrative. Needs review.
+- **PPE and permits:** split into the module's types. Wording such as "if", "as applicable" or "for jams" makes an item
+  conditional. Each permit keeps the manual's full permit line. Permits with no type of their own, such as traffic
+  control, are "Other site permit".
+- **Training:** the authorized personnel / training line plus the manual's general training paragraph.
+- **References:** a repeated 29 CFR 1910.132 in JSA-063 to JSA-068 is listed once. None is marked verified.
+- **Left empty:** hazard category and consequence, which the source does not give.
 
-## Completing the import
+## Validate and import
 
-1. Convert each template from the manual into `templates/JSA-0NN.json` (format: `TemplateDocument` in
-   `src/lib/forgeJsaTemplateRules.ts`). `registerRowsToSteps` converts register rows into steps, hazards and controls.
-   Its default column layout (`DEFAULT_REGISTER_COLUMNS`) is an assumption and must be checked against the real
-   register. Header sections (PPE, permits, emergency, stop-work, references) come from the manual.
-2. Validate:
+1. Validate:
    `node --experimental-strip-types apps/web/scripts/jsa/import-template-package.mjs --package=apps/web/seeds/jsa/industries/rice-processing`
-3. Import (platform, global templates):
-   `SUPABASE_URL=… SUPABASE_SERVICE_ROLE_KEY=… node --experimental-strip-types apps/web/scripts/jsa/import-template-package.mjs --package=apps/web/seeds/jsa/industries/rice-processing --apply`
-4. `node --experimental-strip-types --test apps/web/tests/jsa-management-rules.test.cjs`: the three rice content
-   acceptance tests stop skipping and must pass.
+2. Import (platform, global templates): the same command with `SUPABASE_URL` and `SUPABASE_SERVICE_ROLE_KEY` set, plus `--apply`.
+3. `node --experimental-strip-types --test apps/web/tests/jsa-management-rules.test.cjs`
 
 Imported templates are stored as Draft, Not Validated, Revision 00 and not authorized for field use. Re-running the
 import is safe: unchanged templates are skipped and changed content becomes a new revision. A tenant copy of a

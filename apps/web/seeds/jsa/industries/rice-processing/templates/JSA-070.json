@@ -1,0 +1,275 @@
+{
+  "code": "JSA-070",
+  "title": "Confined Space Entry",
+  "category": "sanitation-general",
+  "description": "Primary hazards: Asphyxia, engulfment, entrapment.",
+  "source_reference": "Forge_Rice_JSA_Manual.docx (FIS-RICE-JSA-MAN-001, Rev 00, prepared 17 December 2026), JSA-070; Forge_Rice_JSA_Master_Register.xlsx",
+  "authorized_personnel": "Trained entrant, attendant, entry supervisor, rescue service",
+  "training_requirements": [
+    "Trained entrant, attendant, entry supervisor, rescue service",
+    "New assignment and annual grain handling training per 1910.272(e), plus task-specific qualifications and retraining when conditions change. Communicate hazards to contractors. Assess OSHA/state/federal applicability, pesticide label and licensing, boiler/rail requirements, and local fire code."
+  ],
+  "emergency_procedures": "Stop all grain/material movement and isolate. Initiate prearranged rescue; summon EMS/rescue. Observer/attendant must not make unauthorized entry. No improvised extraction.",
+  "stop_work_criteria": [
+    "Grain movement, unstable/bridged grain, missing permit or rescue readiness, isolation failure, monitoring alarm, communication loss or unsafe access."
+  ],
+  "site_validation_requirements": [
+    "Space classification, atmospheric/physical hazards, rescue and isolation",
+    "Verify actual SOP, equipment and risk scores",
+    "Record equipment/location",
+    "Maximum draft risk: initial 25 (Critical) / residual 10 (High). HOLD: reduce and reassess before work."
+  ],
+  "ppe": [
+    {
+      "type": "safety_glasses",
+      "requirement": "Safety glasses",
+      "mandatory": true
+    },
+    {
+      "type": "safety_footwear",
+      "requirement": "Safety-toe footwear",
+      "mandatory": true
+    },
+    {
+      "type": "hard_hat",
+      "requirement": "Hard hat",
+      "mandatory": true
+    },
+    {
+      "type": "full_body_harness",
+      "requirement": "Fall/retrieval harness",
+      "mandatory": false,
+      "conditional": "Applicable fall/retrieval equipment (verify system and rescue)"
+    },
+    {
+      "type": "lifeline_lanyard",
+      "requirement": "Fall/retrieval lifeline or lanyard",
+      "mandatory": false,
+      "conditional": "Applicable fall/retrieval equipment (verify system and rescue)"
+    }
+  ],
+  "permits": [
+    {
+      "type": "confined_space",
+      "required": true,
+      "verification": "Permit-required entry under 1910.146 where applicable. Permit / authorization per source manual: \"Permit-required entry under 1910.146 where applicable; grain entry separately under 272\""
+    },
+    {
+      "type": "bin_entry",
+      "required": false,
+      "conditional": "Grain entry separately under 272",
+      "verification": "Permit / authorization per source manual: \"Permit-required entry under 1910.146 where applicable; grain entry separately under 272\""
+    }
+  ],
+  "permits_note": "Source manual: Permit-required entry under 1910.146 where applicable; grain entry separately under 272",
+  "regulatory_references": [
+    {
+      "authority": "OSHA",
+      "standard_number": "29 CFR 1910.146",
+      "facility_scope": "verify",
+      "applicability": "Verify exact paragraphs and current applicability during site validation.",
+      "source_url": "https://www.osha.gov/laws-regs/regulations/standardnumber/1910/1910.146"
+    },
+    {
+      "authority": "OSHA",
+      "standard_number": "29 CFR 1910.272",
+      "facility_scope": "grain_handling",
+      "applicability": "1910.272(a)–(n) applies to rice mills; (o)–(q) apply only to grain elevators. Determine whether receiving/storage operations separately qualify as an elevator.",
+      "source_url": "https://www.osha.gov/laws-regs/regulations/standardnumber/1910/1910.272"
+    },
+    {
+      "authority": "OSHA",
+      "standard_number": "29 CFR 1910.147",
+      "facility_scope": "all",
+      "applicability": "Verify exact paragraphs and current applicability during site validation.",
+      "source_url": "https://www.osha.gov/laws-regs/regulations/standardnumber/1910/1910.147"
+    },
+    {
+      "authority": "OSHA",
+      "standard_number": "29 CFR 1910.134",
+      "facility_scope": "verify",
+      "applicability": "Verify exact paragraphs and current applicability during site validation."
+    },
+    {
+      "authority": "OSHA",
+      "standard_number": "29 CFR 1910.132",
+      "facility_scope": "all",
+      "applicability": "Verify exact paragraphs and current applicability during site validation."
+    }
+  ],
+  "steps": [
+    {
+      "number": 1,
+      "title": "Classify and avoid entry",
+      "hazards": [
+        {
+          "description": "Unrecognized permit space",
+          "initial": {
+            "likelihood": 5,
+            "severity": 5
+          },
+          "residual": {
+            "likelihood": 2,
+            "severity": 5
+          },
+          "controls": [
+            {
+              "type": "administrative",
+              "description": "Inventory and evaluate space",
+              "mandatory": true,
+              "verification_required": true
+            },
+            {
+              "type": "elimination",
+              "description": "Prefer external method",
+              "mandatory": true,
+              "verification_required": true
+            },
+            {
+              "type": "administrative",
+              "description": "Do not substitute this JSA for grain-specific entry requirements",
+              "mandatory": true,
+              "verification_required": true
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "number": 2,
+      "title": "Isolate and test",
+      "hazards": [
+        {
+          "description": "Unexpected energy, toxic or oxygen-deficient atmosphere",
+          "initial": {
+            "likelihood": 5,
+            "severity": 5
+          },
+          "residual": {
+            "likelihood": 2,
+            "severity": 5
+          },
+          "controls": [
+            {
+              "type": "administrative",
+              "description": "Apply verified LOTO and material isolation",
+              "mandatory": true,
+              "verification_required": true
+            },
+            {
+              "type": "administrative",
+              "description": "Calibrated testing for oxygen, combustibles and relevant toxics",
+              "mandatory": true,
+              "verification_required": true
+            },
+            {
+              "type": "administrative",
+              "description": "Ventilate and verify acceptable conditions",
+              "mandatory": true,
+              "verification_required": true
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "number": 3,
+      "title": "Authorize and prepare rescue",
+      "hazards": [
+        {
+          "description": "Unplanned rescue or communication loss",
+          "initial": {
+            "likelihood": 5,
+            "severity": 5
+          },
+          "residual": {
+            "likelihood": 2,
+            "severity": 5
+          },
+          "controls": [
+            {
+              "type": "administrative",
+              "description": "Complete applicable permit, designate trained entrant/attendant/supervisor, confirm capable rescue service and retrieval where appropriate",
+              "mandatory": true,
+              "verification_required": true
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "number": 4,
+      "title": "Enter and monitor",
+      "hazards": [
+        {
+          "description": "Changing atmosphere, entrapment",
+          "initial": {
+            "likelihood": 5,
+            "severity": 5
+          },
+          "residual": {
+            "likelihood": 2,
+            "severity": 5
+          },
+          "controls": [
+            {
+              "type": "administrative",
+              "description": "Maintain monitoring as required and communication",
+              "mandatory": true,
+              "verification_required": true
+            },
+            {
+              "type": "administrative",
+              "description": "Exit immediately on alarm, prohibited condition or attendant order",
+              "mandatory": true,
+              "verification_required": true
+            },
+            {
+              "type": "administrative",
+              "description": "Attendant never abandons post",
+              "mandatory": true,
+              "verification_required": true
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "number": 5,
+      "title": "Close and restore",
+      "hazards": [
+        {
+          "description": "Entrant left behind, premature restart",
+          "initial": {
+            "likelihood": 5,
+            "severity": 5
+          },
+          "residual": {
+            "likelihood": 2,
+            "severity": 5
+          },
+          "controls": [
+            {
+              "type": "administrative",
+              "description": "Account for entrants/tools, cancel permit, restore barriers",
+              "mandatory": true,
+              "verification_required": true
+            },
+            {
+              "type": "administrative",
+              "description": "Remove isolation only per authorized procedure",
+              "mandatory": true,
+              "verification_required": true
+            },
+            {
+              "type": "administrative",
+              "description": "Review problems",
+              "mandatory": true,
+              "verification_required": true
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

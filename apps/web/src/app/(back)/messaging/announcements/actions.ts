@@ -11,6 +11,7 @@ import { markNoticesRead } from '@/lib/forgeMessagingNotify'
 import { announceScopeProblem, cleanAnnouncement, withGroups } from '@/lib/forgeMessagingRules'
 import type { PickerPerson, SmsState } from '@/lib/forgeMessagingServer'
 import { companyTimeZone, findPeople, msgAudit, msgRpc, smsState, usableGroups } from '@/lib/forgeMessagingServer'
+import { pushNow } from '@/lib/forgePush'
 import { dispatchSms } from '@/lib/forgeSms'
 
 /**
@@ -222,7 +223,9 @@ export const sendAnnouncement = async (id: string, version: string) =>
       scheduled: false
     })
 
-    // The scheduled job sends anything this doesn't.
+    // The scheduled jobs send anything these don't.
+    after(() => pushNow())
+
     if (result.texts) {
       after(() =>
         dispatchSms({ organizationId: who.organizationId }).catch(failure => {

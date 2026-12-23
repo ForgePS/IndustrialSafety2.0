@@ -89,24 +89,28 @@ export const loadJsaForActor = async (actor: JsaActor, jsaId: string, permission
   return { ok: true as const, jsa }
 }
 
-/** Restricts a forge_jsas query to the rows the actor may see for permissionKey. */
-export const applyJsaScope = async (query: any, actor: JsaActor, permissionKey: string, prefix = '') => {
+/**
+ * The filter that restricts a forge_jsas query to the rows the actor may see for permissionKey:
+ * `query = (await jsaScopeFilter(actor, key))(query)`. It resolves to a function, never to the query itself: Supabase
+ * query builders are thenable, so an async function that returned one would run it and hand back the response.
+ */
+export const jsaScopeFilter = async (actor: JsaActor, permissionKey: string): Promise<(query: any) => any> => {
   const scope = scopeOf(actor, permissionKey)
 
-  if (scope === 'organization') return query
+  if (scope === 'organization') return query => query
 
   if (scope === 'location' || scope === 'division') {
     const assignments = await getTenantScopeAssignments({ organizationId: actor.organizationId, userId: actor.userId })
     const ids = scope === 'location' ? assignments.locationIds : assignments.divisionIds
     const column = scope === 'location' ? 'location_id' : 'division_id'
-    const clauses = [prefix + 'created_by.eq.' + actor.userId]
+    const clauses = ['created_by.eq.' + actor.userId]
 
-    if (ids.length) clauses.push(prefix + column + '.in.(' + ids.join(',') + ')')
-    
-return query.or(clauses.join(','))
+    if (ids.length) clauses.push(column + '.in.(' + ids.join(',') + ')')
+
+    return query => query.or(clauses.join(','))
   }
 
-  return query.eq(prefix + 'created_by', actor.userId)
+  return query => query.eq('created_by', actor.userId)
 }
 
 export const isUuid = (value: unknown): value is string =>

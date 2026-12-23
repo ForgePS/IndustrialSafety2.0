@@ -3,6 +3,7 @@
 import { randomBytes } from 'crypto'
 
 import { revalidatePath } from 'next/cache'
+import { after } from 'next/server'
 import { createServiceRoleClient } from '@repo/supabase/server'
 
 import { writeForgeAudit } from '@/lib/forgeAudit'
@@ -20,6 +21,7 @@ import { alertNumber, audienceWithinScope, cleanAlertInput, cleanAlertMessage, c
 import { getEffectiveTenantAccess } from '@/lib/forgeEffectiveAccess'
 import { selectInChunks } from '@/lib/forgeInChunks'
 import { tenantPermissionOrNull } from '@/lib/forgeLotoServer'
+import { pushNow } from '@/lib/forgePush'
 import { getTenantContext } from '@/lib/forgeTenantContext'
 
 /**
@@ -335,6 +337,7 @@ export const sendAlert = async (input: Record<string, unknown> & { audience: unk
 
   for (const [table, ids] of checks) {
     if (!ids.length) continue
+
     // An alert can pick any number of people: check them in slices.
     const { data } = await selectInChunks<any>(ids, chunk => supabase.from(table).select('id').eq('organization_id', who.organizationId).in('id', chunk).order('id'))
 
@@ -589,7 +592,7 @@ const queueHelpNotice = async (alert: any, senderId: string, name: string, note:
       actor_user_id: responderId,
       title,
       body,
-      payload: { kind: 'need_help', dedupe_key: dedupeKey }
+      payload: { kind: 'need_help', is_drill: alert.is_drill, dedupe_key: dedupeKey }
     })
     .select('id')
     .single()
@@ -612,4 +615,6 @@ const queueHelpNotice = async (alert: any, senderId: string, name: string, note:
       sent_at: channel === 'in_app' ? now : null
     }))
   )
+
+  after(() => pushNow(event.id))
 }

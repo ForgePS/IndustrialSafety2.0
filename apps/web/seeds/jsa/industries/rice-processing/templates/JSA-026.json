@@ -1,0 +1,210 @@
+{
+  "code": "JSA-026",
+  "title": "Rice Polishing Equipment",
+  "category": "milling-processing",
+  "description": "Primary hazards: Entanglement, dust, slips.",
+  "source_reference": "Forge_Rice_JSA_Manual.docx (FIS-RICE-JSA-MAN-001, Rev 00, prepared 17 December 2026), JSA-026; Forge_Rice_JSA_Master_Register.xlsx",
+  "authorized_personnel": "Trained polishing operator",
+  "training_requirements": [
+    "Trained polishing operator",
+    "New assignment and annual grain handling training per 1910.272(e), plus task-specific qualifications and retraining when conditions change. Communicate hazards to contractors. Assess OSHA/state/federal applicability, pesticide label and licensing, boiler/rail requirements, and local fire code."
+  ],
+  "emergency_procedures": "Stop equipment safely; isolate hazardous energy without creating additional exposure, call supervisor/EMS and provide trained first aid only when safe. For fire or dust alarm evacuate; no unauthorized rescue.",
+  "stop_work_criteria": [
+    "Missing guard or dust extraction, abnormal heat/vibration/noise, blockage, pressure/level alarm, smoke or dust release; no bypass."
+  ],
+  "site_validation_requirements": [
+    "Polisher type, water system if present, rotor safeguards",
+    "Verify actual SOP, equipment and risk scores",
+    "Record equipment/location",
+    "Maximum draft risk: initial 20 (Critical) / residual 5 (Moderate). Verify all controls and ratings before approval."
+  ],
+  "ppe": [
+    {
+      "type": "safety_glasses",
+      "requirement": "Safety glasses",
+      "mandatory": true
+    },
+    {
+      "type": "safety_footwear",
+      "requirement": "Safety-toe footwear",
+      "mandatory": true
+    },
+    {
+      "type": "hearing_protection",
+      "requirement": "Hearing protection",
+      "mandatory": false,
+      "conditional": "As determined by exposure assessment/program"
+    },
+    {
+      "type": "dust_respirator",
+      "requirement": "Respiratory protection",
+      "mandatory": false,
+      "conditional": "As determined by exposure assessment/program"
+    }
+  ],
+  "permits": [
+    {
+      "type": "lockout_tagout",
+      "required": false,
+      "conditional": "LOTO for internal service",
+      "verification": "Permit / authorization per source manual: \"LOTO for internal service\""
+    }
+  ],
+  "permits_note": "Source manual: LOTO for internal service",
+  "regulatory_references": [
+    {
+      "authority": "OSHA",
+      "standard_number": "29 CFR 1910.272",
+      "facility_scope": "grain_handling",
+      "applicability": "1910.272(a)–(n) applies to rice mills; (o)–(q) apply only to grain elevators. Determine whether receiving/storage operations separately qualify as an elevator.",
+      "source_url": "https://www.osha.gov/laws-regs/regulations/standardnumber/1910/1910.272"
+    },
+    {
+      "authority": "OSHA",
+      "standard_number": "29 CFR 1910.212",
+      "facility_scope": "all",
+      "applicability": "Verify exact paragraphs and current applicability during site validation."
+    },
+    {
+      "authority": "OSHA",
+      "standard_number": "29 CFR 1910.147",
+      "facility_scope": "all",
+      "applicability": "Verify exact paragraphs and current applicability during site validation.",
+      "source_url": "https://www.osha.gov/laws-regs/regulations/standardnumber/1910/1910.147"
+    },
+    {
+      "authority": "OSHA",
+      "standard_number": "29 CFR 1910.132",
+      "facility_scope": "all",
+      "applicability": "Verify exact paragraphs and current applicability during site validation."
+    },
+    {
+      "authority": "NFPA",
+      "standard_number": "NFPA 660",
+      "edition": "2025",
+      "applicability": "Consensus standard; adoption by jurisdiction, insurer or contract must be verified.",
+      "facility_scope": "verify"
+    }
+  ],
+  "steps": [
+    {
+      "number": 1,
+      "title": "Inspect equipment",
+      "hazards": [
+        {
+          "description": "Leaking seals, unguarded drive",
+          "initial": {
+            "likelihood": 4,
+            "severity": 4
+          },
+          "residual": {
+            "likelihood": 1,
+            "severity": 4
+          },
+          "controls": [
+            {
+              "type": "engineering",
+              "description": "Verify covers, guards, aspiration and water line condition if fitted",
+              "mandatory": true,
+              "verification_required": true
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "number": 2,
+      "title": "Start and adjust",
+      "hazards": [
+        {
+          "description": "Rotating shaft and high load",
+          "initial": {
+            "likelihood": 4,
+            "severity": 5
+          },
+          "residual": {
+            "likelihood": 1,
+            "severity": 5
+          },
+          "controls": [
+            {
+              "type": "administrative",
+              "description": "Operate external controls only",
+              "mandatory": true,
+              "verification_required": true
+            },
+            {
+              "type": "administrative",
+              "description": "Follow approved feed and moisture settings",
+              "mandatory": true,
+              "verification_required": true
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "number": 3,
+      "title": "Monitor polish quality",
+      "hazards": [
+        {
+          "description": "Heat, slippery floor, plugged outlet",
+          "initial": {
+            "likelihood": 4,
+            "severity": 4
+          },
+          "residual": {
+            "likelihood": 1,
+            "severity": 4
+          },
+          "controls": [
+            {
+              "type": "administrative",
+              "description": "Monitor load and temperature",
+              "mandatory": true,
+              "verification_required": true
+            },
+            {
+              "type": "administrative",
+              "description": "Contain leaks and stop if outlet obstructed",
+              "mandatory": true,
+              "verification_required": true
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "number": 4,
+      "title": "Clean polisher",
+      "hazards": [
+        {
+          "description": "Stored motion and water pressure",
+          "initial": {
+            "likelihood": 4,
+            "severity": 5
+          },
+          "residual": {
+            "likelihood": 1,
+            "severity": 5
+          },
+          "controls": [
+            {
+              "type": "administrative",
+              "description": "Isolate electrical/mechanical and water pressure",
+              "mandatory": true,
+              "verification_required": true
+            },
+            {
+              "type": "administrative",
+              "description": "Verify zero energy before opening",
+              "mandatory": true,
+              "verification_required": true
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

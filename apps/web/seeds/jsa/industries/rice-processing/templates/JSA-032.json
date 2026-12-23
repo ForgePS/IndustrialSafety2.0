@@ -1,0 +1,222 @@
+{
+  "code": "JSA-032",
+  "title": "Bucket Elevator Operations",
+  "category": "milling-processing",
+  "description": "Primary hazards: Dust explosion, entanglement.",
+  "source_reference": "Forge_Rice_JSA_Manual.docx (FIS-RICE-JSA-MAN-001, Rev 00, prepared 17 December 2026), JSA-032; Forge_Rice_JSA_Master_Register.xlsx",
+  "authorized_personnel": "Trained elevator operator",
+  "training_requirements": [
+    "Trained elevator operator",
+    "New assignment and annual grain handling training per 1910.272(e), plus task-specific qualifications and retraining when conditions change. Communicate hazards to contractors. Assess OSHA/state/federal applicability, pesticide label and licensing, boiler/rail requirements, and local fire code."
+  ],
+  "emergency_procedures": "On smoke, fire, explosion or abnormal heat, alarm, evacuate and call emergency services; remotely isolate only if safe. Do not open suspect equipment or fight dust fire unless designated/trained under plan.",
+  "stop_work_criteria": [
+    "Missing guard or dust extraction, abnormal heat/vibration/noise, blockage, pressure/level alarm, smoke or dust release; no bypass."
+  ],
+  "site_validation_requirements": [
+    "Speed, alignment, bearing sensors and applicable elevator provisions",
+    "Verify actual SOP, equipment and risk scores",
+    "Record equipment/location",
+    "Maximum draft risk: initial 25 (Critical) / residual 10 (High). HOLD: reduce and reassess before work."
+  ],
+  "ppe": [
+    {
+      "type": "safety_glasses",
+      "requirement": "Safety glasses",
+      "mandatory": true
+    },
+    {
+      "type": "safety_footwear",
+      "requirement": "Safety-toe footwear",
+      "mandatory": true
+    },
+    {
+      "type": "hearing_protection",
+      "requirement": "Hearing protection",
+      "mandatory": false,
+      "conditional": "As determined by exposure assessment/program"
+    },
+    {
+      "type": "dust_respirator",
+      "requirement": "Respiratory protection",
+      "mandatory": false,
+      "conditional": "As determined by exposure assessment/program"
+    }
+  ],
+  "permits": [
+    {
+      "type": "lockout_tagout",
+      "required": false,
+      "conditional": "LOTO for access or choking",
+      "verification": "Permit / authorization per source manual: \"LOTO for access or choking\""
+    }
+  ],
+  "permits_note": "Source manual: LOTO for access or choking",
+  "regulatory_references": [
+    {
+      "authority": "OSHA",
+      "standard_number": "29 CFR 1910.272",
+      "facility_scope": "grain_handling",
+      "applicability": "1910.272(a)–(n) applies to rice mills; (o)–(q) apply only to grain elevators. Determine whether receiving/storage operations separately qualify as an elevator.",
+      "source_url": "https://www.osha.gov/laws-regs/regulations/standardnumber/1910/1910.272"
+    },
+    {
+      "authority": "OSHA",
+      "standard_number": "29 CFR 1910.147",
+      "facility_scope": "all",
+      "applicability": "Verify exact paragraphs and current applicability during site validation.",
+      "source_url": "https://www.osha.gov/laws-regs/regulations/standardnumber/1910/1910.147"
+    },
+    {
+      "authority": "OSHA",
+      "standard_number": "29 CFR 1910.212",
+      "facility_scope": "all",
+      "applicability": "Verify exact paragraphs and current applicability during site validation."
+    },
+    {
+      "authority": "OSHA",
+      "standard_number": "29 CFR 1910.132",
+      "facility_scope": "all",
+      "applicability": "Verify exact paragraphs and current applicability during site validation."
+    },
+    {
+      "authority": "NFPA",
+      "standard_number": "NFPA 660",
+      "edition": "2025",
+      "applicability": "Consensus standard; adoption by jurisdiction, insurer or contract must be verified.",
+      "facility_scope": "verify"
+    }
+  ],
+  "steps": [
+    {
+      "number": 1,
+      "title": "Inspect leg externally",
+      "hazards": [
+        {
+          "description": "Hot bearings, missing guards",
+          "initial": {
+            "likelihood": 5,
+            "severity": 5
+          },
+          "residual": {
+            "likelihood": 2,
+            "severity": 5
+          },
+          "controls": [
+            {
+              "type": "engineering",
+              "description": "Verify monitoring, dust containment and guards",
+              "mandatory": true,
+              "verification_required": true
+            },
+            {
+              "type": "administrative",
+              "description": "Check preventive-maintenance record",
+              "mandatory": true,
+              "verification_required": true
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "number": 2,
+      "title": "Start leg",
+      "hazards": [
+        {
+          "description": "Belt slip, ignition and unexpected start",
+          "initial": {
+            "likelihood": 5,
+            "severity": 5
+          },
+          "residual": {
+            "likelihood": 2,
+            "severity": 5
+          },
+          "controls": [
+            {
+              "type": "engineering",
+              "description": "Confirm downstream open, alarms/interlocks operational and staff clear",
+              "mandatory": true,
+              "verification_required": true
+            },
+            {
+              "type": "administrative",
+              "description": "Follow approved sequence",
+              "mandatory": true,
+              "verification_required": true
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "number": 3,
+      "title": "Monitor conveying",
+      "hazards": [
+        {
+          "description": "Choked leg, belt misalignment, heat",
+          "initial": {
+            "likelihood": 5,
+            "severity": 5
+          },
+          "residual": {
+            "likelihood": 2,
+            "severity": 5
+          },
+          "controls": [
+            {
+              "type": "administrative",
+              "description": "Stop immediately on alarms, abnormal speed, heat or material backup",
+              "mandatory": true,
+              "verification_required": true
+            },
+            {
+              "type": "administrative",
+              "description": "No repeated jogging to clear choked leg",
+              "mandatory": true,
+              "verification_required": true
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "number": 4,
+      "title": "Stop and isolate",
+      "hazards": [
+        {
+          "description": "Stored grain, belt movement",
+          "initial": {
+            "likelihood": 5,
+            "severity": 5
+          },
+          "residual": {
+            "likelihood": 2,
+            "severity": 5
+          },
+          "controls": [
+            {
+              "type": "administrative",
+              "description": "Stop feed and follow shutdown",
+              "mandatory": true,
+              "verification_required": true
+            },
+            {
+              "type": "administrative",
+              "description": "Lock out, verify and isolate grain before any access",
+              "mandatory": true,
+              "verification_required": true
+            },
+            {
+              "type": "administrative",
+              "description": "Do not open suspect fire area",
+              "mandatory": true,
+              "verification_required": true
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

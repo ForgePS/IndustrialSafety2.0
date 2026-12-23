@@ -888,7 +888,7 @@ const buildPlan = ({ source, target, mapping, runId, operator, today }) => {
   /**
    * Records a 1.0 row as copied to `targetId` (an id, or SQL that yields one). `untimed`: verify doesn't go by the row's
    * updated_at, which 1.0 moves for things that aren't a change to the record (a scan moves its QR's). When another 1.0
-   * row already became that 2.0 record (two carriers of one name, two notes for one week), this one is linked as merged.
+   * row already became that 2.0 record (two carriers or label sizes of one name, two notes for one week), this one is linked as merged.
    */
   const link = (sourceTable, row, plainTable, targetId, { untimed = false } = {}) => {
     const place = `${sourceTable}|${plainTable}|${targetId}`
@@ -7785,6 +7785,8 @@ const TARGET_TABLES = {
   forge_dot_records: 'public.forge_dot_records',
   forge_fleet_dvirs: 'public.forge_fleet_dvirs',
   'forge_sanitation_zones.merged': 'public.forge_sanitation_zones',
+  'forge_label_media_profiles.merged': 'public.forge_label_media_profiles',
+  'forge_printers.merged': 'public.forge_printers',
   // A sanitation profile is the location's (it has no id of its own).
   forge_sanitation_profiles: ['public.forge_sanitation_profiles', 'location_id'],
   ...Object.fromEntries(['zones', 'areas', 'templates', 'inspections', 'dust', 'findings', 'chemicals', 'schedules', 'tasks', 'verifications', 'spills', 'pest_devices', 'pest_checks', 'samples', 'air_requests', 'concerns'].map(table => [`forge_sanitation_${table}`, `public.forge_sanitation_${table}`])),

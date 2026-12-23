@@ -1,0 +1,262 @@
+{
+  "code": "JSA-017",
+  "title": "Flat Storage Operations",
+  "category": "rice-storage",
+  "description": "Primary hazards: Engulfment, mobile equipment.",
+  "source_reference": "Forge_Rice_JSA_Manual.docx (FIS-RICE-JSA-MAN-001, Rev 00, prepared 17 December 2026), JSA-017; Forge_Rice_JSA_Master_Register.xlsx",
+  "authorized_personnel": "Loader and grain storage crew",
+  "training_requirements": [
+    "Loader and grain storage crew",
+    "New assignment and annual grain handling training per 1910.272(e), plus task-specific qualifications and retraining when conditions change. Communicate hazards to contractors. Assess OSHA/state/federal applicability, pesticide label and licensing, boiler/rail requirements, and local fire code."
+  ],
+  "emergency_procedures": "Stop all grain/material movement and isolate. Initiate prearranged rescue; summon EMS/rescue. Observer/attendant must not make unauthorized entry. No improvised extraction.",
+  "stop_work_criteria": [
+    "Grain movement, unstable/bridged grain, missing permit or rescue readiness, isolation failure, monitoring alarm, communication loss or unsafe access."
+  ],
+  "site_validation_requirements": [
+    "Storage geometry, loader routes, pile stability",
+    "Verify actual SOP, equipment and risk scores",
+    "Record equipment/location",
+    "Maximum draft risk: initial 25 (Critical) / residual 10 (High). HOLD: reduce and reassess before work."
+  ],
+  "ppe": [
+    {
+      "type": "safety_glasses",
+      "requirement": "Safety glasses",
+      "mandatory": true
+    },
+    {
+      "type": "safety_footwear",
+      "requirement": "Safety-toe footwear",
+      "mandatory": true
+    },
+    {
+      "type": "high_visibility_vest",
+      "requirement": "High-visibility apparel",
+      "mandatory": true
+    },
+    {
+      "type": "hard_hat",
+      "requirement": "Hard hat",
+      "mandatory": true
+    },
+    {
+      "type": "full_body_harness",
+      "requirement": "Fall/retrieval harness",
+      "mandatory": false,
+      "conditional": "Applicable fall/retrieval equipment (verify system and rescue)"
+    },
+    {
+      "type": "lifeline_lanyard",
+      "requirement": "Fall/retrieval lifeline or lanyard",
+      "mandatory": false,
+      "conditional": "Applicable fall/retrieval equipment (verify system and rescue)"
+    },
+    {
+      "type": "hearing_protection",
+      "requirement": "Hearing protection",
+      "mandatory": false,
+      "conditional": "As determined by exposure assessment/program"
+    },
+    {
+      "type": "dust_respirator",
+      "requirement": "Respiratory protection",
+      "mandatory": false,
+      "conditional": "As determined by exposure assessment/program"
+    }
+  ],
+  "permits": [
+    {
+      "type": "other",
+      "required": true,
+      "verification": "Entry assessment under 272(h). Permit / authorization per source manual: \"Entry assessment under 272(h); LOTO for reclamation equipment\""
+    },
+    {
+      "type": "lockout_tagout",
+      "required": false,
+      "conditional": "LOTO for reclamation equipment",
+      "verification": "Permit / authorization per source manual: \"Entry assessment under 272(h); LOTO for reclamation equipment\""
+    }
+  ],
+  "permits_note": "Source manual: Entry assessment under 272(h); LOTO for reclamation equipment",
+  "regulatory_references": [
+    {
+      "authority": "OSHA",
+      "standard_number": "29 CFR 1910.272",
+      "facility_scope": "grain_handling",
+      "applicability": "1910.272(a)–(n) applies to rice mills; (o)–(q) apply only to grain elevators. Determine whether receiving/storage operations separately qualify as an elevator.",
+      "source_url": "https://www.osha.gov/laws-regs/regulations/standardnumber/1910/1910.272"
+    },
+    {
+      "authority": "OSHA",
+      "standard_number": "29 CFR 1910.178",
+      "facility_scope": "verify",
+      "applicability": "Verify exact paragraphs and current applicability during site validation.",
+      "source_url": "https://www.osha.gov/laws-regs/regulations/standardnumber/1910/1910.178"
+    },
+    {
+      "authority": "OSHA",
+      "standard_number": "29 CFR 1910.147",
+      "facility_scope": "all",
+      "applicability": "Verify exact paragraphs and current applicability during site validation.",
+      "source_url": "https://www.osha.gov/laws-regs/regulations/standardnumber/1910/1910.147"
+    },
+    {
+      "authority": "OSHA",
+      "standard_number": "29 CFR 1910.132",
+      "facility_scope": "all",
+      "applicability": "Verify exact paragraphs and current applicability during site validation."
+    },
+    {
+      "authority": "NFPA",
+      "standard_number": "NFPA 660",
+      "edition": "2025",
+      "applicability": "Consensus standard; adoption by jurisdiction, insurer or contract must be verified.",
+      "facility_scope": "verify"
+    }
+  ],
+  "steps": [
+    {
+      "number": 1,
+      "title": "Assess pile externally",
+      "hazards": [
+        {
+          "description": "Avalanche, hidden voids",
+          "initial": {
+            "likelihood": 5,
+            "severity": 5
+          },
+          "residual": {
+            "likelihood": 2,
+            "severity": 5
+          },
+          "controls": [
+            {
+              "type": "administrative",
+              "description": "Inspect wall buildup and slope",
+              "mandatory": true,
+              "verification_required": true
+            },
+            {
+              "type": "administrative",
+              "description": "Prohibit walking on unstable surfaces",
+              "mandatory": true,
+              "verification_required": true
+            },
+            {
+              "type": "administrative",
+              "description": "Set no-entry zone",
+              "mandatory": true,
+              "verification_required": true
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "number": 2,
+      "title": "Position equipment",
+      "hazards": [
+        {
+          "description": "Pedestrian crush, dust obscuration",
+          "initial": {
+            "likelihood": 4,
+            "severity": 5
+          },
+          "residual": {
+            "likelihood": 2,
+            "severity": 5
+          },
+          "controls": [
+            {
+              "type": "engineering",
+              "description": "Separate loader and pedestrians using barriers",
+              "mandatory": true,
+              "verification_required": true
+            },
+            {
+              "type": "administrative",
+              "description": "Require suitable vehicle and clear visibility",
+              "mandatory": true,
+              "verification_required": true
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "number": 3,
+      "title": "Reclaim grain",
+      "hazards": [
+        {
+          "description": "Collapse, equipment entrapment",
+          "initial": {
+            "likelihood": 5,
+            "severity": 5
+          },
+          "residual": {
+            "likelihood": 2,
+            "severity": 5
+          },
+          "controls": [
+            {
+              "type": "engineering",
+              "description": "Use engineered unloading method",
+              "mandatory": true,
+              "verification_required": true
+            },
+            {
+              "type": "administrative",
+              "description": "Shut down/isolate systems before worker exposure",
+              "mandatory": true,
+              "verification_required": true
+            },
+            {
+              "type": "administrative",
+              "description": "Apply applicable flat-storage entry protections",
+              "mandatory": true,
+              "verification_required": true
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "number": 4,
+      "title": "Finish and clean",
+      "hazards": [
+        {
+          "description": "Residual unstable grain, tracks",
+          "initial": {
+            "likelihood": 4,
+            "severity": 5
+          },
+          "residual": {
+            "likelihood": 2,
+            "severity": 5
+          },
+          "controls": [
+            {
+              "type": "administrative",
+              "description": "Park equipment safely",
+              "mandatory": true,
+              "verification_required": true
+            },
+            {
+              "type": "administrative",
+              "description": "Assess remaining pile",
+              "mandatory": true,
+              "verification_required": true
+            },
+            {
+              "type": "administrative",
+              "description": "Clean only stable, isolated areas with approved methods",
+              "mandatory": true,
+              "verification_required": true
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

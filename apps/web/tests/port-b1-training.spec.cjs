@@ -217,3 +217,49 @@ test('a long assignment list shows 100 rows and grows on request', async ({ page
     await rest(`/rest/v1/forge_personnel?employee_number=like.B1BULK-${RUN}-*`, { method: 'DELETE' }).catch(() => {})
   }
 })
+
+test('completions load 100 at a time, and search covers the ones not loaded', async ({ page }) => {
+  const bulk = await post('forge_training_courses', { organization_id: ORG, title: `B1 Records ${RUN}`, validity_months: 12, created_by: ADMIN, updated_by: ADMIN })
+  const errors = []
+
+  page.on('pageerror', error => errors.push(String(error)))
+
+  try {
+    await rest('/rest/v1/forge_training_completions', {
+      method: 'POST',
+      body: Array.from({ length: 105 }, (_, index) => ({
+        organization_id: ORG, course_id: bulk.id, personnel_id: seeded.person.id, completed_at: new Date(Date.now() - (index + 1) * 60_000).toISOString(),
+        result: 'passed', approval_status: 'approved', source: 'manual', created_by: ADMIN
+      }))
+    })
+
+    await login(page, 'admin@forge2.local')
+    await open(page, '/training')
+
+    const rows = page.locator('[data-completion-row]')
+    const mine = page.locator(`[data-completion-row$="B1 Records ${RUN}"]`)
+    const more = page.getByTestId('completions-show-more')
+    const search = page.getByPlaceholder('Search courses and completions...')
+
+    await expect(rows).toHaveCount(100)
+    await expect(rows.first().locator('time')).not.toBeEmpty()
+
+    await search.fill(`b1 records ${RUN}`)
+    await expect(more).toContainText('Showing 100 of 105')
+    await more.getByRole('button', { name: 'Show 5 more' }).click()
+    await expect(mine).toHaveCount(105)
+    await expect(more).toHaveCount(0)
+
+    await search.fill('no such completion')
+    await expect(rows).toHaveCount(0)
+    await expect(page.getByText('No completions match the search.')).toBeVisible()
+
+    // Clearing the box brings back the first rows.
+    await search.fill('')
+    await expect(rows).toHaveCount(100)
+    expect(errors).toEqual([])
+  } finally {
+    await rest(`/rest/v1/forge_training_completions?course_id=eq.${bulk.id}`, { method: 'DELETE' }).catch(() => {})
+    await rest(`/rest/v1/forge_training_courses?id=eq.${bulk.id}`, { method: 'DELETE' }).catch(() => {})
+  }
+})
