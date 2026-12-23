@@ -1,7 +1,7 @@
 import { createServiceRoleClient } from '@repo/supabase/server'
 
 import type { EffectivePermission } from '@/lib/forgeEffectiveAccess'
-import { assetWithinScope, getScopedAssets } from '@/lib/forgeAssets'
+import { assetScopeFilter, assetWithinScope, getScopedAssets } from '@/lib/forgeAssets'
 import { fetchAllRows } from '@/lib/forgeFetchAll'
 import { byColumns, fetchInChunks, selectInChunks } from '@/lib/forgeInChunks'
 import { lockHolderFromKey, lockHolderKey, searchTermForIlike, type LockoutSearch } from '@/lib/forgeLotoList'
@@ -83,6 +83,57 @@ export const getScopedLotoProcedures = async ({
     'Unable to load LOTO procedures',
     byColumns('-updated_at', 'id')
   )
+}
+
+/** Lockouts still on the equipment. */
+const OPEN_LOCKOUT_STATUSES = ['in_progress', 'verified']
+
+/**
+ * The home dashboard's LOTO counts, counted in the database without loading the procedures: approved ones past their
+ * review date (the rule of lotoReviewOverdue), ones in review, and open lockouts. Same record scope as
+ * getScopedLotoProcedures and getScopedLockouts: that of the equipment, retired equipment included.
+ */
+export const getLotoDashboardCounts = async ({
+  organizationId,
+  userId,
+  permission,
+  today
+}: {
+  organizationId: string
+  userId: string
+  permission: EffectivePermission
+  today: string
+}) => {
+  const inScope = await assetScopeFilter({ organizationId, userId, permission, prefix: 'forge_assets.' })
+
+  if (!inScope) return { pastReview: 0, inReview: 0, openLockouts: 0 }
+
+  const supabase = createServiceRoleClient() as any
+
+  const count = async (table: string, filter: (query: any) => any) => {
+    const { count: total, error } = await filter(
+      inScope(
+        supabase
+          .from(table)
+          .select('id, forge_assets!inner(id)', { count: 'exact', head: true })
+          .eq('organization_id', organizationId)
+          .eq('forge_assets.organization_id', organizationId)
+      )
+    )
+
+    // A count request has no body, so some failures come back with no error, only without a count.
+    if (error || typeof total !== 'number') throw new Error(`Unable to count ${table}: ${error?.message || 'no count returned'}`)
+
+    return total
+  }
+
+  const [pastReview, inReview, openLockouts] = await Promise.all([
+    count('forge_loto_procedures', query => query.eq('status', 'approved').lt('next_review_date', today)),
+    count('forge_loto_procedures', query => query.eq('status', 'review')),
+    count('forge_loto_applications', query => query.in('status', OPEN_LOCKOUT_STATUSES))
+  ])
+
+  return { pastReview, inReview, openLockouts }
 }
 
 export const getLotoProcedureDetail = async ({
@@ -398,7 +449,7 @@ export const getScopedLockouts = async ({
     return rows.slice(0, 200)
   }
 
-  return fetchInChunks(assetIds, chunk => ordered(build(chunk).in('status', ['in_progress', 'verified'])), 'Unable to load lockouts', newest)
+  return fetchInChunks(assetIds, chunk => ordered(build(chunk).in('status', OPEN_LOCKOUT_STATUSES)), 'Unable to load lockouts', newest)
 }
 
 /** Choices for the lockout search: lock holders, equipment and procedures that have had lockouts in scope. */
