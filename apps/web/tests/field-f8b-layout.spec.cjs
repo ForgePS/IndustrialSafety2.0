@@ -120,7 +120,11 @@ for (const size of Object.keys(SIZES)) {
       while (queue.length) {
         const address = queue.shift()
 
-        found[address] = await look(page, address, size).catch(error => ['did not open: ' + error.message.split('\n')[0]])
+        const problems = await look(page, address, size).catch(error => ['did not open: ' + error.message.split('\n')[0]])
+
+        // A link that saves a file has no page to check.
+        if (problems.some(problem => problem.includes('Download is starting'))) continue
+        found[address] = problems
 
         for (const link of await recordLinks(page).catch(() => [])) {
           const kind = link.replace(ID, '*')

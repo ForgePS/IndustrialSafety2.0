@@ -95,6 +95,84 @@ A module must not skip directly from FUNCTIONAL to PRODUCTION READY.
 
 ---
 
+## Field/mobile validation (F8b)
+
+Field slice F8b opened every module at a phone size (390 × 844) and a tablet size (820 × 1180) and ran the modules' own browser tests at both. **It was done in a desktop browser (Chromium) set to those sizes, on a local copy with test data, not on real phones or tablets.** Touch, cameras, iPhone Safari, slow networks and push delivery still need a check on real devices.
+
+**No module is marked VALIDATED.** The gate above also asks for migration. The docs record no module's 1.0 copy as run and checked in production yet, and 14 of the modules below have no copy at all. What this pass covers is the field/mobile part, and the smoke and regression tests listed.
+
+- **Pages** is how many of the module's pages were opened at each size as an administrator: every page without a record in its address, plus one of each kind of record it links to. All 404 pages (with the Field app's own 41) open without an error, don't scroll sideways, and have no button, link or field out of reach. A record page whose list was empty was not opened. The Forge staff console and the print pages were left out.
+- **Phone** and **Tablet** are the module's browser tests that passed at that size. They include permission, scope and company-separation checks where the module has them.
+- **Field app** says whether the module also has phone-first screens at `/field`. Those have their own tests (F1 to F8a and push).
+
+| Module | Pages | Phone | Tablet | Field app | Still missing for VALIDATED |
+| --- | --- | --- | --- | --- | --- |
+| Industrial Core | 7 | 4 of 4 | 4 of 4 | Home, My Work, Me | Production check |
+| Analytics | 2 | 6 of 6 | 6 of 6 | No | Production check |
+| Personnel | 5 | 6 of 6 | 6 of 6 | No | 1.0 copy run and checked in production |
+| Training | 19 | 15 of 15 | 15 of 15 | Yes | 1.0 copy run and checked in production |
+| JSAs | 17 | 27 of 27 | 27 of 27 | Yes | 1.0 copy run and checked in production |
+| Observations | 3 | 8 of 8 | 8 of 8 | Report | 1.0 copy run and checked in production |
+| Risk Register | 4 | 6 of 7 | 7 of 7 | No | 1.0 copy run and checked in production; company switch on a phone |
+| Incidents | 3 | 14 of 15 | 15 of 15 | Report | 1.0 copy run and checked in production; company switch on a phone |
+| OSHA Recordkeeping | 5 | 3 of 3 | 3 of 3 | No | 1.0 copy run and checked in production |
+| Inspections | 4 | 2 of 2 | 2 of 2 | Yes | 1.0 copy run and checked in production |
+| Workers' Compensation | 8 | 14 of 14 | 14 of 14 | No | 1.0 copy run and checked in production |
+| Forms | 7 | 25 of 25 | 25 of 25 | Yes | 1.0 copy run and checked in production |
+| Scan | in Field | 12 of 13 | 12 of 13 | Yes | 1.0 copy run and checked in production; one outdated test |
+| Corrective Actions | 4 | 5 of 7 | 7 of 7 | Yes | 1.0 copy run and checked in production; company switch on a phone |
+| DOT Compliance | 9 | 7 of 7 | 7 of 7 | No | 1.0 copy run and checked in production |
+| Contractor Safety | 4 | 4 of 4 | 4 of 4 | No | 1.0 copy (none yet) |
+| Process Safety | 4 | 5 of 5 | 5 of 5 | No | 1.0 copy (none yet) |
+| Environmental Safety | 9 | 4 of 4 | 4 of 4 | No | 1.0 copy (none yet) |
+| Assets & Equipment | 7 | 5 of 5 | 5 of 5 | Equipment | 1.0 copy run and checked in production |
+| Fleet | 13 | 20 of 20 | 20 of 20 | Vehicle inspections | 1.0 copy run and checked in production |
+| Forklifts | 8 | 15 of 15 | 15 of 15 | Yes | 1.0 copy (none yet) |
+| Cranes & Rigging | 12 | 33 of 33 | 33 of 33 | Yes | 1.0 copy (none yet) |
+| Machine Safety | 7 | 7 of 7 | 7 of 7 | Yes | 1.0 copy (none yet) |
+| Lockout / Tagout | 7 | 11 of 11 | 11 of 11 | Yes | 1.0 copy run and checked in production |
+| Permits (confined space, hot work, heights, electrical) | 12 | 11 of 11 | 11 of 11 | Yes | 1.0 copy (none yet) |
+| Chemical Safety | 8 | 9 of 9 | 9 of 9 | SDS | 1.0 copy (none yet) |
+| Warehouse Safety | 9 | 15 of 15 | 15 of 15 | Yes | 1.0 copy (none yet) |
+| Manufacturing Safety | 4 | 8 of 8 | 8 of 8 | Yes | 1.0 copy (none yet) |
+| Emergency Response | 6 | 4 of 4 | 4 of 4 | Yes | 1.0 copy (none yet) |
+| Tasks | 3 | 0 of 1 | 1 of 1 | No | 1.0 copy (none yet); company switch on a phone |
+| Messaging | 9 | 13 of 13 | 13 of 13 | Yes | 1.0 copy (none yet) |
+| Document Control | 7 | 8 of 8 | 8 of 8 | No | 1.0 copy (none yet) |
+| QR Links | 4 | 5 of 5 | 5 of 5 | No | 1.0 copy run and checked in production |
+| Reporting | 7 | 3 of 3 | 3 of 3 | No | Production check |
+| Import Center | 3 | 13 of 13 | 13 of 13 | No | Production check |
+| Safety Supplies | 34 | 25 of 25 | 25 of 25 | Request, issue | 1.0 copy run and checked in production |
+| Disciplinary Actions | in Personnel | 2 of 2 | 2 of 2 | No | 1.0 copy run and checked in production |
+| Labels & Printing | 9 | 12 of 12 | 12 of 12 | No | 1.0 copy run and checked in production |
+| Calendar | 4 | 8 of 8 | 8 of 8 | No | 1.0 copy run and checked in production |
+| Executive Walkthrough | 2 | 7 of 7 | 7 of 7 | No | Production check |
+| Grain Facilities Sanitation | 32 | 23 of 23 | 23 of 23 | Yes | 1.0 copy run and checked in production |
+| Food Safety | 19 | 6 of 6 | 6 of 6 | No | Production check |
+| Help Desk | 13 | 4 of 9 | 9 of 9 | No | Production check; staff console tests on a phone |
+| Forge AI | 10 | 12 of 12 | 12 of 12 | No | Production check |
+
+Together: 446 of 457 tests at phone size and 456 of 457 at tablet size. What didn't pass:
+
+- **Company switch on a phone:** Corrective Actions, Tasks, Risk Register and Incidents each have tests that switch company in the header. They pass at tablet size. On a phone the full site has no company switcher (first item below).
+- **Scan, one test at both sizes:** it expects a signed-in person to land on `/inspections/…`. People with Field access now land on the Field inspection, which the Field tests cover.
+- **Help Desk on a phone:** the Forge staff console shows cards instead of a table there, and the test looks for table rows; four later tests wait on it.
+
+Fixed in this pass: sideways scrolling or cut-off controls on the lockouts, stop-work, JSA templates, forklift operators, corrective action reports, manufacturing settings and training quality pages; a see-through tab bar in the Field app; and photo uploads in manufacturing, warehouse, scan and sanitation, which failed when the site runs under `/v2`.
+
+**Larger problems, not fixed here:**
+
+1. On a phone the full site neither shows which company is open nor lets you change it. The Field app does, on Me.
+2. The full site's lists are wide tables. On a phone they scroll sideways inside their card, so most columns are out of sight. The Field app has phone-first lists for the modules marked above.
+3. On a phone the header's search box shrinks to about the size of its icon.
+4. The JSA record page asks for equipment by its internal ID instead of a list to choose from.
+5. In the Field app's alerts, the All and Unread links leave the Field app for the full site.
+6. The local seed's Employee role has no Food Safety permissions, so that module's employee tests fail on a fresh seed until `food_safety.view` and `food_safety.record` are granted.
+
+To run the page check again, from `apps/web` against a production build: `SMOKE_BASE_URL=http://localhost:3000 npx playwright test tests/field-f8b-layout.spec.cjs --reporter=line --workers=4`. A new page is picked up without being added to it.
+
+---
+
 ## Known 2.0 additions beyond strict 1.0 parity
 
 These are product requirements that should be delivered after or alongside parity, but they are not substitutes for missing 1.0 functions:
@@ -132,7 +210,7 @@ These are product requirements that should be delivered after or alongside parit
 - Email/SMS dispatch
 - Calendar/reminders
 - QR/scan services
-- Field app (phone-first screens at `/field`): plan in docs/PORT_FIELD_APP_PLAN.md; F1 (frame, Home, My Work, Scan, Report, Me, `field.access`) built, docs/PORT_F1_FIELD_SHELL.md; F2 (scan pages in the Field app, flashlight and camera picker, equipment list and page with out of service / return to service, location overview) built, docs/PORT_F2_FIELD_SCAN.md; F3 (inspections hub and runner with photos, signature and findings to CAPAs; guided incident / near miss / security / hazard / observation reports with photos and drafts; my corrective actions with updates, photos and completion) built, docs/PORT_F3_FIELD_INSPECT_REPORT.md; F4 (LOTO, JSAs, permits: procedures step by step, lockouts, drawn sign-offs, stop-work, gas tests, entry log, permit QR) built, docs/PORT_F4_FIELD_SAFETY.md; F5 (forms: library, assigned, fill with drafts kept on the phone, submit; training: my assignments and the course player) built, docs/PORT_F5_FIELD_FORMS_TRAINING.md; F6 (emergency with plant emergency numbers, messages, SDS, fleet DVIR, forklift checks, safety supplies, sanitation, My records) built, docs/PORT_F6_FIELD_OPS.md; F7a (works without a connection: service worker and update banner, saved copies of forms, inspections, emergency, SDS and LOTO to read, and a queue that sends forms, inspections, hazard and observation reports and photos once each when back online; the rest says it needs a connection) built, docs/PORT_F7_FIELD_OFFLINE.md; F8a (crane shift inspections and rigging, machine pre-use inspections, dock and rack checks, production line startup checks and safety stops) built, docs/PORT_F8A_FIELD_MODULES.md; F7b (DVIR, forklift checks, supply requests and equipment problem reports offline) to come; F8b web push (emergency alerts, new work, messages and other alerts on the phone, off until the server has a key pair) built, docs/PORT_F8B_FIELD_PUSH.md; the F8b validation pass to come
+- Field app (phone-first screens at `/field`): plan in docs/PORT_FIELD_APP_PLAN.md; F1 (frame, Home, My Work, Scan, Report, Me, `field.access`) built, docs/PORT_F1_FIELD_SHELL.md; F2 (scan pages in the Field app, flashlight and camera picker, equipment list and page with out of service / return to service, location overview) built, docs/PORT_F2_FIELD_SCAN.md; F3 (inspections hub and runner with photos, signature and findings to CAPAs; guided incident / near miss / security / hazard / observation reports with photos and drafts; my corrective actions with updates, photos and completion) built, docs/PORT_F3_FIELD_INSPECT_REPORT.md; F4 (LOTO, JSAs, permits: procedures step by step, lockouts, drawn sign-offs, stop-work, gas tests, entry log, permit QR) built, docs/PORT_F4_FIELD_SAFETY.md; F5 (forms: library, assigned, fill with drafts kept on the phone, submit; training: my assignments and the course player) built, docs/PORT_F5_FIELD_FORMS_TRAINING.md; F6 (emergency with plant emergency numbers, messages, SDS, fleet DVIR, forklift checks, safety supplies, sanitation, My records) built, docs/PORT_F6_FIELD_OPS.md; F7a (works without a connection: service worker and update banner, saved copies of forms, inspections, emergency, SDS and LOTO to read, and a queue that sends forms, inspections, hazard and observation reports and photos once each when back online; the rest says it needs a connection) built, docs/PORT_F7_FIELD_OFFLINE.md; F8a (crane shift inspections and rigging, machine pre-use inspections, dock and rack checks, production line startup checks and safety stops) built, docs/PORT_F8A_FIELD_MODULES.md; F7b (DVIR, forklift checks, supply requests and equipment problem reports offline) to come; F8b web push (emergency alerts, new work, messages and other alerts on the phone, off until the server has a key pair) built, docs/PORT_F8B_FIELD_PUSH.md; the F8b validation pass done in a desktop browser at phone and tablet sizes, results under "Field/mobile validation (F8b)" above
 - Document control
 - Training/qualification checks
 - Reporting/analytics
