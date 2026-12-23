@@ -122,6 +122,18 @@ The database, scheduled-job and browser tests need the local database; the last 
 
 Not tested: live AWS, email or ClamAV; a real database outage during the job; the header icon's effect on search (checked by hand at nine widths from 360 to 1280, with no saved test); and the preferences page for someone with several employee records, no valid number or an inactive record.
 
+## Conversations from 1.0 (slice 42)
+
+`DATA_MIGRATION_1X.md` says what is copied, along with 1.0's text consents. `20270405100000_s42_messaging_1x_copy.sql` adds:
+
+- `forge_msg_messages.legacy_sender_name`: who wrote a message, when they have no login.
+- `forge_msg_attachments.storage_bucket`: a copied file is opened where 1.0 stored it, after the same membership check.
+- Longer stored messages and more links than 2.0 sends. `forge_msg_send` keeps the limits of 8,000 characters and 5 links.
+- A direct conversation can't be written to when the other person isn't in it.
+- Message numbers below 1, for 1.0 history that goes before a conversation started in 2.0.
+
+Tests: `port-s42-messaging-copy-db.cjs`, `port-s42-messaging-copy.spec.cjs` (3), and the copy itself in `scripts/legacy-migration/legacy-migration-db.cjs`.
+
 ## Remaining
 
 **From 1.0**
@@ -129,7 +141,6 @@ Not tested: live AWS, email or ClamAV; a real database outage during the job; th
 - **QR self-signup for emergency texts.** A public link would need to prove that the person owns the number, for example with a texted code. Until then, people without an account need a signed paper form.
 - **Carrier delivery receipts**, and receiving STOP replies directly (AWS events).
 - Online status and last seen, per-company sender settings, and AWS role credentials.
-- 1.0's existing conversations and consents aren't migrated. **1.0 consents must not be copied without checking for later revocations and STOPs, and number changes.**
 
 **Known limits**
 
