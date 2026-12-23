@@ -60,9 +60,10 @@ const MODULES = ['structure', 'users', 'personnel', 'incidents', 'osha', 'correc
 /**
  * Counted apart in reports. Files belong to the incidents module when it's switched, photos (kept inside 1.0's
  * corrective actions and form answers) to corrective_actions and forms, certificates (on training records) and
- * training_people (people 1.0 knows only from training records, added to 2.0 as inactive personnel) to training.
+ * training_people (people 1.0 knows only from training records, added to 2.0 as inactive personnel) and
+ * training_content (versions, sections, questions, materials, folders, groups and their members) to training.
  */
-const COUNTED = [...MODULES, 'files', 'photos', 'certificates', 'training_people', 'text_consents', 'signatures']
+const COUNTED = [...MODULES, 'files', 'photos', 'certificates', 'training_people', 'training_content', 'text_consents', 'signatures']
 
 /** 1.0's document storage, which 2.0 keeps: files are recorded in 2.0 where 1.0 stored them (see storage.ts). */
 const LEGACY_DOCUMENTS_BUCKET = 'forge-1x-documents'
@@ -223,6 +224,7 @@ const loadSource = (db, tenantId) => {
     ...new Set([
       ...incidents.flatMap(row => map.incidentFiles(row).files.map(file => file.documentId)),
       ...training.trainingRecords.flatMap(row => map.trainingCertificates(map.unwrapPayload(row.source_payload)).map(file => file.documentId)),
+      ...training.trainingMaterials.filter(row => !row.archived_at).map(row => row.document_id),
       ...photos.filter(photo => photo.kind === 'document').map(photo => photo.documentId),
       ...disciplinaryActions.flatMap(row => map.disciplineAttachments(row).map(file => file.documentId)),
       ...fleetDrivers.flatMap(row => map.companyDriverFiles(map.unwrapPayload(row.source_payload)).map(file => file.documentId).filter(Boolean)),
@@ -325,14 +327,24 @@ const photoCandidates = row => {
 
 /**
  * Training, when this 1.0 has it: training records (one completed course each), and the LMS's courses, assignments
- * with their assignees, and graded completions.
+ * with their assignees, graded completions, course content (versions, sections, questions, materials) and groups. Quiz
+ * attempts are read for the deleted questions they still need.
  */
 const TRAINING_SOURCE = {
   trainingRecords: 'industrial_training_records',
   trainingCourses: 'industrial_training_sources',
   trainingAssignments: 'industrial_training_assignments',
   trainingAssignees: 'industrial_training_assignment_assignees',
-  trainingCompletions: 'industrial_training_completions'
+  trainingCompletions: 'industrial_training_completions',
+  trainingVersions: 'industrial_training_course_versions',
+  trainingSections: 'industrial_training_course_sections',
+  trainingQuestions: 'industrial_training_questions',
+  trainingAttempts: 'industrial_training_attempts',
+  trainingMaterials: 'industrial_training_materials',
+  trainingFolders: 'industrial_training_source_folders',
+  trainingGroups: 'industrial_training_groups',
+  trainingGroupMembers: 'industrial_training_group_members',
+  trainingCourseGroups: 'industrial_training_source_groups'
 }
 
 const loadTrainingSource = (db, t) =>
@@ -713,6 +725,10 @@ const loadTarget = (db, organizationId) => {
         ` union all select 'TRF:' || transfer_number from forge_supply_transfers where organization_id = ${o}`
     ).map(row => row.key),
     courses: db.rows(`select id, title, course_code from forge_training_courses where organization_id = ${o}`),
+    // Courses with content in 2.0 (kept as it is), and the material folders and active training groups there.
+    coursesWithContent: db.rows(`select distinct course_id from forge_training_course_versions where organization_id = ${o}`).map(row => row.course_id),
+    trainingFolders: db.rows(`select id, course_id, name from forge_training_material_folders where organization_id = ${o}`),
+    trainingGroups: db.rows(`select id, name from forge_training_groups where organization_id = ${o} and is_active`),
     // Equipment: asset numbers 2.0 uses, its next AST- number, and its areas (by location, for 1.0's area names).
     assetNumbers: db.rows(`select asset_number from forge_assets where organization_id = ${o}`).map(row => row.asset_number),
     assetSequence: Number(db.rows(`select next_value from forge_asset_sequences where organization_id = ${o}`)[0]?.next_value || 1),
@@ -800,7 +816,7 @@ const loadTarget = (db, organizationId) => {
     otherIncidents: db.rows(`select i.id from forge_incidents i where i.organization_id = ${o} and i.incident_type = 'other' and i.medical_refusal is null and i.id in (select target_id from forge_legacy_links where organization_id = ${o} and target_table = 'forge_incidents')`).map(row => row.id),
     incidentLocations: db.rows(`select i.id, i.location_id from forge_incidents i where i.organization_id = ${o} and i.id in (select target_id from forge_legacy_links where organization_id = ${o} and target_table = 'forge_incidents')`),
     // 1.0 objects already recorded in 2.0: each storage path is recorded once.
-    legacyPaths: db.rows(`select storage_path from forge_record_evidence where organization_id = ${o} and storage_bucket = 'forge-1x-documents' union all select storage_path from forge_training_completion_files where organization_id = ${o} and storage_bucket = 'forge-1x-documents' union all select storage_path from forge_dot_files where organization_id = ${o} and storage_bucket = 'forge-1x-documents' and company_driver_id is not null`).map(row => row.storage_path)
+    legacyPaths: db.rows(`select storage_path from forge_record_evidence where organization_id = ${o} and storage_bucket = 'forge-1x-documents' union all select storage_path from forge_training_completion_files where organization_id = ${o} and storage_bucket = 'forge-1x-documents' union all select storage_path from forge_dot_files where organization_id = ${o} and storage_bucket = 'forge-1x-documents' and company_driver_id is not null union all select storage_path from forge_training_materials where organization_id = ${o} and storage_bucket = 'forge-1x-documents'`).map(row => row.storage_path)
   }
 }
 
@@ -2623,6 +2639,317 @@ const buildPlan = ({ source, target, mapping, runId, operator, today }) => {
       kept += 1
       counts.certificates.toCopy += 1
     }
+  }
+
+  // ---- training content (port slice 39a): materials, versions with their sections and questions, and groups --------
+  const content = counts.training_content
+  const byCourse = rows => {
+    const lists = new Map()
+
+    for (const row of rows) if (row.source_id) lists.set(row.source_id, [...(lists.get(row.source_id) || []), row])
+
+    return courseId => lists.get(courseId) || []
+  }
+  const foldersOf = new Map(target.trainingFolders.map(row => [`${row.course_id}|${map.nameKey(row.name)}`, row.id]))
+  const folderTarget = new Map()
+
+  for (const row of source.trainingFolders) {
+    if (row.archived_at) continue
+    content.source += 1
+    const done = existing('industrial_training_source_folders', row.id, 'forge_training_material_folders')
+    const courseId = sourceCourse.get(row.source_id)
+
+    if (done) {
+      folderTarget.set(row.id, done)
+      content.copied += 1
+      continue
+    }
+
+    if (!courseId) {
+      problem('training_content', 'industrial_training_source_folders', row.id, `Folder "${row.name}" not copied: its course is gone in 1.0.`)
+      content.skipped += 1
+      continue
+    }
+
+    const name = map.cleanName(row.name).slice(0, 200) || 'Folder'
+    const key = `${courseId}|${map.nameKey(name)}`
+    let id = foldersOf.get(key)
+
+    if (!id) {
+      id = crypto.randomUUID()
+      sql.push(insert('public.forge_training_material_folders', { id, organization_id: org, course_id: courseId, name, sort_order: Number(row.sort_order) || 0, created_at: row.created_at }))
+      foldersOf.set(key, id)
+    }
+
+    folderTarget.set(row.id, id)
+    link('industrial_training_source_folders', row, 'forge_training_material_folders', id)
+    content.toCopy += 1
+  }
+
+  // 1.0's library also holds materials of no course; 2.0's belong to one. A material an assignment pins goes with that
+  // course, and the rest go on one archived course that only holds files.
+  const LIBRARY_COURSE = 'Training library (Forge 1.0)'
+  const pinnedCourse = new Map(source.trainingAssignments.filter(row => row.material_id && row.source_id).map(row => [row.material_id, row.source_id]))
+  let libraryCourse = existing('training_course_name', '1.0 material library', 'forge_training_courses')
+  const materialTarget = new Map()
+
+  for (const row of source.trainingMaterials) {
+    if (row.archived_at) continue
+    content.source += 1
+    const done = existing('industrial_training_materials', row.id, 'forge_training_materials')
+
+    if (done) {
+      materialTarget.set(row.id, done)
+      content.copied += 1
+      continue
+    }
+
+    const document = documents.get(row.document_id)
+    const contentType = (map.text(document?.mime_type) || map.text(row.mime_type)).toLowerCase()
+    const why =
+      documentProblem(document, map.MAX_TRAINING_MATERIAL_BYTES) ||
+      (map.text(document.source).toUpperCase() !== 'INDUSTRIAL_TRAINING'
+        ? "it isn't a training material upload in 1.0"
+        : !map.TRAINING_MATERIAL_TYPES.includes(contentType)
+          ? `2.0 doesn't keep "${contentType}" files as training materials`
+          : legacyPaths.has(document.object_key)
+            ? 'that 1.0 file is already recorded on another 2.0 record'
+            : null)
+
+    if (why) {
+      problem('training_content', 'industrial_training_materials', row.id, `Material "${row.title}" not copied: ${why}.`)
+      content.skipped += 1
+      continue
+    }
+
+    let courseId = sourceCourse.get(row.source_id) || sourceCourse.get(pinnedCourse.get(row.id))
+
+    if (!courseId) {
+      if (!libraryCourse) {
+        libraryCourse = crypto.randomUUID()
+        sql.push(insert('public.forge_training_courses', { id: libraryCourse, organization_id: org, title: LIBRARY_COURSE, description: "Holds the training materials that weren't on a course in Forge 1.0.", is_active: false, custom_data: { source_system: 'forge_1x', holds: 'materials without a course' } }))
+        link('training_course_name', { id: '1.0 material library', updated_at: null }, 'forge_training_courses', libraryCourse)
+      }
+      courseId = libraryCourse
+      problem('training_content', 'industrial_training_materials', row.id, `Material "${row.title}" is on no course in 1.0; it is in the archived course "${LIBRARY_COURSE}".`)
+    }
+
+    const id = crypto.randomUUID()
+    const uploader = row.created_by_user_id ? userTarget.get(String(row.created_by_user_id)) : null
+
+    sql.push(
+      insert('public.forge_training_materials', {
+        id,
+        organization_id: org,
+        course_id: courseId,
+        folder_id: courseId === sourceCourse.get(row.source_id) ? folderTarget.get(row.folder_id) || null : null,
+        title: map.cleanName(row.title) || 'Material',
+        description: map.text(row.description) || null,
+        topic: map.trainingTopic(row.category),
+        file_name: map.evidenceFileName(row.original_filename || document.original_filename),
+        storage_bucket: LEGACY_DOCUMENTS_BUCKET,
+        storage_path: document.object_key,
+        content_type: contentType,
+        size_bytes: Number(document.file_size_bytes),
+        uploaded_by: uploader ? raw(uploader) : null,
+        uploaded_at: row.created_at
+      })
+    )
+    legacyPaths.add(document.object_key)
+    materialTarget.set(row.id, id)
+    link('industrial_training_materials', row, 'forge_training_materials', id)
+    content.toCopy += 1
+  }
+
+  // Questions deleted in 1.0 come along only when a quiz attempt used them, hidden from new quizzes.
+  const answered = new Set(source.trainingAttempts.flatMap(row => (Array.isArray(row.question_ids) ? row.question_ids.map(String) : [])))
+  const versionsOf = byCourse(source.trainingVersions)
+  const questionsOf = byCourse(source.trainingQuestions.filter(row => !row.archived_at || answered.has(String(row.id))))
+  const materialsOf = byCourse(source.trainingMaterials.filter(map.trainingMaterialShown))
+  const assignmentsOf = byCourse(source.trainingAssignments.filter(row => !row.archived_at && map.text(row.status).toUpperCase() === 'ACTIVE'))
+  const sectionsOf = new Map()
+
+  for (const row of source.trainingSections) if (!row.archived_at) sectionsOf.set(row.version_id, [...(sectionsOf.get(row.version_id) || []), row])
+  const sectionOrder = (a, b) => Number(a.sort_order) - Number(b.sort_order)
+  const hasContent = new Set(target.coursesWithContent)
+  const plainFirst = row => (linked.has(`industrial_training_sources|${row.id}|forge_training_courses`) ? 0 : 1)
+
+  for (const course of [...source.trainingCourses].sort((a, b) => plainFirst(a) - plainFirst(b) || newestFirst(a, b))) {
+    const courseId = sourceCourse.get(course.id)
+    const title = map.cleanName(course.title) || 'Training course'
+    const versions = versionsOf(course.id).filter(row => !row.archived_at)
+    const sections = versions.flatMap(version => sectionsOf.get(version.id) || [])
+    const questions = questionsOf(course.id)
+    const rows = [
+      ...versions.map(row => ['industrial_training_course_versions', row, 'forge_training_course_versions']),
+      ...sections.map(row => ['industrial_training_course_sections', row, 'forge_training_sections']),
+      ...questions.map(row => ['industrial_training_questions', row, 'forge_training_questions'])
+    ]
+    // What learners see: the materials 1.0's active assignments pin, else the earliest published one.
+    const here = row => row && materialTarget.has(row.id) && map.trainingMaterialShown(row) && sourceCourse.get(row.source_id || pinnedCourse.get(row.id)) === courseId
+    const pinned = [...new Set(assignmentsOf(course.id).map(row => row.material_id).filter(Boolean))].map(id => source.trainingMaterials.find(row => row.id === id)).filter(here)
+    const shown = pinned.length ? pinned : materialsOf(course.id).filter(here).slice(0, 1)
+
+    content.source += rows.length
+    if (!rows.length && !shown.length) continue
+
+    if (existing('training_course_content', course.id, 'forge_training_course_versions')) {
+      const added = rows.filter(([sourceTable, row, targetTable]) => !existing(sourceTable, row.id, targetTable))
+      const unread = added.filter(([sourceTable, row]) => sourceTable === 'industrial_training_questions' && map.mapTrainingQuestion(row).error)
+
+      content.copied += rows.length - added.length
+      content.skipped += added.length
+      for (const [, row] of unread) problem('training_content', 'industrial_training_questions', row.id, `Question in "${title}" not copied: ${map.mapTrainingQuestion(row).error}.`)
+      if (added.length > unread.length) problem('training_content', 'industrial_training_sources', course.id, `${added.length - unread.length} part(s) were added to "${title}" in 1.0 after its content was copied; add them in 2.0.`)
+      continue
+    }
+
+    if (hasContent.has(courseId)) {
+      if (rows.length) problem('training_content', 'industrial_training_sources', course.id, `Content of "${title}"${course.edition ? ` (edition ${course.edition})` : ''} not copied (${rows.length} part(s)): the 2.0 course already has content, from 2.0 or a newer 1.0 edition.`)
+      content.skipped += rows.length
+      continue
+    }
+
+    hasContent.add(courseId)
+    const read = questions.map((row, index) => ({ row, index, ...map.mapTrainingQuestion(row) }))
+    const usable = read.filter(item => item.question)
+    const quiz = usable.filter(item => item.question.is_active).length
+
+    for (const item of read) {
+      if (item.error) {
+        problem('training_content', 'industrial_training_questions', item.row.id, `Question in "${title}" not copied: ${item.error}.`)
+        content.skipped += 1
+      } else if (item.dropped) problem('training_content', 'industrial_training_questions', item.row.id, `Question in "${title}" has ${item.question.choices.length + item.dropped} answers; 2.0 shows 6, so ${item.dropped} wrong one(s) were left out.`)
+    }
+
+    const assignments = assignmentsOf(course.id).sort(newestFirst)
+    const marks = [...new Set(assignments.map(row => Number(row.passing_percent)))]
+    const plan = map.planTrainingVersions(course, versions, Boolean(quiz || shown.length))
+    const live = plan.find(item => item.status === 'published') || plan.find(item => item.status === 'draft')
+
+    // Nothing for a learner to open or answer: it can't be the published version.
+    if (live.status === 'published' && !quiz && !shown.length && !(live.row && (sectionsOf.get(live.row.id) || []).length)) live.status = plan.some(item => item.status === 'draft') ? 'retired' : 'draft'
+    if (marks.length > 1) problem('training_content', 'industrial_training_sources', course.id, `"${title}" has active 1.0 assignments with different passing marks (${marks.join('%, ')}%); 2.0 has one per course version: ${marks[0]}%, the newest assignment's.`)
+
+    for (const item of plan) {
+      const versionId = crypto.randomUUID()
+      const own = item.row ? [...(sectionsOf.get(item.row.id) || [])].sort(sectionOrder) : []
+      // 1.0 graded by the assignment's passing mark, not the version's.
+      const passing = Number((item.current && marks[0]) || item.row?.passing_percent || 70)
+
+      sql.push(
+        insert('public.forge_training_course_versions', {
+          id: versionId,
+          organization_id: org,
+          course_id: courseId,
+          version_number: item.number,
+          label: item.row ? map.text(item.row.version_label) || null : 'From Forge 1.0',
+          status: 'draft',
+          passing_percent: Math.min(100, Math.max(1, passing)),
+          requires_acknowledgement: item.current,
+          acknowledgement_text: item.current ? map.TRAINING_ACKNOWLEDGEMENT : null,
+          effective_date: item.row?.effective_date || null,
+          created_at: item.row?.created_at || course.created_at
+        })
+      )
+      let order = 0
+
+      // 1.0 let learners go to the quiz without opening the material; without a quiz, it is the course.
+      if (item.current) {
+        for (const material of shown) {
+          sql.push(insert('public.forge_training_sections', { organization_id: org, version_id: versionId, title: map.cleanName(material.title) || 'Training material', material_id: materialTarget.get(material.id), sort_order: order++, is_required: !quiz }))
+        }
+      }
+
+      for (const section of own) {
+        const id = crypto.randomUUID()
+        const { unread } = map.trainingSectionBody(section.content_json)
+
+        sql.push(insert('public.forge_training_sections', { id, organization_id: org, version_id: versionId, ...map.mapTrainingSection(section), sort_order: order++ }))
+        if (unread) problem('training_content', 'industrial_training_course_sections', section.id, `Section "${section.title}" of "${title}" has ${unread} block(s) with no text 1.0's player could show either; check it in 2.0.`)
+        link('industrial_training_course_sections', section, 'forge_training_sections', id)
+        content.toCopy += 1
+      }
+
+      if (item.current) {
+        for (const { row, question, index } of usable) {
+          const id = crypto.randomUUID()
+
+          sql.push(insert('public.forge_training_questions', { id, organization_id: org, version_id: versionId, ...question, choices: raw(`array[${question.choices.map(lit).join(', ')}]::text[]`), sort_order: index }))
+          if (item !== live) continue
+          link('industrial_training_questions', row, 'forge_training_questions', id)
+          content.toCopy += 1
+        }
+      }
+
+      if (item.status !== 'draft') {
+        const publishedAt = item.row ? item.row.published_at : course.published_at || course.created_at
+
+        sql.push(`update public.forge_training_course_versions set status = ${lit(item.status)}, published_at = ${lit(publishedAt || null)} where id = ${lit(versionId)};`)
+      }
+      if (item.row) {
+        link('industrial_training_course_versions', item.row, 'forge_training_course_versions', versionId)
+        content.toCopy += 1
+      }
+      if (item === live) link('training_course_content', { id: course.id, updated_at: null }, 'forge_training_course_versions', versionId)
+    }
+  }
+
+  // Groups with their people. 1.0's groups on a course only label it for filtering. In 2.0 a course on a group is one its
+  // people must keep current, so the labels are noted for the company to decide.
+  const groupByName = new Map(target.trainingGroups.map(row => [map.nameKey(row.name), row.id]))
+  const groupTarget = new Map()
+
+  for (const row of source.trainingGroups) {
+    if (row.archived_at) continue
+    content.source += 1
+    const done = existing('industrial_training_groups', row.id, 'forge_training_groups')
+
+    if (done) {
+      groupTarget.set(row.id, done)
+      content.copied += 1
+      continue
+    }
+
+    const name = map.cleanName(row.name) || 'Training group'
+    let id = groupByName.get(map.nameKey(name))
+
+    if (id) problem('training_content', 'industrial_training_groups', row.id, `Matched to the 2.0 training group "${name}" that already exists; its people are added to it.`)
+    else {
+      id = crypto.randomUUID()
+      sql.push(insert('public.forge_training_groups', { id, organization_id: org, name, description: map.text(row.description) || null, created_at: row.created_at }))
+      groupByName.set(map.nameKey(name), id)
+    }
+
+    groupTarget.set(row.id, id)
+    link('industrial_training_groups', row, 'forge_training_groups', id)
+    const labels = [...new Set(source.trainingCourseGroups.filter(item => item.group_id === row.id).map(item => source.trainingCourses.find(course => course.id === item.source_id && !course.archived_at)).filter(Boolean).map(course => map.cleanName(course.title)))]
+
+    if (labels.length) problem('training_content', 'industrial_training_groups', row.id, `1.0 labels these courses with the group "${name}": ${labels.join(', ')}. 1.0 only filtered by it; to make them required for the group, add them to it in 2.0.`)
+    content.toCopy += 1
+  }
+
+  for (const row of source.trainingGroupMembers) {
+    const groupId = groupTarget.get(row.group_id)
+
+    if (!groupId) continue
+    content.source += 1
+    if (existing('industrial_training_group_members', row.id, 'forge_training_group_members')) {
+      content.copied += 1
+      continue
+    }
+
+    const person = trainee({ personnelId: row.personnel_id, userId: row.user_id, employeeNumber: null })
+
+    if (!person) {
+      problem('training_content', 'industrial_training_group_members', row.id, 'A person in a training group was not copied: they have no 2.0 record.')
+      content.skipped += 1
+      continue
+    }
+
+    sql.push(insert('public.forge_training_group_members', { group_id: groupId, personnel_id: person.id, organization_id: org, added_at: row.created_at }, ' on conflict do nothing'))
+    link('industrial_training_group_members', row, 'forge_training_group_members.merged', groupId)
+    content.toCopy += 1
   }
 
   // ---- disciplinary actions: on the copied person's file, with their write-ups as evidence where 1.0 stored them -----
@@ -7836,6 +8163,16 @@ const TARGET_TABLES = {
   forge_training_assignments: 'public.forge_training_assignments',
   forge_training_completions: 'public.forge_training_completions',
   forge_training_completion_files: 'public.forge_training_completion_files',
+  forge_training_course_versions: 'public.forge_training_course_versions',
+  forge_training_sections: 'public.forge_training_sections',
+  forge_training_questions: 'public.forge_training_questions',
+  forge_training_materials: 'public.forge_training_materials',
+  forge_training_material_folders: 'public.forge_training_material_folders',
+  'forge_training_material_folders.merged': 'public.forge_training_material_folders',
+  forge_training_groups: 'public.forge_training_groups',
+  'forge_training_groups.merged': 'public.forge_training_groups',
+  // A group's member has no id of its own in 2.0: each is linked to the group.
+  'forge_training_group_members.merged': 'public.forge_training_groups',
   forge_assets: 'public.forge_assets',
   forge_qr_codes: 'public.forge_qr_codes',
   forge_sms_consents: 'public.forge_sms_consents',
@@ -7893,8 +8230,13 @@ const TARGET_TABLES = {
 
 const MODULE_OF = { industrial_sites: 'structure', industrial_departments: 'structure', industrial_positions: 'structure', users: 'users', industrial_personnel: 'personnel', industrial_incidents: 'incidents', industrial_osha_cases: 'osha', osha_form300a: 'osha', forge_documents: 'files', industrial_corrective_actions: 'corrective_actions', industrial_form_definitions: 'forms', industrial_form_submissions: 'forms', inline_photos: 'photos', training_course_name: 'training', training_employee_number: 'training_people', industrial_personnel_disciplinary_actions: 'discipline', ...Object.fromEntries(Object.values(SUPPLY_SOURCE).map(table => [table, 'supplies'])), ...Object.fromEntries(Object.values(TRAINING_SOURCE).map(table => [table, 'training'])), ...Object.fromEntries(Object.values(SCAN_SOURCE).map(table => [table, 'scan'])), qr_issue_reports: 'scan', industrial_equipment: 'equipment', industrial_equipment_document_links: 'equipment', ...Object.fromEntries([...Object.values(LOTO_SOURCE), ...LOTO_COUNTED, 'loto_equipment'].map(table => [table, 'loto'])), ...Object.fromEntries(Object.values(SANITATION_SOURCE).map(table => [table, 'sanitation'])), ...Object.fromEntries(Object.values(PRINT_SOURCE).map(table => [table, 'printing'])), ...Object.fromEntries(Object.values(CALENDAR_SOURCE).map(table => [table, 'calendar'])), ...Object.fromEntries(Object.values(WORKERS_COMP_SOURCE).map(table => [table, 'workers_comp'])), industrial_personnel_sms_consents: 'text_consents', industrial_personnel_sms_state: 'text_consents', industrial_inspections: 'inspections', platform_ehs_audit_templates: 'inspections', industrial_observations: 'observations', industrial_jsas: 'jsas', industrial_fleet_vehicles: 'fleet', industrial_fleet_mileage_history: 'fleet', industrial_fleet_engine_hours_history: 'fleet', industrial_fleet_assignment_history: 'fleet', industrial_fleet_maintenance: 'fleet', industrial_fleet_documents: 'fleet', industrial_fleet_drivers: 'fleet', industrial_dot_compliance_records: 'fleet', inline_driver_files: 'fleet' }
 
-/** The module a link counts in: its 1.0 table's, except 1.0's one DOT table, which two modules copy. */
-const moduleOfLink = (sourceTable, targetTable) => (/^forge_dot_(driver_files|records|files\.dqf)/.test(targetTable) ? 'dot' : MODULE_OF[sourceTable])
+/** The module a link counts in: its 1.0 table's, except 1.0's one DOT table, which two modules copy, and course content. */
+const moduleOfLink = (sourceTable, targetTable) =>
+  /^forge_dot_(driver_files|records|files\.dqf)/.test(targetTable)
+    ? 'dot'
+    : /^forge_training_(course_versions|sections|questions|material|group)/.test(targetTable)
+      ? 'training_content'
+      : MODULE_OF[sourceTable]
 
 /**
  * Things only the company can decide, which block switching a module until they're decided (problems marked
@@ -7968,7 +8310,7 @@ const verify = async ({ source, targetDb, organizationId, plan, acceptChanged, e
 
   const current = new Map()
 
-  for (const [table, rows] of [['industrial_sites', source.sites], ['industrial_departments', source.departments], ['industrial_positions', source.positions], ['industrial_personnel', source.personnel], ['industrial_incidents', source.incidents], ['industrial_osha_cases', source.oshaCases], ['users', source.users], ['forge_documents', source.documents], ['industrial_corrective_actions', source.correctiveActions], ['industrial_form_definitions', source.formDefinitions], ['industrial_form_submissions', source.formSubmissions], ...Object.entries(SUPPLY_SOURCE).map(([key, table]) => [table, source[key]]), ...Object.entries(TRAINING_SOURCE).map(([key, table]) => [table, source[key]]), ...Object.entries(EQUIPMENT_SOURCE).map(([key, table]) => [table, source[key]]), [LOTO_SOURCE.lotoProcedures, source.lotoProcedures], ...Object.entries(SCAN_SOURCE).map(([key, table]) => [table, source[key]]), ...Object.entries(SANITATION_SOURCE).map(([key, table]) => [table, source[key]]), ['industrial_inspections', source.inspections], ['platform_ehs_audit_templates', source.ehsTemplates], ['industrial_observations', source.observations], ['industrial_jsas', source.jsas], ['industrial_fleet_vehicles', source.fleetVehicles], ['industrial_fleet_maintenance', source.fleetMaintenance], ['industrial_fleet_documents', source.fleetDocuments], ['industrial_fleet_drivers', source.fleetDrivers], ['industrial_dot_compliance_records', [...source.dvirs, ...source.dotRecords]], ...Object.entries(PRINT_SOURCE).map(([key, table]) => [table, source[key]]), ...Object.entries(CALENDAR_SOURCE).map(([key, table]) => [table, source[key]]), ...Object.entries(WORKERS_COMP_SOURCE).map(([key, table]) => [table, source[key]])]) {
+  for (const [table, rows] of [...['trainingVersions', 'trainingSections', 'trainingQuestions', 'trainingMaterials', 'trainingFolders', 'trainingGroups'].map(key => [TRAINING_SOURCE[key], source[key]]), ['industrial_sites', source.sites], ['industrial_departments', source.departments], ['industrial_positions', source.positions], ['industrial_personnel', source.personnel], ['industrial_incidents', source.incidents], ['industrial_osha_cases', source.oshaCases], ['users', source.users], ['forge_documents', source.documents], ['industrial_corrective_actions', source.correctiveActions], ['industrial_form_definitions', source.formDefinitions], ['industrial_form_submissions', source.formSubmissions], ...Object.entries(SUPPLY_SOURCE).map(([key, table]) => [table, source[key]]), ...Object.entries(TRAINING_SOURCE).map(([key, table]) => [table, source[key]]), ...Object.entries(EQUIPMENT_SOURCE).map(([key, table]) => [table, source[key]]), [LOTO_SOURCE.lotoProcedures, source.lotoProcedures], ...Object.entries(SCAN_SOURCE).map(([key, table]) => [table, source[key]]), ...Object.entries(SANITATION_SOURCE).map(([key, table]) => [table, source[key]]), ['industrial_inspections', source.inspections], ['platform_ehs_audit_templates', source.ehsTemplates], ['industrial_observations', source.observations], ['industrial_jsas', source.jsas], ['industrial_fleet_vehicles', source.fleetVehicles], ['industrial_fleet_maintenance', source.fleetMaintenance], ['industrial_fleet_documents', source.fleetDocuments], ['industrial_fleet_drivers', source.fleetDrivers], ['industrial_dot_compliance_records', [...source.dvirs, ...source.dotRecords]], ...Object.entries(PRINT_SOURCE).map(([key, table]) => [table, source[key]]), ...Object.entries(CALENDAR_SOURCE).map(([key, table]) => [table, source[key]]), ...Object.entries(WORKERS_COMP_SOURCE).map(([key, table]) => [table, source[key]])]) {
     for (const row of rows) current.set(`${table}|${row.id}`, row.updated_at)
   }
 

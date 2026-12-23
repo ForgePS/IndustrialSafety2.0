@@ -2125,6 +2125,123 @@ export const mapTrainingCourse = (row: Row) => ({
   updated_at: isoOf(row.updated_at || row.created_at)
 })
 
+// Course content (port slice 39a). 1.0 kept versions with sections, but one question bank and one set of materials for the
+// whole course, and showed a learner a single material: the one its assignment pinned, else the earliest published.
+
+/** 1.0's kiosk text: a learner ticked it before every quiz. */
+export const TRAINING_ACKNOWLEDGEMENT = 'I acknowledge that I have reviewed this training material and understand the requirements.'
+export const MAX_TRAINING_MATERIAL_BYTES = 500_000_000
+/** Every type 1.0's materials accept (training-materials.mime.ts). 2.0 keeps the extra ones for 1.0's files only. */
+export const TRAINING_MATERIAL_TYPES = [
+  'application/pdf',
+  'application/msword',
+  'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+  'application/vnd.ms-powerpoint',
+  'application/vnd.openxmlformats-officedocument.presentationml.presentation',
+  'application/vnd.ms-excel',
+  'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+  'video/mp4',
+  'video/webm',
+  'video/quicktime',
+  'video/ogg',
+  'image/jpeg',
+  'image/png',
+  'image/webp',
+  'image/gif',
+  'text/plain'
+]
+
+const TRAINING_TOPICS = ['general', 'new_hire', 'safety', 'loto', 'ppe', 'emergency', 'fleet', 'equipment', 'compliance', 'refresher']
+const isPublished = (row: Row) => text(row.status).toUpperCase() === 'PUBLISHED'
+
+/** The topic of a 1.0 material; the media kinds 1.0 once kept there are General, as 1.0 shows them. */
+export const trainingTopic = (category: unknown) => {
+  const topic = text(category).toLowerCase()
+
+  return TRAINING_TOPICS.includes(topic) ? topic : 'general'
+}
+
+/** Whether 1.0 lets learners see a material: published, and its upload (and video conversion) finished. */
+export const trainingMaterialShown = (row: Row) => !row.archived_at && text(row.status).toUpperCase() === 'ACTIVE' && isPublished({ status: row.visibility })
+
+/** A section's text, from the blocks 1.0's course player reads; `unread` counts the blocks it couldn't show either. */
+export const trainingSectionBody = (content: unknown) => {
+  const blocks = typeof content === 'string' ? [content] : Array.isArray(content) ? content : []
+  const parts = blocks.map(block => {
+    const item = record(block)
+
+    return typeof block === 'string' ? block.trim() : item ? [item.text, item.body, item.content].map(text).find(Boolean) || '' : ''
+  })
+
+  return { body: parts.filter(Boolean).join('\n\n') || null, unread: parts.filter(part => !part).length }
+}
+
+export const mapTrainingSection = (row: Row) => {
+  const minutes = asInt(row.estimated_minutes)
+
+  return {
+    title: cleanName(row.title) || 'Section',
+    body: trainingSectionBody(row.content_json).body,
+    is_required: row.required !== false,
+    estimated_minutes: minutes && minutes > 0 ? minutes : null,
+    created_at: isoOf(row.created_at)
+  }
+}
+
+/**
+ * A 1.0 question, or why 2.0 can't have it. 2.0 shows up to 6 answers: with more, the correct one and the first others
+ * stay. `kept` is each 2.0 answer's position in 1.0's list, for reading 1.0's attempts.
+ */
+export const mapTrainingQuestion = (row: Row) => {
+  const all = (Array.isArray(row.choices) ? row.choices : []).map(choice => text(record(choice) ? firstText(record(choice) as Row, ['text', 'label', 'value']) : choice))
+  const correct = Number(row.correct_index)
+  const stem = text(row.stem)
+
+  if (!stem) return { error: 'it has no question text' }
+  if (!Number.isInteger(correct) || !all[correct]) return { error: 'its correct answer is not one of its choices' }
+  const filled = all.map((_, index) => index).filter(index => all[index])
+
+  if (filled.length < 2) return { error: 'it has fewer than 2 answers' }
+  const others = filled.filter(index => index !== correct).slice(0, 5)
+  const kept = [correct, ...others].sort((a, b) => a - b)
+  const page = text(row.page_ref)
+
+  return {
+    question: {
+      stem,
+      choices: kept.map(index => all[index]),
+      correct_index: kept.indexOf(correct),
+      explanation: [text(row.explanation), page ? `Reference: ${page}` : ''].filter(Boolean).join('\n\n') || null,
+      is_active: isPublished(row) && !row.archived_at,
+      created_at: isoOf(row.created_at)
+    },
+    kept,
+    dropped: filled.length - kept.length
+  }
+}
+
+/**
+ * The 2.0 versions of a 1.0 course. Learners in 1.0 get the newest published version, of a published course. That one is
+ * published in 2.0, a newer draft is the draft, and the rest are retired. With no version at all (1.0's course builder
+ * makes none), version 1 holds the questions and material. Only the published and draft versions (`current`) get those.
+ */
+export const planTrainingVersions = (course: Row, versions: Row[], ready: boolean) => {
+  const open = ['', 'ACTIVE', 'PUBLISHED'].includes(text(course.status).toUpperCase())
+  const sorted = versions.filter(row => !row.archived_at).sort((a, b) => Number(a.version_number) - Number(b.version_number))
+  const published = open ? [...sorted].reverse().find(isPublished) : null
+  const newest = sorted[sorted.length - 1]
+  const draft = newest && newest !== published && (!published || !isPublished(newest)) ? newest : null
+  const plan = sorted.map(row => ({ row: row as Row | null, number: Number(row.version_number), status: row === published ? 'published' : row === draft ? 'draft' : 'retired' }))
+
+  // 1.0 needed no version to run a quiz: with only drafts, learners of an open course still had its questions.
+  if (open && !published && ready) {
+    if (draft) plan[plan.length - 1].status = 'published'
+    else plan.push({ row: null, number: 1, status: 'published' })
+  } else if (!plan.length) plan.push({ row: null, number: 1, status: 'draft' })
+
+  return plan.map(item => ({ ...item, current: item.status !== 'retired' }))
+}
+
 /** A 1.0 assignee's place in an assignment, as a 2.0 assignment's status. */
 export const assignmentStatus = (assignee: Row, assignment: Row) => {
   const word = text(assignee.status).toUpperCase().replace(/[\s-]+/g, '_')

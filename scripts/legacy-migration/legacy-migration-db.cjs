@@ -215,6 +215,8 @@ const LS_SHUT = id()
 const LS_ISO = id()
 const LS_VERIFY = id()
 const QR_TRAIN = id()
+// Training content (port slice 39a).
+const TC = Object.fromEntries(['V1', 'V2', 'V3', 'S1', 'S2', 'S3', 'Q1', 'Q2', 'Q_BAD', 'Q_USED', 'Q_DELETED', 'Q_OLD', 'Q_LATE', 'FOLDER', 'M_SLIDES', 'M_PINNED', 'M_HIDDEN', 'M_LOOSE', 'M_LOST', 'D_SLIDES', 'D_PINNED', 'D_HIDDEN', 'D_LOOSE', 'BUILDER', 'Q_BUILDER', 'G_PACK', 'G_YARD', 'GM_PAT', 'GM_SAM', 'GM_GONE', 'GM_LOGIN'].map(name => [name, id()]))
 // The three kinds of active 1.0 sticker that once had no place in 2.0 (PRM's last 131): a LOTO procedure deleted in 1.0
 // (on equipment deleted too), a sticker that points at nothing, and a safety supply request station. And a LOTO
 // sticker kept without a target whose settings still name its procedure.
@@ -660,6 +662,47 @@ const seedSource = () => {
       (${q(D_CERT)}, ${q(T)}, 'card.pdf', 'card.pdf', ${q(`tenants/${T}/training-records/${TR_FORK}/card.pdf`)}, 'forge-docs-test', 'application/pdf', 20480, 'CLEAN', 'COMPLETE', '2025-03-04 16:00+00', ${q(U_ADMIN)}, 'INDUSTRIAL_TRAINING_RECORD'),
       (${q(D_CERT_FORMER)}, ${q(T)}, 'riley-card.pdf', 'riley-card.pdf', ${q(`tenants/${T}/training-records/${TR_FORMER_CERT}/riley-card.pdf`)}, 'forge-docs-test', 'application/pdf', 10240, 'CLEAN', 'COMPLETE', '2023-06-02 16:00+00', ${q(U_ADMIN)}, 'INDUSTRIAL_TRAINING_RECORD'),
       (${q(D_CERT_WRONG)}, ${q(T)}, 'other.pdf', 'other.pdf', ${q(`tenants/${T}/incidents/x/other.pdf`)}, 'forge-docs-test', 'application/pdf', 2048, 'CLEAN', 'COMPLETE', '2025-03-04 16:00+00', ${q(U_ADMIN)}, 'INDUSTRIAL_INCIDENT');
+
+    -- Training content: the lockout course has two published versions and a draft, questions (one with a correct answer
+    -- it doesn't have, one deleted but used in Pat's quiz, one deleted and unused), and slides beside the video its
+    -- refresher assignment pins. An older edition has a question. A course from 1.0's builder has only a question.
+    -- One material is on no course and one was never uploaded. Two groups, one 2.0 already has.
+    insert into industrial_training_sources (id, tenant_id, title, status, created_at, updated_at) values
+      (${q(TC.BUILDER)}, ${q(T)}, 'Ladder basics', 'PUBLISHED', '2025-02-01 12:00+00', '2025-02-01 12:00+00');
+    insert into industrial_training_course_versions (id, tenant_id, source_id, version_number, version_label, passing_percent, status, published_at, created_at, updated_at) values
+      (${q(TC.V1)}, ${q(T)}, ${q(TS_LOTO)}, 1, 'First', 70, 'PUBLISHED', '2025-01-02 12:00+00', '2025-01-02 12:00+00', '2025-01-02 12:00+00'),
+      (${q(TC.V2)}, ${q(T)}, ${q(TS_LOTO)}, 2, 'Second', 70, 'PUBLISHED', '2025-01-03 12:00+00', '2025-01-03 12:00+00', '2025-01-03 12:00+00'),
+      (${q(TC.V3)}, ${q(T)}, ${q(TS_LOTO)}, 3, 'Next', 75, 'DRAFT', null, '2025-07-03 12:00+00', '2025-07-03 12:00+00');
+    insert into industrial_training_course_sections (id, tenant_id, version_id, title, sort_order, required, content_json, estimated_minutes, created_at, updated_at) values
+      (${q(TC.S1)}, ${q(T)}, ${q(TC.V1)}, 'Old intro', 0, true, '["Old text"]', null, '2025-01-02 12:00+00', '2025-01-02 12:00+00'),
+      (${q(TC.S2)}, ${q(T)}, ${q(TC.V2)}, 'Verify zero energy', 1, true, '[{"text":"Try the start button."}]', 5, '2025-01-03 12:00+00', '2025-01-03 12:00+00'),
+      (${q(TC.S3)}, ${q(T)}, ${q(TC.V2)}, 'Why lock out', 0, false, '["It''s the law.",{"body":"It saves lives."}]', 0, '2025-01-03 12:00+00', '2025-01-03 12:00+00');
+    insert into industrial_training_questions (id, tenant_id, source_id, stem, choices, correct_index, explanation, status, created_at, updated_at, archived_at) values
+      (${q(TC.Q1)}, ${q(T)}, ${q(TS_LOTO)}, 'Who may remove a lock?', '["Anyone","The person who''s lock it is"]', 1, 'One person, one lock.', 'PUBLISHED', '2025-01-01 12:00+00', '2025-01-01 12:00+00', null),
+      (${q(TC.Q2)}, ${q(T)}, ${q(TS_LOTO)}, 'Still being written?', '["Yes","No"]', 0, null, 'DRAFT', '2025-01-01 12:01+00', '2025-01-01 12:01+00', null),
+      (${q(TC.Q_BAD)}, ${q(T)}, ${q(TS_LOTO)}, 'No right answer?', '["Yes","No"]', 5, null, 'PUBLISHED', '2025-01-01 12:02+00', '2025-01-01 12:02+00', null),
+      (${q(TC.Q_USED)}, ${q(T)}, ${q(TS_LOTO)}, 'Deleted after the quiz?', '["Yes","No"]', 0, null, 'PUBLISHED', '2025-01-01 12:03+00', '2025-06-20 12:00+00', '2025-06-20 12:00+00'),
+      (${q(TC.Q_DELETED)}, ${q(T)}, ${q(TS_LOTO)}, 'Deleted, never used?', '["Yes","No"]', 0, null, 'PUBLISHED', '2025-01-01 12:04+00', '2025-06-20 12:00+00', '2025-06-20 12:00+00'),
+      (${q(TC.Q_OLD)}, ${q(T)}, ${q(TS_LOTO_OLD)}, 'From the 2023 edition?', '["Yes","No"]', 0, null, 'PUBLISHED', '2024-01-01 12:00+00', '2024-01-01 12:00+00', null),
+      (${q(TC.Q_BUILDER)}, ${q(T)}, ${q(TC.BUILDER)}, 'Three points of contact?', '["Yes","No"]', 0, null, 'PUBLISHED', '2025-02-01 12:00+00', '2025-02-01 12:00+00', null);
+    update industrial_training_attempts set question_ids = ${json([TC.Q1, TC.Q_USED])} where id = ${q(TAT_ONLINE)};
+    insert into forge_documents (id, tenant_id, original_filename, stored_filename, object_key, bucket_name, mime_type, file_size_bytes, malware_scan_status, upload_status, uploaded_at, uploaded_by_user_id, source) values
+      ${[['SLIDES', 'loto.pptx', 'application/vnd.openxmlformats-officedocument.presentationml.presentation', 4096], ['PINNED', 'loto.mp4', 'video/mp4', 200000000], ['HIDDEN', 'draft.pdf', 'application/pdf', 1024], ['LOOSE', 'handbook.pdf', 'application/pdf', 1024]]
+        .map(([name, file, type, size]) => `(${q(TC[`D_${name}`])}, ${q(T)}, '${file}', '${file}', ${q(`tenants/${T}/training-materials/${file}`)}, 'forge-docs-test', '${type}', ${size}, 'PENDING', 'COMPLETE', '2025-01-02 12:00+00', ${q(U_ADMIN)}, 'INDUSTRIAL_TRAINING')`)
+        .join(', ')};
+    insert into industrial_training_source_folders (id, tenant_id, source_id, name, sort_order) values (${q(TC.FOLDER)}, ${q(T)}, ${q(TS_LOTO)}, 'Slides', 2);
+    insert into industrial_training_materials (id, tenant_id, document_id, title, category, mime_type, original_filename, byte_size, status, visibility, source_id, folder_id, created_by_user_id, created_at, updated_at) values
+      (${q(TC.M_SLIDES)}, ${q(T)}, ${q(TC.D_SLIDES)}, 'Lockout slides', 'LOTO', 'application/vnd.openxmlformats-officedocument.presentationml.presentation', 'loto.pptx', 4096, 'ACTIVE', 'PUBLISHED', ${q(TS_LOTO)}, ${q(TC.FOLDER)}, ${q(U_ADMIN)}, '2025-01-02 12:00+00', '2025-01-02 12:00+00'),
+      (${q(TC.M_PINNED)}, ${q(T)}, ${q(TC.D_PINNED)}, 'Lockout video', 'VIDEO', 'video/quicktime', 'loto.mp4', 200000000, 'ACTIVE', 'PUBLISHED', ${q(TS_LOTO)}, null, null, '2025-01-03 12:00+00', '2025-01-03 12:00+00'),
+      (${q(TC.M_HIDDEN)}, ${q(T)}, ${q(TC.D_HIDDEN)}, 'Draft handout', 'GENERAL', 'application/pdf', 'draft.pdf', 1024, 'ACTIVE', 'DRAFT', ${q(TC.BUILDER)}, null, null, '2025-02-02 12:00+00', '2025-02-02 12:00+00'),
+      (${q(TC.M_LOOSE)}, ${q(T)}, ${q(TC.D_LOOSE)}, 'Handbook', 'SAFETY', 'application/pdf', 'handbook.pdf', 1024, 'ACTIVE', 'PUBLISHED', null, null, null, '2025-02-03 12:00+00', '2025-02-03 12:00+00'),
+      (${q(TC.M_LOST)}, ${q(T)}, ${q(id())}, 'Never uploaded', 'GENERAL', 'application/pdf', 'lost.pdf', 1024, 'PENDING_UPLOAD', 'PUBLISHED', ${q(TS_LOTO)}, null, null, '2025-02-04 12:00+00', '2025-02-04 12:00+00');
+    update industrial_training_assignments set material_id = ${q(TC.M_PINNED)} where id = ${q(TA_2)};
+    insert into industrial_training_groups (id, tenant_id, name, description) values (${q(TC.G_PACK)}, ${q(T)}, 'Packing crew', 'Line 1 and 2'), (${q(TC.G_YARD)}, ${q(T)}, 'yard  CREW', null);
+    insert into industrial_training_group_members (id, tenant_id, group_id, user_id, personnel_id) values
+      (${q(TC.GM_PAT)}, ${q(T)}, ${q(TC.G_PACK)}, null, ${q(P_PAT)}), (${q(TC.GM_LOGIN)}, ${q(T)}, ${q(TC.G_PACK)}, ${q(U_ADMIN)}, null),
+      (${q(TC.GM_GONE)}, ${q(T)}, ${q(TC.G_PACK)}, ${q(U_NEVER)}, null), (${q(TC.GM_SAM)}, ${q(T)}, ${q(TC.G_YARD)}, null, ${q(P_SAM)});
+    insert into industrial_training_source_groups (id, tenant_id, source_id, group_id) values (${q(id())}, ${q(T)}, ${q(TS_LOTO)}, ${q(TC.G_PACK)});
 
     -- Scan: a location QR on employee numbers (its daily checklist and a JSA link don't carry over), the yard pump's
     -- QR (the pump was deleted in 1.0 after it was taken out of service: restored later), a LOTO procedure's QR (2.0
@@ -1258,6 +1301,8 @@ const seedTarget = () => {
     ${wcTemplate('injury_guidelines_ack')}
     -- A corrective action 2.0 already has, numbered without the sequence (as an older import might): copies skip it.
     insert into public.forge_corrective_actions (organization_id, action_number, title) values (${q(ORG)}, 'CA-000002', 'Already in 2.0');
+    -- A training group 2.0 already has.
+    insert into public.forge_training_groups (organization_id, name) values (${q(ORG)}, 'Yard crew');
     -- An asset 2.0 already has, numbered like the press's 1.0 tag, and an area at North Yard.
     insert into public.forge_assets (organization_id, asset_number, name) values (${q(ORG)}, 'AST-000001', 'Yard truck scale');
     insert into public.forge_areas (organization_id, location_id, name)
@@ -1302,7 +1347,7 @@ const cleanup = () => {
   try {
     asSuperuser(`begin; set local session_replication_role = replica;
       delete from platform_ehs_audit_templates where id in (${q(INS.EHS_USED)}, ${q(INS.EHS_UNUSED)});
-      ${['industrial_dot_compliance_records', 'industrial_fleet_driver_settings', 'industrial_fleet_drivers', 'industrial_fleet_documents', 'industrial_fleet_maintenance', 'industrial_fleet_mileage_history', 'industrial_fleet_engine_hours_history', 'industrial_fleet_assignment_history', 'industrial_fleet_vehicles', 'industrial_jsas', 'industrial_observations', 'industrial_inspections', 'platform_ehs_audit_templates', 'industrial_print_job_events', 'industrial_print_jobs', 'industrial_print_batches', 'industrial_print_supplies', 'industrial_print_routing_rules', 'industrial_printer_group_members', 'industrial_printer_groups', 'industrial_printer_profiles', 'industrial_printers', 'industrial_printer_bridges', 'industrial_label_template_fields', 'industrial_label_template_versions', 'industrial_label_templates', 'industrial_printer_media_profiles', 'industrial_workers_comp_forms', 'industrial_workers_comp_weekly_updates', 'industrial_workers_comp_medical_encounters', 'industrial_workers_comp_restrictions', 'industrial_workers_comp_work_status_periods', 'industrial_workers_comp_cases', 'industrial_workers_comp_carriers', 'industrial_reminders', 'industrial_calendar_events', 'industrial_calendar_categories', 'industrial_tasks', 'industrial_sanitation_concern_reports', 'industrial_sanitation_compressed_air_requests', 'industrial_sanitation_environmental_samples', 'industrial_sanitation_pest_findings', 'industrial_sanitation_pest_devices', 'industrial_sanitation_spills', 'industrial_sanitation_verifications', 'industrial_sanitation_cleaning_tasks', 'industrial_sanitation_master_schedule', 'industrial_sanitation_chemicals', 'industrial_sanitation_dust_measurements', 'industrial_sanitation_findings', 'industrial_sanitation_inspections', 'industrial_sanitation_templates', 'industrial_sanitation_locations', 'industrial_sanitation_zones', 'industrial_sanitation_facility_profiles', 'industrial_qr_link_audit_events', 'industrial_qr_link_scan_events', 'qr_link_versions', 'qr_links', 'industrial_scan_qr_codes', 'industrial_loto_records', 'industrial_loto_procedure_revisions', 'industrial_loto_steps', 'industrial_loto_isolation_points', 'industrial_loto_energy_sources', 'industrial_loto_procedures', 'industrial_equipment', 'industrial_personnel_disciplinary_actions', 'industrial_training_completions', 'industrial_training_attempts', 'industrial_training_quizzes', 'industrial_training_assignment_assignees', 'industrial_training_assignments', 'industrial_training_sources', 'industrial_training_records', 'industrial_supply_audit_log', 'industrial_supply_recall_events', 'industrial_supply_settings', 'industrial_supply_inspections', 'industrial_supply_kit_items', 'industrial_supply_kits', 'industrial_supply_request_events', 'industrial_supply_request_items', 'industrial_supply_requests', 'industrial_supply_count_items', 'industrial_supply_counts', 'industrial_supply_receipts', 'industrial_supply_purchase_order_items', 'industrial_supply_purchase_orders', 'industrial_supply_transfers', 'industrial_supply_transactions', 'industrial_supply_employee_assignments', 'industrial_supply_serials', 'industrial_supply_lots', 'industrial_supply_location_inventory', 'industrial_supply_item_variants', 'industrial_supply_items', 'industrial_supply_vendors', 'industrial_supply_locations', 'industrial_supply_categories', 'industrial_form_submissions', 'industrial_form_definitions', 'industrial_corrective_actions', 'forge_documents', 'industrial_osha_cases', 'industrial_incidents', 'industrial_personnel', 'industrial_positions', 'industrial_employment_types', 'industrial_departments', 'industrial_sites', 'membership_role_assignments', 'roles', 'user_tenant_memberships', 'authentication_identities', 'users', 'persons', 'tenant_settings']
+      ${['industrial_training_source_groups', 'industrial_training_group_members', 'industrial_training_groups', 'industrial_training_materials', 'industrial_training_source_folders', 'industrial_training_questions', 'industrial_training_course_sections', 'industrial_training_course_versions', 'industrial_dot_compliance_records', 'industrial_fleet_driver_settings', 'industrial_fleet_drivers', 'industrial_fleet_documents', 'industrial_fleet_maintenance', 'industrial_fleet_mileage_history', 'industrial_fleet_engine_hours_history', 'industrial_fleet_assignment_history', 'industrial_fleet_vehicles', 'industrial_jsas', 'industrial_observations', 'industrial_inspections', 'platform_ehs_audit_templates', 'industrial_print_job_events', 'industrial_print_jobs', 'industrial_print_batches', 'industrial_print_supplies', 'industrial_print_routing_rules', 'industrial_printer_group_members', 'industrial_printer_groups', 'industrial_printer_profiles', 'industrial_printers', 'industrial_printer_bridges', 'industrial_label_template_fields', 'industrial_label_template_versions', 'industrial_label_templates', 'industrial_printer_media_profiles', 'industrial_workers_comp_forms', 'industrial_workers_comp_weekly_updates', 'industrial_workers_comp_medical_encounters', 'industrial_workers_comp_restrictions', 'industrial_workers_comp_work_status_periods', 'industrial_workers_comp_cases', 'industrial_workers_comp_carriers', 'industrial_reminders', 'industrial_calendar_events', 'industrial_calendar_categories', 'industrial_tasks', 'industrial_sanitation_concern_reports', 'industrial_sanitation_compressed_air_requests', 'industrial_sanitation_environmental_samples', 'industrial_sanitation_pest_findings', 'industrial_sanitation_pest_devices', 'industrial_sanitation_spills', 'industrial_sanitation_verifications', 'industrial_sanitation_cleaning_tasks', 'industrial_sanitation_master_schedule', 'industrial_sanitation_chemicals', 'industrial_sanitation_dust_measurements', 'industrial_sanitation_findings', 'industrial_sanitation_inspections', 'industrial_sanitation_templates', 'industrial_sanitation_locations', 'industrial_sanitation_zones', 'industrial_sanitation_facility_profiles', 'industrial_qr_link_audit_events', 'industrial_qr_link_scan_events', 'qr_link_versions', 'qr_links', 'industrial_scan_qr_codes', 'industrial_loto_records', 'industrial_loto_procedure_revisions', 'industrial_loto_steps', 'industrial_loto_isolation_points', 'industrial_loto_energy_sources', 'industrial_loto_procedures', 'industrial_equipment', 'industrial_personnel_disciplinary_actions', 'industrial_training_completions', 'industrial_training_attempts', 'industrial_training_quizzes', 'industrial_training_assignment_assignees', 'industrial_training_assignments', 'industrial_training_sources', 'industrial_training_records', 'industrial_supply_audit_log', 'industrial_supply_recall_events', 'industrial_supply_settings', 'industrial_supply_inspections', 'industrial_supply_kit_items', 'industrial_supply_kits', 'industrial_supply_request_events', 'industrial_supply_request_items', 'industrial_supply_requests', 'industrial_supply_count_items', 'industrial_supply_counts', 'industrial_supply_receipts', 'industrial_supply_purchase_order_items', 'industrial_supply_purchase_orders', 'industrial_supply_transfers', 'industrial_supply_transactions', 'industrial_supply_employee_assignments', 'industrial_supply_serials', 'industrial_supply_lots', 'industrial_supply_location_inventory', 'industrial_supply_item_variants', 'industrial_supply_items', 'industrial_supply_vendors', 'industrial_supply_locations', 'industrial_supply_categories', 'industrial_form_submissions', 'industrial_form_definitions', 'industrial_corrective_actions', 'forge_documents', 'industrial_osha_cases', 'industrial_incidents', 'industrial_personnel', 'industrial_positions', 'industrial_employment_types', 'industrial_departments', 'industrial_sites', 'membership_role_assignments', 'roles', 'user_tenant_memberships', 'authentication_identities', 'users', 'persons', 'tenant_settings']
         .map(table => `delete from ${table} where tenant_id in (${q(T)}, ${q(OTHER_T)});`)
         .join('\n')}
       delete from tenants where id in (${q(T)}, ${q(OTHER_T)});
@@ -2299,7 +2344,7 @@ const main = () => {
   assert.equal(one(`select concat_ws('|', resource_type, resource_id = ${q(linkOf('industrial_form_submissions', S_SIGN))}, file_name, storage_bucket) from forge_record_evidence where id = ${q(formPhoto)}`), 'form_submission|t|a.png|forge-evidence', 'the answer holds the evidence id, as 2.0 keeps photo answers')
 
   // training: courses, assignments, completions and certificates
-  assert.deepEqual(report.counts.training, { source: 19, copied: 0, toCopy: 15, skipped: 6 })
+  assert.deepEqual(report.counts.training, { source: 20, copied: 0, toCopy: 16, skipped: 6 })
   assert.deepEqual(report.counts.certificates, { source: 3, copied: 0, toCopy: 2, skipped: 1 })
   assert.deepEqual(report.counts.training_people, { source: 1, copied: 0, toCopy: 1, skipped: 0 }, 'one person for EMP-0500 and 500')
   const loto = linkOf('industrial_training_sources', TS_LOTO)
@@ -2309,7 +2354,7 @@ const main = () => {
   assert.equal(linkOf('industrial_training_sources', TS_LOTO_OLD), loto, 'every edition is the same 2.0 course')
   assert.equal(linkOf('industrial_training_sources', TS_LOTO_OLDEST), loto, 'every edition is the same 2.0 course')
   assert.equal(
-    one(`select string_agg(target_table, ',' order by target_table) from forge_legacy_links where organization_id = ${q(ORG)} and source_table = 'industrial_training_sources'`),
+    one(`select string_agg(target_table, ',' order by target_table) from forge_legacy_links where organization_id = ${q(ORG)} and source_table = 'industrial_training_sources' and target_id = ${q(loto)}`),
     'forge_training_courses,forge_training_courses.merged,forge_training_courses.merged',
     'one plain link, and one .merged link for each other edition'
   )
@@ -2318,7 +2363,7 @@ const main = () => {
   const forklift = one(`select id from forge_training_courses where organization_id = ${q(ORG)} and title = 'Forklift Operator'`)
 
   assert.equal(one(`select course_code from forge_training_courses where id = ${q(forklift)}`), 'FL-1', 'a course named by training records, with their code')
-  assert.equal(one(`select count(*) from forge_training_courses where organization_id = ${q(ORG)}`), '2', "Sam's \"Forklift operator\" is the same course")
+  assert.equal(one(`select count(*) from forge_training_courses where organization_id = ${q(ORG)} and is_active`), '3', "Sam's \"Forklift operator\" is the same course")
   assert.equal(
     one(`select concat_ws('|', status, due_date, course_id = ${q(loto)}, personnel_id = ${q(pat)}) from forge_training_assignments where id = ${q(linkOf('industrial_training_assignment_assignees', TAA_PAT))}`),
     'completed|2025-01-31|t|t',
@@ -2379,6 +2424,31 @@ const main = () => {
     'the certificate stays where 1.0 stored it'
   )
   for (const expected of [/Employee number EMP-0500 has no 1\.0 personnel record; added to 2\.0 as an inactive person \(Morgan, Riley\) with their 2 training record\(s\)/, /1 employee number\(s\) on 1\.0 training records have no 1\.0 personnel record/, /"Ladders" not copied: the person has no 2\.0 record/, /Assignment of "Lockout 2025" not copied: the person has no 2\.0 record/, /"Ladders" not copied: it has no completion date/, /Certificate "other\.pdf" .* isn't a training record upload in 1\.0/]) assert.match(notes, expected)
+
+  // training content: the versions learners used, their draft and the ones before; the pinned video first, then sections
+  assert.deepEqual(report.counts.training_content, { source: 24, copied: 0, toCopy: 20, skipped: 4 })
+  const versionRow = version => one(`select concat_ws('|', version_number, status, passing_percent, requires_acknowledgement, published_at at time zone 'UTC') from forge_training_course_versions where id = ${q(linkOf('industrial_training_course_versions', version))} and course_id = ${q(loto)}`)
+  const liveVersion = linkOf('industrial_training_course_versions', TC.V2)
+  const draftVersion = linkOf('industrial_training_course_versions', TC.V3)
+
+  assert.equal(versionRow(TC.V1), '1|retired|70|f|2025-01-02 12:00:00')
+  assert.equal(versionRow(TC.V2), '2|published|80|t|2025-01-03 12:00:00', "graded by the assignments' passing mark")
+  assert.equal(versionRow(TC.V3), '3|draft|80|t')
+  assert.deepEqual(
+    rows(`select concat_ws('|', title, body, is_required, estimated_minutes, material_id = ${q(linkOf('industrial_training_materials', TC.M_PINNED))}) from forge_training_sections where version_id = ${q(liveVersion)} order by sort_order`),
+    ['Lockout video|f|t', "Why lock out|It's the law.\n\nIt saves lives.|f", 'Verify zero energy|Try the start button.|t|5'].join('\n').split('\n')
+  )
+  const quizOf = version => rows(`select concat_ws('|', stem, array_to_string(choices, '/'), correct_index, is_active) from forge_training_questions where version_id = ${q(version)} order by sort_order`)
+
+  assert.deepEqual(quizOf(liveVersion), ["Who may remove a lock?|Anyone/The person who's lock it is|1|t", 'Still being written?|Yes/No|0|f', 'Deleted after the quiz?|Yes/No|0|f'])
+  assert.deepEqual(quizOf(draftVersion), quizOf(liveVersion), 'publishing the draft in 2.0 keeps the quiz')
+  assert.equal(one(`select version_id = ${q(liveVersion)} from forge_training_questions where id = ${q(linkOf('industrial_training_questions', TC.Q_USED))}`), 't')
+  assert.equal(one(`select concat_ws('|', m.storage_bucket, m.storage_path, m.content_type, m.topic, f.name, m.uploaded_by = ${q(dana)}) from forge_training_materials m left join forge_training_material_folders f on f.id = m.folder_id where m.id = ${q(linkOf('industrial_training_materials', TC.M_SLIDES))}`), `forge-1x-documents|tenants/${T}/training-materials/loto.pptx|application/vnd.openxmlformats-officedocument.presentationml.presentation|loto|Slides|t`)
+  assert.equal(one(`select concat_ws('|', content_type, size_bytes, topic) from forge_training_materials where id = ${q(linkOf('industrial_training_materials', TC.M_PINNED))}`), 'video/mp4|200000000|general')
+  assert.equal(one(`select concat_ws('|', c.title, c.is_active) from forge_training_materials m join forge_training_courses c on c.id = m.course_id where m.id = ${q(linkOf('industrial_training_materials', TC.M_LOOSE))}`), 'Training library (Forge 1.0)|f')
+  assert.equal(one(`select string_agg(concat_ws('|', v.version_number, v.status, v.passing_percent, (select count(*) from forge_training_questions where version_id = v.id), (select count(*) from forge_training_sections where version_id = v.id)), ',') from forge_training_course_versions v where v.course_id = ${q(linkOf('industrial_training_sources', TC.BUILDER))}`), '1|published|70|1|0', 'a course with no version, and an unpublished handout')
+  assert.equal(one(`select string_agg(concat_ws('|', g.name, (select count(*) from forge_training_group_members where group_id = g.id), (select count(*) from forge_training_group_requirements where group_id = g.id)), ',' order by g.name) from forge_training_groups g where g.organization_id = ${q(ORG)}`), 'Packing crew|1|0,Yard crew|1|0', 'Pat once, though 1.0 has them twice')
+  for (const expected of [/Question in "Lockout basics" not copied: its correct answer/, /Content of "Lockout basics" \(edition 2023\) not copied \(1 part/, /Material "Never uploaded" not copied/, /Material "Handbook" is on no course/, /labels these courses with the group "Packing crew": Lockout basics/, /Matched to the 2\.0 training group "yard CREW"/, /A person in a training group was not copied/]) assert.match(notes, expected)
 
   // equipment: 2.0 assets with 1.0's tag as their number where 2.0 doesn't use it yet. The pump was deleted in 1.0.
   assert.deepEqual(report.counts.equipment, { source: 5, copied: 0, toCopy: 3, skipped: 2 })
@@ -2705,7 +2775,8 @@ const main = () => {
   assert.doesNotMatch(againNotes, /QR "Pump 3 lockout": It linked to a LOTO procedure/)
 
   assert.match(again, /supplies\s+41\s+37\s+0\s+4/)
-  assert.match(again, /training\s+19\s+15\s+0\s+6/, 'the merged course is not copied again')
+  assert.match(again, /training\s+20\s+16\s+0\s+6/, 'the merged course is not copied again')
+  assert.match(again, /training_content\s+24\s+20\s+0\s+4/, 'course content is copied once')
   assert.match(again, /training_people\s+1\s+1\s+0\s+0/, 'the person added for training records is not added twice')
   // An inspection, observation or JSA copied before is passed over whole, so its photos and signatures aren't counted again.
   assert.match(again, /photos\s+10\s+8\s+0\s+2/)
@@ -2748,7 +2819,7 @@ const main = () => {
     update forge_legacy_links set target_id = ${q(extraPaper)} where organization_id = ${q(ORG)} and source_table = 'industrial_training_completions' and source_id = ${q(TC_PAPER)};
   `)
   assert.equal(lotoLive(pat), '3')
-  assert.match(cli(['apply', '--operator', 'Test Operator']), /training\s+19\s+13\s+2\s+6/, 'both pairs are merged')
+  assert.match(cli(['apply', '--operator', 'Test Operator']), /training\s+20\s+14\s+2\s+6/, 'both pairs are merged')
   assert.equal(lotoLive(pat), '2')
   assert.equal(lotoLive(sam), '1')
   assert.equal(onlineRow(), 'online|85.00|2026-06-10|t|t|Attempt 1 in 1.0, passing mark 80%\n\nNight shift')
@@ -2758,7 +2829,7 @@ const main = () => {
   assert.deepEqual(rows(`select archive_reason from forge_training_completions where id in (${q(extraOnline)}, ${q(extraPaper)}) and archived_at is not null`), Array(2).fill('Duplicate: Forge 1.0 kept this course completion twice.'))
 
   target(`update forge_legacy_links set target_id = ${q(extraPaper)} where organization_id = ${q(ORG)} and source_table = 'industrial_training_completions' and source_id = ${q(TC_PAPER)};`)
-  assert.match(cli(['apply', '--operator', 'Test Operator']), /training\s+19\s+15\s+0\s+6/, 'one already archived: nothing to merge')
+  assert.match(cli(['apply', '--operator', 'Test Operator']), /training\s+20\s+16\s+0\s+6/, 'one already archived: nothing to merge')
   assert.equal(lotoLive(sam), '1')
 
   // A medical refusal an earlier copy made Other, before 2.0 had the type: the next apply gives it its type and form,

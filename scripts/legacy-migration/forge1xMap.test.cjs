@@ -2277,3 +2277,44 @@ test('a course passed in 1.0 is paired with the training record of the same atte
   assert.deepEqual(map.pairTrainingRows([paper], [paperRecord]), [{ completionId: 'c2', recordId: 'r3', keep: 'record' }], 'the paper record has the day it was taken')
   assert.deepEqual(map.pairTrainingRows([{ ...paper, employee_number: '8' }], [paperRecord]), [])
 })
+
+test('training questions keep 1.0\'s answers, and 2.0\'s limit of 6 keeps the correct one', () => {
+  const base = { stem: ' Who locks out? ', choices: ['Anyone', ' ', 'Authorized employees'], correct_index: 2, status: 'PUBLISHED', page_ref: '1910.147', explanation: 'Trained people only.' }
+  const { question, kept } = map.mapTrainingQuestion(base)
+
+  assert.deepEqual([question.stem, question.choices, question.correct_index, question.is_active], ['Who locks out?', ['Anyone', 'Authorized employees'], 1, true])
+  assert.equal(question.explanation, 'Trained people only.\n\nReference: 1910.147')
+  assert.deepEqual(kept, [0, 2])
+
+  const many = map.mapTrainingQuestion({ ...base, choices: ['a', 'b', 'c', 'd', 'e', 'f', 'g', 'h'], correct_index: 7 })
+
+  assert.deepEqual([many.question.choices, many.question.correct_index, many.dropped], [['a', 'b', 'c', 'd', 'e', 'h'], 5, 2])
+  assert.equal(map.mapTrainingQuestion({ ...base, status: 'DRAFT' }).question.is_active, false)
+  assert.equal(map.mapTrainingQuestion({ ...base, archived_at: '2025-01-01' }).question.is_active, false)
+  assert.match(map.mapTrainingQuestion({ ...base, stem: '' }).error, /no question text/)
+  assert.match(map.mapTrainingQuestion({ ...base, correct_index: 1 }).error, /correct answer/)
+  assert.match(map.mapTrainingQuestion({ ...base, choices: ['Only one'], correct_index: 0 }).error, /fewer than 2/)
+})
+
+test('training versions: learners\' version is published, a newer draft is the draft, the rest retired', () => {
+  const v = (n, status, more = {}) => ({ id: `v${n}`, version_number: n, status, ...more })
+  const plan = (course, versions, ready = true) => map.planTrainingVersions(course, versions, ready).map(item => `${item.number}:${item.status}`)
+
+  assert.deepEqual(plan({ status: 'PUBLISHED' }, [v(3, 'DRAFT'), v(1, 'PUBLISHED'), v(2, 'PUBLISHED')]), ['1:retired', '2:published', '3:draft'])
+  assert.deepEqual(plan({ status: 'PUBLISHED' }, [v(1, 'PUBLISHED'), v(2, 'PUBLISHED', { archived_at: '2025-01-01' })]), ['1:published'])
+  assert.deepEqual(plan({ status: 'PUBLISHED' }, []), ['1:published'], "1.0's course builder makes no version")
+  assert.deepEqual(plan({ status: 'PUBLISHED' }, [], false), ['1:draft'], 'nothing to show yet')
+  assert.deepEqual(plan({ status: 'PUBLISHED' }, [v(1, 'DRAFT')]), ['1:published'], '1.0 ran its quiz without a published version')
+  assert.deepEqual(plan({ status: 'DRAFT' }, [v(1, 'PUBLISHED')]), ['1:draft'], 'the course itself was never published')
+})
+
+test('training sections and materials read as 1.0 shows them', () => {
+  assert.deepEqual(map.trainingSectionBody(['One', { text: 'Two' }, { body: 'Three' }, { url: 'x' }]), { body: 'One\n\nTwo\n\nThree', unread: 1 })
+  assert.deepEqual(map.trainingSectionBody([]), { body: null, unread: 0 })
+  assert.equal(map.mapTrainingSection({ title: 'A', estimated_minutes: 0, required: null }).estimated_minutes, null)
+  assert.equal(map.trainingTopic('NEW_HIRE'), 'new_hire')
+  assert.equal(map.trainingTopic('PRESENTATION'), 'general')
+  assert.equal(map.trainingMaterialShown({ status: 'ACTIVE', visibility: 'PUBLISHED' }), true)
+  assert.equal(map.trainingMaterialShown({ status: 'PROCESSING', visibility: 'PUBLISHED' }), false)
+  assert.equal(map.trainingMaterialShown({ status: 'ACTIVE', visibility: 'DRAFT' }), false)
+})
