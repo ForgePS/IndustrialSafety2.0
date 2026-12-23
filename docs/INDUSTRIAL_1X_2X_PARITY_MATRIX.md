@@ -113,14 +113,14 @@ Field slice F8b opened every module at a phone size (390 × 844) and a tablet si
 | Training | 19 | 15 of 15 | 15 of 15 | Yes | 1.0 copy run and checked in production |
 | JSAs | 17 | 27 of 27 | 27 of 27 | Yes | 1.0 copy run and checked in production |
 | Observations | 3 | 8 of 8 | 8 of 8 | Report | 1.0 copy run and checked in production |
-| Risk Register | 4 | 6 of 7 | 7 of 7 | No | 1.0 copy run and checked in production; company switch on a phone |
-| Incidents | 3 | 14 of 15 | 15 of 15 | Report | 1.0 copy run and checked in production; company switch on a phone |
+| Risk Register | 4 | 7 of 7 | 7 of 7 | No | 1.0 copy run and checked in production |
+| Incidents | 3 | 15 of 15 | 15 of 15 | Report | 1.0 copy run and checked in production |
 | OSHA Recordkeeping | 5 | 3 of 3 | 3 of 3 | No | 1.0 copy run and checked in production |
 | Inspections | 4 | 2 of 2 | 2 of 2 | Yes | 1.0 copy run and checked in production |
 | Workers' Compensation | 8 | 14 of 14 | 14 of 14 | No | 1.0 copy run and checked in production |
 | Forms | 7 | 25 of 25 | 25 of 25 | Yes | 1.0 copy run and checked in production |
 | Scan | in Field | 12 of 13 | 12 of 13 | Yes | 1.0 copy run and checked in production; one outdated test |
-| Corrective Actions | 4 | 5 of 7 | 7 of 7 | Yes | 1.0 copy run and checked in production; company switch on a phone |
+| Corrective Actions | 4 | 7 of 7 | 7 of 7 | Yes | 1.0 copy run and checked in production |
 | DOT Compliance | 9 | 7 of 7 | 7 of 7 | No | 1.0 copy run and checked in production |
 | Contractor Safety | 4 | 4 of 4 | 4 of 4 | No | 1.0 copy (none yet) |
 | Process Safety | 4 | 5 of 5 | 5 of 5 | No | 1.0 copy (none yet) |
@@ -136,7 +136,7 @@ Field slice F8b opened every module at a phone size (390 × 844) and a tablet si
 | Warehouse Safety | 9 | 15 of 15 | 15 of 15 | Yes | 1.0 copy (none yet) |
 | Manufacturing Safety | 4 | 8 of 8 | 8 of 8 | Yes | 1.0 copy (none yet) |
 | Emergency Response | 6 | 4 of 4 | 4 of 4 | Yes | 1.0 copy (none yet) |
-| Tasks | 3 | 0 of 1 | 1 of 1 | No | 1.0 copy (none yet); company switch on a phone |
+| Tasks | 3 | 1 of 1 | 1 of 1 | No | 1.0 copy (none yet) |
 | Messaging | 9 | 13 of 13 | 13 of 13 | Yes | 1.0 copy (none yet) |
 | Document Control | 7 | 8 of 8 | 8 of 8 | No | 1.0 copy (none yet) |
 | QR Links | 4 | 5 of 5 | 5 of 5 | No | 1.0 copy run and checked in production |
@@ -152,9 +152,8 @@ Field slice F8b opened every module at a phone size (390 × 844) and a tablet si
 | Help Desk | 13 | 4 of 9 | 9 of 9 | No | Production check; staff console tests on a phone |
 | Forge AI | 10 | 12 of 12 | 12 of 12 | No | Production check |
 
-Together: 446 of 457 tests at phone size and 456 of 457 at tablet size. What didn't pass:
+Together: 451 of 457 tests at phone size and 456 of 457 at tablet size. What didn't pass:
 
-- **Company switch on a phone:** Corrective Actions, Tasks, Risk Register and Incidents each have tests that switch company in the header. They pass at tablet size. On a phone the full site has no company switcher (first item below).
 - **Scan, one test at both sizes:** it expects a signed-in person to land on `/inspections/…`. People with Field access now land on the Field inspection, which the Field tests cover.
 - **Help Desk on a phone:** the Forge staff console shows cards instead of a table there, and the test looks for table rows; four later tests wait on it.
 
@@ -162,9 +161,9 @@ Fixed in this pass: sideways scrolling or cut-off controls on the lockouts, stop
 
 **Larger problems, not fixed here:**
 
-1. On a phone the full site neither shows which company is open nor lets you change it. The Field app does, on Me.
+1. **Fixed after this pass.** On a phone the full site neither showed which company is open nor let you change it. Below 768px the header now has a second line with the open company, which people in more than one can change there. The company-switch tests of Corrective Actions, Tasks, Risk Register and Incidents, which failed at phone size in this pass, now pass there; the table and the total above include them. `tests/header-company-phone.spec.cjs` covers the header.
 2. The full site's lists are wide tables. On a phone they scroll sideways inside their card, so most columns are out of sight. The Field app has phone-first lists for the modules marked above.
-3. On a phone the header's search box shrinks to about the size of its icon.
+3. **Fixed after this pass on a phone.** The header's search box shrank to about the size of its icon; it now sits beside the company, with its label. On a tablet held upright it is still covered by the header's buttons.
 4. The JSA record page asks for equipment by its internal ID instead of a list to choose from.
 5. In the Field app's alerts, the All and Unread links leave the Field app for the full site.
 6. The local seed's Employee role has no Food Safety permissions, so that module's employee tests fail on a fresh seed until `food_safety.view` and `food_safety.record` are granted.

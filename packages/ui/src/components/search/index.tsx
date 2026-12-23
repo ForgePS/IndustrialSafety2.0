@@ -132,7 +132,7 @@ const Search = ({ data }: { data: SearchDataProps[]; roles: string[] }) => {
           <span>
             <Trans i18nKey='packages-ui:searchButton' />
           </span>
-          <span className='mis-2.5'>⌘K</span>
+          <span className='mis-2.5 max-md:hidden'>⌘K</span>
         </p>
       </div>
       <CommandDialog open={isOpen} onOpenChange={handleOpenChange}>
