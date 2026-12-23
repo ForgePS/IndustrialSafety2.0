@@ -2682,6 +2682,7 @@ export const moveChange = async (id: string, input: Record<string, unknown>): Pr
   await activity(who, 'change', change.id, to, `${change.status} → ${to}${reason ? ': ' + reason : ''}.`)
 
   const link = '/food-safety/changes/' + change.id
+  const answer = to === 'approved' || to === 'rejected' || to === 'draft' ? to : null
 
   if (to === 'submitted') {
     await notifyHolders(who, 'approve', change.location_id, {
@@ -2692,12 +2693,12 @@ export const moveChange = async (id: string, input: Record<string, unknown>): Pr
       body: change.title,
       link
     })
-  } else if (change.requested_by && ['approved', 'rejected', 'draft'].includes(to)) {
+  } else if (change.requested_by && answer) {
     await notifyFood({
       organizationId: who.organizationId,
       recipients: [change.requested_by],
       actorUserId: who.userId,
-      kind: 'change_' + to,
+      kind: 'change_' + answer,
       resourceType: 'food_change',
       resourceId: change.id,
       title: `Change ${change.change_number} ${to === 'draft' ? 'was sent back' : to}`,

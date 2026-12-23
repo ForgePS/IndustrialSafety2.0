@@ -19,7 +19,7 @@ import {
 import type { Finding } from '@/lib/forgeSanitation'
 import { loadAirRequest, loadSchedule, loadTask, noticeNewTasks } from '@/lib/forgeSanitationCleaning'
 import { loadConcern, loadPestDevice, loadSample, loadSpill } from '@/lib/forgeSanitationField'
-import { queueSanitationNotice, sanitationManagersAt } from '@/lib/forgeSanitationNotify'
+import { notifySanitationManagers, queueSanitationNotice } from '@/lib/forgeSanitationNotify'
 import {
   AIR_CHECKS,
   airMissing,
@@ -45,7 +45,7 @@ import {
   text,
   uuidOrNull
 } from '@/lib/forgeSanitationRules'
-import type { FindingStatus, Severity, SpillMove } from '@/lib/forgeSanitationRules'
+import type { FindingStatus, SanitationNotice, Severity, SpillMove } from '@/lib/forgeSanitationRules'
 import { sanitationSession } from '@/lib/forgeSanitationServer'
 import type { SanitationSession } from '@/lib/forgeSanitationServer'
 
@@ -107,29 +107,41 @@ const openCapa = async (who: SanitationSession, finding: Pick<Finding, 'id' | 'f
   return linked.error
 }
 
-const notifyManagers = async (who: SanitationSession, locationId: string, eventType: string, resource: { type: string; id: string }, notice: { title: string; body: string; link: string }) => {
-  const recipients = (await sanitationManagersAt(who.organizationId, locationId)).filter(id => id !== who.userId)
+const NOT_NOTIFIED = 'The sanitation managers could not be notified. Tell them yourself.'
+const NOT_FOLLOWED_UP = 'The finding was saved but could not be read back, so check its corrective action and tell the sanitation managers yourself.'
 
-  await queueSanitationNotice({ organizationId: who.organizationId, eventType, resource, notice, recipients, actorUserId: who.userId })
+/** Returns a warning when the notice could not be sent. */
+const notifyManagers = async (who: SanitationSession, locationId: string, eventType: SanitationNotice, resource: { type: string; id: string }, notice: { title: string; body: string; link: string }) => {
+  const sent = await notifySanitationManagers({ organizationId: who.organizationId, locationId, eventType, resource, notice, actorUserId: who.userId })
+
+  return sent.ok ? undefined : NOT_NOTIFIED
 }
 
-/** Corrective actions for new findings, and a notice for critical ones. Returns a warning if any CAPA failed. */
+/** Corrective actions for new findings, and a notice for critical ones. Returns a warning if any of them failed. */
 const followUpFindings = async (who: SanitationSession, ids: string[], source: string) => {
   const problems: string[] = []
 
   for (const id of ids) {
     const finding = await loadFinding(who.organizationId, id)
 
-    if (!finding) continue
+    if (!finding) {
+      problems.push(NOT_FOLLOWED_UP)
+      continue
+    }
+
     const problem = await openCapa(who, finding)
 
     if (problem) problems.push(`${finding.finding_number}: ${problem}`)
-    if (finding.severity === 'critical')
-      await notifyManagers(who, finding.location_id, 'sanitation.critical_finding', { type: 'sanitation_finding', id: finding.id }, {
+
+    if (finding.severity === 'critical') {
+      const unsent = await notifyManagers(who, finding.location_id, 'critical_finding', { type: 'sanitation_finding', id: finding.id }, {
         title: `Critical sanitation finding ${finding.finding_number}`,
         body: `${finding.title}${finding.stop_work ? ' Stop work and hold product until it is corrected.' : ''} (${source})`,
         link: `/sanitation/findings/${finding.id}`
       })
+
+      if (unsent) problems.push(`${finding.finding_number}: ${unsent}`)
+    }
   }
 
   return problems.length ? problems.join(' ') : undefined
@@ -623,13 +635,16 @@ export const recordDust = async (values: DustValues): Promise<Result & { exceeds
     const finding = await loadFinding(who.organizationId, saved.finding_id)
 
     if (finding) {
-      warning = (await openCapa(who, finding)) || undefined
-      await notifyManagers(who, finding.location_id, 'sanitation.dust_alert', { type: 'sanitation_dust', id: saved.id }, {
+      const problem = await openCapa(who, finding)
+
+      const unsent = await notifyManagers(who, finding.location_id, 'dust_alert', { type: 'sanitation_dust', id: saved.id }, {
         title: `Dust over the action level: ${saved.measurement_number}`,
         body: `${finding.description || ''} Finding ${finding.finding_number} and a corrective action were opened. Clean the area and measure again.`,
         link: `/sanitation/findings/${finding.id}`
       })
-    }
+
+      warning = [problem, unsent].filter(Boolean).join(' ') || undefined
+    } else warning = NOT_FOLLOWED_UP
   }
 
   refresh()
@@ -1038,7 +1053,7 @@ export const verifyCleaning = async (id: string, values: VerifyValues): Promise<
   if (saved.status === 'reclean_required' && saved.completed_by && saved.completed_by !== who.userId)
     await queueSanitationNotice({
       organizationId: who.organizationId,
-      eventType: 'sanitation.reclean_required',
+      eventType: 'reclean_required',
       resource: { type: 'sanitation_task', id },
       notice: { title: `Reclean needed: ${saved.task_number}`, body: `${task.title} failed verification: ${data.notes || ''}`, link: `/sanitation/tasks/${id}` },
       recipients: [saved.completed_by],
@@ -1095,7 +1110,7 @@ export const requestAir = async (values: AirValues): Promise<Result> => {
   const saved = result.data as { id: string; request_number: string; location_id: string }
 
   await audit(who, 'sanitation_air.requested', 'forge_sanitation_air_requests', saved.id, data)
-  await notifyManagers(who, saved.location_id, 'sanitation.air_requested', { type: 'sanitation_air_request', id: saved.id }, {
+  await notifyManagers(who, saved.location_id, 'air_requested', { type: 'sanitation_air_request', id: saved.id }, {
     title: `Compressed-air cleaning request ${saved.request_number}`,
     body: `${data.area_description || 'An area'} needs approval before compressed air is used.`,
     link: `/sanitation/air/${saved.id}`
@@ -1130,7 +1145,7 @@ export const moveAir = async (id: string, action: AirMove, values: { note: strin
   if ((action === 'approve' || action === 'deny') && request.requested_by && request.requested_by !== who.userId)
     await queueSanitationNotice({
       organizationId: who.organizationId,
-      eventType: 'sanitation.air_' + (action === 'approve' ? 'approved' : 'denied'),
+      eventType: action === 'approve' ? 'air_approved' : 'air_denied',
       resource: { type: 'sanitation_air_request', id },
       notice: {
         title: `Compressed-air request ${request.request_number} ${action === 'approve' ? 'approved' : 'denied'}`,
@@ -1224,7 +1239,7 @@ export const reportSpill = async (values: SpillValues): Promise<Result> => {
   await audit(who, 'sanitation_spill.reported', 'forge_sanitation_spills', saved.id, data)
   const hazards = [data.dust_hazard && 'combustible dust', data.contamination_concern && 'possible product contamination', data.slip_fall_hazard && 'slip hazard'].filter(Boolean)
 
-  await notifyManagers(who, saved.location_id, 'sanitation.spill_reported', { type: 'sanitation_spill', id: saved.id }, {
+  await notifyManagers(who, saved.location_id, 'spill_reported', { type: 'sanitation_spill', id: saved.id }, {
     title: `Spill ${saved.spill_number}: ${data.product}`,
     body: `${data.estimated_quantity ? data.estimated_quantity + ' ' : ''}reported${data.exact_location ? ' at ' + data.exact_location : ''}.${hazards.length ? ' Hazards: ' + hazards.join(', ') + '.' : ''}`,
     link: `/sanitation/spills/${saved.id}`
@@ -1298,7 +1313,7 @@ export const reportConcern = async (values: ConcernValues): Promise<Result> => {
   const saved = result.data as { id: string; concern_number: string; location_id: string }
 
   await audit(who, 'sanitation_concern.reported', 'forge_sanitation_concerns', saved.id, data)
-  await notifyManagers(who, saved.location_id, 'sanitation.concern_reported', { type: 'sanitation_concern', id: saved.id }, {
+  await notifyManagers(who, saved.location_id, 'concern_reported', { type: 'sanitation_concern', id: saved.id }, {
     title: `Sanitation concern ${saved.concern_number}: ${CONCERN_TYPES[data.concern_type as keyof typeof CONCERN_TYPES]}`,
     body: (data.description || '').slice(0, 300),
     link: `/sanitation/concerns/${saved.id}`
@@ -1333,7 +1348,7 @@ export const moveConcern = async (id: string, action: 'review' | 'resolve' | 'di
   if (action !== 'review' && concern.reported_by && concern.reported_by !== who.userId)
     await queueSanitationNotice({
       organizationId: who.organizationId,
-      eventType: 'sanitation.concern_closed',
+      eventType: 'concern_closed',
       resource: { type: 'sanitation_concern', id },
       notice: {
         title: `Your sanitation concern ${concern.concern_number} was ${action === 'convert' ? 'recorded as a finding' : action === 'resolve' ? 'resolved' : 'reviewed and dismissed'}`,
@@ -1580,15 +1595,19 @@ export const recordSampleResult = async (id: string, values: SampleResultValues)
   const saved = result.data as { status: string; finding_id: string | null; finding_number: string | null; severity: string | null }
 
   await audit(who, 'sanitation_sample.' + saved.status, 'forge_sanitation_samples', id, { ...data, finding_id: saved.finding_id })
-  const warning = saved.finding_id ? await followUpFindings(who, [saved.finding_id], `sample ${sample.sample_number}`) : undefined
+  let warning = saved.finding_id ? await followUpFindings(who, [saved.finding_id], `sample ${sample.sample_number}`) : undefined
 
   // Critical findings already notify managers through followUpFindings.
-  if (saved.status === 'failed' && saved.severity !== 'critical')
-    await notifyManagers(who, sample.location_id, 'sanitation.sample_failed', { type: 'sanitation_sample', id }, {
+  if (saved.status === 'failed' && saved.severity !== 'critical') {
+    const unsent = await notifyManagers(who, sample.location_id, 'sample_failed', { type: 'sanitation_sample', id }, {
       title: `Environmental sample failed: ${sample.sample_number}`,
       body: `${sample.sample_point}: ${data.result}${data.result_units ? ' ' + data.result_units : ''}. Finding ${saved.finding_number} was opened.`,
       link: `/sanitation/samples/${id}`
     })
+
+    warning = [warning, unsent].filter(Boolean).join(' ') || undefined
+  }
+
   refresh()
 
   return {

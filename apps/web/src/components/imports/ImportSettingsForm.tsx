@@ -12,7 +12,7 @@ import { importSettingsProblems } from '@/lib/forgeImportRules'
 
 const field = 'bg-background w-full rounded-md border px-3 py-2 text-sm'
 
-const NUMBERS: { key: keyof ImportSettings; label: string; min: number; max: number; hint: string }[] = [
+const NUMBERS: { key: Exclude<keyof ImportSettings, 'default_personnel_email'>; label: string; min: number; max: number; hint: string }[] = [
   { key: 'approval_row_threshold', label: 'Approval needed from (rows)', min: 1, max: 100000, hint: 'An import that creates or updates this many rows needs approval by someone other than the uploader.' },
   { key: 'rollback_days', label: 'Rollback allowed for (days)', min: 0, max: 365, hint: 'After this, a finished import can no longer be rolled back.' },
   { key: 'max_rows', label: 'Largest file (rows)', min: 1, max: 50000, hint: 'Bigger files are refused at upload.' }
@@ -23,6 +23,7 @@ const ImportSettingsForm = ({ initial }: { initial: ImportSettings }) => {
   const router = useRouter()
   const [pending, startTransition] = useTransition()
   const [values, setValues] = useState<Record<string, string>>(() => Object.fromEntries(NUMBERS.map(item => [item.key, String(initial[item.key])])))
+  const [email, setEmail] = useState(initial.default_personnel_email || '')
 
   return (
     <form
@@ -30,7 +31,8 @@ const ImportSettingsForm = ({ initial }: { initial: ImportSettings }) => {
       data-import-settings-form
       onSubmit={event => {
         event.preventDefault()
-        const settings = Object.fromEntries(Object.entries(values).map(([key, value]) => [key, Number(value)])) as unknown as ImportSettings
+        const numbers = Object.fromEntries(Object.entries(values).map(([key, value]) => [key, Number(value)]))
+        const settings = { ...numbers, default_personnel_email: email.trim() || null } as ImportSettings
         const problems = importSettingsProblems(settings)
 
         if (problems.length) return void toast('error', problems[0])
@@ -61,6 +63,13 @@ const ImportSettingsForm = ({ initial }: { initial: ImportSettings }) => {
             <span className='text-textSecondary text-xs font-normal'>{item.hint}</span>
           </label>
         ))}
+        <label className='flex flex-col gap-1 text-sm font-medium md:col-span-3'>
+          Email for people without one
+          <input type='email' name='default_personnel_email' maxLength={254} value={email} onChange={event => setEmail(event.target.value)} placeholder='None' className={field} />
+          <span className='text-textSecondary text-xs font-normal'>
+            A personnel import gives this address to people who have no email. It is never used to match people, and anything the app emails them goes to this inbox. Leave blank to keep their email empty.
+          </span>
+        </label>
       </fieldset>
       <div>
         <Button type='submit' disabled={pending}>

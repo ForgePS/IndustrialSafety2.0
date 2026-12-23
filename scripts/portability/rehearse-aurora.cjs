@@ -100,7 +100,24 @@ const [[tablesWithoutService]] = query(
   { database: DB }
 )
 
+// Functions that run with their owner's rights are for the server, or check the caller themselves. Any Forge function an
+// anonymous caller may run is listed here on purpose.
+const ANON_MAY_RUN = ['forge_assert_risk_matrix_mutable']
+
+const anonFunctions = query(
+  `select p.oid::regprocedure::text from pg_proc p
+   where p.pronamespace = 'forge2'::regnamespace and p.prosecdef and p.prorettype <> 'trigger'::regtype
+     and p.proname like 'forge\\_%' and p.proname not in (${ANON_MAY_RUN.map(name => `'${name}'`).join(', ')})
+     and has_function_privilege('forge2_anon', p.oid, 'execute')
+   order by 1`,
+  { database: DB }
+)
+
 const problems = []
+
+if (anonFunctions.length) {
+  problems.push(`${anonFunctions.length} security definer functions can be run without signing in, e.g. ${anonFunctions.slice(0, 3).map(([name]) => name).join('; ')}`)
+}
 
 if (Number(tablesWithoutService) > 0) problems.push(`${tablesWithoutService} forge2 tables are not readable and writable by forge2_service`)
 

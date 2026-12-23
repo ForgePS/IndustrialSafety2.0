@@ -13,12 +13,13 @@ import { employeeNumberKey } from './forgeFormRules.ts'
 
 export { parseCsv }
 
-export const IMPORT_TYPES = ['personnel', 'locations', 'departments', 'positions', 'training_completions', 'vehicles', 'chemicals', 'chemical_containers', 'warehouse_racks', 'warehouse_docks', 'supply_items', 'supply_stock'] as const
+export const IMPORT_TYPES = ['personnel', 'locations', 'divisions', 'departments', 'positions', 'training_completions', 'vehicles', 'chemicals', 'chemical_containers', 'warehouse_racks', 'warehouse_docks', 'supply_items', 'supply_stock'] as const
 export type ImportType = (typeof IMPORT_TYPES)[number]
 
 export const IMPORT_TYPE_LABELS: Record<ImportType, string> = {
   personnel: 'Personnel',
   locations: 'Locations',
+  divisions: 'Divisions',
   departments: 'Departments',
   positions: 'Positions',
   training_completions: 'Training records',
@@ -33,13 +34,14 @@ export const IMPORT_TYPE_LABELS: Record<ImportType, string> = {
 
 /**
  * The permission a person needs, company-wide, on the target records, on top of imports.run. These are the keys the
- * app's own forms check (forge_permission_registry): creating people, configuring the personnel structure (departments
- * and positions), company settings (locations have no permission of their own), recording training, adding vehicles,
+ * app's own forms check (forge_permission_registry): creating people, configuring the personnel structure (divisions,
+ * departments and positions), company settings (locations have no permission of their own), recording training, adding vehicles,
  * managing the chemical catalog and keeping the inventory.
  */
 export const IMPORT_TYPE_PERMISSION: Record<ImportType, string> = {
   personnel: 'personnel.create',
   locations: 'tenant.settings.manage',
+  divisions: 'personnel.configure',
   departments: 'personnel.configure',
   positions: 'personnel.configure',
   training_completions: 'training.record_completion',
@@ -65,6 +67,7 @@ export const PERSONAL_IMPORT_PERMISSION = 'personnel.edit_sensitive'
 export const IMPORT_TARGET_TABLE: Record<ImportType, string> = {
   personnel: 'forge_personnel',
   locations: 'locations',
+  divisions: 'divisions',
   departments: 'forge_departments',
   positions: 'forge_positions',
   training_completions: 'forge_training_completions',
@@ -152,6 +155,10 @@ export const IMPORT_FIELDS: Record<Exclude<ImportType, 'vehicles'>, ImportField[
     f('region', 'State or region', 'text', { max: 100, aliases: ['state', 'province', 'stateprovince'] }),
     f('postal_code', 'Postal code', 'text', { max: 20, aliases: ['zip', 'zipcode', 'postcode'] }),
     f('country_code', 'Country', 'text', { max: 100, aliases: ['country'], hint: 'Two-letter code, for example US.' })
+  ],
+  divisions: [
+    f('name', 'Name', 'text', { required: true, max: 150, aliases: ['division', 'divisionname'] }),
+    f('code', 'Code', 'text', { max: 32, aliases: ['divisioncode', 'shortcode'] })
   ],
   departments: [
     f('name', 'Name', 'text', { required: true, max: 150, aliases: ['department', 'departmentname'] }),
@@ -697,6 +704,13 @@ export const mapImportRow = (type: ImportType, headers: string[], cells: string[
     if (mapped.address_line1) mapped.address_line1 = String(mapped.address_line1).replace(/[\s,]+$/, '')
 
     for (const slot of EMERGENCY_SLOTS) {
+      const relationship = mapped[`emergency_${slot}_relationship`]
+
+      if (typeof relationship === 'string') {
+        mapped[`emergency_${slot}_relationship`] = relationshipName(relationship)
+        if (unknownRelationshipCode(relationship)) warnings.push(`Emergency contact ${slot} relationship "${relationship}" isn't a known code, so it is kept as written.`)
+      }
+
       const details = ['relationship', 'phone', 'alternate_phone'].some(part => mapped[`emergency_${slot}_${part}`])
 
       if (!mapped[`emergency_${slot}_name`]) {
@@ -735,6 +749,7 @@ export const importMatchKeys = (type: ImportType, row: Record<string, unknown>):
     }
 
     case 'locations':
+    case 'divisions':
       keys.push(row.code ? `code:${norm(row.code)}` : null, row.name ? `name:${norm(row.name)}` : null)
       break
     case 'departments':
@@ -803,6 +818,28 @@ export const SENSITIVE_IMPORT_KEYS = ['date_of_birth', 'sex', 'address_line1', '
 export const EMERGENCY_SLOTS = [1, 2] as const
 
 export const MAX_EMERGENCY_CONTACTS = 5
+
+/** The relationship codes the HR export writes for emergency contacts, in words (F and OR as HR uses them, not Oracle's list). */
+export const RELATIONSHIP_CODES: Record<string, string> = {
+  S: 'Spouse',
+  DP: 'Domestic Partner',
+  C: 'Child',
+  A: 'Adopted Child',
+  F: 'Friend',
+  SC: 'Stepchild',
+  P: 'Parent',
+  B: 'Brother',
+  SI: 'Sister',
+  O: 'Other',
+  OR: 'Other Relative',
+  EC: 'Emergency Contact'
+}
+
+/** A relationship in words: a known code is spelled out; anything else is kept as written. */
+export const relationshipName = (value: string) => RELATIONSHIP_CODES[value.trim().toUpperCase()] ?? value.trim()
+
+/** One or two letters that aren't a known code (for example "XX"). */
+const unknownRelationshipCode = (value: string) => /^[a-z]{1,2}$/i.test(value.trim()) && !(value.trim().toUpperCase() in RELATIONSHIP_CODES)
 
 export type EmergencyContact = { name: string; relationship: string | null; phone: string | null; alternate_phone: string | null; email: string | null }
 
@@ -961,8 +998,16 @@ export type ImportJobLike = {
   to_update?: number
 }
 
-export const DEFAULT_IMPORT_SETTINGS = { approval_row_threshold: 100, rollback_days: 30, max_rows: 5000 }
-export type ImportSettings = typeof DEFAULT_IMPORT_SETTINGS
+export type ImportSettings = {
+  approval_row_threshold: number
+  rollback_days: number
+  max_rows: number
+
+  /** Given to people who have no email of their own when a personnel file is imported. Never used to match anyone. */
+  default_personnel_email: string | null
+}
+
+export const DEFAULT_IMPORT_SETTINGS: ImportSettings = { approval_row_threshold: 100, rollback_days: 30, max_rows: 5000, default_personnel_email: null }
 
 export const needsApproval = (toApply: number, settings: ImportSettings = DEFAULT_IMPORT_SETTINGS) => toApply >= settings.approval_row_threshold
 
@@ -994,6 +1039,7 @@ export const importSettingsProblems = (settings: Partial<ImportSettings>) => {
   check(settings.approval_row_threshold, 1, 100000, 'Approval threshold')
   check(settings.rollback_days, 0, 365, 'Rollback window')
   check(settings.max_rows, 1, 50000, 'Largest file')
+  if (settings.default_personnel_email && (settings.default_personnel_email.length > 254 || !EMAIL.test(settings.default_personnel_email))) problems.push("Email for people without one isn't an email address.")
 
   return problems
 }

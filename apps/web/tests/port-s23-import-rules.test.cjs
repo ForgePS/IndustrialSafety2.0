@@ -137,6 +137,43 @@ test('the job state machine mirrors the database', () => {
   assert.equal(rules.scanPassed('failed'), false)
 })
 
+test('divisions map by name and code, and match on either across the company', () => {
+  const headers = ['Division', 'Division code']
+  const { mapping, missing } = rules.mapImportHeaders('divisions', headers)
+
+  assert.deepEqual(mapping, { Division: 'name', 'Division code': 'code' })
+  assert.deepEqual(missing, [])
+  const rows = [['PARBOIL', 'PB'], ['parboil ', ''], ['', 'X']].map((cells, i) => rules.mapImportRow('divisions', headers, cells, mapping, i + 2))
+
+  assert.deepEqual(rows[0].problems, [])
+  assert.deepEqual(rules.importMatchKeys('divisions', rows[0].mapped), ['code:pb', 'name:parboil'])
+  assert.deepEqual([...rules.inFileDuplicates('divisions', rows)], [[3, 'Repeats row 2 of the file.']])
+  assert.ok(rows[2].problems.includes('Name is required.'))
+  assert.equal(rules.IMPORT_TYPE_PERMISSION.divisions, 'personnel.configure')
+  assert.equal(rules.importTemplateHeaders('divisions').join(','), 'Name,Code')
+})
+
+test('emergency contact relationship codes are written out; others are kept', () => {
+  const words = { S: 'Spouse', DP: 'Domestic Partner', C: 'Child', A: 'Adopted Child', F: 'Friend', SC: 'Stepchild', P: 'Parent', B: 'Brother', SI: 'Sister', O: 'Other', OR: 'Other Relative', EC: 'Emergency Contact' }
+
+  for (const [code, word] of Object.entries(words)) assert.equal(rules.relationshipName(code), word)
+  assert.equal(rules.relationshipName(' dp '), 'Domestic Partner')
+  assert.equal(rules.relationshipName('Neighbor'), 'Neighbor')
+  const headers = ['First name', 'Last name', 'Employee number', 'Emergency contact 1 name', 'Emergency contact 1 relationship', 'Emergency contact 1 phone']
+  const { mapping } = rules.mapImportHeaders('personnel', headers)
+  const row = code => rules.mapImportRow('personnel', headers, ['Ann', 'Lee', '1', 'Bo Lee', code, '870-555-0101'], mapping, 2)
+
+  assert.equal(row('P').mapped.emergency_1_relationship, 'Parent')
+  assert.deepEqual(row('P').warnings, [])
+  assert.equal(row('XX').mapped.emergency_1_relationship, 'XX')
+  assert.deepEqual(row('XX').warnings, ['Emergency contact 1 relationship "XX" isn\'t a known code, so it is kept as written.'])
+})
+
+test('the email for people without one must be an address', () => {
+  assert.deepEqual(rules.importSettingsProblems({ ...rules.DEFAULT_IMPORT_SETTINGS, default_personnel_email: 'info@example.com' }), [])
+  assert.deepEqual(rules.importSettingsProblems({ ...rules.DEFAULT_IMPORT_SETTINGS, default_personnel_email: 'info' }), ["Email for people without one isn't an email address."])
+})
+
 test('settings, lists and labels', () => {
   assert.deepEqual(rules.importSettingsProblems(rules.DEFAULT_IMPORT_SETTINGS), [])
   assert.deepEqual(rules.importSettingsProblems({ approval_row_threshold: 0, rollback_days: 400, max_rows: 1.5 }).length, 3)
@@ -144,7 +181,7 @@ test('settings, lists and labels', () => {
   assert.deepEqual(rules.parseListCell('[broken'), ['[broken'])
   assert.equal(rules.rowsLabel(1), '1 row')
   assert.equal(rules.importTemplateHeaders('positions').join(','), 'Name,Code,Department')
-  assert.equal(rules.IMPORT_TYPES.length, 12) // slice 24c added warehouse racks and dock doors, 28d supply items and stock
+  assert.equal(rules.IMPORT_TYPES.length, 13) // slice 24c added warehouse racks and dock doors, 28d supply items and stock, then divisions
 })
 
 test('adapter helpers: PPE, units, labels and the rollback comparison', () => {
@@ -285,7 +322,7 @@ test('every column of the HR export maps to a field and keeps its value', () => 
   assert.equal(mapped.address_line1, '12 MAIN ST')
   assert.equal(mapped.work_phone, '2469')
   assert.equal(mapped.middle_name, 'B')
-  assert.deepEqual(rules.rowContacts(mapped).map(contact => [contact.name, contact.relationship, contact.phone]), [['Bo Lee', 'S', '870-555-0101'], ['Cy Lee', 'C', '870-555-0102']])
+  assert.deepEqual(rules.rowContacts(mapped).map(contact => [contact.name, contact.relationship, contact.phone]), [['Bo Lee', 'Spouse', '870-555-0101'], ['Cy Lee', 'Child', '870-555-0102']])
 })
 
 test('an emergency cell phone belongs to the first contact when the file has only one', () => {

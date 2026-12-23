@@ -34,14 +34,14 @@ type RightName = keyof typeof SANITATION_KEYS
 
 const grantOf = (access: Access, key: string) => access.effective.find(item => item.permissionKey === key && item.allowed) || null
 
-/** What the person can do in Sanitation, with the locations behind each grant (null = everywhere). */
-export const sanitationRights = async (organizationId: string, userId: string, access: Access) => {
+/** What the person can do in Sanitation, with the locations behind each grant (null = everywhere). With strict, a failed read throws. */
+export const sanitationRights = async (organizationId: string, userId: string, access: Access, strict = false) => {
   let assigned: string[] | undefined
 
   const locationsFor = async (grant: EffectivePermission | null): Promise<Grant | null> => {
     if (!grant) return null
     if (grant.scope === 'organization') return { locations: null }
-    if (!assigned) assigned = ((await getTenantScopeAssignments({ organizationId, userId })).locationIds || []) as string[]
+    if (!assigned) assigned = ((await getTenantScopeAssignments({ organizationId, userId, strict })).locationIds || []) as string[]
 
     return { locations: assigned }
   }

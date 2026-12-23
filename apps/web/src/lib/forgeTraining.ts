@@ -204,6 +204,25 @@ export const getTrainingPageData = async ({ resultLabels, ...scope }: TrainingSc
   }
 }
 
+/**
+ * The home dashboard's training counts, counted in the database: overdue assignments, certifications expiring by
+ * `renewBy` or already expired (the rules of assignmentOverdue and trainingRenewals), and how many completions fall
+ * between each day in `since` and today.
+ */
+export const getTrainingDashboardCounts = async ({ today, renewBy, since, ...scope }: TrainingScope & { today: string; renewBy: string; since: string[] }) => {
+  const { data, error } = await (createServiceRoleClient() as any).rpc('forge_training_dashboard_counts', {
+    p_organization_id: scope.organizationId,
+    p_personnel_ids: await trainingScopeIds(scope),
+    p_today: today,
+    p_renew_by: renewBy,
+    p_since: since
+  })
+
+  if (error) throw new Error(`Unable to count training: ${error.message}`)
+
+  return data as { overdue: number; expiring: number; expired: number; completed: number[] }
+}
+
 export const getMyTraining = async ({
   organizationId,
   userId

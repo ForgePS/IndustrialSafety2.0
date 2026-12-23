@@ -139,9 +139,31 @@ Role templates: read-only, supervisor, safety manager and company administrator;
 - **30e copy and server:** the `sanitation` module in `scripts/legacy-migration/migrate-tenant.cjs`, its mapping in `forge1xMap.ts`, and `legacyPhoto` in `src/lib/forgeSanitation.ts` (used by the photo route and the inspection PDF).
 - **Elsewhere:** corrective actions link back to their sanitation finding (`forgeCapaSourceLink.ts`), and the storage driver knows the new bucket.
 
+## Notices
+
+Each one is an in-app notification and an email, plus a push for people with a phone on (it opens Alerts, because My Work doesn't list cleaning tasks). Nobody is told about something they did themselves, or after they have left the company.
+
+| Notice | `event_type` | Who is told |
+| --- | --- | --- |
+| Dust over the action level | `dust_alert` | Everyone who manages sanitation at the location |
+| Critical finding, from any source | `critical_finding` | The same |
+| Failed environmental sample (a critical one is a critical finding instead) | `sample_failed` | The same |
+| Spill reported | `spill_reported` | The same |
+| Concern reported | `concern_reported` | The same |
+| Compressed-air request | `air_requested` | The same |
+| Concern resolved, dismissed or made a finding | `concern_closed` | Whoever reported it |
+| Compressed-air request approved or denied | `air_approved`, `air_denied` | Whoever asked |
+| Cleaning task assigned or come due | `task_assigned` | The assigned person, if they have a sign-in |
+| Cleaning failed verification | `reclean_required` | Whoever cleaned |
+
+- **Names.** The database takes only small letters and underscores in `event_type`. Until this was fixed, these names began with `sanitation.`, so every notice was refused and nobody got one. Notices for that time were not sent afterwards. `tests/notification-event-names.test.cjs` checks the names of every module.
+- **When one fails,** the record stays. The audit log gets `sanitation_notice.failed` on the record, with the reason, and the server log gets `[sanitation] notice …`. For dust, critical findings and failed samples the person who saved it is asked to tell the managers. The hourly run returns the number of `failures`.
+
 ## Tests
 
 Run from `apps/web`:
+
+- **Notices:** `node --experimental-transform-types tests/sanitation-notices-db.cjs` (20 checks). Runs each real server action and covers who is told, both deliveries and the push, the link, the email's address under `/v2`, and what a failed notice leaves. `node --experimental-strip-types --test tests/notification-event-names.test.cjs` (4 tests, no database) covers the names every module and SQL function writes.
 
 - **Rules:** `node --experimental-strip-types --test tests/port-s30-sanitation-rules.test.cjs` (23 tests; 5 for 30b: frequency steps, skipped periods, task states, independent verification and compressed-air checks; 4 for 30c: spill and concern moves, pest severities and due devices, failed samples).
 - **Database:** `node --experimental-strip-types tests/port-s30-sanitation-db.cjs` (14 groups). Covers:

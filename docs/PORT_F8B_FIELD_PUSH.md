@@ -14,7 +14,7 @@ The second half of slice F8 of the Field app ([PORT_FIELD_APP_PLAN.md](PORT_FIEL
 | Emergency alert, update, all clear | At once | The alert |
 | Someone needs help (to whoever sent the alert) | At once | The alert |
 | New message, new announcement | At once | Messages; Alerts |
-| New work for you (assigned to you) | Within a few minutes | My Work |
+| New work for you (assigned to you; a cleaning task counts as an alert) | Within a few minutes | My Work |
 | Other alerts and reminders | Within a few minutes; reminders from scheduled jobs make no sound | Alerts |
 
 - **Nothing private is in it.** It says "New message. Open Forge Field to read it.", never who, what or where. The app shows the rest after its own checks. Drills start with "Drill:".

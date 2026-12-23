@@ -333,7 +333,7 @@ export const saveImportSettingsForm = async (values: Record<string, unknown>): P
   const who = await importSession()
 
   if (!who || !who.rights.manage) return { error: NO_RIGHT }
-  const settings = { approval_row_threshold: Number(values?.approval_row_threshold), rollback_days: Number(values?.rollback_days), max_rows: Number(values?.max_rows) }
+  const settings = { approval_row_threshold: Number(values?.approval_row_threshold), rollback_days: Number(values?.rollback_days), max_rows: Number(values?.max_rows), default_personnel_email: text(values?.default_personnel_email, 300)?.toLowerCase() ?? null }
   const problems = importSettingsProblems(settings)
 
   if (problems.length) return { error: problems[0] }
