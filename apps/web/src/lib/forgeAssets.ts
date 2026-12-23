@@ -40,6 +40,46 @@ export const assetWithinScope = async ({
   }
 }
 
+/**
+ * The viewer's record scope on assets as a query filter, or null when no asset is in scope. `prefix` ('forge_assets.')
+ * applies it to a table that joins its asset.
+ */
+export const assetScopeFilter = async ({
+  organizationId,
+  userId,
+  permission,
+  prefix = ''
+}: {
+  organizationId: string
+  userId: string
+  permission: EffectivePermission
+  prefix?: string
+}): Promise<((query: any) => any) | null> => {
+  switch (permission.scope) {
+    case 'organization':
+      return query => query
+
+    case 'own':
+    case 'assigned':
+      return query => query.eq(prefix + 'custodian_user_id', userId)
+
+    case 'location': {
+      const { locationIds } = await getTenantScopeAssignments({ organizationId, userId })
+
+      return locationIds.length ? query => query.in(prefix + 'location_id', locationIds) : null
+    }
+
+    case 'division': {
+      const { divisionIds } = await getTenantScopeAssignments({ organizationId, userId })
+
+      return divisionIds.length ? query => query.in(prefix + 'division_id', divisionIds) : null
+    }
+
+    default:
+      return null
+  }
+}
+
 export const getScopedAssets = async ({
   organizationId,
   userId,
@@ -64,30 +104,10 @@ export const getScopedAssets = async ({
 
     return includeRetired ? query : query.is('retired_at', null)
   }
-  let scoped = (query: any) => query
 
-  switch (permission.scope) {
-    case 'organization':
-      break
-    case 'own':
-    case 'assigned':
-      scoped = query => query.eq('custodian_user_id', userId)
-      break
-    case 'location': {
-      const { locationIds } = await getTenantScopeAssignments({ organizationId, userId })
-      if (!locationIds.length) return []
-      scoped = query => query.in('location_id', locationIds)
-      break
-    }
-    case 'division': {
-      const { divisionIds } = await getTenantScopeAssignments({ organizationId, userId })
-      if (!divisionIds.length) return []
-      scoped = query => query.in('division_id', divisionIds)
-      break
-    }
-    default:
-      return []
-  }
+  const scoped = await assetScopeFilter({ organizationId, userId, permission })
+
+  if (!scoped) return []
 
   const { data, error } = await selectAllPages<any>((from, to) => scoped(base()).range(from, to))
   if (error) throw new Error('Unable to load assets: ' + error.message)
