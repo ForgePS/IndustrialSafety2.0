@@ -1,5 +1,5 @@
 /**
- * The open company in the full site's header, on a phone, a tablet and a desktop.
+ * The open company and search in the full site's header, on a phone, a tablet and a desktop.
  *
  * Run from apps/web, after tests/setup-support-smoke.mjs (it puts the test employee in a second company):
  *   SMOKE_BASE_URL=http://localhost:3000 npx playwright test tests/header-company-phone.spec.cjs --reporter=line
@@ -41,8 +41,8 @@ for (const [size, viewport] of Object.entries(SIZES)) {
 
     const height = await page.locator('header').first().evaluate(element => element.getBoundingClientRect().height)
 
-    // One line from 768px up, as before; two below it.
-    if (viewport.width >= 768) expect(height).toBeLessThan(70)
+    // One line from 1024px up; two below it.
+    if (viewport.width >= 1024) expect(height).toBeLessThan(70)
     else expect(height).toBeLessThan(120)
 
     const changed = page.waitForResponse(response => response.request().method() === 'POST' && response.request().headers()['next-action'] !== undefined)
@@ -89,6 +89,85 @@ for (const size of ['phone', 'desktop']) {
 
     expect(await label.evaluate(element => element.getBoundingClientRect().right <= element.closest('[cmdk-root]').getBoundingClientRect().right)).toBe(true)
     await label.click()
+    await expect(page.getByRole('dialog').getByRole('combobox')).toBeVisible()
+    await page.context().close()
+  })
+}
+
+/** Where the header is tightest. The sidebar slides over the page up to 1280px; from 1281px, open, it takes its own space. */
+const WIDTHS = [390, 767, 768, 820, 1023, 1024, 1280, 1281, 1440]
+const LONG_NAME = 'Forge Industrial Safety Demonstration Company of North America'
+
+/** Runs in the page: what is wrong with the header, in words. */
+const headerProblems = () => {
+  const header = document.querySelector('header')
+  const search = header.querySelector('[cmdk-root]')
+  const box = search.getBoundingClientRect()
+  const problems = []
+
+  if (!search.contains(document.elementFromPoint(box.left + box.width / 2, box.top + box.height / 2))) problems.push('a click at the centre of search does not reach it')
+  if (search.querySelector('p').getBoundingClientRect().right > box.right + 1) problems.push('the search label is cut off')
+
+  for (const control of header.querySelectorAll('a, button, select')) {
+    const { left, top, width, height } = control.getBoundingClientRect()
+
+    if (width && !control.contains(document.elementFromPoint(left + width / 2, top + height / 2))) problems.push(`"${control.getAttribute('aria-label') || control.textContent.trim()}" is covered`)
+  }
+
+  const company = header.querySelector('select') || header.querySelector('span.truncate')
+
+  if (company.getBoundingClientRect().width < 100) problems.push('the company name has no room')
+  if (document.documentElement.scrollWidth > window.innerWidth) problems.push('the page scrolls sideways')
+
+  return problems
+}
+
+for (const [who, email] of [['several companies', 'user@forge2.local'], ['one company', 'northstar.admin@forge2.local']]) {
+  test(`nothing covers search at any width, with ${who}`, async ({ browser }) => {
+    const page = await open(browser, email, SIZES.desktop)
+    const sidebar = page.locator('header').first().getByRole('button', { name: /sidebar/i })
+    const found = []
+
+    const check = async label => {
+      await page.waitForTimeout(400)
+      for (const problem of await page.evaluate(headerProblems)) found.push(`${label}: ${problem}`)
+    }
+
+    await page.goto(ROOT + '/my-profile', { waitUntil: 'load' })
+    if (who === 'several companies') await expect(page.getByRole('combobox', { name: 'Active company' })).toBeEnabled({ timeout: 45000 })
+
+    for (const name of ['its own name', 'a long name']) {
+      if (name === 'a long name') {
+        await page.evaluate(text => {
+          const header = document.querySelector('header')
+
+          ;(header.querySelector('option') || header.querySelector('span.truncate')).textContent = text
+        }, LONG_NAME)
+      }
+
+      for (const width of WIDTHS) {
+        await page.setViewportSize({ width, height: 800 })
+        await check(`${width}px, ${name}`)
+
+        // The other sidebar state. Below 1281px it covers the header while open, so the header is checked once it is closed.
+        await sidebar.click()
+        if (width < 1281) {
+          await expect(page.getByRole('dialog')).toBeVisible()
+          await page.mouse.click(width - 20, 600)
+          await expect(page.getByRole('dialog')).toHaveCount(0)
+        }
+
+        await check(`${width}px, ${name}, sidebar ${width < 1281 ? 'opened and closed' : 'switched'}`)
+        if (width >= 1281) await sidebar.click()
+      }
+    }
+
+    expect(found).toEqual([])
+
+    await page.setViewportSize(SIZES.tablet)
+    const box = await page.locator('header [cmdk-root]').boundingBox()
+
+    await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2)
     await expect(page.getByRole('dialog').getByRole('combobox')).toBeVisible()
     await page.context().close()
   })

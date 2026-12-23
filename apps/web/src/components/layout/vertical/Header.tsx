@@ -74,13 +74,14 @@ const Header = async ({
 
   return (
     <LayoutHeader>
-      {/* Below md the header has two lines: the menu and buttons, then the open company and search. */}
-      <div className={clsx(verticalLayoutClasses.headerContent, 'is-full flex items-center justify-between gap-4 max-md:flex-wrap max-md:gap-2')}>
-        <div className='flex min-w-0 items-center gap-2.5 max-md:contents'>
+      {/* Below lg the header has two lines: the menu and buttons, then the open company and search. From lg it has one, and a
+          company name that doesn't fit is shortened before search is. */}
+      <div className={clsx(verticalLayoutClasses.headerContent, 'is-full flex items-center justify-between gap-4 max-lg:flex-wrap max-lg:gap-2')}>
+        <div className='flex min-w-0 items-center gap-2.5 max-lg:contents'>
           <SidebarTrigger className='-mis-2.5 shrink-0' />
-          <Separator orientation='vertical' className='!bs-6 max-md:hidden' />
+          <Separator orientation='vertical' className='!bs-6 max-lg:hidden' />
           <TenantSwitcher organizations={organizations} activeOrganizationId={activeOrganizationId} />
-          <div className='border-input max-md:is-32 max-md:order-last max-md:shrink-0 max-md:rounded-md max-md:border md:contents'>
+          <div className='border-input max-lg:is-32 md:max-lg:is-72 shrink-0 max-lg:order-last max-lg:rounded-md max-lg:border'>
             <Search data={transformSearchData(permissionFilteredData)} roles={roles} />
           </div>
         </div>

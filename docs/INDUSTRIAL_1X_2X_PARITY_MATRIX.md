@@ -161,9 +161,9 @@ Fixed in this pass: sideways scrolling or cut-off controls on the lockouts, stop
 
 **Larger problems, not fixed here:**
 
-1. **Fixed after this pass.** On a phone the full site neither showed which company is open nor let you change it. Below 768px the header now has a second line with the open company, which people in more than one can change there. The company-switch tests of Corrective Actions, Tasks, Risk Register and Incidents, which failed at phone size in this pass, now pass there; the table and the total above include them. `tests/header-company-phone.spec.cjs` covers the header.
+1. **Fixed after this pass.** On a phone the full site neither showed which company is open nor let you change it. Below 1024px the header now has a second line with the open company, which people in more than one can change there. The company-switch tests of Corrective Actions, Tasks, Risk Register and Incidents, which failed at phone size in this pass, now pass there; the table and the total above include them. `tests/header-company-phone.spec.cjs` covers the header.
 2. The full site's lists are wide tables. On a phone they scroll sideways inside their card, so most columns are out of sight. The Field app has phone-first lists for the modules marked above.
-3. **Fixed after this pass on a phone.** The header's search box shrank to about the size of its icon; it now sits beside the company, with its label. On a tablet held upright it is still covered by the header's buttons.
+3. **Fixed after this pass.** On a phone the header's search box shrank to about the size of its icon, and on a tablet held upright the header's buttons covered it. Below 1024px it now sits beside the company on the second line, with its label. Wider than that, a long company name is shortened when space runs out, not search.
 4. The JSA record page asks for equipment by its internal ID instead of a list to choose from.
 5. In the Field app's alerts, the All and Unread links leave the Field app for the full site.
 6. The local seed's Employee role has no Food Safety permissions, so that module's employee tests fail on a fresh seed until `food_safety.view` and `food_safety.record` are granted.
