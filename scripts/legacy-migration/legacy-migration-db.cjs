@@ -174,6 +174,12 @@ const TAA_SAM = id()
 const TAA_LOGIN = id()
 const TAA_GONE = id()
 const TC_PAT = id()
+const TC_ONLINE = id()
+const TC_PAPER = id()
+const TR_ONLINE = id()
+const TR_PAPER = id()
+const TQ = id()
+const TAT_ONLINE = id()
 const TR_FORK = id()
 const TR_NUMBER = id()
 const TR_NODATE = id()
@@ -624,6 +630,18 @@ const seedSource = () => {
       (${q(TAA_GONE)}, ${q(T)}, ${q(TA_1)}, ${q(U_NEVER)}, null, '9999', 'NOT_STARTED', null, null, '2025-01-05 12:00+00', '2025-01-05 12:00+00');
     insert into industrial_training_completions (id, tenant_id, assignment_id, assignee_id, personnel_id, employee_number, source_id, attempt_number, score_percent, passing_percent, result, completed_at, created_at) values
       (${q(TC_PAT)}, ${q(T)}, ${q(TA_1)}, ${q(TAA_PAT)}, ${q(P_PAT)}, 'EMP-0042', ${q(TS_LOTO)}, 2, 90, 80, 'PASSED', '2025-01-09 15:00+00', '2025-01-09 15:00+00');
+    -- 1.0 writes a pass twice, as a completion and a training record: Pat's online quiz (someone added an expiry and a
+    -- note to the record later), and Sam's paper quiz, typed in a week after it was taken.
+    insert into industrial_training_quizzes (id, tenant_id, source_id) values (${q(TQ)}, ${q(T)}, ${q(TS_LOTO)});
+    insert into industrial_training_attempts (id, tenant_id, quiz_id, source_id, status) values (${q(TAT_ONLINE)}, ${q(T)}, ${q(TQ)}, ${q(TS_LOTO)}, 'COMPLETED');
+    insert into industrial_training_completions (id, tenant_id, assignment_id, assignee_id, personnel_id, employee_number, source_id, attempt_id, attempt_number, score_percent, passing_percent, result, completed_at, created_at) values
+      (${q(TC_ONLINE)}, ${q(T)}, ${q(TA_2)}, ${q(TAA_LOGIN)}, ${q(P_PAT)}, 'EMP-0042', ${q(TS_LOTO)}, ${q(TAT_ONLINE)}, 1, 85, 80, 'PASSED', '2025-06-10 15:00+00', '2025-06-10 15:00+00'),
+      (${q(TC_PAPER)}, ${q(T)}, ${q(TA_1)}, ${q(TAA_SAM)}, ${q(P_SAM)}, '7', ${q(TS_LOTO)}, null, 1, 95, 80, 'PASSED', '2025-02-10 15:00+00', '2025-02-10 15:00+00');
+    insert into industrial_training_records (id, tenant_id, title, status, course_name, completed_at, expires_at, personnel_id, source_collection, source_document_id, source_payload, created_at, updated_at) values
+      (${q(TR_ONLINE)}, ${q(T)}, 'Lockout basics', 'ACTIVE', 'Lockout basics', '2025-06-10 15:00+00', '2026-06-10 15:00+00', ${q(P_PAT)}, 'industrial_training_assignments', ${q(TAT_ONLINE)},
+       ${json({ attemptId: TAT_ONLINE, assignmentId: TA_2, attemptNumber: 1, percent: 85, result: 'PASSED', employeeNumber: 'EMP-0042', notes: 'Night shift' })}, '2025-06-10 15:00+00', '2025-06-10 15:00+00'),
+      (${q(TR_PAPER)}, ${q(T)}, 'Lockout basics', 'ACTIVE', 'Lockout basics', '2025-02-03 15:00+00', null, ${q(P_SAM)}, 'industrial_training_paper_quiz', ${q(`${TA_1}:7`)},
+       ${json({ assignmentId: TA_1, attemptNumber: 1, percent: 95, result: 'PASSED', employeeNumber: '7', via: 'paper-quiz' })}, '2025-02-10 15:00+00', '2025-02-10 15:00+00');
     insert into industrial_training_records (id, tenant_id, title, status, course_name, completed_at, expires_at, personnel_id, source_collection, source_payload, created_at, updated_at, archived_at) values
       (${q(TR_FORK)}, ${q(T)}, 'Forklift', 'ACTIVE', 'Forklift  Operator', '2025-03-04 15:00+00', '2028-03-04 05:00+00', ${q(P_PAT)}, 'manual_entry',
        ${json({ percent: 88, result: 'PASSED', courseCode: 'FL-1', instructorName: 'Dana Reyes', certificateNumber: 'FL-2025-0042', certificateUploads: [{ documentId: D_CERT, fileName: 'card.pdf', contentType: 'application/pdf' }, { documentId: D_CERT_WRONG, fileName: 'other.pdf' }] })},
@@ -1284,7 +1302,7 @@ const cleanup = () => {
   try {
     asSuperuser(`begin; set local session_replication_role = replica;
       delete from platform_ehs_audit_templates where id in (${q(INS.EHS_USED)}, ${q(INS.EHS_UNUSED)});
-      ${['industrial_dot_compliance_records', 'industrial_fleet_driver_settings', 'industrial_fleet_drivers', 'industrial_fleet_documents', 'industrial_fleet_maintenance', 'industrial_fleet_mileage_history', 'industrial_fleet_engine_hours_history', 'industrial_fleet_assignment_history', 'industrial_fleet_vehicles', 'industrial_jsas', 'industrial_observations', 'industrial_inspections', 'platform_ehs_audit_templates', 'industrial_print_job_events', 'industrial_print_jobs', 'industrial_print_batches', 'industrial_print_supplies', 'industrial_print_routing_rules', 'industrial_printer_group_members', 'industrial_printer_groups', 'industrial_printer_profiles', 'industrial_printers', 'industrial_printer_bridges', 'industrial_label_template_fields', 'industrial_label_template_versions', 'industrial_label_templates', 'industrial_printer_media_profiles', 'industrial_workers_comp_forms', 'industrial_workers_comp_weekly_updates', 'industrial_workers_comp_medical_encounters', 'industrial_workers_comp_restrictions', 'industrial_workers_comp_work_status_periods', 'industrial_workers_comp_cases', 'industrial_workers_comp_carriers', 'industrial_reminders', 'industrial_calendar_events', 'industrial_calendar_categories', 'industrial_tasks', 'industrial_sanitation_concern_reports', 'industrial_sanitation_compressed_air_requests', 'industrial_sanitation_environmental_samples', 'industrial_sanitation_pest_findings', 'industrial_sanitation_pest_devices', 'industrial_sanitation_spills', 'industrial_sanitation_verifications', 'industrial_sanitation_cleaning_tasks', 'industrial_sanitation_master_schedule', 'industrial_sanitation_chemicals', 'industrial_sanitation_dust_measurements', 'industrial_sanitation_findings', 'industrial_sanitation_inspections', 'industrial_sanitation_templates', 'industrial_sanitation_locations', 'industrial_sanitation_zones', 'industrial_sanitation_facility_profiles', 'industrial_qr_link_audit_events', 'industrial_qr_link_scan_events', 'qr_link_versions', 'qr_links', 'industrial_scan_qr_codes', 'industrial_loto_records', 'industrial_loto_procedure_revisions', 'industrial_loto_steps', 'industrial_loto_isolation_points', 'industrial_loto_energy_sources', 'industrial_loto_procedures', 'industrial_equipment', 'industrial_personnel_disciplinary_actions', 'industrial_training_completions', 'industrial_training_assignment_assignees', 'industrial_training_assignments', 'industrial_training_sources', 'industrial_training_records', 'industrial_supply_audit_log', 'industrial_supply_recall_events', 'industrial_supply_settings', 'industrial_supply_inspections', 'industrial_supply_kit_items', 'industrial_supply_kits', 'industrial_supply_request_events', 'industrial_supply_request_items', 'industrial_supply_requests', 'industrial_supply_count_items', 'industrial_supply_counts', 'industrial_supply_receipts', 'industrial_supply_purchase_order_items', 'industrial_supply_purchase_orders', 'industrial_supply_transfers', 'industrial_supply_transactions', 'industrial_supply_employee_assignments', 'industrial_supply_serials', 'industrial_supply_lots', 'industrial_supply_location_inventory', 'industrial_supply_item_variants', 'industrial_supply_items', 'industrial_supply_vendors', 'industrial_supply_locations', 'industrial_supply_categories', 'industrial_form_submissions', 'industrial_form_definitions', 'industrial_corrective_actions', 'forge_documents', 'industrial_osha_cases', 'industrial_incidents', 'industrial_personnel', 'industrial_positions', 'industrial_employment_types', 'industrial_departments', 'industrial_sites', 'membership_role_assignments', 'roles', 'user_tenant_memberships', 'authentication_identities', 'users', 'persons', 'tenant_settings']
+      ${['industrial_dot_compliance_records', 'industrial_fleet_driver_settings', 'industrial_fleet_drivers', 'industrial_fleet_documents', 'industrial_fleet_maintenance', 'industrial_fleet_mileage_history', 'industrial_fleet_engine_hours_history', 'industrial_fleet_assignment_history', 'industrial_fleet_vehicles', 'industrial_jsas', 'industrial_observations', 'industrial_inspections', 'platform_ehs_audit_templates', 'industrial_print_job_events', 'industrial_print_jobs', 'industrial_print_batches', 'industrial_print_supplies', 'industrial_print_routing_rules', 'industrial_printer_group_members', 'industrial_printer_groups', 'industrial_printer_profiles', 'industrial_printers', 'industrial_printer_bridges', 'industrial_label_template_fields', 'industrial_label_template_versions', 'industrial_label_templates', 'industrial_printer_media_profiles', 'industrial_workers_comp_forms', 'industrial_workers_comp_weekly_updates', 'industrial_workers_comp_medical_encounters', 'industrial_workers_comp_restrictions', 'industrial_workers_comp_work_status_periods', 'industrial_workers_comp_cases', 'industrial_workers_comp_carriers', 'industrial_reminders', 'industrial_calendar_events', 'industrial_calendar_categories', 'industrial_tasks', 'industrial_sanitation_concern_reports', 'industrial_sanitation_compressed_air_requests', 'industrial_sanitation_environmental_samples', 'industrial_sanitation_pest_findings', 'industrial_sanitation_pest_devices', 'industrial_sanitation_spills', 'industrial_sanitation_verifications', 'industrial_sanitation_cleaning_tasks', 'industrial_sanitation_master_schedule', 'industrial_sanitation_chemicals', 'industrial_sanitation_dust_measurements', 'industrial_sanitation_findings', 'industrial_sanitation_inspections', 'industrial_sanitation_templates', 'industrial_sanitation_locations', 'industrial_sanitation_zones', 'industrial_sanitation_facility_profiles', 'industrial_qr_link_audit_events', 'industrial_qr_link_scan_events', 'qr_link_versions', 'qr_links', 'industrial_scan_qr_codes', 'industrial_loto_records', 'industrial_loto_procedure_revisions', 'industrial_loto_steps', 'industrial_loto_isolation_points', 'industrial_loto_energy_sources', 'industrial_loto_procedures', 'industrial_equipment', 'industrial_personnel_disciplinary_actions', 'industrial_training_completions', 'industrial_training_attempts', 'industrial_training_quizzes', 'industrial_training_assignment_assignees', 'industrial_training_assignments', 'industrial_training_sources', 'industrial_training_records', 'industrial_supply_audit_log', 'industrial_supply_recall_events', 'industrial_supply_settings', 'industrial_supply_inspections', 'industrial_supply_kit_items', 'industrial_supply_kits', 'industrial_supply_request_events', 'industrial_supply_request_items', 'industrial_supply_requests', 'industrial_supply_count_items', 'industrial_supply_counts', 'industrial_supply_receipts', 'industrial_supply_purchase_order_items', 'industrial_supply_purchase_orders', 'industrial_supply_transfers', 'industrial_supply_transactions', 'industrial_supply_employee_assignments', 'industrial_supply_serials', 'industrial_supply_lots', 'industrial_supply_location_inventory', 'industrial_supply_item_variants', 'industrial_supply_items', 'industrial_supply_vendors', 'industrial_supply_locations', 'industrial_supply_categories', 'industrial_form_submissions', 'industrial_form_definitions', 'industrial_corrective_actions', 'forge_documents', 'industrial_osha_cases', 'industrial_incidents', 'industrial_personnel', 'industrial_positions', 'industrial_employment_types', 'industrial_departments', 'industrial_sites', 'membership_role_assignments', 'roles', 'user_tenant_memberships', 'authentication_identities', 'users', 'persons', 'tenant_settings']
         .map(table => `delete from ${table} where tenant_id in (${q(T)}, ${q(OTHER_T)});`)
         .join('\n')}
       delete from tenants where id in (${q(T)}, ${q(OTHER_T)});
@@ -2281,7 +2299,7 @@ const main = () => {
   assert.equal(one(`select concat_ws('|', resource_type, resource_id = ${q(linkOf('industrial_form_submissions', S_SIGN))}, file_name, storage_bucket) from forge_record_evidence where id = ${q(formPhoto)}`), 'form_submission|t|a.png|forge-evidence', 'the answer holds the evidence id, as 2.0 keeps photo answers')
 
   // training: courses, assignments, completions and certificates
-  assert.deepEqual(report.counts.training, { source: 15, copied: 0, toCopy: 11, skipped: 6 })
+  assert.deepEqual(report.counts.training, { source: 19, copied: 0, toCopy: 15, skipped: 6 })
   assert.deepEqual(report.counts.certificates, { source: 3, copied: 0, toCopy: 2, skipped: 1 })
   assert.deepEqual(report.counts.training_people, { source: 1, copied: 0, toCopy: 1, skipped: 0 }, 'one person for EMP-0500 and 500')
   const loto = linkOf('industrial_training_sources', TS_LOTO)
@@ -2313,6 +2331,23 @@ const main = () => {
     one(`select concat_ws('|', course_id = ${q(loto)}, personnel_id = ${q(pat)}, assignment_id = ${q(linkOf('industrial_training_assignment_assignees', TAA_PAT))}, score, result, source, approval_status, completed_at at time zone 'UTC', notes) from forge_training_completions where id = ${q(linkOf('industrial_training_completions', TC_PAT))}`),
     't|t|t|90.00|passed|online|approved|2025-01-09 15:00:00|Attempt 2 in 1.0, passing mark 80%'
   )
+
+  // A pass 1.0 kept twice is one completion, linked to both of its rows. Online: the graded one, with the expiry and
+  // note only the training record had. Paper: the record, which has the day it was taken, on the person's assignment.
+  const online = linkOf('industrial_training_completions', TC_ONLINE)
+  const paperRecord = linkOf('industrial_training_records', TR_PAPER)
+  const onlineRow = () => one(`select concat_ws('|', source, score, expires_at, archived_at is null, assignment_id = ${q(linkOf('industrial_training_assignment_assignees', TAA_LOGIN))}, notes) from forge_training_completions where id = ${q(online)}`)
+  const lotoLive = person => one(`select count(*) from forge_training_completions where course_id = ${q(loto)} and personnel_id = ${q(person)} and archived_at is null`)
+
+  assert.equal(linkOf('industrial_training_records', TR_ONLINE), online)
+  assert.equal(onlineRow(), 'online|85.00|2026-06-10|t|t|Attempt 1 in 1.0, passing mark 80%\n\nNight shift')
+  assert.equal(linkOf('industrial_training_completions', TC_PAPER), paperRecord)
+  assert.equal(
+    one(`select concat_ws('|', source, score, completed_at at time zone 'UTC', assignment_id = ${q(linkOf('industrial_training_assignment_assignees', TAA_SAM))}) from forge_training_completions where id = ${q(paperRecord)}`),
+    'manual|95.00|2025-02-03 15:00:00|t'
+  )
+  assert.equal(lotoLive(pat), '2', "Pat's two passes are two completions, not three")
+  assert.equal(lotoLive(sam), '1')
   const fork = linkOf('industrial_training_records', TR_FORK)
 
   assert.equal(
@@ -2670,7 +2705,7 @@ const main = () => {
   assert.doesNotMatch(againNotes, /QR "Pump 3 lockout": It linked to a LOTO procedure/)
 
   assert.match(again, /supplies\s+41\s+37\s+0\s+4/)
-  assert.match(again, /training\s+15\s+11\s+0\s+6/, 'the merged course is not copied again')
+  assert.match(again, /training\s+19\s+15\s+0\s+6/, 'the merged course is not copied again')
   assert.match(again, /training_people\s+1\s+1\s+0\s+0/, 'the person added for training records is not added twice')
   // An inspection, observation or JSA copied before is passed over whole, so its photos and signatures aren't counted again.
   assert.match(again, /photos\s+10\s+8\s+0\s+2/)
@@ -2694,6 +2729,37 @@ const main = () => {
   assert.match(again, /forms\s+8\s+8\s+0\s+2/)
   assert.equal(one(`select count(*) from forge_form_submissions where organization_id = ${q(ORG)}`), '6')
   assert.equal(one(`select count(*) from forge_incidents where organization_id = ${q(ORG)}`), '4')
+
+  // Pairs an earlier copy brought over as two completions each: the next apply keeps one, moves the other's attachment
+  // and what only it has across, and archives it. One somebody already archived in 2.0 is left alone.
+  const extraOnline = id()
+  const extraPaper = id()
+  const extraFile = id()
+
+  target(`
+    update forge_training_completions set expires_at = null, notes = 'Attempt 1 in 1.0, passing mark 80%' where id = ${q(online)};
+    insert into forge_training_completions (id, organization_id, course_id, personnel_id, completed_at, expires_at, score, result, source, approval_status, notes) values
+      (${q(extraOnline)}, ${q(ORG)}, ${q(loto)}, ${q(pat)}, '2025-06-10 15:00+00', '2026-06-10', 85, 'passed', 'manual', 'approved', E'Night shift\\n\\nAttempt 1 in 1.0.');
+    insert into forge_training_completions (id, organization_id, course_id, personnel_id, completed_at, score, result, source, approval_status, notes) values
+      (${q(extraPaper)}, ${q(ORG)}, ${q(loto)}, ${q(sam)}, '2025-02-10 15:00+00', 95, 'passed', 'online', 'approved', 'Attempt 1 in 1.0, passing mark 80%');
+    insert into forge_training_completion_files (id, organization_id, completion_id, storage_bucket, storage_path, file_name, content_type, byte_size) values
+      (${q(extraFile)}, ${q(ORG)}, ${q(extraOnline)}, 'forge-1x-documents', ${q(`tenants/${T}/training-records/${TR_ONLINE}/night.pdf`)}, 'night.pdf', 'application/pdf', 100);
+    update forge_legacy_links set target_id = ${q(extraOnline)} where organization_id = ${q(ORG)} and source_table = 'industrial_training_records' and source_id = ${q(TR_ONLINE)};
+    update forge_legacy_links set target_id = ${q(extraPaper)} where organization_id = ${q(ORG)} and source_table = 'industrial_training_completions' and source_id = ${q(TC_PAPER)};
+  `)
+  assert.equal(lotoLive(pat), '3')
+  assert.match(cli(['apply', '--operator', 'Test Operator']), /training\s+19\s+13\s+2\s+6/, 'both pairs are merged')
+  assert.equal(lotoLive(pat), '2')
+  assert.equal(lotoLive(sam), '1')
+  assert.equal(onlineRow(), 'online|85.00|2026-06-10|t|t|Attempt 1 in 1.0, passing mark 80%\n\nNight shift')
+  assert.equal(linkOf('industrial_training_records', TR_ONLINE), online)
+  assert.equal(linkOf('industrial_training_completions', TC_PAPER), paperRecord)
+  assert.equal(one(`select completion_id from forge_training_completion_files where id = ${q(extraFile)}`), online, 'the attachment is on the completion that stays')
+  assert.deepEqual(rows(`select archive_reason from forge_training_completions where id in (${q(extraOnline)}, ${q(extraPaper)}) and archived_at is not null`), Array(2).fill('Duplicate: Forge 1.0 kept this course completion twice.'))
+
+  target(`update forge_legacy_links set target_id = ${q(extraPaper)} where organization_id = ${q(ORG)} and source_table = 'industrial_training_completions' and source_id = ${q(TC_PAPER)};`)
+  assert.match(cli(['apply', '--operator', 'Test Operator']), /training\s+19\s+15\s+0\s+6/, 'one already archived: nothing to merge')
+  assert.equal(lotoLive(sam), '1')
 
   // A medical refusal an earlier copy made Other, before 2.0 had the type: the next apply gives it its type and form,
   // once, and leaves alone one somebody has since changed in 2.0.
