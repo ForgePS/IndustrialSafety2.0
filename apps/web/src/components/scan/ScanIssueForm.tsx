@@ -11,7 +11,6 @@ import { Label } from '@repo/ui/components/ui/label'
 import { Textarea } from '@repo/ui/components/ui/textarea'
 
 import { submitIssueReport } from '@/app/scan/[token]/report/actions'
-import type { IssueReportResult } from '@/app/scan/[token]/report/actions'
 import {
   ISSUE_CATEGORIES,
   ISSUE_DESCRIPTION_MAX,
@@ -25,6 +24,7 @@ import {
 } from '@/lib/forgeScanIssues'
 import type { IssueReportPriority } from '@/lib/forgeScanIssues'
 import { appPath } from '@/lib/appPath'
+import type { IssueReportResult } from '@/lib/forgeScanIssueReport'
 
 type Photo = { key: string; name: string; status: 'uploading' | 'ready' | 'failed'; id?: string; error?: string; preview: string }
 

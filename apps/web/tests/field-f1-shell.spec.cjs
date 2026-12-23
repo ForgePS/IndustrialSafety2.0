@@ -123,7 +123,7 @@ test('Report offers only what the employee may create', async ({ page }) => {
 
   await login(page)
   await open(page, '/field/report')
-  await expect(page.locator('[data-report-type="equipment"]')).toHaveAttribute('href', '/field/scan')
+  await expect(page.locator('[data-report-type="equipment"]')).toHaveAttribute('href', '/field/report/equipment')
 
   for (const [key, permission] of [
     ['incident', 'incidents.create'],

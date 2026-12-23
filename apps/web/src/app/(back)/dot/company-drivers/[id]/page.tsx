@@ -8,6 +8,7 @@ import DotFileSlot from '@/components/dot/DotFileSlot'
 import DotHeader, { allowedFrom } from '@/components/dot/DotHeader'
 import DotStatusPill, { issueTone } from '@/components/dot/DotStatusPill'
 import { getCompanyDriverDetail, personName, personWithinScope } from '@/lib/forgeDot'
+import { companyDriverBirthDateAccess } from '@/lib/forgeDotServer'
 import { getScopedPersonnel } from '@/lib/forgePersonnel'
 import { DOT_ISSUE_LABELS, companyDriverIssues, formatUsDate } from '@/lib/forgeDotRules'
 import { FORM_SUBMISSION_STATUS_LABELS, type FormSubmissionStatus } from '@/lib/forgeFormRules'
@@ -40,6 +41,7 @@ const CompanyDriverPage = async ({ params }: { params: Promise<{ id: string }> }
 
   const { driver, person, uploads, events, dqf, mvrConsentTemplate, consentForms } = detail
   const canEdit = allowed('dot.edit')
+  const birthDate = await companyDriverBirthDateAccess(context, driver.personnel_id)
   const canFillForms = canEdit && allowed('forms.submit')
   const today = new Date().toISOString().slice(0, 10)
   const consentUploads = uploads.filter((item: any) => item.slot === 'mvr_consent')
@@ -92,13 +94,14 @@ const CompanyDriverPage = async ({ params }: { params: Promise<{ id: string }> }
               key={driver.updated_at}
               driverId={driver.id}
               canEdit={canEdit}
+              birthDateAccess={birthDate}
               initial={{
                 driver_name: driver.driver_name || '',
                 employee_number: driver.employee_number || '',
                 license_number: driver.license_number || '',
                 license_state: driver.license_state || '',
                 license_expires_on: driver.license_expires_on || '',
-                date_of_birth: driver.date_of_birth || '',
+                date_of_birth: (birthDate.canView && driver.date_of_birth) || '',
                 status: driver.status,
                 mvr_consent_on: driver.mvr_consent_on || '',
                 initial_mvr_on: driver.initial_mvr_on || '',

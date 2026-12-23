@@ -790,6 +790,8 @@ const loadTarget = (db, organizationId) => {
     jsaNumbers: db.rows(`select jsa_number from forge_jsas where organization_id = ${o}`).map(row => row.jsa_number),
     jsaSequences: db.rows(`select jsa_year as year, next_value from forge_jsa_sequences where organization_id = ${o}`),
     inspSequences: db.rows(`select inspection_year, next_value from forge_inspection_sequences where organization_id = ${o}`),
+    // Copied training completions still shown in 2.0 (not archived there).
+    liveCompletions: db.rows(`select c.id from forge_training_completions c where c.organization_id = ${o} and c.archived_at is null and exists (select 1 from forge_legacy_links l where l.organization_id = c.organization_id and l.target_table = 'forge_training_completions' and l.target_id = c.id)`).map(row => row.id),
     trainingAssignmentKeys: db.rows(`select course_id, personnel_id, assigned_at from forge_training_assignments where organization_id = ${o}`).map(row => `${row.course_id}|${row.personnel_id}|${Date.parse(row.assigned_at)}`),
     // Where incidents copied before landed, for OSHA cases placed by their incident.
     // Copied incidents still Other with no refusal form: copies made before 1.0's medical refusals had a 2.0 type.
@@ -2406,6 +2408,54 @@ const buildPlan = ({ source, target, mapping, runId, operator, today }) => {
     counts.training.toCopy += 1
   }
 
+  // A passed course is in 1.0 twice, as a graded completion and a training record: 2.0 gets one completion, linked to both.
+  const trainingPairs = map.pairTrainingRows(source.trainingCompletions, source.trainingRecords)
+  const pairOfCompletion = new Map(trainingPairs.map(pair => [pair.completionId, pair]))
+  const pairOfRecord = new Map(trainingPairs.map(pair => [pair.recordId, pair]))
+  const liveCompletions = new Set(target.liveCompletions)
+
+  /** Gives the kept 2.0 completion what only the other 1.0 row has. */
+  const fillCompletion = (id, { assignment_id = null, expires_at = null, instructor = null, certificate_number = null, notes = null }) => {
+    if (!assignment_id && !expires_at && !instructor && !certificate_number && !notes) return
+    sql.push(
+      `update public.forge_training_completions set assignment_id = coalesce(assignment_id, ${lit(assignment_id)}::uuid), ` +
+        `expires_at = coalesce(expires_at, case when ${lit(expires_at)}::date >= (completed_at at time zone 'UTC')::date then ${lit(expires_at)}::date end), ` +
+        `instructor = coalesce(instructor, ${lit(instructor)}), certificate_number = coalesce(certificate_number, ${lit(certificate_number)}), ` +
+        `notes = left(concat_ws(E'\\n\\n', notes, ${lit(notes)}), 4000) where id = ${lit(id)} and archived_at is null;`
+    )
+  }
+
+  /**
+   * A pair an earlier apply copied as two completions: `keep` takes what only `drop` has (attachments too, which can't
+   * be moved, so they are added again under their own ids), `drop` is archived, and its 1.0 row is linked to `keep`.
+   */
+  const mergeCompletions = (keep, drop, sourceTable, sourceId) => {
+    sql.push(
+      `with moved as (delete from public.forge_training_completion_files where completion_id = ${lit(drop)} returning *) ` +
+        `insert into public.forge_training_completion_files (id, organization_id, completion_id, storage_bucket, storage_path, file_name, content_type, byte_size, uploaded_by, created_at, removed_at, removed_by) ` +
+        `select id, organization_id, ${lit(keep)}, storage_bucket, storage_path, file_name, content_type, byte_size, uploaded_by, created_at, removed_at, removed_by from moved;`,
+      `update public.forge_training_completions k set assignment_id = coalesce(k.assignment_id, d.assignment_id), ` +
+        `expires_at = coalesce(k.expires_at, case when d.expires_at >= (k.completed_at at time zone 'UTC')::date then d.expires_at end), ` +
+        `instructor = coalesce(k.instructor, d.instructor), certificate_number = coalesce(k.certificate_number, d.certificate_number), ` +
+        // The copy's own "Attempt 2 in 1.0" is on both; anything else in the notes is someone's words.
+        `notes = left(concat_ws(E'\\n\\n', k.notes, nullif(btrim(regexp_replace(coalesce(d.notes, ''), 'Attempt [0-9]+ in 1\\.0(, passing mark [0-9.]+%|\\.)?', ''), E' \\n'), '')), 4000) ` +
+        `from public.forge_training_completions d where k.id = ${lit(keep)} and d.id = ${lit(drop)} and k.archived_at is null;`,
+      `update public.forge_training_completions set archived_at = now(), archive_reason = 'Duplicate: Forge 1.0 kept this course completion twice.' where id = ${lit(drop)} and archived_at is null;`,
+      `update public.forge_legacy_links set target_id = ${lit(keep)} where organization_id = ${lit(org)} and source_table = ${lit(sourceTable)} and source_id = ${lit(sourceId)} and target_table = 'forge_training_completions';`
+    )
+    linked.set(`${sourceTable}|${sourceId}|forge_training_completions`, keep)
+  }
+
+  // Paper quizzes, whose training record is the one to keep: they wait until the records are copied.
+  const awaitingRecord = []
+  const copyCompletion = ({ row, courseId, person, assignmentId }) => {
+    const id = crypto.randomUUID()
+
+    sql.push(insert('public.forge_training_completions', { id, organization_id: org, assignment_id: assignmentId, course_id: courseId, personnel_id: person.id, ...map.mapTrainingCompletion(row) }))
+    link('industrial_training_completions', row, 'forge_training_completions', id)
+    counts.training.toCopy += 1
+  }
+
   for (const row of source.trainingCompletions) {
     counts.training.source += 1
     if (existing('industrial_training_completions', row.id, 'forge_training_completions')) {
@@ -2424,12 +2474,22 @@ const buildPlan = ({ source, target, mapping, runId, operator, today }) => {
       continue
     }
 
-    const id = crypto.randomUUID()
     const assignmentId = row.assignee_id ? assigneeTarget.get(row.assignee_id) || null : null
+    const pair = pairOfCompletion.get(String(row.id))
+    const kept = pair && existing('industrial_training_records', pair.recordId, 'forge_training_completions')
 
-    sql.push(insert('public.forge_training_completions', { id, organization_id: org, assignment_id: assignmentId, course_id: courseId, personnel_id: person.id, ...map.mapTrainingCompletion(row) }))
-    link('industrial_training_completions', row, 'forge_training_completions', id)
-    counts.training.toCopy += 1
+    // Its training record is already in 2.0, or (a paper quiz) is the one to keep: linked to that, once it is there.
+    if (kept) {
+      fillCompletion(kept, { assignment_id: assignmentId })
+      link('industrial_training_completions', row, 'forge_training_completions', kept)
+      counts.training.toCopy += 1
+      continue
+    }
+
+    const copy = { row, courseId, person, assignmentId }
+
+    if (pair?.keep === 'record') awaitingRecord.push(copy)
+    else copyCompletion(copy)
   }
 
   const recordCompletion = new Map(target.links.filter(row => row.source_table === 'industrial_training_records').map(row => [row.source_id, row.target_id]))
@@ -2448,8 +2508,32 @@ const buildPlan = ({ source, target, mapping, runId, operator, today }) => {
     }
 
     counts.training.source += 1
+    const pair = pairOfRecord.get(String(row.id))
+    const graded = pair ? existing('industrial_training_completions', pair.completionId, 'forge_training_completions') : null
+
     if (recordCompletion.has(row.id)) {
-      counts.training.copied += 1
+      const copied = recordCompletion.get(row.id)
+
+      // Two live completions of one attempt. When someone already archived either in 2.0, only one shows: left as it is.
+      if (graded && graded !== copied && liveCompletions.has(graded) && liveCompletions.has(copied)) {
+        if (pair.keep === 'record') mergeCompletions(copied, graded, 'industrial_training_completions', pair.completionId)
+        else {
+          mergeCompletions(graded, copied, 'industrial_training_records', String(row.id))
+          recordCompletion.set(row.id, graded)
+        }
+        counts.training.toCopy += 1
+      } else counts.training.copied += 1
+      continue
+    }
+
+    if (graded) {
+      const { expires_at, instructor, certificate_number } = read.completion || {}
+
+      for (const message of read.problems) problem('training', 'industrial_training_records', row.id, message)
+      fillCompletion(graded, { expires_at, instructor, certificate_number, notes: map.text(map.unwrapPayload(row.source_payload).notes) || null })
+      link('industrial_training_records', row, 'forge_training_completions', graded)
+      recordCompletion.set(row.id, graded)
+      counts.training.toCopy += 1
       continue
     }
 
@@ -2467,6 +2551,18 @@ const buildPlan = ({ source, target, mapping, runId, operator, today }) => {
     sql.push(insert('public.forge_training_completions', { id, organization_id: org, course_id: courseFor(read.courseTitle, read.courseCode), personnel_id: person.id, ...read.completion }))
     recordCompletion.set(row.id, id)
     link('industrial_training_records', row, 'forge_training_completions', id)
+    counts.training.toCopy += 1
+  }
+
+  for (const copy of awaitingRecord) {
+    const kept = recordCompletion.get(pairOfCompletion.get(String(copy.row.id)).recordId)
+
+    if (!kept) {
+      copyCompletion(copy)
+      continue
+    }
+    fillCompletion(kept, { assignment_id: copy.assignmentId })
+    link('industrial_training_completions', copy.row, 'forge_training_completions', kept)
     counts.training.toCopy += 1
   }
 

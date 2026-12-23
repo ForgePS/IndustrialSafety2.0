@@ -2,8 +2,11 @@ import { createHash, randomUUID } from 'node:crypto'
 
 import { createServiceRoleClient } from '@repo/supabase/server'
 
+import { submitOfficeDvirAction } from '@/app/(back)/fleet/dvirs/actions'
+import { recordCheck } from '@/app/(back)/forklifts/actions'
 import { saveFormSubmission, type SaveFormSubmissionInput } from '@/app/(back)/forms/submissionActions'
 import { saveInspectionItem } from '@/app/(back)/inspections/actions'
+import { submitMyRequest } from '@/app/(back)/supplies/requestActions'
 import { completeFieldInspection } from '@/app/field/inspections/actions'
 import { submitFieldReport } from '@/app/field/report/actions'
 import { isId, mergeAnswer, reportQueueable, type AnswerConflict, type AnswerValue, type QueueKind, type SentAnswer } from '@/lib/fieldOffline/rules'
@@ -11,6 +14,7 @@ import { writeForgeAudit } from '@/lib/forgeAudit'
 import type { FieldSession } from '@/lib/forgeField'
 import { fieldFormsAvailable } from '@/lib/forgeFieldForms'
 import { loadFieldInspection, type FieldInspection } from '@/lib/forgeFieldInspections'
+import { submitProblem } from '@/lib/forgeFieldProblems'
 import { FINISHED_INSPECTION_STATUSES, OPEN_INSPECTION_STATUSES } from '@/lib/forgeFieldRules'
 
 /**
@@ -208,17 +212,80 @@ const sendReport = async (payload: any): Promise<SyncAnswer> => {
 
 // ---------------------------------------------------------------------------------------------------------------------
 
+// Truck inspections, forklift checks, supply requests and equipment problems (F7b)
+// ---------------------------------------------------------------------------------------------------------------------
+
+const UNREADABLE = 'This could not be read. Delete it and do it again.'
+const plain = (value: unknown): value is Record<string, any> => Boolean(value) && typeof value === 'object' && !Array.isArray(value)
+
+const sendDvir = async (session: FieldSession, payload: any): Promise<SyncAnswer> => {
+  if (!session.view.moduleRoutes.has('/fleet')) return rejected('Your company no longer has Fleet, or you no longer have access to it.')
+  if (!isId(payload?.dvirId) || !isId(payload.vehicleId) || !plain(payload.input)) return rejected(UNREADABLE)
+
+  const saved = await submitOfficeDvirAction(payload.vehicleId, payload.input as Parameters<typeof submitOfficeDvirAction>[1], payload.dvirId)
+
+  if (!saved.ok) return rejected(saved.error, { errors: saved.errors || {} })
+
+  // The receipt keeps what the result screen shows, not every word of it.
+  return { status: 'done', result: { ...saved, defects: saved.defects.map(defect => ({ ...defect, notes: defect.notes.slice(0, 200) })) } }
+}
+
+const sendCheck = async (session: FieldSession, payload: any, doneAt: number | null): Promise<SyncAnswer> => {
+  if (!session.view.moduleRoutes.has('/forklifts')) return rejected('Your company no longer has Forklifts, or you no longer have access to it.')
+  if (!isId(payload?.checkId) || !isId(payload.forkliftId) || !plain(payload.input)) return rejected(UNREADABLE)
+
+  const { operatorPersonnelId, hourMeter, answers, notes } = payload.input
+
+  const saved = await recordCheck(payload.forkliftId, {
+    operatorPersonnelId,
+    hourMeter,
+    answers,
+    notes: typeof notes === 'string' ? notes : '',
+    id: payload.checkId,
+    performedAt: doneAt ? new Date(doneAt).toISOString() : null
+  })
+
+  if (saved.error) return rejected(saved.error)
+
+  return { status: 'done', result: { id: saved.id, result: saved.result, outOfService: Boolean(saved.outOfService), defects: saved.defects || 0, message: saved.message } }
+}
+
+const sendSupplyRequest = async (payload: any): Promise<SyncAnswer> => {
+  if (!isId(payload?.requestId) || !plain(payload.values)) return rejected(UNREADABLE)
+
+  const saved = await submitMyRequest(payload.values, payload.requestId)
+
+  return saved.error ? rejected(saved.error) : { status: 'done', result: { id: saved.id, message: saved.message } }
+}
+
+const sendProblem = async (session: FieldSession, payload: any): Promise<SyncAnswer> => {
+  if (!isId(payload?.reportId) || !plain(payload.values)) return rejected(UNREADABLE)
+
+  const saved = await submitProblem(session, { reportId: payload.reportId, assetId: payload.assetId, code: payload.code, values: payload.values, photoCount: Number(payload.photoCount) })
+
+  return saved.ok ? { status: 'done', result: saved } : rejected(saved.error, { errors: saved.errors || {} })
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+
 const RECORD_OF: Partial<Record<QueueKind, (payload: any) => { type: string; id: string } | null>> = {
   'form.submit': payload => ({ type: 'form_submission', id: payload.newSubmissionId || payload.submissionId }),
   'inspection.answers': payload => ({ type: 'inspection', id: payload.inspectionId }),
   'inspection.complete': payload => ({ type: 'inspection', id: payload.inspectionId }),
-  'observation.report': payload => (payload.values?.reporting_mode === 'anonymous' ? null : { type: 'observation', id: payload.recordId })
+  'observation.report': payload => (payload.values?.reporting_mode === 'anonymous' ? null : { type: 'observation', id: payload.recordId }),
+  'dvir.submit': payload => ({ type: 'fleet_dvir', id: payload.dvirId }),
+  'forklift.check': payload => ({ type: 'forge_forklift_check', id: payload.checkId }),
+  'supply.request': payload => ({ type: 'forge_supply_request', id: payload.requestId }),
+  'equipment.problem': payload => ({ type: 'qr_issue_report', id: payload.reportId })
 }
 
 const LATE_MS = 5 * 60_000
 
-/** Sends one queued item. `writtenAt` is the phone's clock, kept in the audit log when the item waited. */
-export const sendQueued = async (session: FieldSession, item: { id: string; kind: QueueKind; payload: any; writtenAt: number | null }) => {
+/**
+ * Sends one queued item. `writtenAt` is the phone's clock, kept in the audit log when the item waited. `doneAt` is the
+ * same moment by the server's clock: now, less how long the phone says it waited.
+ */
+export const sendQueued = async (session: FieldSession, item: { id: string; kind: QueueKind; payload: any; writtenAt: number | null; doneAt?: number | null }) => {
   const { id, kind, payload } = item
 
   return once(session, kind, id, async () => {
@@ -231,7 +298,15 @@ export const sendQueued = async (session: FieldSession, item: { id: string; kind
             ? await sendCompletion(session, payload)
             : kind === 'observation.report'
               ? await sendReport(payload)
-              : rejected('This could not be read.')
+              : kind === 'dvir.submit'
+                ? await sendDvir(session, payload)
+                : kind === 'forklift.check'
+                  ? await sendCheck(session, payload, item.doneAt ?? item.writtenAt)
+                  : kind === 'supply.request'
+                    ? await sendSupplyRequest(payload)
+                    : kind === 'equipment.problem'
+                      ? await sendProblem(session, payload)
+                      : rejected('This could not be read.')
 
     const record = answer.status === 'done' ? RECORD_OF[kind]?.(payload) : null
 

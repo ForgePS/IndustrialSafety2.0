@@ -6,10 +6,11 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@repo
 import { FieldUseBanner } from '@/components/jsa/JsaBadges'
 import { CopyTemplateButton } from '@/components/jsa/TemplateActions'
 import { can } from '@/lib/forgeJsaAccess'
+import { JSA_PERMIT_TYPES } from '@/lib/forgeJsaManagement'
 import { loadJsaOptions, requireJsaPageActor } from '@/lib/forgeJsaPageData'
 import { calculateRiskScore, classifyRiskScore } from '@/lib/forgeJsaRiskRules'
 import { getJsaTemplate } from '@/lib/forgeJsaTemplates'
-import { DRAFT_BANNER } from '@/lib/forgeJsaWorkflowRules'
+import { DRAFT_BANNER, regulatoryReferenceLabel } from '@/lib/forgeJsaWorkflowRules'
 
 export const metadata: Metadata = { title: 'JSA template' }
 
@@ -84,11 +85,11 @@ const TemplatePage = async ({ params }: { params: Promise<{ templateId: string }
       <div className='grid gap-3 md:grid-cols-2'>
         {[
           ['PPE', (c.ppe || []).map((p: any) => p.requirement || p.type)],
-          ['Permits', (c.permits || []).map((p: any) => p.type + (p.required ? ' (required)' : ''))],
+          ['Permits', (c.permits || []).map((p: any) => (JSA_PERMIT_TYPES.find(x => x.key === p.type)?.label || p.type) + (p.required ? ' (required)' : ''))],
           ['Emergency procedures', list(c.emergency_procedures)],
           ['Stop-work criteria', list(c.stop_work_criteria)],
           ['Site validation requirements', list(c.site_validation_requirements)],
-          ['Regulatory references (verify applicability)', (c.regulatory_references || []).map((r: any) => r.authority + ' ' + r.standard_number)]
+          ['Regulatory references (verify applicability)', (c.regulatory_references || []).map((r: any) => regulatoryReferenceLabel(r.authority, r.standard_number))]
         ].map(([title, items]) => (
           <Card key={title as string}>
             <CardHeader>

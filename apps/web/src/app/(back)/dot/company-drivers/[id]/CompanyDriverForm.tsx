@@ -26,10 +26,23 @@ const FIELDS: Array<{ key: keyof CompanyDriverValues; label: string; type?: stri
   { key: 'insurance_effective_on', label: 'On insurance since', type: 'date' }
 ]
 
-const CompanyDriverForm = ({ driverId, initial, canEdit }: { driverId: string; initial: CompanyDriverValues; canEdit: boolean }) => {
+const CompanyDriverForm = ({
+  driverId,
+  initial,
+  canEdit,
+  birthDateAccess
+}: {
+  driverId: string
+  initial: CompanyDriverValues
+  canEdit: boolean
+
+  /** The date of birth needs sensitive personnel access; without it the page doesn't send it here. */
+  birthDateAccess: { canView: boolean; canEdit: boolean }
+}) => {
   const router = useRouter()
   const [pending, startTransition] = useTransition()
   const [values, setValues] = useState(initial)
+  const fields = FIELDS.filter(field => field.key !== 'date_of_birth' || birthDateAccess.canView)
   const dirty = JSON.stringify(values) !== JSON.stringify(initial)
 
   return (
@@ -48,13 +61,14 @@ const CompanyDriverForm = ({ driverId, initial, canEdit }: { driverId: string; i
             ))}
           </select>
         </div>
-        {FIELDS.map(field => (
+        {fields.map(field => (
           <div key={field.key}>
             <Label htmlFor={'cd-' + field.key}>{field.label}</Label>
             <Input
               id={'cd-' + field.key}
               className='mt-1'
               type={field.type || 'text'}
+              readOnly={field.key === 'date_of_birth' && !birthDateAccess.canEdit}
               value={String(values[field.key] || '')}
               maxLength={field.key === 'license_state' ? 2 : undefined}
               onChange={event =>

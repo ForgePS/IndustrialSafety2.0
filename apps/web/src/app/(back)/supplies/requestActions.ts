@@ -345,18 +345,25 @@ export const createRequest = async (values: NewRequestValues): Promise<Result> =
 // Asking for yourself
 // ---------------------------------------------------------------------------
 
-/** Ask for supplies for yourself (supplies.request, and a login linked to your personnel record). */
-export const submitMyRequest = async (values: NewRequestValues): Promise<Result> => {
+/**
+ * Ask for supplies for yourself (supplies.request, and a login linked to your personnel record). `requestId` is chosen
+ * by a phone in the Field app, so a request it sends again is recorded once (field slice F7b).
+ */
+export const submitMyRequest = async (values: NewRequestValues, requestId?: string): Promise<Result> => {
   const who = await requesterSession()
 
   if (!who) return { error: NO_RIGHT }
   if (!who.personnel)
     return { error: "Your login isn't linked to a personnel record. Ask your administrator to link it." }
+  if (requestId !== undefined && !isUuid(requestId)) return { error: 'This request could not be read.' }
+  const earlier = requestId ? await loadRequest(who.organizationId, requestId) : null
+  const resent = Boolean(earlier && earlier.requested_by === who.userId && earlier.personnel_id === who.personnel.id)
   const room = isUuid(values.supply_location_id) ? await loadRoom(who.organizationId, values.supply_location_id) : null
 
-  if (!room || room.archived_at) return { error: 'Choose the supply room to request from.' }
+  if (!room || (room.archived_at && !resent)) return { error: 'Choose the supply room to request from.' }
 
   const data = {
+    ...(requestId ? { id: requestId } : {}),
     source: 'app',
     supply_location_id: room.id,
     requester_kind: 'employee',
@@ -372,7 +379,7 @@ export const submitMyRequest = async (values: NewRequestValues): Promise<Result>
   })
 
   if (result.error || !result.data) return { error: friendly(result.error || 'Unable to send the request.') }
-  await audit(who.organizationId, who.userId, 'supply_request.created', 'forge_supply_request', result.data.id, data)
+  if (!resent) await audit(who.organizationId, who.userId, 'supply_request.created', 'forge_supply_request', result.data.id, data)
   const request = await loadRequest(who.organizationId, result.data.id)
 
   if (request)

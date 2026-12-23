@@ -21,6 +21,15 @@ const SOURCE_MISSING = riceTemplates.length === 0
   ? 'BLOCKED: Forge_Rice_JSA_Manual.docx and Forge_Rice_JSA_Master_Register.xlsx were not provided; no authored template content to import'
   : false
 
+test('a regulatory reference names its authority once', () => {
+  assert.equal(flow.regulatoryReferenceLabel('OSHA', '29 CFR 1910.147'), 'OSHA 29 CFR 1910.147')
+  assert.equal(flow.regulatoryReferenceLabel('NFPA', 'NFPA 660'), 'NFPA 660')
+  assert.equal(flow.regulatoryReferenceLabel('nfpa', 'NFPA 660'), 'NFPA 660')
+  assert.equal(flow.regulatoryReferenceLabel('State OSHA', 'OSHA 5'), 'State OSHA OSHA 5')
+  assert.equal(flow.regulatoryReferenceLabel('EPA', 'EPAct 1'), 'EPA EPAct 1')
+  assert.equal(flow.regulatoryReferenceLabel(null, 'NFPA 660'), 'NFPA 660')
+})
+
 // ----------------------------------------------------------------------------- risk engine
 test('risk score is likelihood x severity across the full 5 x 5 matrix', () => {
   for (let l = 1; l <= 5; l++) for (let s = 1; s <= 5; s++) assert.equal(risk.calculateRiskScore(l, s), l * s)

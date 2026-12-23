@@ -3,7 +3,7 @@ import { createServiceRoleClient } from '@repo/supabase/server'
 import { writeForgeAudit } from '@/lib/forgeAudit'
 import { getEffectiveTenantAccess } from '@/lib/forgeEffectiveAccess'
 import { fleetActivity, loadFleetSettings, ownPersonnelIds, scopedVehicleIds, setVehicleServiceStatus, vehicleWithinScope } from '@/lib/forgeFleetAccess'
-import type { DvirSubmission } from '@/lib/forgeFleetRules'
+import type { DvirItemAnswer, DvirSubmission } from '@/lib/forgeFleetRules'
 import { DVIR_TRIP_LABELS, dvirDefects, initialDvirStatus, isRemovedStatus, todayIso, validateDvirSubmission, vehicleDisplayName } from '@/lib/forgeFleetRules'
 import type { MechanicAction } from '@/lib/forgeFleetDvirRules'
 import { dvirOutOfServiceReason, dvirSignature, odometerDecision, repairTitle, validateDriverReview, validateMechanicCertification } from '@/lib/forgeFleetDvirRules'
@@ -115,6 +115,8 @@ const certifierIds = async (organizationId: string, vehicle: { location_id: stri
   return result
 }
 
+const exists = async (query: any) => Boolean((await query.limit(1)).data?.length)
+
 /** In-app + email notice to the mechanics for a DVIR with defects. Never throws. */
 const notifyDvirDefects = async ({
   organizationId,
@@ -122,7 +124,8 @@ const notifyDvirDefects = async ({
   vehicle,
   defects,
   outOfService,
-  actorUserId
+  actorUserId,
+  resumed
 }: {
   organizationId: string
   dvir: { id: string; number: string; tripType: string; driverName: string }
@@ -130,6 +133,9 @@ const notifyDvirDefects = async ({
   defects: { label: string }[]
   outOfService: boolean
   actorUserId: string | null
+
+  /** An earlier request may have told some of them already. */
+  resumed: boolean
 }) => {
   try {
     const supabase = db()
@@ -153,6 +159,8 @@ const notifyDvirDefects = async ({
 
     for (const userId of recipients) {
       const dedupeKey = `fleet-dvir:${dvir.id}:${userId}`
+
+      if (resumed && (await exists(supabase.from('forge_notification_events').select('id').eq('organization_id', organizationId).eq('source_module', 'fleet').eq('payload->>dedupe_key', dedupeKey)))) continue
 
       const { data: event, error } = await supabase
         .from('forge_notification_events')
@@ -244,9 +252,14 @@ export type DvirVehicle = {
   archived_at?: string | null
 }
 
+const NOT_YOUR_DVIR = 'This DVIR could not be saved. Start it again.'
+
 /**
  * Saves a driver's DVIR and runs the follow-up: mileage, out of service, repair record, activity, audit and
  * mechanic notices. The caller has checked the driver may submit for this vehicle.
+ *
+ * `dvirId` is chosen by the phone (field slice F7b). A DVIR that arrives again is not saved twice: the driver gets the
+ * same answer, and any follow-up the first request didn't reach is done now, from what was saved then.
  */
 export const submitDvir = async ({
   organizationId,
@@ -254,7 +267,8 @@ export const submitDvir = async ({
   input,
   driver,
   via,
-  qrCodeId = null
+  qrCodeId = null,
+  dvirId = null
 }: {
   organizationId: string
   vehicle: DvirVehicle
@@ -262,8 +276,17 @@ export const submitDvir = async ({
   driver: DvirDriver
   via: 'office' | 'scan'
   qrCodeId?: string | null
+  dvirId?: string | null
 }): Promise<SubmitDvirResult> => {
   if (!vehicle || vehicle.organization_id !== organizationId) return { ok: false, error: 'Vehicle not found.' }
+
+  if (dvirId) {
+    const prior = await earlierDvir(organizationId, dvirId, vehicle, driver)
+
+    if (prior === 'other') return { ok: false, error: NOT_YOUR_DVIR }
+    if (prior) return followUpDvir({ organizationId, vehicle, driver, via, qrCodeId, dvir: prior, resumed: true })
+  }
+
   if (vehicle.archived_at || isRemovedStatus(vehicle.status)) return { ok: false, error: 'This vehicle has been removed from the fleet. DVIRs can no longer be submitted for it.' }
 
   const odometer = input.odometer == null || (input.odometer as unknown) === '' ? null : Number(input.odometer)
@@ -278,11 +301,7 @@ export const submitDvir = async ({
 
   const supabase = db()
   const items = checked.items
-  const defects = dvirDefects(items)
   const status = initialDvirStatus(items)
-  const settings = await loadFleetSettings(organizationId)
-  const name = vehicleDisplayName(vehicle)
-  const notes: string[] = []
 
   let number: string
 
@@ -295,6 +314,7 @@ export const submitDvir = async ({
   const { data: dvir, error } = await supabase
     .from('forge_fleet_dvirs')
     .insert({
+      ...(dvirId ? { id: dvirId } : {}),
       organization_id: organizationId,
       dvir_number: number,
       vehicle_id: vehicle.id,
@@ -318,9 +338,73 @@ export const submitDvir = async ({
     .select('id')
     .single()
 
+  if (error?.code === '23505' && dvirId) {
+    // The same DVIR arrived twice at once.
+    const prior = await earlierDvir(organizationId, dvirId, vehicle, driver)
+
+    if (prior === 'other') return { ok: false, error: NOT_YOUR_DVIR }
+    if (prior) return followUpDvir({ organizationId, vehicle, driver, via, qrCodeId, dvir: prior, resumed: true })
+  }
+
   if (error || !dvir) return { ok: false, error: 'Unable to save the DVIR. Try again.' }
 
-  if (defects.length) {
+  return followUpDvir({
+    organizationId,
+    vehicle,
+    driver,
+    via,
+    qrCodeId,
+    dvir: { id: dvir.id, number, tripType: submission.tripType, driverName: submission.driverName, odometer, items, status },
+    resumed: false
+  })
+}
+
+type SavedDvir = { id: string; number: string; tripType: string; driverName: string; odometer: number | null; items: DvirItemAnswer[]; status: string }
+
+/** The DVIR an id already names: null when there is none, 'other' when it isn't this driver's for this vehicle. */
+const earlierDvir = async (organizationId: string, dvirId: string, vehicle: DvirVehicle, driver: DvirDriver): Promise<SavedDvir | 'other' | null> => {
+  const { data, error } = await db()
+    .from('forge_fleet_dvirs')
+    .select('id, organization_id, dvir_number, vehicle_id, trip_type, driver_user_id, driver_name, odometer, items, status')
+    .eq('id', dvirId)
+    .maybeSingle()
+
+  if (error) throw new Error('Unable to look for the DVIR: ' + error.message)
+  if (!data) return null
+  if (data.organization_id !== organizationId || data.vehicle_id !== vehicle.id || !driver.userId || data.driver_user_id !== driver.userId) return 'other'
+
+  return { id: data.id, number: data.dvir_number, tripType: data.trip_type, driverName: data.driver_name, odometer: data.odometer, items: data.items, status: data.status }
+}
+
+/** Everything after the DVIR itself. `resumed`: an earlier request may have done part of it, so each step looks first. */
+const followUpDvir = async ({
+  organizationId,
+  vehicle,
+  driver,
+  via,
+  qrCodeId,
+  dvir,
+  resumed
+}: {
+  organizationId: string
+  vehicle: DvirVehicle
+  driver: DvirDriver
+  via: 'office' | 'scan'
+  qrCodeId: string | null
+  dvir: SavedDvir
+  resumed: boolean
+}): Promise<SubmitDvirResult> => {
+  const supabase = db()
+  const { number, odometer, status } = dvir
+  const defects = dvirDefects(dvir.items)
+  const settings = await loadFleetSettings(organizationId)
+  const name = vehicleDisplayName(vehicle)
+  const notes: string[] = []
+
+  // A mechanic has already dealt with it: nothing here is still to do.
+  const handled = resumed && status !== initialDvirStatus(dvir.items)
+
+  if (defects.length && !handled) {
     for (const defect of defects) {
       const { error: defectError } = await supabase.from('forge_fleet_dvir_defects').insert({
         organization_id: organizationId,
@@ -332,14 +416,17 @@ export const submitDvir = async ({
         notes: defect.notes
       })
 
-      if (defectError) console.error('[fleet] DVIR defect row', dvir.id, defect.itemId, defectError.message)
+      if (defectError && defectError.code !== '23505') console.error('[fleet] DVIR defect row', dvir.id, defect.itemId, defectError.message)
     }
   }
 
   // Mileage: only forward. A lower odometer is kept on the DVIR but never rolls the vehicle back.
-  const decision = odometerDecision(odometer, vehicle.mileage)
+  const applied = resumed && (await exists(supabase.from('forge_fleet_meter_readings').select('id').eq('organization_id', organizationId).eq('source', 'dvir').eq('source_record_id', dvir.id)))
+  const decision = applied ? 'apply' : odometerDecision(odometer, vehicle.mileage)
 
-  if (decision === 'apply') {
+  if (applied) {
+    // Recorded by the first request.
+  } else if (decision === 'apply') {
     const { error: meterError } = await supabase.from('forge_fleet_meter_readings').insert({
       organization_id: organizationId,
       vehicle_id: vehicle.id,
@@ -360,7 +447,14 @@ export const submitDvir = async ({
   let outOfService = false
   let repairNumber: string | null = null
 
-  if (defects.length && settings.defect_out_of_service) {
+  const alreadyOut =
+    resumed &&
+    (await exists(
+      supabase.from('forge_fleet_status_history').select('id').eq('organization_id', organizationId).eq('vehicle_id', vehicle.id).eq('to_status', 'out_of_service').eq('related_record_id', dvir.id)
+    ))
+
+  if (alreadyOut) outOfService = true
+  else if (defects.length && settings.defect_out_of_service && !handled) {
     const result = await setVehicleServiceStatus({
       organizationId,
       vehicleId: vehicle.id,
@@ -372,14 +466,21 @@ export const submitDvir = async ({
       qrCodeId,
       actorUserId: driver.userId,
       actorPersonnelId: driver.personnelId,
-      actorName: submission.driverName
+      actorName: dvir.driverName
     })
 
     if ('error' in result) notes.push('The vehicle could not be marked out of service. Tag it out by hand.')
     else outOfService = true
   }
 
-  if (defects.length && settings.defect_opens_repair) {
+  if (resumed && defects.length) {
+    const { data: repair } = await supabase.from('forge_fleet_maintenance').select('id, maintenance_number').eq('organization_id', organizationId).eq('dvir_id', dvir.id).order('created_at').limit(1).maybeSingle()
+
+    repairNumber = repair?.maintenance_number || null
+    if (repair) await supabase.from('forge_fleet_dvirs').update({ repair_maintenance_id: repair.id }).eq('id', dvir.id).eq('organization_id', organizationId).is('repair_maintenance_id', null)
+  }
+
+  if (defects.length && settings.defect_opens_repair && !repairNumber && !handled) {
     try {
       repairNumber = await nextNumber(organizationId, 'maintenance')
 
@@ -410,32 +511,37 @@ export const submitDvir = async ({
     }
   }
 
-  await fleetActivity({
-    organizationId,
-    vehicleId: vehicle.id,
-    actorUserId: driver.userId,
-    type: 'dvir_submitted',
-    message: `${DVIR_TRIP_LABELS[submission.tripType as 'pre_trip']} DVIR ${number} by ${submission.driverName}: ${defects.length ? `${defects.length} defect${defects.length === 1 ? '' : 's'}` : 'no defects'}.`,
-    metadata: { dvir_id: dvir.id, via, qr_code_id: qrCodeId, defects: defects.length, actor_personnel_id: driver.personnelId }
-  })
+  if (!resumed || !(await exists(supabase.from('forge_fleet_activity').select('id').eq('organization_id', organizationId).eq('vehicle_id', vehicle.id).eq('activity_type', 'dvir_submitted').eq('metadata->>dvir_id', dvir.id)))) {
+    await fleetActivity({
+      organizationId,
+      vehicleId: vehicle.id,
+      actorUserId: driver.userId,
+      type: 'dvir_submitted',
+      message: `${DVIR_TRIP_LABELS[dvir.tripType as 'pre_trip']} DVIR ${number} by ${dvir.driverName}: ${defects.length ? `${defects.length} defect${defects.length === 1 ? '' : 's'}` : 'no defects'}.`,
+      metadata: { dvir_id: dvir.id, via, qr_code_id: qrCodeId, defects: defects.length, actor_personnel_id: driver.personnelId }
+    })
+  }
 
-  await audit({
-    actorUserId: driver.userId,
-    organizationId,
-    action: 'fleet.dvir.submitted',
-    entityType: 'fleet_dvir',
-    entityId: dvir.id,
-    afterValue: { dvir_number: number, vehicle_id: vehicle.id, status, defects: defects.map(defect => defect.itemId), via, qr_code_id: qrCodeId, driver_personnel_id: driver.personnelId }
-  })
+  if (!resumed || !(await exists(supabase.from('forge_creator_audit_log').select('id').eq('organization_id', organizationId).eq('action', 'fleet.dvir.submitted').eq('entity_id', dvir.id)))) {
+    await audit({
+      actorUserId: driver.userId,
+      organizationId,
+      action: 'fleet.dvir.submitted',
+      entityType: 'fleet_dvir',
+      entityId: dvir.id,
+      afterValue: { dvir_number: number, vehicle_id: vehicle.id, status, defects: defects.map(defect => defect.itemId), via, qr_code_id: qrCodeId, driver_personnel_id: driver.personnelId }
+    })
+  }
 
-  if (defects.length) {
+  if (defects.length && !handled) {
     await notifyDvirDefects({
       organizationId,
-      dvir: { id: dvir.id, number, tripType: submission.tripType, driverName: submission.driverName },
+      dvir: { id: dvir.id, number, tripType: dvir.tripType, driverName: dvir.driverName },
       vehicle: { id: vehicle.id, location_id: vehicle.location_id, division_id: vehicle.division_id, name },
       defects,
       outOfService,
-      actorUserId: driver.userId
+      actorUserId: driver.userId,
+      resumed
     })
   }
 

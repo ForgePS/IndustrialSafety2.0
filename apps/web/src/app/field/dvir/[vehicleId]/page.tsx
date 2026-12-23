@@ -1,10 +1,8 @@
 import type { Metadata } from 'next'
 import { notFound } from 'next/navigation'
 
-import { submitOfficeDvirAction } from '@/app/(back)/fleet/dvirs/actions'
-import OnlineOnly from '@/components/field/offline/OnlineOnly'
+import FieldDvirRunner from '@/components/field/FieldDvirRunner'
 import { FieldNotAllowed, FieldScreenHeader } from '@/components/field/ops/FieldBits'
-import DvirForm from '@/components/fleet/DvirForm'
 import { fieldPage } from '@/lib/forgeField'
 import { isFieldId } from '@/lib/forgeFieldOpsRules'
 import { loadVehicle } from '@/lib/forgeFleetAccess'
@@ -16,7 +14,7 @@ export const metadata: Metadata = { title: 'DVIR' }
 /**
  * Field slice F6: a driver's DVIR for one vehicle, with slice 11's checklist and its in-app submit action (fleet.dvir
  * and the vehicle's scope are checked again there). The result screen shows defects and out-of-service, then goes
- * back to Fleet.
+ * back to Fleet. Field slice F7b: it can be filled out and signed without a connection, and is sent later.
  */
 const FieldDvir = async ({ params }: { params: Promise<{ vehicleId: string }> }) => {
   const session = await fieldPage()
@@ -50,17 +48,13 @@ const FieldDvir = async ({ params }: { params: Promise<{ vehicleId: string }> })
           This vehicle is out of service{vehicle.out_of_service_reason ? `: ${vehicle.out_of_service_reason}` : '.'}
         </p>
       ) : null}
-      <OnlineOnly reason='dvir'>
-        <DvirForm
-          mode='scan'
-          submit={submitOfficeDvirAction.bind(null, vehicle.id)}
-          vehicle={{ name: vehicleDisplayName(vehicle), number: vehicle.vehicle_number, mileage: vehicle.mileage ?? null }}
-          today={todayIso()}
-          defaultDriverName={identity.name}
-          menuHref='/field/fleet'
-          menuLabel='Back to Fleet'
-        />
-      </OnlineOnly>
+      <FieldDvirRunner
+        organizationId={session.organizationId}
+        userId={session.userId}
+        vehicle={{ id: vehicle.id, name: vehicleDisplayName(vehicle), number: vehicle.vehicle_number, mileage: vehicle.mileage ?? null }}
+        today={todayIso()}
+        defaultDriverName={identity.name}
+      />
     </div>
   )
 }

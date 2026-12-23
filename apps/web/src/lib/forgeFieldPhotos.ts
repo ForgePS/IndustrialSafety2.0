@@ -7,7 +7,7 @@ import type { FieldSession } from '@/lib/forgeField'
 import { withinReportPhotoWindow } from '@/lib/forgeFieldRules'
 import { canEditFormSubmission } from '@/lib/forgeFormSubmissions'
 import { requireForgePermissionForResource, requireForgeResourceManage, resolveForgeResource } from '@/lib/forgeResourceRegistry'
-import { sniffImageType } from '@/lib/forgeScanIssues'
+import { ISSUE_PHOTO_MAX, ISSUE_PHOTO_MAX_BYTES, safePhotoName, sniffImageType } from '@/lib/forgeScanIssues'
 import { storage } from '@/lib/platform/storage'
 
 /**
@@ -20,9 +20,11 @@ import { storage } from '@/lib/platform/storage'
  * - **Incident or observation:** editors as on the desktop. Most reporters can't edit what they filed (employees have
  *   incidents.create, not incidents.edit), so the person who filed it may also attach for a day afterwards, with
  *   records.evidence.upload.
+ * - **Equipment problem (F7b):** the person who sent it, for a day afterwards. It joins the report's own photos (slice
+ *   10's, at most three), not the evidence list, so it needs no evidence permission, as on the scan page.
  */
 
-export const FIELD_PHOTO_TARGETS = ['form_submission', 'inspection', 'incident', 'observation'] as const
+export const FIELD_PHOTO_TARGETS = ['form_submission', 'inspection', 'incident', 'observation', 'equipment_problem'] as const
 export type FieldPhotoTarget = (typeof FIELD_PHOTO_TARGETS)[number]
 
 const db = () => createServiceRoleClient() as any
@@ -31,7 +33,7 @@ const extension: Record<string, string> = { 'image/jpeg': 'jpg', 'image/png': 'p
 type Saved = { id: string } | { error: string }
 
 /** What the photo may be attached to: a resolved record, or a form submission (which may not exist yet). */
-const authorize = async (session: FieldSession, target: FieldPhotoTarget, targetId: string) => {
+const authorize = async (session: FieldSession, target: Exclude<FieldPhotoTarget, 'equipment_problem'>, targetId: string) => {
   const { organizationId, userId, access, view } = session
 
   if (target === 'form_submission') {
@@ -74,6 +76,51 @@ const authorize = async (session: FieldSession, target: FieldPhotoTarget, target
   return { error: target === 'inspection' ? 'You can no longer add photos to this inspection.' : 'Photos can no longer be added to this report.' }
 }
 
+const NOT_SAVED = 'Unable to save the photo. Take it again.'
+
+const saveProblemPhoto = async ({ organizationId, userId }: FieldSession, id: string, reportId: string, file: File): Promise<Saved> => {
+  const { data: prior, error: priorError } = await db().from('forge_qr_issue_uploads').select('organization_id, uploader_user_id, report_id').eq('id', id).maybeSingle()
+
+  if (priorError) throw new Error('Unable to look for the photo: ' + priorError.message)
+  if (prior) return prior.organization_id === organizationId && prior.uploader_user_id === userId && prior.report_id === reportId ? { id } : { error: NOT_SAVED }
+
+  if (file.size < 1 || file.size > ISSUE_PHOTO_MAX_BYTES) return { error: 'Each photo must be under 5 MB.' }
+
+  const bytes = new Uint8Array(await file.arrayBuffer())
+  const type = sniffImageType(bytes)
+
+  if (!type) return { error: 'Photos must be JPG, PNG or WebP images.' }
+
+  const { data: report, error: reportError } = await db().from('forge_qr_issue_reports').select('qr_code_id, created_at, reporter_user_id').eq('organization_id', organizationId).eq('id', reportId).maybeSingle()
+
+  if (reportError) throw new Error('Unable to look for the report: ' + reportError.message)
+  if (!report || report.reporter_user_id !== userId || !withinReportPhotoWindow(report.created_at)) return { error: 'Photos can no longer be added to this report.' }
+
+  const storagePath = `${organizationId}/qr_issue/${report.qr_code_id}/${randomUUID()}`
+  const upload = await storage().upload('forge-evidence', storagePath, bytes, type)
+
+  if (upload.error) throw new Error('Unable to store the photo.')
+
+  const { data: saved, error } = await db().rpc('forge_qr_issue_add_photo', {
+    p_organization_id: organizationId,
+    p_report_id: reportId,
+    p_actor_user_id: userId,
+    p_photo_id: id,
+    p_storage_path: storagePath,
+    p_file_name: safePhotoName(file.name, type),
+    p_content_type: type,
+    p_size_bytes: bytes.byteLength,
+    p_max: ISSUE_PHOTO_MAX
+  })
+
+  if (saved === 'saved') return { id }
+
+  await storage().remove('forge-evidence', [storagePath])
+  if (error) throw new Error('Unable to save the photo.')
+
+  return { error: saved === 'full' ? `This report already has ${ISSUE_PHOTO_MAX} photos.` : 'Photos can no longer be added to this report.' }
+}
+
 export const saveFieldPhoto = async ({
   session,
   id,
@@ -89,13 +136,15 @@ export const saveFieldPhoto = async ({
   description: string | null
   file: File
 }): Promise<Saved> => {
+  if (target === 'equipment_problem') return saveProblemPhoto(session, id, targetId, file)
+
   const { organizationId, userId } = session
   const { data: prior } = await db().from('forge_record_evidence').select('organization_id, resource_type, resource_id, uploaded_by').eq('id', id).maybeSingle()
 
   if (prior) {
     return prior.organization_id === organizationId && prior.uploaded_by === userId && prior.resource_type === target && prior.resource_id === targetId
       ? { id }
-      : { error: 'Unable to save the photo. Take it again.' }
+      : { error: NOT_SAVED }
   }
 
   if (file.size < 1 || file.size > EVIDENCE_MAX_BYTES) return { error: 'Each photo must be under 10 MB.' }

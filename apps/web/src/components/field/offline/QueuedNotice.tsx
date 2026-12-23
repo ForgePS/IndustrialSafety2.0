@@ -6,10 +6,14 @@ import Link from 'next/link'
 import { TbAlertTriangle, TbCircleCheck, TbCloudUpload } from 'react-icons/tb'
 
 import { useConnected, useQueue } from '@/components/field/offline/hooks'
+import { NotOutYet } from '@/components/field/offline/SafetyNotice'
 import { FIELD_UNSENT_PATH, isBlocked, type OfflineScope } from '@/lib/fieldOffline/rules'
 
-/** Field slice F7a: after sending something that is still on the phone. Follows it until it has arrived or been refused. */
-const QueuedNotice = ({ person, id, what, sent }: { person: OfflineScope; id: string; what: string; sent?: ReactNode }) => {
+/**
+ * Field slice F7a: after sending something that is still on the phone. Follows it until it has arrived or been refused.
+ * `unsafe` names what must not be used, when it reports a defect or a hazard (F7b).
+ */
+const QueuedNotice = ({ person, id, what, sent, unsafe }: { person: OfflineScope; id: string; what: string; sent?: ReactNode; unsafe?: string | null }) => {
   const connected = useConnected()
   const queue = useQueue(person)
   const item = queue?.find(entry => entry.id === id)
@@ -20,6 +24,7 @@ const QueuedNotice = ({ person, id, what, sent }: { person: OfflineScope; id: st
     <div className='flex flex-col items-center gap-4 py-6 text-center' role='status' data-testid='field-queued' data-state={state}>
       <Icon className={'text-6xl ' + (state === 'sent' ? 'text-green-700' : state === 'rejected' ? 'text-red-700' : 'text-amber-600')} aria-hidden />
       <h2 className='text-textPrimary text-2xl font-extrabold'>{state === 'sent' ? 'Sent' : state === 'rejected' ? 'Not accepted yet' : 'Kept on this phone'}</h2>
+      {unsafe ? <NotOutYet state={state} what={unsafe} /> : null}
       <p className='text-textSecondary'>
         {state === 'sent'
           ? `${what} has arrived.`

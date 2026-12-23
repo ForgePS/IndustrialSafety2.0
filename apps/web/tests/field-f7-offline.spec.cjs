@@ -540,8 +540,7 @@ test('online-only actions say they need a connection, are off, and are never que
     ['/field/permits', 'Permits need a connection'],
     ['/field/report/incident', 'Incident, near miss and security reports need a connection'],
     [`/field/loto/lockouts/${fx.asset}`, 'Applying, verifying and removing locks needs a connection'],
-    ['/field/fleet', 'Vehicle inspections need a connection'],
-    ['/field/supplies/request', 'Supply requests need a connection']
+    ['/field/supplies/issue', 'Issuing supplies needs a connection']
   ]) {
     await open(page)(address)
     await expect(page.getByTestId('field-online-only')).toContainText(text, { timeout: 30000 })

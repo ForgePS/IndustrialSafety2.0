@@ -18,6 +18,8 @@ import { extractTokenFromQrText, scanPath } from '@/lib/forgeScanRules'
  *
  * Field slice F2 (1.0's field scanner): a flashlight button where the camera has a torch, and a camera picker where
  * the device has more than one camera.
+ *
+ * `onFound` replaces opening the scan menu (field slice F7b: without a connection there is no menu to open).
  */
 
 type DetectorLike = { detect: (source: CanvasImageSource) => Promise<{ rawValue: string }[]> }
@@ -26,7 +28,7 @@ type CameraState = 'idle' | 'starting' | 'scanning' | 'unsupported' | 'denied' |
 
 const SCAN_INTERVAL_MS = 400
 
-const QrCameraScanner = () => {
+const QrCameraScanner = ({ onFound }: { onFound?: (token: string) => void }) => {
   const router = useRouter()
   const videoRef = useRef<HTMLVideoElement | null>(null)
   const streamRef = useRef<MediaStream | null>(null)
@@ -58,9 +60,10 @@ const QrCameraScanner = () => {
     (token: string) => {
       foundRef.current = true
       stop()
-      router.push(scanPath(token))
+      if (onFound) onFound(token)
+      else router.push(scanPath(token))
     },
-    [router, stop]
+    [router, stop, onFound]
   )
 
   const start = useCallback(async (deviceId: string | null = null) => {

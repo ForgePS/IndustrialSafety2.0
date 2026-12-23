@@ -11,7 +11,7 @@ import { Textarea } from '@repo/ui/components/ui/textarea'
 import { toast } from '@repo/ui/utils/toast'
 
 import { JSA_LIKELIHOOD_LEVELS, JSA_SEVERITY_LEVELS } from '@/lib/forgeJsaRiskRules'
-import { REVIEW_STAGE_LABELS, VALIDATION_CHECKLIST_ITEMS, reviewDecisions, type ReviewStage } from '@/lib/forgeJsaWorkflowRules'
+import { REVIEW_STAGE_LABELS, VALIDATION_CHECKLIST_ITEMS, regulatoryReferenceLabel, reviewDecisions, type ReviewStage } from '@/lib/forgeJsaWorkflowRules'
 import { appPath } from '@/lib/appPath'
 
 import { callJsaApi } from './jsaApi'
@@ -631,7 +631,7 @@ return (
           {workspace.references.map((r: any) => (
             <li key={r.id} className='flex flex-wrap items-center gap-2'>
               <span className='font-medium'>
-                {r.regulatory_authority} {r.standard_number}
+                {regulatoryReferenceLabel(r.regulatory_authority, r.standard_number)}
                 {r.section_number ? ' ' + r.section_number : ''}
               </span>
               {r.applicability ? <span className='text-xs text-slate-600'>{r.applicability}</span> : null}
@@ -657,7 +657,7 @@ return (
                 <option value=''>From the reference library...</option>
                 {workspace.library.map((l: any) => (
                   <option key={l.id} value={l.id}>
-                    {l.regulatory_authority} {l.standard_number} - {l.title}
+                    {regulatoryReferenceLabel(l.regulatory_authority, l.standard_number)} - {l.title}
                     {l.facility_scope !== 'all' ? ' (' + String(l.facility_scope).replace(/_/g, ' ') + ')' : ''}
                   </option>
                 ))}

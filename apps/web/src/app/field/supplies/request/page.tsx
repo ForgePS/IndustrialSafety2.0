@@ -1,16 +1,17 @@
 import type { Metadata } from 'next'
 
-import { submitMyRequest } from '@/app/(back)/supplies/requestActions'
+import FieldSupplyRunner from '@/components/field/FieldSupplyRunner'
 import { FieldNotAllowed, FieldScreenHeader } from '@/components/field/ops/FieldBits'
-import OnlineOnly from '@/components/field/offline/OnlineOnly'
-import { RequestForm } from '@/components/supplies/RequestForm'
 import { fieldPlace } from '@/lib/forgeFieldOpsRules'
 import { fieldPage } from '@/lib/forgeField'
 import { itemsByRoom, requesterSession, requestRooms } from '@/lib/forgeSupplyRequests'
 
 export const metadata: Metadata = { title: 'Request supplies' }
 
-/** Field slice F6: ask the safety team for PPE or supplies for yourself (slice 28b). Rooms at your location come first. */
+/**
+ * Field slice F6: ask the safety team for PPE or supplies for yourself (slice 28b). Rooms at your location come first.
+ * Field slice F7b: it can be written without a connection and is sent later.
+ */
 const FieldSupplyRequest = async () => {
   const session = await fieldPage()
   const who = await requesterSession()
@@ -32,19 +33,15 @@ const FieldSupplyRequest = async () => {
   return (
     <div className='flex flex-col gap-4'>
       <FieldScreenHeader title='Request supplies' back={{ href: '/field/supplies', label: 'Safety supplies' }} description='The safety team reviews your request and lets you know when it is ready.' />
-      <OnlineOnly reason='supplies'>
-        <RequestForm
-          mode='self'
-          rooms={rooms}
-          itemsByRoom={offered}
-          stockDisplay='availability'
-          station={null}
-          forName={who.personnel.name}
-          initialRoomId={homeRooms.length === 1 ? homeRooms[0].id : undefined}
-          submit={submitMyRequest}
-          doneHref='/field/supplies?requested='
-        />
-      </OnlineOnly>
+      <FieldSupplyRunner
+        organizationId={session.organizationId}
+        userId={session.userId}
+        rooms={rooms}
+        itemsByRoom={offered}
+        stockDisplay='availability'
+        forName={who.personnel.name}
+        initialRoomId={homeRooms.length === 1 ? homeRooms[0].id : undefined}
+      />
     </div>
   )
 }

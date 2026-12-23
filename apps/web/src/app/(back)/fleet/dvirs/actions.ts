@@ -15,11 +15,13 @@ import { requireTenantPermission } from '@/lib/forgeTenantAuth'
 
 const isUuid = (value: unknown): value is string => typeof value === 'string' && /^[0-9a-f-]{36}$/i.test(value)
 
-export const submitOfficeDvirAction = async (vehicleId: string, input: DvirFormInput): Promise<SubmitDvirResult> => {
+/** `dvirId`: chosen by a phone in the Field app, so a DVIR it sends again is saved once (field slice F7b). */
+export const submitOfficeDvirAction = async (vehicleId: string, input: DvirFormInput, dvirId?: string): Promise<SubmitDvirResult> => {
   const context = await requireTenantPermission('fleet.dvir')
   const organizationId = context.activeOrganization.id
 
   if (!isUuid(vehicleId)) return { ok: false, error: 'Choose a vehicle.' }
+  if (dvirId !== undefined && !isUuid(dvirId)) return { ok: false, error: 'This DVIR could not be read.' }
 
   const vehicle = await loadVehicle({ organizationId, vehicleId })
 
@@ -46,7 +48,8 @@ export const submitOfficeDvirAction = async (vehicleId: string, input: DvirFormI
       driverSignatureImage: typeof input?.driverSignatureImage === 'string' ? input.driverSignatureImage : null
     },
     driver: { userId: context.user.id, personnelId: identity.personnelId, name: identity.name },
-    via: 'office'
+    via: 'office',
+    dvirId: dvirId ?? null
   })
 
   if (result.ok) revalidatePath('/fleet/dvirs')
