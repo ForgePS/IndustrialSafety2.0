@@ -67,13 +67,13 @@ export const FIELD_QUICK_ACTIONS: FieldLink[] = [
   { key: 'messages', label: 'Messages', href: '/field/messages', moduleRoute: '/messaging' }
 ]
 
-/** The Report tab's choices. Equipment problems go through the equipment's QR code (slice 10), so the issue lands on it. */
+/** The Report tab's choices. Equipment problems go through the equipment's QR code (slice 10), so the issue lands on it (F7b's screen). */
 export const FIELD_REPORT_TYPES: FieldLink[] = [
   { key: 'incident', label: 'Incident or injury', description: 'Someone was hurt, something was damaged, or there was a spill.', href: '/field/report/incident', moduleRoute: '/incidents', permission: 'incidents.create' },
   { key: 'near_miss', label: 'Near miss', description: 'Something almost happened. Nobody was hurt.', href: '/field/report/near-miss', moduleRoute: '/incidents', permission: 'incidents.create' },
   { key: 'hazard', label: 'Hazard', description: 'An unsafe condition that needs fixing. Can be anonymous.', href: '/field/report/hazard', moduleRoute: '/observations', permission: 'observations.create' },
   { key: 'observation', label: 'Safety observation', description: 'An unsafe act, or something done well. Can be anonymous.', href: '/field/report/observation', moduleRoute: '/observations', permission: 'observations.create' },
-  { key: 'equipment', label: 'Equipment problem', description: "Scan the equipment's QR code and choose Report an issue.", href: '/field/scan', moduleRoute: null },
+  { key: 'equipment', label: 'Equipment problem', description: 'Something is broken or unsafe. Scan its QR code or pick it from the list.', href: '/field/report/equipment', moduleRoute: null },
   { key: 'security', label: 'Security', description: 'Theft, trespass, a threat or a broken lock.', href: '/field/report/security', moduleRoute: '/incidents', permission: 'incidents.create' },
   { key: 'action', label: 'Corrective action', description: 'Something that needs fixing, with who and by when.', href: '/corrective-actions/create', moduleRoute: '/corrective-actions', permission: 'corrective_actions.create' }
 ]
@@ -277,7 +277,7 @@ type FieldScanAction = { id: string; label: string; description: string; href?: 
  */
 export const fieldScanActions = <A extends FieldScanAction>(
   actions: A[],
-  target: { type: string; id: string; locationId?: string | null },
+  target: { type: string; id: string; locationId?: string | null; token?: string },
   view: FieldAccessView
 ): A[] => {
   const mayOpenAssets = view.moduleRoutes.has('/assets') && view.permissions.has('assets_equipment.view')
@@ -290,7 +290,9 @@ export const fieldScanActions = <A extends FieldScanAction>(
       ? { ...action, label: 'Equipment details', description: 'Status, inspections, open issues and service history.', href: fieldEquipmentPath(target.id) }
       : action.id === 'fill_form' && action.href && mayFillForms
         ? { ...action, description: 'Opens the form here.', href: fieldFormHrefFor(action.href) }
-        : action
+        : action.id === 'report_issue' && target.token && !action.locked && (target.type === 'asset' || target.type === 'vehicle')
+          ? { ...action, href: fieldProblemPath({ code: target.token }) }
+          : action
   )
 
   if (target.type === 'location' && target.locationId) {
@@ -304,6 +306,9 @@ export const fieldScanActions = <A extends FieldScanAction>(
 
   return rewritten
 }
+
+/** Field slice F7b: reporting a problem with equipment, by its QR code or its record. */
+export const fieldProblemPath = ({ code, assetId }: { code?: string; assetId?: string }) => (code ? `/field/report/equipment?code=${encodeURIComponent(code)}` : `/field/report/equipment?asset=${assetId}`)
 
 export const fieldEquipmentPath = (assetId: string) => `/field/equipment/${assetId}`
 export const fieldLocationPath = (locationId: string) => `/field/location/${locationId}`

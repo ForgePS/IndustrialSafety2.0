@@ -6,15 +6,15 @@ F7 is in two parts:
 
 | Part | What | State |
 | --- | --- | --- |
-| **F7a** | Service worker, offline pages, saved copies to read, the queue and its sync, the unsent list, sign-out rules, online-only actions. Queued: **forms, inspection answers and completion, hazard and observation reports, and their photos** | This document |
-| **F7b** | Queue four more writes on the same machinery: **DVIR, forklift checks, supply requests, equipment problem reports** | To come. Until then those screens say they need a connection |
+| **F7a** | Service worker, offline pages, saved copies to read, the queue and its sync, the unsent list, sign-out rules, online-only actions. Queued: **forms, inspection answers and completion, hazard and observation reports, and their photos** | Built |
+| **F7b** | Queue four more writes on the same machinery: **DVIR, forklift checks, supply requests, equipment problem reports** | Built. See [The four F7b writes](#the-four-f7b-writes) |
 
 **Why split:** F7a holds everything that is hard to change later (the store's layout, item ids, receipts, sign-out) and meets the plan's "Done when" by itself. Each F7b write needs its own server action to take an id from the phone, which touches four other modules. Push notifications are F8.
 
 ## What a worker sees
 
 - **No connection:** a strip under the top bar says so. Reloading or opening any `/field` address shows the offline version of that screen, from what the phone saved, with the time it was saved.
-- **Filling a form, an inspection or a hazard report** works as online. Submit says "Kept on this phone", and the strip counts what is waiting. It is sent when the connection returns and the app is open; there is no need to press anything.
+- **Filling a form, an inspection, a hazard report, a DVIR, a forklift check, a supply request or an equipment problem** works as online. Submit says "Kept on this phone", and the strip counts what is waiting. It is sent when the connection returns and the app is open; there is no need to press anything.
 - **Not accepted:** if the server refuses an item, it stays on the phone with the reason. `/field/unsent` (also under Me) offers **Open and fix**, **Try again**, **Use my answers** or **Delete**, as fits. Nothing is deleted unless the person says so.
 - **Someone else answered the same inspection question** in the meantime: the question shows both answers, and the person picks **Use mine** or **Keep theirs**.
 - **Online-only actions** are switched off with the reason:
@@ -25,7 +25,7 @@ F7 is in two parts:
   - incident, near miss and security reports (as in 1.0)
   - stop-work, signatures, alert answers, corrective action updates, starting an inspection
   - crane, rigging, machine, warehouse and production line checks (F8a). Losing the connection on an open screen keeps the answers there; reopening the screen without one doesn't
-  - the F7b writes, for now
+  - issuing supplies, and picking another operator for a forklift check
 - **New version:** a strip offers **Update**. Nothing changes until it's tapped, and unsent work stays.
 
 ## What is saved to read
@@ -39,6 +39,10 @@ F7 is in two parts:
 | The hazard and observation form, with its locations and people | 7 days | 1 MB |
 | Emergency numbers, procedures and response teams | 7 days | 100, 1 MB |
 | SDS: hazards, PPE, first aid, precautions, emergency number | 7 days | 300 chemicals, 1.5 MB |
+| Vehicles they may inspect | 7 days | 200, 300 KB |
+| Forklifts at the chosen location, the checklist, whether they may operate each | 7 days | 200, 300 KB |
+| Supply rooms and what each offers (no stock counts) | 7 days | 30, 1 MB |
+| Equipment they may see whose QR code takes problem reports | 7 days | 500, 300 KB |
 | Approved LOTO procedures for the chosen location | **24 hours** | 60, 2 MB |
 
 - Text only. Photos and SDS PDFs need a connection, and the screens say so.
@@ -86,6 +90,37 @@ The store is not encrypted beyond what the phone does itself. Someone with the u
 
 **Save draft** on a form still needs a connection: it is for finishing on another device. The answers are on the phone either way.
 
+## The four F7b writes
+
+| Write | Screen | Id chosen by the phone | Kept with it |
+| --- | --- | --- | --- |
+| DVIR | `/field/dvir/<vehicle>` | the DVIR's | The driver's signature |
+| Forklift check | `/field/forklifts/<truck>` | the check's | |
+| Supply request | `/field/supplies/request` | the request's | |
+| Equipment problem | `/field/report/equipment` | the report's | Up to 3 photos, sent after it |
+
+**What is not kept:** answers on these four screens are kept once **Submit** is pressed, not while they are being filled. Each screen says so.
+
+**A defect or hazard found without a connection** can't take anything out of service until it is sent. Red text says so before Submit, on the "Kept on this phone" screen and on the unsent list: it is NOT out of service yet, stop using it, tag it out by hand, tell your supervisor. If the server refuses the item, the text says that it did not take it out of service. When it arrives, the same rules as online take it out. Choosing **Mark out of service** oneself, and return to service, stay online-only.
+
+**Sent twice, recorded once.** A repeat is answered as the first was, before any check of the current state. So a forklift check that took the truck out isn't refused as "already out of service" when it is sent again. If the first request died part-way, the repeat does only what is missing: defects, repair order, corrective action, notices. An id that belongs to another person, company, vehicle or truck is refused without saying what it is.
+
+**Out of date when it arrives.** Everything is checked again. The item stays on the phone with the reason, and what was entered can still be read:
+
+| Changed meanwhile | What happens |
+| --- | --- |
+| Vehicle removed, or no longer the driver's to inspect | DVIR refused |
+| Vehicle already out of service | DVIR accepted, as online |
+| Forklift retired or already out of service, operator no longer authorized, checklist changed, hours lower than an earlier reading | Check refused |
+| Item or room no longer offered, over the limit per request | Request refused |
+| QR code disabled, expired or archived, equipment retired or out of the person's scope | Report refused |
+
+**Open and fix** opens the screen with the answers filled in. A DVIR must be signed again. The refused item leaves the phone only once the corrected one is there.
+
+**A late forklift check counts for when it was done**, by how long it waited, so a wrong phone clock doesn't matter. Yesterday's check doesn't show the truck as checked today, and its hours are compared only with earlier readings. A DVIR keeps the date the driver entered.
+
+**Equipment problems** are slice 10's scan issue report as a Field screen: same rules, corrective action and notices. The equipment comes from its QR code or from the list of equipment the person may see. Report → Equipment problem and the scan menu open it for signed-in Field users; everyone else keeps the scan page. Without a connection, **Scan** can only be used for this, and the phone can't look the code up, so the screen asks the person to say which equipment it is.
+
 ## The service worker
 
 `/field-sw.js`, registered for the scope `/field`. With `BASEPATH=/v2` both become `/v2/...`.
@@ -100,7 +135,7 @@ The store is not encrypted beyond what the phone does itself. Someone with the u
 
 ## For later changes
 
-- **Queue another write (F7b):** give its action an id from the phone; add the kind to `QUEUE_KINDS`, to the receipts' `kind` check and to `sendQueued`; call `submitWork` from the screen; remove its `OnlineOnly`.
+- **Queue another write:** give its action an id from the phone; add the kind to `QUEUE_KINDS`, to the receipts' `kind` check and to `sendQueued`; call `submitWork` from the screen; remove its `OnlineOnly`. `useQueuedForm` does the screen's part. If it can report something unsafe, set `payload.unsafe`.
 - **Never remove or renumber a Dexie version** in `db.ts`: a phone may hold unsent work from any earlier one. The worker opens the database by name, so `meta` and `cache` must keep their names.
 - **Keep accepting `v: 1` items** on the sync route. A phone may send one weeks after it was written.
 - Receipts can be deleted once no phone could still resend them; 90 days is ample. No job does this yet.
@@ -119,8 +154,11 @@ The store is not encrypted beyond what the phone does itself. Someone with the u
 | --- | --- |
 | Rules, queue and service worker | `node --experimental-strip-types --test tests/field-f7-rules.test.cjs` |
 | Receipts and phone-chosen ids, in the database | `node tests/field-f7-offline-db.cjs` |
+| F7b's rules | `node --experimental-strip-types --test tests/field-f7b-rules.test.cjs` |
+| F7b: resends, other people's and companies' ids, late checks and photos | `node tests/field-f7b-offline-db.cjs` |
+| F7b in a browser, really offline | `SMOKE_BASE_URL=http://localhost:3000 npx playwright test tests/field-f7b-offline.spec.cjs --workers=1`, production build |
 | Browser, really offline | `SMOKE_BASE_URL=http://localhost:3000 npx playwright test tests/field-f7-offline.spec.cjs --workers=4` against a production build. For a build with `BASEPATH=/v2`, end the URL with `/v2` |
 
-The browser suite puts a small proxy in front of the server. It cuts the connection, or lets a request arrive and drops the answer.
+The browser suites put a small proxy in front of the server. It cuts the connection, or lets a request arrive and drops the answer.
 
-Migration: `20270210100000_f7_field_offline.sql`.
+Migrations: `20270210100000_f7_field_offline.sql`, `20270305100000_f7b_field_offline.sql`. Deploy the F7b migration with the app: it replaces `forge_forklift_record_check` with one that takes two more optional arguments, so the earlier app keeps working on it.

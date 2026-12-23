@@ -1,6 +1,6 @@
 # Field app plan: Forge Safety field version in 2.0
 
-**Status:** plan approved. F1 built ([PORT_F1_FIELD_SHELL.md](PORT_F1_FIELD_SHELL.md)). F2 built ([PORT_F2_FIELD_SCAN.md](PORT_F2_FIELD_SCAN.md)). F3 built ([PORT_F3_FIELD_INSPECT_REPORT.md](PORT_F3_FIELD_INSPECT_REPORT.md)). F4 built ([PORT_F4_FIELD_SAFETY.md](PORT_F4_FIELD_SAFETY.md)). F5 built ([PORT_F5_FIELD_FORMS_TRAINING.md](PORT_F5_FIELD_FORMS_TRAINING.md)). F6 built ([PORT_F6_FIELD_OPS.md](PORT_F6_FIELD_OPS.md)). F7a built ([PORT_F7_FIELD_OFFLINE.md](PORT_F7_FIELD_OFFLINE.md)); F7b (more queued writes) to come. F8a, the module screens of F8, built ([PORT_F8A_FIELD_MODULES.md](PORT_F8A_FIELD_MODULES.md)). F8b's web push built ([PORT_F8B_FIELD_PUSH.md](PORT_F8B_FIELD_PUSH.md)). **Written:** 2026-12-17.
+**Status:** plan approved. F1 built ([PORT_F1_FIELD_SHELL.md](PORT_F1_FIELD_SHELL.md)). F2 built ([PORT_F2_FIELD_SCAN.md](PORT_F2_FIELD_SCAN.md)). F3 built ([PORT_F3_FIELD_INSPECT_REPORT.md](PORT_F3_FIELD_INSPECT_REPORT.md)). F4 built ([PORT_F4_FIELD_SAFETY.md](PORT_F4_FIELD_SAFETY.md)). F5 built ([PORT_F5_FIELD_FORMS_TRAINING.md](PORT_F5_FIELD_FORMS_TRAINING.md)). F6 built ([PORT_F6_FIELD_OPS.md](PORT_F6_FIELD_OPS.md)). F7 built, F7a and F7b ([PORT_F7_FIELD_OFFLINE.md](PORT_F7_FIELD_OFFLINE.md)). F8a, the module screens of F8, built ([PORT_F8A_FIELD_MODULES.md](PORT_F8A_FIELD_MODULES.md)). F8b's web push built ([PORT_F8B_FIELD_PUSH.md](PORT_F8B_FIELD_PUSH.md)). **Written:** 2026-12-17.
 
 1.0 had a separate phone app for people on the floor: "Forge Safety - Field Version" (`legacy/forge-platform/apps/field-web`). 2.0 has no equivalent. 2.0 is a superset of 1.0, so this is a parity blocker. The parity matrix also requires every module to "work cleanly on field/mobile" before it can reach VALIDATED.
 
@@ -193,7 +193,7 @@ Each slice gets its own `docs/PORT_F<n>_*.md` and PR, and updates the parity mat
 
 ### F7: Offline and install
 
-Built in two parts ([PORT_F7_FIELD_OFFLINE.md](PORT_F7_FIELD_OFFLINE.md)). **F7a** (built) is everything below except four queued writes. **F7b** (to come) queues those: DVIR, forklift checklists, supply requests and equipment problem reports, which need a connection until then.
+Built in two parts ([PORT_F7_FIELD_OFFLINE.md](PORT_F7_FIELD_OFFLINE.md)). **F7a** (built) is everything below except four queued writes. **F7b** (built) queues those: DVIR, forklift checklists, supply requests and equipment problem reports.
 
 - **Service worker:** caches the shell and static assets, and shows an update banner that never drops queued items.
 - **IndexedDB store** (Dexie):
