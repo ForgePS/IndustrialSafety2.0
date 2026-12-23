@@ -83,13 +83,13 @@ const FillFormPage = async ({
   // about them starts the answers. Needs DOT edit on that driver.
   const driverLoaded = companyDriverParam ? await loadCompanyDriverInScope(await dotContext('dot.edit', { forRoute: true }), companyDriverParam) : null
   const companyDriver = driverLoaded && 'ok' in driverLoaded ? driverLoaded.row : null
+
   const initialAnswers = companyDriver
     ? prefillFormAnswers(version.schema.fields, {
         employeeNumber: companyDriver.employee_number,
         name: companyDriver.driver_name,
         licenseNumber: companyDriver.license_number,
-        licenseState: companyDriver.license_state,
-        dateOfBirth: companyDriver.date_of_birth
+        licenseState: companyDriver.license_state
       })
     : {}
 
@@ -122,7 +122,7 @@ const FillFormPage = async ({
         <div className='bg-card rounded-lg border p-4 text-sm' data-testid='form-company-driver-banner'>
           <div className='text-textPrimary font-semibold'>For company driver {companyDriver.driver_name}</div>
           <p className='text-textSecondary mt-1'>
-            The submission is filed on this driver. Submitting it records their MVR consent.{' '}
+            The submission is filed on this driver. Their MVR consent is recorded once every signature on it is in.{' '}
             <Link className='text-primary hover:underline' href={'/dot/company-drivers/' + companyDriver.id}>
               Back to the driver
             </Link>

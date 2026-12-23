@@ -43,9 +43,9 @@ const CompanyDriverPage = async ({ params }: { params: Promise<{ id: string }> }
   const canFillForms = canEdit && allowed('forms.submit')
   const today = new Date().toISOString().slice(0, 10)
   const consentUploads = uploads.filter((item: any) => item.slot === 'mvr_consent')
+
   // A signed consent form in Forms counts like an uploaded copy.
-  const signedConsentForms = consentForms.filter((item: any) => item.status !== 'draft').length
-  const issues = companyDriverIssues(driver, { consentUploads: consentUploads.length + signedConsentForms, todayIso: today, year: Number(today.slice(0, 4)) })
+  const issues = companyDriverIssues(driver, { consentUploads: consentUploads.length, todayIso: today, year: Number(today.slice(0, 4)) })
   const slotFiles = (slot: string) => uploads.filter((item: any) => item.slot === slot)
 
   let candidates: Array<{ id: string; name: string }> = []

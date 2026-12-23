@@ -588,16 +588,16 @@ const PERSON_NAME_LABEL = /\b(employee|driver|operator|worker|print(ed)?)\b.*\bn
 const NOT_PERSON_NAME_LABEL = /supervisor|manager|witness|director|company|employer|insurer|examiner|signature/i
 const LICENSE_NUMBER_LABEL = /licen[cs]e\s*(number|no\.?|#)|\b(cdl|dl)\s*(number|no\.?|#)/i
 const LICENSE_STATE_LABEL = /(licen[cs]e|issuing)\s+state|state\s+(of\s+)?(issue|licen[cs]e)/i
-const BIRTH_DATE_LABEL = /date\s+of\s+birth|birth\s*date|\bdob\b/i
 
 /**
  * Answers to start a new submission with, for a form filled about a known person (an MVR consent opened from a
  * company driver): employee number fields get their number, which also links the submission to them, and
- * plainly labelled name / license / date-of-birth fields get the rest. Only empty, editable fields are filled.
+ * plainly labelled name / license fields get the rest. A date of birth is never filled in: it is private, and more
+ * people can open a submission than may see it.
  */
 export const prefillFormAnswers = (
   fields: FormField[],
-  person: { employeeNumber?: string | null; name?: string | null; licenseNumber?: string | null; licenseState?: string | null; dateOfBirth?: string | null }
+  person: { employeeNumber?: string | null; name?: string | null; licenseNumber?: string | null; licenseState?: string | null }
 ) => {
   const answers: Record<string, string> = {}
 
@@ -609,7 +609,6 @@ export const prefillFormAnswers = (
     const label = field.label || ''
 
     if (field.type === 'employee_number') put(field.id, person.employeeNumber)
-    else if (field.type === 'date' && BIRTH_DATE_LABEL.test(label)) put(field.id, person.dateOfBirth)
     else if (field.type !== 'text') continue
     else if (LICENSE_STATE_LABEL.test(label)) put(field.id, person.licenseState)
     else if (LICENSE_NUMBER_LABEL.test(label)) put(field.id, person.licenseNumber)

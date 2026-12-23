@@ -1,12 +1,14 @@
 -- Company-driver roster rows pull what is already known about the driver.
 --
 -- A roster row used to start with only the name and employee number, even when the person already had a
--- driver qualification file (license number, state, expiry, MVR dates, MVR consent) and a date of birth in
--- personnel (forge_personnel_sensitive). Now blank roster fields are filled from those sources:
+-- driver qualification file (license number, state, expiry, MVR dates, MVR consent).
+-- Now blank roster fields are filled from that file, and the employee number from personnel:
 --   * when the roster row is created or linked to a person,
 --   * when the person's open DQF (or its MVR consent document) is saved,
 --   * once, below, for every roster row that exists today.
 -- Only blank fields are filled: a value someone typed on the roster is never overwritten.
+-- The date of birth in forge_personnel_sensitive is not copied: it needs personnel.view_sensitive, and the roster is
+-- open to everyone with dot.view.
 
 create or replace function public.forge_dot_company_driver_fill_values(
   p_row public.forge_dot_company_drivers
@@ -19,7 +21,6 @@ as $$
 declare
   v_file public.forge_dot_driver_files%rowtype;
   v_person public.forge_personnel%rowtype;
-  v_birth date;
   v_consent date;
 begin
   if p_row.personnel_id is null then
@@ -27,7 +28,6 @@ begin
   end if;
 
   select * into v_person from public.forge_personnel where id = p_row.personnel_id;
-  select date_of_birth into v_birth from public.forge_personnel_sensitive where personnel_id = p_row.personnel_id;
 
   select * into v_file
   from public.forge_dot_driver_files
@@ -43,7 +43,6 @@ begin
   end if;
 
   p_row.employee_number := coalesce(nullif(btrim(p_row.employee_number), ''), v_person.employee_number);
-  p_row.date_of_birth := coalesce(p_row.date_of_birth, v_birth);
   p_row.license_number := coalesce(nullif(btrim(p_row.license_number), ''), v_file.license_number);
   p_row.license_state := coalesce(nullif(btrim(p_row.license_state), ''), v_file.license_state);
   p_row.license_expires_on := coalesce(p_row.license_expires_on, v_file.license_expires_on);
@@ -94,14 +93,13 @@ begin
 
   v_new := public.forge_dot_company_driver_fill_values(v_row);
 
-  if (v_new.employee_number, v_new.date_of_birth, v_new.license_number, v_new.license_state, v_new.license_expires_on,
+  if (v_new.employee_number, v_new.license_number, v_new.license_state, v_new.license_expires_on,
       v_new.mvr_consent_on, v_new.initial_mvr_on, v_new.last_mvr_on, v_new.next_mvr_due_on)
      is distinct from
-     (v_row.employee_number, v_row.date_of_birth, v_row.license_number, v_row.license_state, v_row.license_expires_on,
+     (v_row.employee_number, v_row.license_number, v_row.license_state, v_row.license_expires_on,
       v_row.mvr_consent_on, v_row.initial_mvr_on, v_row.last_mvr_on, v_row.next_mvr_due_on) then
     update public.forge_dot_company_drivers
     set employee_number = v_new.employee_number,
-        date_of_birth = v_new.date_of_birth,
         license_number = v_new.license_number,
         license_state = v_new.license_state,
         license_expires_on = v_new.license_expires_on,

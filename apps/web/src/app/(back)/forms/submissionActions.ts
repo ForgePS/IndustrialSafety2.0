@@ -6,6 +6,7 @@ import { revalidatePath } from 'next/cache'
 import { createServiceRoleClient } from '@repo/supabase/server'
 
 import { writeForgeAudit } from '@/lib/forgeAudit'
+import { recordMvrConsentForm } from '@/lib/forgeDotConsent'
 import { dotContext, loadCompanyDriverInScope } from '@/lib/forgeDotServer'
 import { auditAutoSignature, withAutoSignature } from '@/lib/forgeFormAutoSign'
 import { getEffectiveTenantAccess } from '@/lib/forgeEffectiveAccess'
@@ -17,7 +18,6 @@ import type { FormField, FormSubmissionStatus, SignatureAnswer } from '@/lib/for
 import {
   employeeNumberFromAnswers,
   isDeferredSignatureField,
-  isMvrConsentTemplateTitle,
   isSignatureAnswerPresent,
   isValidSignatureImage,
   missingDirectorSignatures,
@@ -212,46 +212,6 @@ const loadPersonnel = async (organizationId: string, personnelId: string) => {
     .maybeSingle()
 
   return (data as { id: string; first_name: string; last_name: string; employee_number: string | null; location_id: string | null; division_id: string | null } | null) || null
-}
-
-const recordMvrConsentForm = async ({
-  organizationId,
-  personnelId,
-  submissionNumber,
-  actorUserId
-}: {
-  organizationId: string
-  personnelId: string
-  submissionNumber: string
-  actorUserId: string
-}) => {
-  const supabase = db()
-
-  const { data: driver } = await supabase
-    .from('forge_dot_company_drivers')
-    .select('id, mvr_consent_on')
-    .eq('organization_id', organizationId)
-    .eq('personnel_id', personnelId)
-    .maybeSingle()
-
-  if (!driver) return
-
-  const today = new Date().toISOString().slice(0, 10)
-
-  if (!driver.mvr_consent_on) {
-    await supabase.from('forge_dot_company_drivers').update({ mvr_consent_on: today, updated_by: actorUserId }).eq('id', driver.id)
-  }
-
-  await supabase.from('forge_dot_mvr_events').insert({
-    organization_id: organizationId,
-    company_driver_id: driver.id,
-    kind: 'consent_received',
-    note: `Form ${submissionNumber}`,
-    actor_user_id: actorUserId
-  })
-
-  revalidatePath('/dot/company-drivers')
-  revalidatePath('/dot/company-drivers/' + driver.id)
 }
 
 const STATUS_MESSAGES: Record<string, string> = {
@@ -507,9 +467,9 @@ export const saveFormSubmission = async (request: SaveFormSubmissionInput): Prom
     }
   }
 
-  // A submitted MVR consent about a company driver dates their roster consent (like uploading a signed copy).
-  if (leavingDraft && values.subject_personnel_id && isMvrConsentTemplateTitle(versionTitle)) {
-    await recordMvrConsentForm({ organizationId, personnelId: values.subject_personnel_id, submissionNumber: saved.submission_number, actorUserId: user.id }).catch(() => {})
+  // A fully signed MVR consent about a company driver dates their roster consent (like uploading a signed copy).
+  if (status === 'submitted' && current !== 'submitted') {
+    await recordMvrConsentForm({ organizationId, submissionId: saved.id, versionTitle }).catch(() => {})
   }
 
   // Ask the EHS Director to sign when a form first lands waiting for their signature.
