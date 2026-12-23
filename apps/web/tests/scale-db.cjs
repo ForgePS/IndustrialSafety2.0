@@ -3,6 +3,7 @@
  * training assignments and documents than one PostgREST request returns (max_rows = 1000), then calls the server
  * code the pages use and checks that every row comes back, with no "URI too long" from a long .in() list:
  * - getScopedPersonnel (personnel list), getScopedIncidents (incident list), getTrainingOverview (training),
+ *   getTrainingPageData and getTrainingCompletionPage (the Training page, which pages completions in the database),
  *   loadLibraryDocuments (document library);
  * - database function results, which the row cap applies to as well: trainingGapsFromDb (chemical training gaps),
  *   rackStandingFromDb (warehouse rack standing, one row per rack) and tier2FromDb (the Tier II report);
@@ -44,6 +45,7 @@ const PEOPLE = 1200
 const INCIDENTS = 1100
 const COURSES = 7
 const DOCUMENTS = 1100
+const COMPLETIONS_EACH = 2
 const RACKS = 1100
 
 register(pathToFileURL(path.join(__dirname, 'support/ts-alias-hooks.mjs')).href)
@@ -151,6 +153,23 @@ async function main() {
       people.flatMap(person => courses.map(course => ({ organization_id: ORG, course_id: course.id, personnel_id: person.id, status: 'assigned', due_date: '2020-01-01', assigned_by: ADMIN })))
     )
 
+    // Two completions each, on the second and third courses (the first stays a chemical training gap). Many share a
+    // time, so paging has to break ties the same way every time.
+    await insertMany(
+      'forge_training_completions',
+      people.flatMap((person, i) =>
+        Array.from({ length: COMPLETIONS_EACH }, (_, n) => ({
+          organization_id: ORG,
+          course_id: courses[n + 1].id,
+          personnel_id: person.id,
+          completed_at: `${Number(year) - 1}-0${1 + (i % 9)}-15T12:00:00Z`,
+          result: n ? 'passed' : 'completed',
+          approval_status: 'approved',
+          notes: 'Scale note ' + 'x'.repeat(200)
+        }))
+      )
+    )
+
     // A chemical in use at the plant that needs the first course: every person lacks it, one gap each.
     const rpc = (name, body) => request('/rest/v1/rpc/' + name, { method: 'POST', body })
     const chemicalId = await rpc('forge_chemical_save', {
@@ -192,7 +211,7 @@ async function main() {
       Array.from({ length: DOCUMENTS }, (_, i) => ({ organization_id: ORG, document_number: `SC-${pad(i)}`, name: `Scale document ${pad(i)}`, created_by: ADMIN, updated_by: ADMIN }))
     )
 
-    const [{ getScopedPersonnel }, { getScopedIncidents }, { getTrainingOverview }, { loadLibraryDocuments }, { getDashboardData }, { trainingGapsFromDb, tier2FromDb, sdsDocumentChoices }, { rackStandingFromDb }, { recentIncidents }] =
+    const [{ getScopedPersonnel }, { getScopedIncidents }, { getTrainingOverview, getTrainingPageData, getTrainingCompletionPage, COMPLETIONS_PAGE_SIZE }, { loadLibraryDocuments }, { getDashboardData }, { trainingGapsFromDb, tier2FromDb, sdsDocumentChoices }, { rackStandingFromDb }, { recentIncidents }] =
       await Promise.all([
       lib('forgePersonnel'),
       lib('forgeIncidents'),
@@ -220,6 +239,56 @@ async function main() {
     assert(training.assignments.length === PEOPLE * COURSES, `training returns all ${PEOPLE * COURSES} assignments (${PEOPLE} people in slices, each slice paged)`)
     assert(new Set(training.assignments.map(row => row.id)).size === PEOPLE * COURSES, 'no assignment repeats across slices or pages')
     assert(training.courses.length === COURSES, 'training returns the courses')
+
+    // The Training page: the same records as the full list, but completions a page at a time.
+    const resultLabels = { completed: 'Completed', passed: 'Met standard' }
+    const COMPLETIONS = PEOPLE * COMPLETIONS_EACH
+    const pageData = await getTrainingPageData({ ...scope, resultLabels })
+
+    assert(pageData.assignments.length === PEOPLE * COURSES && new Set(pageData.assignments.map(row => row.id)).size === PEOPLE * COURSES, 'the Training page gets every assignment, once each')
+    assert(pageData.courses.length === COURSES, 'the Training page gets the courses')
+    assert(pageData.completions.rows.length === COMPLETIONS_PAGE_SIZE && pageData.completions.total === COMPLETIONS, `the Training page gets ${COMPLETIONS_PAGE_SIZE} completions and the count of all ${COMPLETIONS}`)
+
+    const allPages = async (input = {}) => {
+      const rows = []
+
+      for (;;) {
+        const next = await getTrainingCompletionPage({ ...scope, resultLabels, ...input, offset: rows.length })
+
+        rows.push(...next.rows)
+        if (!next.rows.length || rows.length >= next.total) return { rows, total: next.total }
+      }
+    }
+
+    const paged = await allPages()
+    const ids = rows => rows.map(row => row.id).sort().join()
+
+    assert(training.completions.length === COMPLETIONS && ids(paged.rows) === ids(training.completions), 'paging through completions gives exactly the full list, once each')
+    assert(paged.rows.every((row, i) => i === 0 || Date.parse(paged.rows[i - 1].completed_at) >= Date.parse(row.completed_at)), 'completions stay newest first across pages')
+
+    const totalFor = async q => (await getTrainingCompletionPage({ ...scope, resultLabels, q })).total
+
+    assert((await totalFor('  person SCALE 00007 ')) === COMPLETIONS_EACH, 'a completion search finds a person by full name')
+    assert((await totalFor('scale course 1')) === PEOPLE, 'a completion search finds a course')
+    assert((await totalFor('met stand')) === PEOPLE, 'a completion search finds a result by its label')
+    assert((await totalFor('%')) === 0 && (await totalFor('_')) === 0, 'a completion search treats % and _ as plain text')
+
+    const own = { ...scope, resultLabels, permission: { ...permission, scope: 'own' } }
+
+    assert((await getTrainingCompletionPage(own)).total === 0 && (await getTrainingPageData(own)).assignments.length === 0, 'a viewer limited to their own records sees no one else')
+    await request(`/rest/v1/forge_personnel?id=eq.${people[7].id}`, { method: 'PATCH', body: { auth_user_id: ADMIN } })
+
+    const mine = await getTrainingPageData(own)
+
+    assert(mine.completions.total === COMPLETIONS_EACH && mine.assignments.length === COURSES && mine.assignments.every(row => row.personnel_id === people[7].id), 'a viewer limited to their own records sees only those')
+
+    await request(`/rest/v1/forge_personnel?id=eq.${people[0].id}`, { method: 'PATCH', body: { archived_at: new Date().toISOString() } })
+
+    const without = await getTrainingPageData({ ...scope, resultLabels })
+
+    assert(without.completions.total === COMPLETIONS - COMPLETIONS_EACH && without.assignments.length === (PEOPLE - 1) * COURSES, 'the Training page leaves out archived people')
+    await request(`/rest/v1/forge_personnel?id=eq.${people[0].id}`, { method: 'PATCH', body: { archived_at: null } })
+    await request(`/rest/v1/forge_personnel?id=eq.${people[7].id}`, { method: 'PATCH', body: { auth_user_id: null } })
 
     const documents = await loadLibraryDocuments({
       user: { id: ADMIN },
@@ -269,7 +338,7 @@ async function main() {
     console.log('All scale checks passed.')
   } finally {
     // One cascading delete of the organization passes the statement timeout at this size: empty the big tables first.
-    for (const table of ['forge_training_assignments', 'forge_training_courses', 'forge_documents', 'forge_incidents', 'forge_personnel']) {
+    for (const table of ['forge_training_completions', 'forge_training_assignments', 'forge_training_courses', 'forge_documents', 'forge_incidents', 'forge_personnel']) {
       await request(`/rest/v1/${table}?organization_id=eq.${ORG}`, { method: 'DELETE', prefer: 'return=minimal' }).catch(error => console.error('cleanup: ' + error.message))
     }
     await request(`/rest/v1/organizations?id=eq.${ORG}`, { method: 'DELETE', prefer: 'return=minimal' }).catch(error => console.error('cleanup: ' + error.message))

@@ -1,0 +1,217 @@
+{
+  "code": "JSA-006",
+  "title": "Truck Tarp Removal",
+  "category": "grain-receiving",
+  "description": "Primary hazards: Fall from truck, wind-loaded tarp.",
+  "source_reference": "Forge_Rice_JSA_Manual.docx (FIS-RICE-JSA-MAN-001, Rev 00, prepared 17 December 2026), JSA-006; Forge_Rice_JSA_Master_Register.xlsx",
+  "authorized_personnel": "Driver or trained receiving staff",
+  "training_requirements": [
+    "Driver or trained receiving staff",
+    "New assignment and annual grain handling training per 1910.272(e), plus task-specific qualifications and retraining when conditions change. Communicate hazards to contractors. Assess OSHA/state/federal applicability, pesticide label and licensing, boiler/rail requirements, and local fire code."
+  ],
+  "emergency_procedures": "Stop activity, protect area below, summon EMS and activate site fall-rescue plan if suspended. No improvised rescue.",
+  "stop_work_criteria": [
+    "Loss of agreed signal/visibility, pedestrian in exclusion zone, restraint/guard failure, unstable load or unexpected movement."
+  ],
+  "site_validation_requirements": [
+    "Tarp system, weather limits and fall rescue",
+    "Verify actual SOP, equipment and risk scores",
+    "Record equipment/location",
+    "Maximum draft risk: initial 20 (Critical) / residual 5 (Moderate). Verify all controls and ratings before approval."
+  ],
+  "ppe": [
+    {
+      "type": "safety_glasses",
+      "requirement": "Safety glasses",
+      "mandatory": true
+    },
+    {
+      "type": "safety_footwear",
+      "requirement": "Safety-toe footwear",
+      "mandatory": true
+    },
+    {
+      "type": "high_visibility_vest",
+      "requirement": "High-visibility apparel",
+      "mandatory": true
+    },
+    {
+      "type": "hard_hat",
+      "requirement": "Hard hat",
+      "mandatory": true
+    },
+    {
+      "type": "full_body_harness",
+      "requirement": "Fall/retrieval harness",
+      "mandatory": false,
+      "conditional": "Applicable fall/retrieval equipment (verify system and rescue)"
+    },
+    {
+      "type": "lifeline_lanyard",
+      "requirement": "Fall/retrieval lifeline or lanyard",
+      "mandatory": false,
+      "conditional": "Applicable fall/retrieval equipment (verify system and rescue)"
+    }
+  ],
+  "permits": [
+    {
+      "type": "working_at_heights",
+      "required": false,
+      "conditional": "Fall protection/work at height as applicable",
+      "verification": "Permit / authorization per source manual: \"Fall protection/work at height as applicable\""
+    }
+  ],
+  "permits_note": "Source manual: Fall protection/work at height as applicable",
+  "regulatory_references": [
+    {
+      "authority": "OSHA",
+      "standard_number": "29 CFR 1910.28",
+      "facility_scope": "all",
+      "applicability": "Verify exact paragraphs and current applicability during site validation."
+    },
+    {
+      "authority": "OSHA",
+      "standard_number": "29 CFR 1910.29",
+      "facility_scope": "verify",
+      "applicability": "Verify exact paragraphs and current applicability during site validation."
+    },
+    {
+      "authority": "OSHA",
+      "standard_number": "29 CFR 1910.140",
+      "facility_scope": "verify",
+      "applicability": "Verify exact paragraphs and current applicability during site validation."
+    },
+    {
+      "authority": "OSHA",
+      "standard_number": "29 CFR 1910.132",
+      "facility_scope": "all",
+      "applicability": "Verify exact paragraphs and current applicability during site validation."
+    }
+  ],
+  "steps": [
+    {
+      "number": 1,
+      "title": "Park in tarp zone",
+      "hazards": [
+        {
+          "description": "Traffic and rollaway",
+          "initial": {
+            "likelihood": 4,
+            "severity": 5
+          },
+          "residual": {
+            "likelihood": 1,
+            "severity": 5
+          },
+          "controls": [
+            {
+              "type": "administrative",
+              "description": "Use flat isolated zone, brake set, no traffic alongside",
+              "mandatory": true,
+              "verification_required": true
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "number": 2,
+      "title": "Deploy tarp mechanism",
+      "hazards": [
+        {
+          "description": "Pinch, sudden spring release",
+          "initial": {
+            "likelihood": 4,
+            "severity": 4
+          },
+          "residual": {
+            "likelihood": 1,
+            "severity": 4
+          },
+          "controls": [
+            {
+              "type": "engineering",
+              "description": "Prefer powered ground-level system",
+              "mandatory": true,
+              "verification_required": true
+            },
+            {
+              "type": "administrative",
+              "description": "Inspect crank, springs and clearance",
+              "mandatory": true,
+              "verification_required": true
+            },
+            {
+              "type": "administrative",
+              "description": "Stand outside moving frame",
+              "mandatory": true,
+              "verification_required": true
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "number": 3,
+      "title": "Handle manual tarp if necessary",
+      "hazards": [
+        {
+          "description": "Fall, wind, shoulder strain",
+          "initial": {
+            "likelihood": 4,
+            "severity": 5
+          },
+          "residual": {
+            "likelihood": 1,
+            "severity": 5
+          },
+          "controls": [
+            {
+              "type": "engineering",
+              "description": "Use approved guarded access or engineered fall protection and rescue plan",
+              "mandatory": true,
+              "verification_required": true
+            },
+            {
+              "type": "administrative",
+              "description": "No climbing on grain or tires",
+              "mandatory": true,
+              "verification_required": true
+            },
+            {
+              "type": "administrative",
+              "description": "Stop in high wind",
+              "mandatory": true,
+              "verification_required": true
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "number": 4,
+      "title": "Secure tarp and depart",
+      "hazards": [
+        {
+          "description": "Loose tarp striking worker",
+          "initial": {
+            "likelihood": 3,
+            "severity": 4
+          },
+          "residual": {
+            "likelihood": 1,
+            "severity": 4
+          },
+          "controls": [
+            {
+              "type": "administrative",
+              "description": "Secure from ground, verify frame parked, clear people and release truck",
+              "mandatory": true,
+              "verification_required": true
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

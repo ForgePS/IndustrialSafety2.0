@@ -29,6 +29,17 @@ const ORG_B = '30000000-0000-4000-8000-000000000100'
 const USER_A = '20000000-0000-4000-8000-000000000001'
 const LOC_A = '20000000-0000-4000-8000-000000000300'
 const PERSON_A = '20000000-0000-4000-8000-000000000600'
+const LOC_B = '30000000-0000-4000-8000-000000000300'
+
+// Locations this run inserted, removed on exit so later suites and browser specs see the seed's locations.
+const createdLocationIds = []
+
+async function removeCreatedLocations() {
+  for (const id of createdLocationIds.splice(0)) {
+    const res = await request('DELETE', '/rest/v1/locations?id=eq.' + id)
+    if (!res.ok) throw new Error('Unable to remove test location ' + id + ': ' + JSON.stringify(res.data))
+  }
+}
 
 async function request(method, urlPath, body) {
   const res = await fetch(BASE + urlPath, {
@@ -377,26 +388,29 @@ async function main() {
 
   // Cross-tenant location cannot satisfy org-scoped assignment (service-role insert still tenant-keyed)
   const locB = await request('POST', '/rest/v1/locations', {
-    id: '30000000-0000-4000-8000-000000000300',
+    id: LOC_B,
     organization_id: ORG_B,
     name: 'Tenant B Location',
     code: 'TB-LOC',
     is_active: true
   }).catch(() => ({ ok: false }))
-  if (!locB.ok) {
+  if (locB.ok) {
+    createdLocationIds.push(LOC_B)
+  } else {
     await request('POST', '/rest/v1/organizations', {
       id: ORG_B,
       name: 'NX-02R Outside Tenant',
       slug: 'nx02r-outside-' + Date.now(),
       status: 'active'
     }).catch(() => null)
-    await request('POST', '/rest/v1/locations', {
-      id: '30000000-0000-4000-8000-000000000300',
+    const retry = await request('POST', '/rest/v1/locations', {
+      id: LOC_B,
       organization_id: ORG_B,
       name: 'Tenant B Location',
       code: 'TB-LOC',
       is_active: true
-    }).catch(() => null)
+    }).catch(() => ({ ok: false }))
+    if (retry.ok) createdLocationIds.push(LOC_B)
   }
 
   // Assignment validator source contract
@@ -412,7 +426,9 @@ async function main() {
   console.log('NX-02R JSA hardening DB checks passed.')
 }
 
-main().catch(err => {
-  console.error(err)
-  process.exit(1)
-})
+main()
+  .finally(removeCreatedLocations)
+  .catch(err => {
+    console.error(err)
+    process.exit(1)
+  })

@@ -1,6 +1,6 @@
 'use client'
 
-import { useDeferredValue, useMemo, useState, useTransition } from 'react'
+import { useDeferredValue, useEffect, useMemo, useRef, useState, useSyncExternalStore, useTransition } from 'react'
 
 import Link from 'next/link'
 import { usePathname } from 'next/navigation'
@@ -22,7 +22,10 @@ import {
   type AssignmentStatusFilter
 } from '@/lib/forgeTrainingManageRules'
 
+import type { TrainingCompletionRow } from '@/lib/forgeTraining'
+
 import { approveTrainingCompletion } from './actions'
+import { loadTrainingCompletions } from './completionListActions'
 
 type Course = {
   id: string
@@ -37,7 +40,6 @@ type Assignment = {
   id: string
   status: string
   due_date: string | null
-  assigned_at: string
   course_id: string
   personnel_id: string
   notes: string | null
@@ -45,15 +47,7 @@ type Assignment = {
   forge_personnel: { first_name: string; last_name: string; employee_number: string | null } | null
 }
 
-type Completion = {
-  id: string
-  completed_at: string
-  result: string
-  approval_status: string
-  hours: number | null
-  forge_training_courses: { title: string; course_code: string | null } | null
-  forge_personnel: { first_name: string; last_name: string; employee_number: string | null } | null
-}
+type CompletionPage = { rows: TrainingCompletionRow[]; total: number }
 
 type Group = { id: string; name: string; memberIds: string[] }
 
@@ -71,16 +65,17 @@ const STATUS_OPTIONS: Array<{ key: AssignmentStatusFilter; label: string }> = [
 
 // A real company has thousands of assignments and completions. Drawing every row (each assignment with its own manage
 // buttons) froze the browser, so each list shows this many rows and grows on request; counts and filters cover all rows.
+// Assignments are all loaded; completions, which only grow, come from the server a page at a time.
 const ROWS_STEP = 100
 
-const ShowMore = ({ shown, total, onMore, testId }: { shown: number; total: number; onMore: () => void; testId: string }) =>
+const ShowMore = ({ shown, total, onMore, testId, busy = false }: { shown: number; total: number; onMore: () => void; testId: string; busy?: boolean }) =>
   total > shown ? (
     <div className='flex flex-wrap items-center justify-center gap-3 border-t p-4 text-sm' data-testid={testId}>
       <span className='text-textSecondary'>
         Showing {shown} of {total}
       </span>
-      <Button size='sm' variant='outline' onClick={onMore}>
-        Show {Math.min(ROWS_STEP, total - shown)} more
+      <Button size='sm' variant='outline' onClick={onMore} disabled={busy}>
+        {busy ? 'Loading…' : `Show ${Math.min(ROWS_STEP, total - shown)} more`}
       </Button>
     </div>
   ) : null
@@ -89,6 +84,15 @@ const field = 'border-input bg-card h-[38px] max-w-full rounded-md border px-3 t
 
 const personName = (item: { forge_personnel: Assignment['forge_personnel'] }) =>
   item.forge_personnel ? String(item.forge_personnel.first_name) + ' ' + String(item.forge_personnel.last_name) : 'Unknown'
+
+const never = () => () => {}
+
+/** A time in the viewer's time zone. The server doesn't know that zone, so the time is filled in by the browser. */
+const LocalTime = ({ value }: { value: string }) => {
+  const inBrowser = useSyncExternalStore(never, () => true, () => false)
+
+  return <time dateTime={value}>{inBrowser ? new Date(value).toLocaleString() : ''}</time>
+}
 
 const TrainingOverview = ({
   courses,
@@ -113,7 +117,9 @@ const TrainingOverview = ({
   courses: Course[]
   archivedCourses?: Course[]
   assignments: Assignment[]
-  completions: Completion[]
+
+  /** The newest completions, and how many there are in the viewer's scope. */
+  completions: CompletionPage
   groups?: Group[]
   categoryLabels: Record<string, string>
   deliveryLabels: Record<string, string>
@@ -141,10 +147,15 @@ const TrainingOverview = ({
   const [courseList, setCourseList] = useState<CourseListFilter>(initialCourseList)
   const [pending, startTransition] = useTransition()
   const [assignmentRows, setAssignmentRows] = useState(ROWS_STEP)
-  const [completionRows, setCompletionRows] = useState(ROWS_STEP)
+
+  // Completions after a search or "Show more"; null shows the first page that came with the page itself.
+  const [loadedCompletions, setLoadedCompletions] = useState<(CompletionPage & { q: string }) | null>(null)
+  const [completionsBusy, setCompletionsBusy] = useState(false)
+  const completionRequest = useRef(0)
 
   // Typing updates the box at once; the lists catch up when React has time, so a keystroke never waits on them.
-  const q = useDeferredValue(search.trim().toLowerCase())
+  const searchTerm = search.trim().toLowerCase()
+  const q = useDeferredValue(searchTerm)
   const deferredFilters = useDeferredValue(filters)
 
   // Keeps the filters in the URL so a filtered list can be shared or reloaded. The native history API updates the
@@ -220,17 +231,45 @@ const TrainingOverview = ({
   const allCourses = useMemo(() => [...courses, ...archivedCourses].sort((a, b) => a.title.localeCompare(b.title)), [archivedCourses, courses])
   const archivedIds = useMemo(() => new Set(archivedCourses.map(course => course.id)), [archivedCourses])
 
-  const filteredCompletions = useMemo(
-    () =>
-      completions.filter(item => {
-        const personnel = item.forge_personnel ? String(item.forge_personnel.first_name) + ' ' + String(item.forge_personnel.last_name) : ''
-        const course = item.forge_training_courses?.title || ''
-        const result = resultLabels[item.result] || item.result
+  const shownCompletions = loadedCompletions || completions
 
-        return !q || personnel.toLowerCase().includes(q) || course.toLowerCase().includes(q) || result.toLowerCase().includes(q)
-      }),
-    [completions, q, resultLabels]
-  )
+  // Only the latest request may change the list, so a slow answer to an earlier search never replaces a newer one.
+  const fetchCompletions = async (term: string, previous: TrainingCompletionRow[]) => {
+    const request = ++completionRequest.current
+
+    setCompletionsBusy(true)
+
+    const result = await loadTrainingCompletions({ q: term, offset: previous.length }).catch(() => ({ error: 'Unable to load completions. Try again.' }))
+
+    if (request !== completionRequest.current) return
+    setCompletionsBusy(false)
+
+    if ('error' in result) {
+      toast('error', result.error)
+
+      return
+    }
+
+    // A completion recorded in between shifts the pages by one, so a row can come back twice.
+    const seen = new Set(previous.map(row => row.id))
+
+    setLoadedCompletions({ q: term, rows: [...previous, ...result.rows.filter(row => !seen.has(row.id))], total: result.total })
+  }
+
+  // Searches the server once typing pauses. An empty box goes back to the page's own first rows.
+  useEffect(() => {
+    if (!searchTerm) {
+      completionRequest.current++
+      setCompletionsBusy(false)
+      setLoadedCompletions(null)
+
+      return
+    }
+
+    const timer = setTimeout(() => void fetchCompletions(searchTerm, []), 300)
+
+    return () => clearTimeout(timer)
+  }, [searchTerm])
 
   const approve = (completionId: string) => {
     startTransition(async () => {
@@ -311,10 +350,7 @@ const TrainingOverview = ({
         <CardContent className='p-5'>
           <div className='relative'>
             <TbSearch className='text-textSecondary absolute left-3 top-1/2 -translate-y-1/2' />
-            <Input value={search} onChange={event => {
-                setSearch(event.target.value)
-                setCompletionRows(ROWS_STEP)
-              }}
+            <Input value={search} onChange={event => setSearch(event.target.value)} maxLength={100}
               placeholder='Search courses and completions...' className='pl-10' />
           </div>
         </CardContent>
@@ -490,7 +526,7 @@ const TrainingOverview = ({
       <Card>
         <CardHeader>
           <CardTitle>Completions</CardTitle>
-          <CardDescription>{completions.length} in scope</CardDescription>
+          <CardDescription>{completions.total} in scope</CardDescription>
         </CardHeader>
         <Table>
           <TableHeader>
@@ -504,12 +540,12 @@ const TrainingOverview = ({
             </TableRow>
           </TableHeader>
           <TableBody>
-            {filteredCompletions.length ? (
-              filteredCompletions.slice(0, completionRows).map(item => (
-                <TableRow key={item.id}>
+            {shownCompletions.rows.length ? (
+              shownCompletions.rows.map(item => (
+                <TableRow key={item.id} data-completion-row={personName(item) + ' · ' + (item.forge_training_courses?.title || '')}>
                   <TableCell>{personName(item)}</TableCell>
                   <TableCell>{item.forge_training_courses?.title || 'Unknown course'}</TableCell>
-                  <TableCell>{new Date(item.completed_at).toLocaleString()}</TableCell>
+                  <TableCell><LocalTime value={item.completed_at} /></TableCell>
                   <TableCell>{resultLabels[item.result] || item.result}</TableCell>
                   <TableCell>
                     <Badge size='sm' variant={item.approval_status === 'approved' ? 'tonalSuccess' : 'secondary'}>
@@ -537,9 +573,10 @@ const TrainingOverview = ({
           </TableBody>
         </Table>
         <ShowMore
-          shown={Math.min(completionRows, filteredCompletions.length)}
-          total={filteredCompletions.length}
-          onMore={() => setCompletionRows(rows => rows + ROWS_STEP)}
+          shown={shownCompletions.rows.length}
+          total={shownCompletions.total}
+          onMore={() => void fetchCompletions(loadedCompletions?.q || '', shownCompletions.rows)}
+          busy={completionsBusy}
           testId='completions-show-more'
         />
       </Card>

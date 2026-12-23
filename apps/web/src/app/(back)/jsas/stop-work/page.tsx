@@ -2,7 +2,7 @@ import type { Metadata } from 'next'
 import { Card, CardContent, CardHeader, CardTitle } from '@repo/ui/components/ui/card'
 
 import { StopWorkForm, StopWorkResolve } from '@/components/jsa/StopWorkControls'
-import { applyJsaScope, can, db } from '@/lib/forgeJsaAccess'
+import { jsaScopeFilter, can, db } from '@/lib/forgeJsaAccess'
 import { listStopWorkReports } from '@/lib/forgeJsaBriefings'
 import { loadJsaOptions, requireJsaPageActor } from '@/lib/forgeJsaPageData'
 
@@ -14,7 +14,7 @@ const StopWorkPage = async ({ searchParams }: { searchParams: Promise<Record<str
   const [result, options] = await Promise.all([listStopWorkReports(actor, { status: sp.status || null }), loadJsaOptions(actor.organizationId)])
   let activeQuery = db().from('forge_jsas').select('id, jsa_number, title').eq('organization_id', actor.organizationId).eq('status', 'active').order('jsa_number').limit(1000)
 
-  activeQuery = await applyJsaScope(activeQuery, actor, 'jsa_jha.view')
+  activeQuery = (await jsaScopeFilter(actor, 'jsa_jha.view'))(activeQuery)
   const { data: active } = can(actor, 'jsa_jha.view') ? await activeQuery : { data: [] }
 
   return (

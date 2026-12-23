@@ -1,0 +1,199 @@
+{
+  "code": "JSA-066",
+  "title": "Outdoor Work and Heat Exposure",
+  "category": "sanitation-general",
+  "description": "Primary hazards: Heat illness, lightning.",
+  "source_reference": "Forge_Rice_JSA_Manual.docx (FIS-RICE-JSA-MAN-001, Rev 00, prepared 17 December 2026), JSA-066; Forge_Rice_JSA_Master_Register.xlsx",
+  "authorized_personnel": "Heat-trained crew and supervisor",
+  "training_requirements": [
+    "Heat-trained crew and supervisor",
+    "New assignment and annual grain handling training per 1910.272(e), plus task-specific qualifications and retraining when conditions change. Communicate hazards to contractors. Assess OSHA/state/federal applicability, pesticide label and licensing, boiler/rail requirements, and local fire code."
+  ],
+  "emergency_procedures": "For suspected heat stroke call EMS immediately, start rapid cooling and remain with worker; stop work pending supervisor reassessment.",
+  "stop_work_criteria": [
+    "Heat illness symptoms, unavailable water/cooling, weather threshold exceeded or failed buddy coverage."
+  ],
+  "site_validation_requirements": [
+    "Heat index/WBGT, workload, acclimatization, shelter and weather",
+    "Verify actual SOP, equipment and risk scores",
+    "Record equipment/location",
+    "Maximum draft risk: initial 25 (Critical) / residual 10 (High). HOLD: reduce and reassess before work."
+  ],
+  "ppe": [
+    {
+      "type": "safety_glasses",
+      "requirement": "Safety glasses",
+      "mandatory": true
+    },
+    {
+      "type": "safety_footwear",
+      "requirement": "Safety-toe footwear",
+      "mandatory": true
+    },
+    {
+      "type": "weather_clothing",
+      "requirement": "Weather-appropriate clothing and sun protection",
+      "mandatory": true
+    }
+  ],
+  "permits": [
+    {
+      "type": "other",
+      "required": true,
+      "verification": "Heat-work assessment; Emergency plan. Permit / authorization per source manual: \"Heat-work assessment; emergency plan\""
+    }
+  ],
+  "permits_note": "Source manual: Heat-work assessment; emergency plan",
+  "regulatory_references": [
+    {
+      "authority": "OSHA",
+      "standard_number": "29 CFR 1910.132",
+      "facility_scope": "all",
+      "applicability": "Verify exact paragraphs and current applicability during site validation."
+    },
+    {
+      "authority": "OSHA",
+      "standard_number": "29 CFR 1910.38",
+      "facility_scope": "verify",
+      "applicability": "Verify exact paragraphs and current applicability during site validation."
+    },
+    {
+      "authority": "OSHA",
+      "standard_number": "29 CFR 1910.151",
+      "facility_scope": "verify",
+      "applicability": "Verify exact paragraphs and current applicability during site validation."
+    }
+  ],
+  "steps": [
+    {
+      "number": 1,
+      "title": "Assess conditions",
+      "hazards": [
+        {
+          "description": "High heat, humidity, sun and workload",
+          "initial": {
+            "likelihood": 4,
+            "severity": 5
+          },
+          "residual": {
+            "likelihood": 2,
+            "severity": 5
+          },
+          "controls": [
+            {
+              "type": "administrative",
+              "description": "Use site heat assessment and work/rest plan",
+              "mandatory": true,
+              "verification_required": true
+            },
+            {
+              "type": "administrative",
+              "description": "Check forecast, acclimatization and buddy coverage",
+              "mandatory": true,
+              "verification_required": true
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "number": 2,
+      "title": "Prepare worker",
+      "hazards": [
+        {
+          "description": "Dehydration, insufficient cooling",
+          "initial": {
+            "likelihood": 4,
+            "severity": 5
+          },
+          "residual": {
+            "likelihood": 2,
+            "severity": 5
+          },
+          "controls": [
+            {
+              "type": "administrative",
+              "description": "Provide accessible cool water, shade/cooling, breaks and suitable clothing",
+              "mandatory": true,
+              "verification_required": true
+            },
+            {
+              "type": "administrative",
+              "description": "Adjust for PPE and workload",
+              "mandatory": true,
+              "verification_required": true
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "number": 3,
+      "title": "Monitor during work",
+      "hazards": [
+        {
+          "description": "Heat exhaustion/stroke, lightning",
+          "initial": {
+            "likelihood": 5,
+            "severity": 5
+          },
+          "residual": {
+            "likelihood": 2,
+            "severity": 5
+          },
+          "controls": [
+            {
+              "type": "administrative",
+              "description": "Use buddy observations",
+              "mandatory": true,
+              "verification_required": true
+            },
+            {
+              "type": "administrative",
+              "description": "Stop for symptoms or weather limit",
+              "mandatory": true,
+              "verification_required": true
+            },
+            {
+              "type": "administrative",
+              "description": "Move to safe shelter during lightning",
+              "mandatory": true,
+              "verification_required": true
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "number": 4,
+      "title": "Respond to symptoms",
+      "hazards": [
+        {
+          "description": "Medical emergency",
+          "initial": {
+            "likelihood": 5,
+            "severity": 5
+          },
+          "residual": {
+            "likelihood": 2,
+            "severity": 5
+          },
+          "controls": [
+            {
+              "type": "administrative",
+              "description": "For confusion, collapse or suspected heat stroke call emergency services and start rapid cooling immediately",
+              "mandatory": true,
+              "verification_required": true
+            },
+            {
+              "type": "administrative",
+              "description": "Do not leave worker alone",
+              "mandatory": true,
+              "verification_required": true
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

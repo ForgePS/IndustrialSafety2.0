@@ -1,0 +1,200 @@
+{
+  "code": "JSA-045",
+  "title": "Finished Product Truck Loading",
+  "category": "packaging-distribution",
+  "description": "Primary hazards: Vehicle movement, load shift.",
+  "source_reference": "Forge_Rice_JSA_Manual.docx (FIS-RICE-JSA-MAN-001, Rev 00, prepared 17 December 2026), JSA-045; Forge_Rice_JSA_Master_Register.xlsx",
+  "authorized_personnel": "Shipping crew and forklift operator",
+  "training_requirements": [
+    "Shipping crew and forklift operator",
+    "New assignment and annual grain handling training per 1910.272(e), plus task-specific qualifications and retraining when conditions change. Communicate hazards to contractors. Assess OSHA/state/federal applicability, pesticide label and licensing, boiler/rail requirements, and local fire code."
+  ],
+  "emergency_procedures": "Stop vehicle movement and secure area. Call supervisor/EMS; do not move trapped casualty or enter unstable load zone.",
+  "stop_work_criteria": [
+    "Loss of agreed signal/visibility, pedestrian in exclusion zone, restraint/guard failure, unstable load or unexpected movement."
+  ],
+  "site_validation_requirements": [
+    "Trailer floor capacity, loading pattern and restraint",
+    "Verify actual SOP, equipment and risk scores",
+    "Record equipment/location",
+    "Maximum draft risk: initial 25 (Critical) / residual 5 (Moderate). Verify all controls and ratings before approval."
+  ],
+  "ppe": [
+    {
+      "type": "safety_glasses",
+      "requirement": "Safety glasses",
+      "mandatory": true
+    },
+    {
+      "type": "safety_footwear",
+      "requirement": "Safety-toe footwear",
+      "mandatory": true
+    },
+    {
+      "type": "high_visibility_vest",
+      "requirement": "High-visibility apparel",
+      "mandatory": true
+    }
+  ],
+  "permits": [
+    {
+      "type": "other",
+      "required": true,
+      "verification": "Dock/vehicle restraint authorization. Permit / authorization per source manual: \"Dock/vehicle restraint authorization\""
+    }
+  ],
+  "permits_note": "Source manual: Dock/vehicle restraint authorization",
+  "regulatory_references": [
+    {
+      "authority": "OSHA",
+      "standard_number": "29 CFR 1910.178",
+      "facility_scope": "verify",
+      "applicability": "Verify exact paragraphs and current applicability during site validation.",
+      "source_url": "https://www.osha.gov/laws-regs/regulations/standardnumber/1910/1910.178"
+    },
+    {
+      "authority": "OSHA",
+      "standard_number": "29 CFR 1910.176",
+      "facility_scope": "verify",
+      "applicability": "Verify exact paragraphs and current applicability during site validation."
+    },
+    {
+      "authority": "OSHA",
+      "standard_number": "29 CFR 1910.28",
+      "facility_scope": "all",
+      "applicability": "Verify exact paragraphs and current applicability during site validation."
+    },
+    {
+      "authority": "OSHA",
+      "standard_number": "29 CFR 1910.132",
+      "facility_scope": "all",
+      "applicability": "Verify exact paragraphs and current applicability during site validation."
+    }
+  ],
+  "steps": [
+    {
+      "number": 1,
+      "title": "Inspect trailer",
+      "hazards": [
+        {
+          "description": "Damaged floor, contamination, poor lighting",
+          "initial": {
+            "likelihood": 4,
+            "severity": 5
+          },
+          "residual": {
+            "likelihood": 1,
+            "severity": 5
+          },
+          "controls": [
+            {
+              "type": "administrative",
+              "description": "Check trailer structure, floor and rated capacity",
+              "mandatory": true,
+              "verification_required": true
+            },
+            {
+              "type": "administrative",
+              "description": "Reject unsafe trailer",
+              "mandatory": true,
+              "verification_required": true
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "number": 2,
+      "title": "Secure loading position",
+      "hazards": [
+        {
+          "description": "Premature departure",
+          "initial": {
+            "likelihood": 5,
+            "severity": 5
+          },
+          "residual": {
+            "likelihood": 1,
+            "severity": 5
+          },
+          "controls": [
+            {
+              "type": "engineering",
+              "description": "Use verified restraint/chocks and agreed driver communication",
+              "mandatory": true,
+              "verification_required": true
+            },
+            {
+              "type": "administrative",
+              "description": "Confirm dock plate secure",
+              "mandatory": true,
+              "verification_required": true
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "number": 3,
+      "title": "Load pallets",
+      "hazards": [
+        {
+          "description": "Crush, unstable load",
+          "initial": {
+            "likelihood": 5,
+            "severity": 5
+          },
+          "residual": {
+            "likelihood": 1,
+            "severity": 5
+          },
+          "controls": [
+            {
+              "type": "administrative",
+              "description": "Keep people out of forklift lane",
+              "mandatory": true,
+              "verification_required": true
+            },
+            {
+              "type": "administrative",
+              "description": "Distribute weight within approved plan and secure load",
+              "mandatory": true,
+              "verification_required": true
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "number": 4,
+      "title": "Close and release",
+      "hazards": [
+        {
+          "description": "Falling doors or shifting load",
+          "initial": {
+            "likelihood": 4,
+            "severity": 5
+          },
+          "residual": {
+            "likelihood": 1,
+            "severity": 5
+          },
+          "controls": [
+            {
+              "type": "administrative",
+              "description": "Verify load secure and everyone clear",
+              "mandatory": true,
+              "verification_required": true
+            },
+            {
+              "type": "administrative",
+              "description": "Close trailer safely, release only by authorized signal",
+              "mandatory": true,
+              "verification_required": true
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

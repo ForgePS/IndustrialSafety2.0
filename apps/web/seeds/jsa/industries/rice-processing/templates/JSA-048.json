@@ -1,0 +1,247 @@
+{
+  "code": "JSA-048",
+  "title": "Welding and Cutting",
+  "category": "maintenance-repair",
+  "description": "Primary hazards: Dust explosion, burns, fumes.",
+  "source_reference": "Forge_Rice_JSA_Manual.docx (FIS-RICE-JSA-MAN-001, Rev 00, prepared 17 December 2026), JSA-048; Forge_Rice_JSA_Master_Register.xlsx",
+  "authorized_personnel": "Qualified welder, permit issuer and fire watch",
+  "training_requirements": [
+    "Qualified welder, permit issuer and fire watch",
+    "New assignment and annual grain handling training per 1910.272(e), plus task-specific qualifications and retraining when conditions change. Communicate hazards to contractors. Assess OSHA/state/federal applicability, pesticide label and licensing, boiler/rail requirements, and local fire code."
+  ],
+  "emergency_procedures": "On smoke, fire, explosion or abnormal heat, alarm, evacuate and call emergency services; remotely isolate only if safe. Do not open suspect equipment or fight dust fire unless designated/trained under plan.",
+  "stop_work_criteria": [
+    "Missing permit/fire watch when required, combustible dust or unsafe atmosphere, uncontrolled sparks, fire detection or damaged equipment."
+  ],
+  "site_validation_requirements": [
+    "Dust hazard analysis, combustibles, fire watch period",
+    "Verify actual SOP, equipment and risk scores",
+    "Record equipment/location",
+    "Maximum draft risk: initial 25 (Critical) / residual 10 (High). HOLD: reduce and reassess before work."
+  ],
+  "ppe": [
+    {
+      "type": "safety_glasses",
+      "requirement": "Safety glasses",
+      "mandatory": true
+    },
+    {
+      "type": "safety_footwear",
+      "requirement": "Safety-toe footwear",
+      "mandatory": true
+    },
+    {
+      "type": "welding_helmet",
+      "requirement": "Task-rated face shield/helmet",
+      "mandatory": true
+    },
+    {
+      "type": "fr_clothing",
+      "requirement": "Flame-resistant clothing",
+      "mandatory": true
+    },
+    {
+      "type": "leather_gloves",
+      "requirement": "Welding/grinding gloves",
+      "mandatory": true
+    },
+    {
+      "type": "hearing_protection",
+      "requirement": "Hearing protection",
+      "mandatory": true
+    },
+    {
+      "type": "dust_respirator",
+      "requirement": "Respiratory protection",
+      "mandatory": false,
+      "conditional": "As determined by exposure assessment/program"
+    }
+  ],
+  "permits": [
+    {
+      "type": "hot_work",
+      "required": true,
+      "verification": "Hot-work permit per 272(f) and site procedure. Permit / authorization per source manual: \"Hot-work permit per 272(f) and site procedure\""
+    }
+  ],
+  "permits_note": "Source manual: Hot-work permit per 272(f) and site procedure",
+  "regulatory_references": [
+    {
+      "authority": "OSHA",
+      "standard_number": "29 CFR 1910.272",
+      "facility_scope": "grain_handling",
+      "applicability": "1910.272(a)–(n) applies to rice mills; (o)–(q) apply only to grain elevators. Determine whether receiving/storage operations separately qualify as an elevator.",
+      "source_url": "https://www.osha.gov/laws-regs/regulations/standardnumber/1910/1910.272"
+    },
+    {
+      "authority": "OSHA",
+      "standard_number": "29 CFR 1910.252",
+      "facility_scope": "verify",
+      "applicability": "Verify exact paragraphs and current applicability during site validation."
+    },
+    {
+      "authority": "OSHA",
+      "standard_number": "29 CFR 1910.134",
+      "facility_scope": "verify",
+      "applicability": "Verify exact paragraphs and current applicability during site validation."
+    },
+    {
+      "authority": "OSHA",
+      "standard_number": "29 CFR 1910.147",
+      "facility_scope": "all",
+      "applicability": "Verify exact paragraphs and current applicability during site validation.",
+      "source_url": "https://www.osha.gov/laws-regs/regulations/standardnumber/1910/1910.147"
+    },
+    {
+      "authority": "OSHA",
+      "standard_number": "29 CFR 1910.132",
+      "facility_scope": "all",
+      "applicability": "Verify exact paragraphs and current applicability during site validation."
+    },
+    {
+      "authority": "NFPA",
+      "standard_number": "NFPA 660",
+      "edition": "2025",
+      "applicability": "Consensus standard; adoption by jurisdiction, insurer or contract must be verified.",
+      "facility_scope": "verify"
+    }
+  ],
+  "steps": [
+    {
+      "number": 1,
+      "title": "Select safe work area",
+      "hazards": [
+        {
+          "description": "Ignition of grain dust",
+          "initial": {
+            "likelihood": 5,
+            "severity": 5
+          },
+          "residual": {
+            "likelihood": 2,
+            "severity": 5
+          },
+          "controls": [
+            {
+              "type": "administrative",
+              "description": "Prefer designated nonhazardous shop",
+              "mandatory": true,
+              "verification_required": true
+            },
+            {
+              "type": "administrative",
+              "description": "Evaluate adjoining spaces and dust migration",
+              "mandatory": true,
+              "verification_required": true
+            },
+            {
+              "type": "administrative",
+              "description": "No hot work in explosive atmosphere",
+              "mandatory": true,
+              "verification_required": true
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "number": 2,
+      "title": "Prepare and authorize",
+      "hazards": [
+        {
+          "description": "Hidden combustibles and stored energy",
+          "initial": {
+            "likelihood": 5,
+            "severity": 5
+          },
+          "residual": {
+            "likelihood": 2,
+            "severity": 5
+          },
+          "controls": [
+            {
+              "type": "administrative",
+              "description": "Isolate equipment, remove/protect combustible material, verify dust cleanup and atmospheric checks as applicable",
+              "mandatory": true,
+              "verification_required": true
+            },
+            {
+              "type": "administrative",
+              "description": "Issue permit and assign fire watch",
+              "mandatory": true,
+              "verification_required": true
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "number": 3,
+      "title": "Perform hot work",
+      "hazards": [
+        {
+          "description": "Radiation, fumes, sparks",
+          "initial": {
+            "likelihood": 5,
+            "severity": 5
+          },
+          "residual": {
+            "likelihood": 2,
+            "severity": 5
+          },
+          "controls": [
+            {
+              "type": "engineering",
+              "description": "Use screens, ventilation and correct welding PPE",
+              "mandatory": true,
+              "verification_required": true
+            },
+            {
+              "type": "administrative",
+              "description": "Secure cylinders, protect hoses",
+              "mandatory": true,
+              "verification_required": true
+            },
+            {
+              "type": "administrative",
+              "description": "Fire watch monitors sparks and adjoining areas",
+              "mandatory": true,
+              "verification_required": true
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "number": 4,
+      "title": "Complete fire watch",
+      "hazards": [
+        {
+          "description": "Delayed smoldering",
+          "initial": {
+            "likelihood": 5,
+            "severity": 5
+          },
+          "residual": {
+            "likelihood": 2,
+            "severity": 5
+          },
+          "controls": [
+            {
+              "type": "administrative",
+              "description": "Inspect area, adjacent levels and concealed spaces for required watch/monitoring period",
+              "mandatory": true,
+              "verification_required": true
+            },
+            {
+              "type": "administrative",
+              "description": "Close permit only after safe verification",
+              "mandatory": true,
+              "verification_required": true
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}
