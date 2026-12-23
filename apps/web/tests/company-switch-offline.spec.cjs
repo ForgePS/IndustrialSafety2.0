@@ -1,6 +1,7 @@
 /**
  * Changing company with no connection, in the full site's header and on the Field app's Me page: the page stays, with
- * what was typed on it, the box still names the open company, a message says so, and trying again works.
+ * what was typed on it, and says it can't tell yet. Once the connection is back it asks the server, says the company
+ * didn't change, and trying again works. An answer cut partway is company-switch-confirm.spec.cjs.
  *
  * Run from apps/web, after tests/setup-support-smoke.mjs (it puts the test employee in a second company):
  *   SMOKE_BASE_URL=http://localhost:3000 npx playwright test tests/company-switch-offline.spec.cjs --reporter=line
@@ -11,6 +12,7 @@ const ROOT = (process.env.SMOKE_BASE_URL || 'http://localhost:3000').replace(/\/
 const HOME_ORG = '20000000-0000-4000-8000-000000000100'
 const OUTSIDE_ORG = '30000000-0000-4000-8000-000000000100'
 const MESSAGE = 'The company didn’t change. Check your connection and try again.'
+const NOT_CONFIRMED = 'We couldn’t confirm whether the company changed.'
 
 test.setTimeout(180000)
 test.use({ viewport: { width: 390, height: 844 }, hasTouch: true, serviceWorkers: 'block' })
@@ -36,21 +38,28 @@ test('the header: no connection keeps the page and what was typed, says so, and 
 
   const company = page.getByRole('combobox', { name: 'Active company' })
   const title = page.locator('input[name="title"]')
+  const dialog = page.getByRole('alertdialog')
 
   await expect(company).toBeEnabled({ timeout: 45000 })
   await title.fill('Typed before the connection dropped')
-  await page.context().setOffline(true)
 
-  // Twice: it can be tried again while still offline.
+  // Twice: it can be tried again.
   for (let attempt = 1; attempt <= 2; attempt++) {
+    await page.context().setOffline(true)
     await company.selectOption(OUTSIDE_ORG)
-    await expect(page.getByText(MESSAGE).first()).toBeVisible()
+    await expect(dialog).toContainText(NOT_CONFIRMED)
+    await expect(page.getByText(MESSAGE)).toHaveCount(0)
+    await dialog.getByRole('button', { name: 'Check now' }).click()
+    await expect(dialog).toContainText(NOT_CONFIRMED)
+
+    await page.context().setOffline(false)
+    await expect(page.getByText(MESSAGE).first()).toBeVisible({ timeout: 20000 })
+    await expect(dialog).toHaveCount(0)
     await expect(company).toBeEnabled()
     await expect(company).toHaveValue(HOME_ORG)
     await expect(title).toHaveValue('Typed before the connection dropped')
   }
 
-  await page.context().setOffline(false)
   await switchWorks(page, company)
 })
 
@@ -66,12 +75,14 @@ test('Me: no connection keeps the page, says so beside the box, and works when b
 
   for (let attempt = 1; attempt <= 2; attempt++) {
     await company.selectOption(OUTSIDE_ORG)
-    await expect(page.getByRole('alert').filter({ hasText: MESSAGE })).toBeVisible()
+    await expect(page.getByRole('alert').filter({ hasText: NOT_CONFIRMED })).toBeVisible()
+    await expect(page.getByText(MESSAGE)).toHaveCount(0)
     await expect(company).toBeEnabled()
     await expect(company).toHaveValue(HOME_ORG)
   }
 
   await page.context().setOffline(false)
+  await expect(page.getByRole('alert').filter({ hasText: MESSAGE })).toBeVisible({ timeout: 20000 })
   await switchWorks(page, company)
 })
 
