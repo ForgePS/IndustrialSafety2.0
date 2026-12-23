@@ -3,7 +3,7 @@
 import { useEffect, useState, useTransition } from 'react'
 
 import Link from 'next/link'
-import { useRouter } from 'next/navigation'
+import { unstable_rethrow, useRouter } from 'next/navigation'
 import { TbLogout } from 'react-icons/tb'
 
 import { deleteImpersonationCookies, deletePaymentCookies } from '@repo/auth/action'
@@ -39,10 +39,17 @@ export const FieldCompanySwitch = ({ organizations, activeId }: { organizations:
 
           start(async () => {
             setError('')
-            const result = await setActiveOrganization(organizationId)
 
-            if (result && 'error' in result && result.error) setError(result.error)
-            else router.refresh()
+            try {
+              const result = await setActiveOrganization(organizationId)
+
+              if (result && 'error' in result && result.error) setError(result.error)
+              else router.refresh()
+            } catch (failure) {
+              // A redirect is thrown too, and has to go on.
+              unstable_rethrow(failure)
+              setError('The company didn’t change. Check your connection and try again.')
+            }
           })
         }}
       >
