@@ -19,7 +19,7 @@
  *   --out <dir>         Where reports, SQL and the draft mapping go. Default: .legacy-migration/ (git-ignored)
  *                       Both may be s3://bucket/prefix/ locations (an ECS task's own disk doesn't outlive it).
  *   --operator <name>   Who is running it, recorded on each run (apply, verify, switch).
- *   --module <name>     For switch: structure, users, personnel, incidents, osha, corrective_actions, forms, supplies, training, equipment, loto, scan, discipline, sanitation, printing, calendar, workers_comp, inspections, observations, jsas or fleet.
+ *   --module <name>     For switch: structure, users, personnel, incidents, osha, corrective_actions, forms, supplies, training, equipment, loto, scan, discipline, sanitation, printing, calendar, workers_comp, inspections, observations, jsas, fleet or dot.
  *   --accept-changed yes  For verify: accept records changed in 1.0 since they were copied (after bringing the changes across).
  *   --source-db <name>  Local only: the 1.0 database inside the local Supabase container (e.g. forge1x_source).
  *   --evidence-store <location>  Where apply uploads photos 1.0 kept inside records (FORGE_2X_EVIDENCE_STORE; on Aurora
@@ -55,7 +55,7 @@ const formSchema = require('../../apps/web/src/lib/forgeFormRules.ts')
 // 2.0's own count of days away and restricted, to compare with the days 1.0 had typed in.
 const wcRules = require('../../apps/web/src/lib/forgeWorkersCompRules.ts')
 
-const MODULES = ['structure', 'users', 'personnel', 'incidents', 'osha', 'corrective_actions', 'forms', 'supplies', 'training', 'equipment', 'loto', 'scan', 'discipline', 'sanitation', 'printing', 'calendar', 'workers_comp', 'inspections', 'observations', 'jsas', 'fleet']
+const MODULES = ['structure', 'users', 'personnel', 'incidents', 'osha', 'corrective_actions', 'forms', 'supplies', 'training', 'equipment', 'loto', 'scan', 'discipline', 'sanitation', 'printing', 'calendar', 'workers_comp', 'inspections', 'observations', 'jsas', 'fleet', 'dot']
 
 /**
  * Counted apart in reports. Files belong to the incidents module when it's switched, photos (kept inside 1.0's
@@ -182,7 +182,7 @@ const insert = (table, row, suffix = '') => {
 
 const loadSource = (db, tenantId) => {
   const t = lit(tenantId)
-  const [tenant] = db.rows(`select id, display_name, legal_name, timezone from tenants where id = ${t}`)
+  const [tenant] = db.rows(`select id, tenant_key, slug, display_name, legal_name, timezone from tenants where id = ${t}`)
 
   if (!tenant) throw new Error(`No 1.0 company with id ${tenantId}.`)
 
@@ -206,6 +206,11 @@ const loadSource = (db, tenantId) => {
   // Fleet company drivers (port slice 37b): their MVR reports, consents and license copies are stored documents.
   const fleetDrivers = db.rows(`select to_jsonb(x) as row from industrial_fleet_drivers x where tenant_id = ${t} and coalesce(source_system, '') <> 'FORGE_DEMO' order by created_at, id`).map(item => item.row)
 
+  // DOT records (port slices 37b and 38), one table in 1.0: DVIRs belong to fleet, the rest to dot.
+  const dotRows = db.rows(`select to_jsonb(x) as row from industrial_dot_compliance_records x where tenant_id = ${t} and coalesce(source_system, '') <> 'FORGE_DEMO' order by created_at, id`).map(item => item.row)
+  const isDvir = row => map.isDvirRecord(row) || map.isDvirFromInspection(row)
+  const dotRecords = dotRows.filter(row => !isDvir(row))
+
   // Stored files records point at: incident attachments, training certificates, and photos kept as a document or a
   // storage key inside corrective actions, form answers and supply inspections (looked up for their size and state).
   const photos = [
@@ -220,7 +225,8 @@ const loadSource = (db, tenantId) => {
       ...training.trainingRecords.flatMap(row => map.trainingCertificates(map.unwrapPayload(row.source_payload)).map(file => file.documentId)),
       ...photos.filter(photo => photo.kind === 'document').map(photo => photo.documentId),
       ...disciplinaryActions.flatMap(row => map.disciplineAttachments(row).map(file => file.documentId)),
-      ...fleetDrivers.flatMap(row => map.companyDriverFiles(map.unwrapPayload(row.source_payload)).map(file => file.documentId).filter(Boolean))
+      ...fleetDrivers.flatMap(row => map.companyDriverFiles(map.unwrapPayload(row.source_payload)).map(file => file.documentId).filter(Boolean)),
+      ...dotRecords.filter(row => map.dotKind(row) === 'dqf').flatMap(row => map.dqfFiles(row).map(file => file.documentId).filter(Boolean))
     ])
   ]
   const objectKeys = [...new Set(photos.filter(photo => photo.kind === 'object').map(photo => photo.objectKey))]
@@ -282,10 +288,8 @@ const loadSource = (db, tenantId) => {
     // and the ones its import made from inspections, which are left to the inspection).
     fleetDrivers,
     fleetDriverSettings: db.rows(`select to_jsonb(x) as row from industrial_fleet_driver_settings x where tenant_id = ${t} and archived_at is null order by updated_at desc, id limit 1`).map(item => item.row)[0] || null,
-    dvirs: db
-      .rows(`select to_jsonb(x) as row from industrial_dot_compliance_records x where tenant_id = ${t} and coalesce(source_system, '') <> 'FORGE_DEMO' and (source_collection in ('dvirs', 'dotDvirsFromInspections') or source_payload::text like '%DVIR%') order by created_at, id`)
-      .map(item => item.row)
-      .filter(row => map.isDvirRecord(row) || map.isDvirFromInspection(row)),
+    dvirs: dotRows.filter(isDvir),
+    dotRecords,
     ehsTemplates: db.rows(`select to_jsonb(x) as row from platform_ehs_audit_templates x where tenant_id = ${t} or (tenant_id is null and ownership_scope = 'PLATFORM_GLOBAL') order by created_at, id`).map(item => item.row),
     users: db.rows(`
       select u.id, u.primary_email::text as email, coalesce(nullif(p.display_name, ''), u.username, u.primary_email::text) as name,
@@ -779,6 +783,9 @@ const loadTarget = (db, organizationId) => {
     // The company-driver roster (one entry a person), DVIR numbers used, and the DOT settings (insurer).
     companyDrivers: db.rows(`select id, personnel_id from forge_dot_company_drivers where organization_id = ${o}`),
     dvirNumbers: db.rows(`select dvir_number from forge_fleet_dvirs where organization_id = ${o}`).map(row => row.dvir_number),
+    driverFiles: db.rows(`select id, personnel_id, file_number, archived_at from forge_dot_driver_files where organization_id = ${o}`),
+    dotRecordNumbers: db.rows(`select record_number from forge_dot_records where organization_id = ${o}`).map(row => row.record_number),
+    dotSequences: db.rows(`select kind, next_value from forge_dot_sequences where organization_id = ${o}`),
     dotSettings: db.rows(`select insurer_name, insurer_email from forge_dot_settings where organization_id = ${o}`)[0] || null,
     jsaNumbers: db.rows(`select jsa_number from forge_jsas where organization_id = ${o}`).map(row => row.jsa_number),
     jsaSequences: db.rows(`select jsa_year as year, next_value from forge_jsa_sequences where organization_id = ${o}`),
@@ -791,7 +798,7 @@ const loadTarget = (db, organizationId) => {
     otherIncidents: db.rows(`select i.id from forge_incidents i where i.organization_id = ${o} and i.incident_type = 'other' and i.medical_refusal is null and i.id in (select target_id from forge_legacy_links where organization_id = ${o} and target_table = 'forge_incidents')`).map(row => row.id),
     incidentLocations: db.rows(`select i.id, i.location_id from forge_incidents i where i.organization_id = ${o} and i.id in (select target_id from forge_legacy_links where organization_id = ${o} and target_table = 'forge_incidents')`),
     // 1.0 objects already recorded in 2.0: each storage path is recorded once.
-    legacyPaths: db.rows(`select storage_path from forge_record_evidence where organization_id = ${o} and storage_bucket = 'forge-1x-documents' union all select storage_path from forge_training_completion_files where organization_id = ${o} and storage_bucket = 'forge-1x-documents' union all select storage_path from forge_dot_files where organization_id = ${o} and storage_bucket = 'forge-1x-documents'`).map(row => row.storage_path)
+    legacyPaths: db.rows(`select storage_path from forge_record_evidence where organization_id = ${o} and storage_bucket = 'forge-1x-documents' union all select storage_path from forge_training_completion_files where organization_id = ${o} and storage_bucket = 'forge-1x-documents' union all select storage_path from forge_dot_files where organization_id = ${o} and storage_bucket = 'forge-1x-documents' and company_driver_id is not null`).map(row => row.storage_path)
   }
 }
 
@@ -4696,6 +4703,279 @@ const buildPlan = ({ source, target, mapping, runId, operator, today }) => {
     }
   }
 
+  // ---- dot (port slice 38): driver qualification files and other DOT records ----------------------------------------
+  // After fleet: a DQF sets its person as a DOT driver, which can add them to the roster the fleet module fills. DVIRs
+  // are the fleet module's. The messages never repeat a license number or say what a medical or drug-test file says.
+  {
+    const count = counts.dot
+    const table = 'industrial_dot_compliance_records'
+    const note = (id, message, sourceTable = table) => problem('dot', sourceTable, id, message)
+    const byImportId = new Map(source.personnel.filter(row => map.text(row.source_document_id)).map(row => [map.text(row.source_document_id), row.id]))
+    const byEmployee = new Map()
+
+    for (const row of source.personnel) {
+      const key = map.employeeKey(row.employee_number)
+
+      // A number two people share names neither.
+      if (key) byEmployee.set(key, byEmployee.has(key) && byEmployee.get(key) !== row.id ? null : row.id)
+    }
+
+    /** The 1.0 person a DOT record is about, found as 1.0 finds them. */
+    const sourcePerson = row => {
+      const keys = map.dotPersonKeys(row)
+
+      for (const id of keys.ids) {
+        const found = personnelIds.has(id) ? id : byImportId.get(id)
+
+        if (found && personnelIds.get(found)) return found
+      }
+      const found = byEmployee.get(map.employeeKey(keys.employeeNumber))
+
+      return found && personnelIds.get(found) ? found : null
+    }
+
+    const numbering = (kind, prefix, used) => {
+      let last = Number(target.dotSequences.find(row => row.kind === kind)?.next_value || 1) - 1
+      let touched = false
+
+      for (const number of used) last = Math.max(last, Number(new RegExp(`^${prefix}-(\\d+)$`).exec(number)?.[1] || 0))
+
+      return {
+        next: () => {
+          touched = true
+          last += 1
+
+          return `${prefix}-${String(last).padStart(6, '0')}`
+        },
+        save: () => {
+          if (!touched) return
+          sql.push(
+            `insert into public.forge_dot_sequences (organization_id, kind, next_value) values (${lit(org)}, ${lit(kind)}, ${last + 1})` +
+              ' on conflict (organization_id, kind) do update set next_value = greatest(public.forge_dot_sequences.next_value, excluded.next_value);'
+          )
+        }
+      }
+    }
+    const fileNumbers = numbering('dqf', 'DQF', target.driverFiles.map(row => row.file_number))
+    const recordNumbers = numbering('record', 'DOT', target.dotRecordNumbers)
+    const openFiles = new Map(target.driverFiles.filter(row => !row.archived_at).map(row => [row.personnel_id, row.id]))
+    const hadCopies = target.links.some(row => row.target_table.startsWith('forge_dot_driver_files'))
+    const people = new Map(source.personnel.map(row => [row.id, row]))
+    const groups = []
+    const openGroups = new Map()
+    const others = []
+    let alreadyRoster = 0
+    let alreadyVehicle = 0
+
+    for (const row of source.dotRecords) {
+      const kind = map.dotKind(row)
+
+      count.source += 1
+      if (existing(table, row.id, 'forge_dot_driver_files') || existing(table, row.id, 'forge_dot_records')) count.copied += 1
+      else if (kind === 'roster') {
+        alreadyRoster += 1
+        count.skipped += 1
+      } else if (kind === 'fleet_vehicle') {
+        alreadyVehicle += 1
+        count.skipped += 1
+      } else if (kind !== 'dqf') others.push({ row, kind: kind === 'dvir' ? 'other' : kind })
+      else {
+        const personId = sourcePerson(row)
+
+        if (!personId) {
+          const { name, employeeNumber } = map.dotPersonKeys(row)
+
+          note(row.id, `Driver qualification file${name ? ` of ${name}` : ''} not copied: ${employeeNumber || row.personnel_id ? "its person isn't in 2.0" : "it isn't linked to a person in 1.0"}. Link it in 1.0 to a person who is copied, then apply again.`)
+          count.skipped += 1
+        } else if (row.archived_at) groups.push({ personId, rows: [row] })
+        else if (openGroups.has(personId)) openGroups.get(personId).rows.push(row)
+        else {
+          const group = { personId, rows: [row] }
+
+          openGroups.set(personId, group)
+          // Open files first, so a stored file an archived one repeats goes on the file in use.
+          groups.unshift(group)
+        }
+      }
+    }
+    if (alreadyRoster) note(source.tenant.id, `${alreadyRoster} DOT record(s) 1.0 made from its company drivers aren't copied: the drivers are on the roster.`)
+    if (alreadyVehicle) note(source.tenant.id, `${alreadyVehicle} DOT record(s) 1.0 made from its fleet vehicles aren't copied: the vehicles are in Fleet.`)
+
+    // 1.0 hard-codes these for Producers Rice Mill; in 2.0 they are DOT settings. Only with its first files, and only
+    // over 2.0's defaults, so what the company sets in 2.0 afterwards stays.
+    const producers = !hadCopies && groups.length > 0 && map.isProducersTenant(source.tenant)
+
+    for (const { personId, rows } of groups) {
+      const mapped = map.mapDqf(rows)
+      const personnelId = personnelIds.get(personId)
+      const person = people.get(personId)
+      const label = `Driver qualification file of ${map.cleanName([person?.first_name, person?.last_name].filter(Boolean).join(' ')) || personId}`
+      const first = rows[0].id
+      const same = mapped.archivedAt ? null : openFiles.get(personnelId)
+      const fileId = same || crypto.randomUUID()
+
+      if (same) note(first, `${label}: this person already has an open one in 2.0, so it is that one. Its documents and files are added where 2.0 has none; its details in 2.0 are kept.`)
+      else {
+        if (rows.length > 1) note(first, `${label}: 1.0 has ${rows.length} open records for this person and shows them as one; they are one file in 2.0, the latest value of each field kept.`)
+        for (const message of mapped.notes) note(first, `${label}: ${message}`)
+        if (/^seasonal$/i.test(mapped.workerClassification || '')) {
+          sql.push(`update public.forge_personnel set employment_type = 'seasonal' where id = ${lit(personnelId)} and coalesce(btrim(employment_type), '') = '';`)
+        }
+        // 2.0 allows an open file only for an active employee; 1.0 archives the others itself the next time it lists them.
+        const inactive = `exists (select 1 from public.forge_personnel p where p.id = ${lit(personnelId)} and (p.archived_at is not null or p.employment_status in ('terminated', 'inactive')))`
+
+        sql.push(
+          insert('public.forge_dot_driver_files', {
+            id: fileId,
+            organization_id: org,
+            personnel_id: personnelId,
+            file_number: fileNumbers.next(),
+            ...mapped.file,
+            archived_at: mapped.archivedAt || raw(`case when ${inactive} then now() end`),
+            archived_reason: mapped.archivedReason || raw(`case when ${inactive} then 'personnel_inactive' end`)
+          })
+        )
+        if (!mapped.archivedAt) openFiles.set(personnelId, fileId)
+      }
+      for (const document of mapped.documents) {
+        sql.push(insert('public.forge_dot_dqf_documents', { organization_id: org, driver_file_id: fileId, ...document }, ' on conflict (driver_file_id, document_type) do nothing'))
+      }
+      for (const row of rows) {
+        link(table, row, 'forge_dot_driver_files', fileId)
+        newLinks[newLinks.length - 1].snapshot = map.dotSnapshot(row)
+        count.toCopy += 1
+      }
+
+      // Its files, as the roster's: a stored 1.0 document is read where 1.0 keeps it (the license photo is often the one
+      // on the roster too), and a file 1.0 kept inside the record is uploaded.
+      const inlineInSlot = new Map()
+
+      mapped.files.forEach((file, index) => {
+        const what = `${label}: a "${file.label}" file`
+
+        if (file.documentId) {
+          if (existing('forge_documents', file.documentId, 'forge_dot_files.dqf')) return
+          const document = documents.get(file.documentId)
+          const contentType = (map.text(document?.mime_type) || file.contentType).toLowerCase().replace('image/jpg', 'image/jpeg')
+          const why =
+            documentProblem(document, map.DOT_FILE_MAX_BYTES) ||
+            (!['INDUSTRIAL_DOT_DQF', 'INDUSTRIAL_PERSONNEL_LICENSE', 'INDUSTRIAL_MVR_REPORT', 'INDUSTRIAL_MVR_CONSENT'].includes(map.text(document.source).toUpperCase())
+              ? "it isn't a DOT, MVR or license upload in 1.0"
+              : !map.DOT_FILE_TYPES.includes(contentType)
+                ? `2.0 doesn't keep "${contentType}" files on a DQF`
+                : null)
+
+          if (why) {
+            note(file.documentId, `${what} not copied: ${why}.`, 'forge_documents')
+            return
+          }
+          const id = crypto.randomUUID()
+          const uploader = document.uploaded_by_user_id ? userTarget.get(String(document.uploaded_by_user_id)) : null
+
+          sql.push(
+            insert('public.forge_dot_files', {
+              id,
+              organization_id: org,
+              driver_file_id: fileId,
+              slot: file.slot,
+              storage_bucket: LEGACY_DOCUMENTS_BUCKET,
+              storage_path: document.object_key,
+              file_name: map.evidenceFileName(document.original_filename || file.fileName),
+              content_type: contentType,
+              byte_size: Number(document.file_size_bytes),
+              uploaded_by: uploader ? raw(uploader) : null,
+              created_at: document.uploaded_at || document.created_at || file.uploadedAt
+            })
+          )
+          link('forge_documents', document, 'forge_dot_files.dqf', id)
+          newLinks[newLinks.length - 1].snapshot = { id: document.id, source: document.source, mime_type: document.mime_type, file_size_bytes: document.file_size_bytes, object_key: document.object_key }
+          return
+        }
+
+        const match = /^data:[^,]*;base64,(.*)$/is.exec(file.dataUrl || '')
+        const bytes = match ? new Uint8Array(Buffer.from(match[1].replace(/\s+/g, ''), 'base64')) : new Uint8Array()
+        const contentType = bytes.length ? map.sniffFleetDocument(bytes) : null
+        const why = file.gone
+          ? '1.0 no longer has the file itself (it asks for it to be uploaded again)'
+          : file.url
+            ? '1.0 kept only a web address for it, not the file'
+            : !bytes.length
+              ? 'it is empty'
+              : bytes.length > map.DOT_FILE_MAX_BYTES
+                ? "it is over 2.0's 12 MB"
+                : !contentType
+                  ? "it isn't a PDF or a JPG, PNG or WebP photo"
+                  : same || (inlineInSlot.get(file.slot) || 0) >= 10
+                    ? same
+                      ? "2.0's file is in use; add it there by hand if it is missing"
+                      : '2.0 keeps at most 10 uploads of a document'
+                    : null
+
+        if (why) {
+          note(first, `${what} not copied: ${why}.`)
+          return
+        }
+        const id = crypto.randomUUID()
+        const storagePath = `${org}/dqf/${fileId}/${file.slot}/${id}`
+
+        inlineInSlot.set(file.slot, (inlineInSlot.get(file.slot) || 0) + 1)
+        uploads.push({ bucket: 'forge-dot', path: storagePath, bytes, contentType })
+        sql.push(
+          insert('public.forge_dot_files', {
+            id,
+            organization_id: org,
+            driver_file_id: fileId,
+            slot: file.slot,
+            storage_path: storagePath,
+            file_name: map.evidenceFileName(file.fileName),
+            content_type: contentType,
+            byte_size: bytes.length,
+            created_at: file.uploadedAt || mapped.file.created_at
+          })
+        )
+        link('inline_dqf_files', { id: `${first}:${index}`, updated_at: null }, 'forge_dot_files.dqf', id)
+        newLinks[newLinks.length - 1].snapshot = { dqf: String(first), slot: file.slot }
+      })
+    }
+    if (producers) {
+      sql.push(map.producersDotSettingsSql(org))
+      note(source.tenant.id, "DOT settings: 1.0 leaves five more documents off this company's worksheet (on-duty hours, previous drug and alcohol statement, records request, certified receipt, actual knowledge) and makes every DOT driver a company driver. 2.0's DOT settings now say the same; change them there.")
+    }
+
+    // Everything else in 1.0's DOT module. 1.0's own accident entries from incidents stay on the Accidents list.
+    for (const { row, kind } of others) {
+      const mapped = map.mapDotRecord(row, kind)
+      const personId = sourcePerson(row)
+      const locationId = mapped.siteId ? siteLocation.get(mapped.siteId) || null : null
+      const id = crypto.randomUUID()
+      const lines = [
+        !personId && mapped.personName ? `Person in Forge 1.0: ${mapped.personName}` : null,
+        !locationId && mapped.place ? `Location in Forge 1.0: ${mapped.place}` : null,
+        ...mapped.lines
+      ].filter(Boolean)
+
+      for (const message of mapped.notes) note(row.id, `DOT record "${mapped.record.title}": ${message}`)
+      sql.push(
+        insert('public.forge_dot_records', {
+          id,
+          organization_id: org,
+          record_number: recordNumbers.next(),
+          ...mapped.record,
+          personnel_id: personId ? personnelIds.get(personId) : null,
+          location_id: locationId,
+          description: lines.join('\n') || null
+        })
+      )
+      // 2.0 dates a record closed when it is saved closed; 1.0's date is set after.
+      if (mapped.closedAt) sql.push(`update public.forge_dot_records set closed_at = ${lit(mapped.closedAt)} where id = ${lit(id)};`)
+      link(table, row, 'forge_dot_records', id)
+      newLinks[newLinks.length - 1].snapshot = map.dotSnapshot(row)
+      count.toCopy += 1
+    }
+    fileNumbers.save()
+    recordNumbers.save()
+  }
+
   // ---- scan: QR codes, their scan log, equipment status changes and issue reports --------------------------------
   // A 1.0 sticker keeps working in 2.0: the copy keeps the hash of its token (legacy_token_hash), and 2.0's scan page
   // sends a 1.0 token to the copied QR (forgeScanContext findQrTokenForLegacyToken).
@@ -7498,6 +7778,11 @@ const TARGET_TABLES = {
   forge_dot_company_drivers: 'public.forge_dot_company_drivers',
   'forge_dot_company_drivers.merged': 'public.forge_dot_company_drivers',
   forge_dot_files: 'public.forge_dot_files',
+  // A DQF's files: a stored 1.0 document can also be on the roster, under the name above.
+  'forge_dot_files.dqf': 'public.forge_dot_files',
+  forge_dot_driver_files: 'public.forge_dot_driver_files',
+  'forge_dot_driver_files.merged': 'public.forge_dot_driver_files',
+  forge_dot_records: 'public.forge_dot_records',
   forge_fleet_dvirs: 'public.forge_fleet_dvirs',
   'forge_sanitation_zones.merged': 'public.forge_sanitation_zones',
   'forge_label_media_profiles.merged': 'public.forge_label_media_profiles',
@@ -7511,6 +7796,9 @@ const TARGET_TABLES = {
 }
 
 const MODULE_OF = { industrial_sites: 'structure', industrial_departments: 'structure', industrial_positions: 'structure', users: 'users', industrial_personnel: 'personnel', industrial_incidents: 'incidents', industrial_osha_cases: 'osha', osha_form300a: 'osha', forge_documents: 'files', industrial_corrective_actions: 'corrective_actions', industrial_form_definitions: 'forms', industrial_form_submissions: 'forms', inline_photos: 'photos', training_course_name: 'training', training_employee_number: 'training_people', industrial_personnel_disciplinary_actions: 'discipline', ...Object.fromEntries(Object.values(SUPPLY_SOURCE).map(table => [table, 'supplies'])), ...Object.fromEntries(Object.values(TRAINING_SOURCE).map(table => [table, 'training'])), ...Object.fromEntries(Object.values(SCAN_SOURCE).map(table => [table, 'scan'])), qr_issue_reports: 'scan', industrial_equipment: 'equipment', industrial_equipment_document_links: 'equipment', ...Object.fromEntries([...Object.values(LOTO_SOURCE), ...LOTO_COUNTED, 'loto_equipment'].map(table => [table, 'loto'])), ...Object.fromEntries(Object.values(SANITATION_SOURCE).map(table => [table, 'sanitation'])), ...Object.fromEntries(Object.values(PRINT_SOURCE).map(table => [table, 'printing'])), ...Object.fromEntries(Object.values(CALENDAR_SOURCE).map(table => [table, 'calendar'])), ...Object.fromEntries(Object.values(WORKERS_COMP_SOURCE).map(table => [table, 'workers_comp'])), industrial_personnel_sms_consents: 'text_consents', industrial_personnel_sms_state: 'text_consents', industrial_inspections: 'inspections', platform_ehs_audit_templates: 'inspections', industrial_observations: 'observations', industrial_jsas: 'jsas', industrial_fleet_vehicles: 'fleet', industrial_fleet_mileage_history: 'fleet', industrial_fleet_engine_hours_history: 'fleet', industrial_fleet_assignment_history: 'fleet', industrial_fleet_maintenance: 'fleet', industrial_fleet_documents: 'fleet', industrial_fleet_drivers: 'fleet', industrial_dot_compliance_records: 'fleet', inline_driver_files: 'fleet' }
+
+/** The module a link counts in: its 1.0 table's, except 1.0's one DOT table, which two modules copy. */
+const moduleOfLink = (sourceTable, targetTable) => (/^forge_dot_(driver_files|records|files\.dqf)/.test(targetTable) ? 'dot' : MODULE_OF[sourceTable])
 
 /**
  * Things only the company can decide, which block switching a module until they're decided (problems marked
@@ -7544,7 +7832,7 @@ const verify = async ({ source, targetDb, organizationId, plan, acceptChanged, e
     const [qualified, key] = Array.isArray(target) ? target : [target, 'id']
     const missing = targetDb.rows(`select l.source_table, l.source_id from forge_legacy_links l where l.organization_id = ${o} and l.target_table = ${lit(table)} and not exists (select 1 from ${qualified} t where t.${key} = l.target_id)`)
 
-    for (const row of missing) failures.push({ module: table === 'forge_training_completion_files' ? 'certificates' : MODULE_OF[row.source_table], message: `${row.source_table} ${row.source_id} was copied, but its 2.0 record is gone.` })
+    for (const row of missing) failures.push({ module: table === 'forge_training_completion_files' ? 'certificates' : moduleOfLink(row.source_table, table), message: `${row.source_table} ${row.source_id} was copied, but its 2.0 record is gone.` })
   }
 
   // 2.0's scan log has no uuid: a copied entry is found by the 1.0 id it carries.
@@ -7568,6 +7856,9 @@ const verify = async ({ source, targetDb, organizationId, plan, acceptChanged, e
       `select 'fleet' as module, 'forge-dot' as bucket, l.source_id, f.storage_path from forge_legacy_links l join forge_dot_files f on f.id = l.target_id where l.organization_id = ${o} and l.source_table = 'inline_driver_files' and f.storage_bucket = 'forge-dot'`
     ),
     ...targetDb.rows(
+      `select 'dot' as module, 'forge-dot' as bucket, l.source_id, f.storage_path from forge_legacy_links l join forge_dot_files f on f.id = l.target_id where l.organization_id = ${o} and l.source_table = 'inline_dqf_files' and f.storage_bucket = 'forge-dot'`
+    ),
+    ...targetDb.rows(
       `select 'workers_comp' as module, 'forge-wc-forms' as bucket, l.source_id, f.signature_path as storage_path from forge_legacy_links l join forge_wc_case_forms f on f.id = l.target_id where l.organization_id = ${o} and l.target_table = 'forge_wc_case_forms'`
     )
   ]
@@ -7581,17 +7872,17 @@ const verify = async ({ source, targetDb, organizationId, plan, acceptChanged, e
 
   const current = new Map()
 
-  for (const [table, rows] of [['industrial_sites', source.sites], ['industrial_departments', source.departments], ['industrial_positions', source.positions], ['industrial_personnel', source.personnel], ['industrial_incidents', source.incidents], ['industrial_osha_cases', source.oshaCases], ['users', source.users], ['forge_documents', source.documents], ['industrial_corrective_actions', source.correctiveActions], ['industrial_form_definitions', source.formDefinitions], ['industrial_form_submissions', source.formSubmissions], ...Object.entries(SUPPLY_SOURCE).map(([key, table]) => [table, source[key]]), ...Object.entries(TRAINING_SOURCE).map(([key, table]) => [table, source[key]]), ...Object.entries(EQUIPMENT_SOURCE).map(([key, table]) => [table, source[key]]), [LOTO_SOURCE.lotoProcedures, source.lotoProcedures], ...Object.entries(SCAN_SOURCE).map(([key, table]) => [table, source[key]]), ...Object.entries(SANITATION_SOURCE).map(([key, table]) => [table, source[key]]), ['industrial_inspections', source.inspections], ['platform_ehs_audit_templates', source.ehsTemplates], ['industrial_observations', source.observations], ['industrial_jsas', source.jsas], ['industrial_fleet_vehicles', source.fleetVehicles], ['industrial_fleet_maintenance', source.fleetMaintenance], ['industrial_fleet_documents', source.fleetDocuments], ['industrial_fleet_drivers', source.fleetDrivers], ['industrial_dot_compliance_records', source.dvirs], ...Object.entries(PRINT_SOURCE).map(([key, table]) => [table, source[key]]), ...Object.entries(CALENDAR_SOURCE).map(([key, table]) => [table, source[key]]), ...Object.entries(WORKERS_COMP_SOURCE).map(([key, table]) => [table, source[key]])]) {
+  for (const [table, rows] of [['industrial_sites', source.sites], ['industrial_departments', source.departments], ['industrial_positions', source.positions], ['industrial_personnel', source.personnel], ['industrial_incidents', source.incidents], ['industrial_osha_cases', source.oshaCases], ['users', source.users], ['forge_documents', source.documents], ['industrial_corrective_actions', source.correctiveActions], ['industrial_form_definitions', source.formDefinitions], ['industrial_form_submissions', source.formSubmissions], ...Object.entries(SUPPLY_SOURCE).map(([key, table]) => [table, source[key]]), ...Object.entries(TRAINING_SOURCE).map(([key, table]) => [table, source[key]]), ...Object.entries(EQUIPMENT_SOURCE).map(([key, table]) => [table, source[key]]), [LOTO_SOURCE.lotoProcedures, source.lotoProcedures], ...Object.entries(SCAN_SOURCE).map(([key, table]) => [table, source[key]]), ...Object.entries(SANITATION_SOURCE).map(([key, table]) => [table, source[key]]), ['industrial_inspections', source.inspections], ['platform_ehs_audit_templates', source.ehsTemplates], ['industrial_observations', source.observations], ['industrial_jsas', source.jsas], ['industrial_fleet_vehicles', source.fleetVehicles], ['industrial_fleet_maintenance', source.fleetMaintenance], ['industrial_fleet_documents', source.fleetDocuments], ['industrial_fleet_drivers', source.fleetDrivers], ['industrial_dot_compliance_records', [...source.dvirs, ...source.dotRecords]], ...Object.entries(PRINT_SOURCE).map(([key, table]) => [table, source[key]]), ...Object.entries(CALENDAR_SOURCE).map(([key, table]) => [table, source[key]]), ...Object.entries(WORKERS_COMP_SOURCE).map(([key, table]) => [table, source[key]])]) {
     for (const row of rows) current.set(`${table}|${row.id}`, row.updated_at)
   }
 
   const changed = row =>
     (acceptChanged ? notes : failures).push({
-      module: MODULE_OF[row.source_table],
+      module: moduleOfLink(row.source_table, row.target_table || ''),
       message: `${row.source_table} ${row.source_id} changed in 1.0 after it was copied. Records are copied once: bring the change across in 2.0 by hand, then verify with --accept-changed.`
     })
 
-  const links = targetDb.rows(`select source_table, source_id, source_updated_at from forge_legacy_links where organization_id = ${o} and source_updated_at is not null`)
+  const links = targetDb.rows(`select source_table, source_id, target_table, source_updated_at from forge_legacy_links where organization_id = ${o} and source_updated_at is not null`)
 
   for (const row of links) {
     const now = current.get(`${row.source_table}|${row.source_id}`)

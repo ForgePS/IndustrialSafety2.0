@@ -2172,3 +2172,85 @@ test('planSmsConsents copies 1.0 consent records, then 1.0 state where it differ
   assert.equal(plan.copies[0].consent.actor_user_id, 'u1')
   assert.match(plan.copies[0].consent.evidence_note, /recorded by an administrator/)
 })
+
+test('DOT records: the saved category decides what a row is, then 1.0 rules', () => {
+  const kind = (payload, row = {}) => map.dotKind({ ...row, source_payload: payload })
+
+  assert.equal(kind({ category: 'drug-alcohol' }), 'drug_alcohol')
+  assert.equal(kind({ category: 'roadside' }, { title: 'After a collision' }), 'roadside_inspection')
+  assert.equal(kind({ category: 'accidents' }, { title: 'DRV-2024-0012 backed up' }), 'accident')
+  assert.equal(kind({ category: 'company' }), 'company')
+  assert.equal(kind({ category: 'drivers' }), 'dqf')
+  assert.equal(kind(JSON.stringify({ dqf: true })), 'dqf')
+  assert.equal(kind({}, { source_document_id: 'DRV-2024-0012' }), 'dqf')
+  assert.equal(kind({}, { source_collection: 'dqfWorkbookImport' }), 'dqf')
+  assert.equal(kind({ category: 'drivers', seededFrom: 'industrial_fleet_drivers' }), 'roster')
+  assert.equal(kind({}, { source_collection: 'personnelDriverQualification' }), 'roster')
+  assert.equal(kind({ seededFrom: 'industrial_fleet_vehicles' }), 'fleet_vehicle')
+  assert.equal(kind({ category: 'vehicles' }), 'other', 'a hand-made vehicle record')
+  assert.equal(kind({ recordType: 'DVIR', category: 'drivers' }), 'dvir')
+  assert.equal(kind({ category: 'dvirs' }), 'other', 'filed under DVIRs without being one')
+  assert.equal(kind({}, { source_collection: 'dotAccidentsFromIncidents' }), 'accident')
+  assert.equal(kind({}, { title: 'Level II inspection' }), 'roadside_inspection')
+  assert.equal(kind({}, { title: 'Clearinghouse annual query' }), 'drug_alcohol')
+})
+
+test('DOT records name their person by id, then employee number with or without EMP-', () => {
+  assert.deepEqual(map.dotPersonKeys({ personnel_id: 'p1', source_payload: { personnelId: 'p1', docId: 'fb1', details: { employeeNumber: 'EMP-7' }, firstName: 'Pat', lastName: 'Lee' } }), { ids: ['p1', 'fb1'], employeeNumber: 'EMP-7', name: 'Pat Lee' })
+  assert.equal(map.employeeKey('EMP-0042'), map.employeeKey('0042'))
+})
+
+test('a DQF merges a person rows, latest value first, and never drops text where a date belongs', () => {
+  const doc = '11111111-1111-4111-8111-111111111111'
+  const files = JSON.stringify([{ name: 'mec.pdf', documentId: doc.toUpperCase(), contentType: 'application/pdf' }])
+  const newer = { id: 'a', updated_at: '2025-02-01T00:00:00Z', created_at: '2024-02-01T00:00:00Z', source_payload: { cdlExpiry: '3/1/2028', mvrAnnual: 'due soon', driverLicenseClass: 'Non-CDL DRIVER', cdlIssuingState: 'Arkansas', employmentEligibilityI9: 'N/A', medicalCertCopy: files, details: { medicalCertCopy: files, cdlExpiry: '2020-01-01', hireDate: '' } } }
+  const sheet = { id: 'b', source_system: 'DQF_XLSX', source_document_id: 'cdl:SECRET', updated_at: '2024-01-01T00:00:00Z', created_at: '2024-01-01T00:00:00Z', source_payload: { recordNumber: 'DRV-2024-0012', licenseNumber: 'SECRET', lastMvrDate: '2024-02-01', nextMvrDueDate: '2024-02-01', cdlExpiry: '2019-01-01', endorsements: 'N' } }
+  const mapped = map.mapDqf([sheet, newer])
+
+  assert.equal(mapped.file.license_expires_on, '2028-03-01', 'the newer row, its top level over details')
+  assert.equal(mapped.file.license_number, 'SECRET', 'only the older row has it')
+  assert.equal(mapped.file.license_class, 'non_cdl')
+  assert.equal(mapped.file.license_state, null)
+  assert.equal(mapped.file.mvr_expires_on, null)
+  assert.equal(mapped.file.mvr_completed_on, null, "the spreadsheet's last MVR date is its expiry, not a pull date")
+  assert.equal(mapped.file.created_at, '2024-01-01T00:00:00.000Z')
+  for (const kept of ['Forge 1.0 file DRV-2024-0012.', 'Annual MVR in Forge 1.0: due soon', 'License state in Forge 1.0: ARKANSAS', 'Endorsements in Forge 1.0: N']) assert.ok(mapped.file.notes.includes(kept), kept)
+  assert.deepEqual(mapped.documents, [{ document_type: 'employment_eligibility_i9', placed_on: null, on_file: 'na', text_values: {} }])
+  assert.deepEqual(mapped.files.map(file => [file.slot, file.documentId]), [['medical_certificate', doc]], 'a file 1.0 repeats is one file')
+  assert.equal(mapped.archivedAt, null)
+  assert.ok(!JSON.stringify(mapped.notes).includes('due soon') && !JSON.stringify(map.dotSnapshot(sheet)).includes('SECRET'))
+
+  const pulled = map.mapDqf([{ id: 'c', archived_at: '2025-01-01T00:00:00Z', source_payload: { lastMvrDate: '2024-02-01', nextMvrDueDate: '2025-02-01' } }])
+
+  assert.deepEqual([pulled.file.mvr_completed_on, pulled.file.mvr_expires_on, pulled.archivedReason], ['2024-02-01', '2025-02-01', 'manual'])
+})
+
+test('DQF files: words, lost files, web addresses and files inside the record are told apart', () => {
+  const files = map.dqfFiles({
+    source_payload: { mvrAnnualCopy: 'Yes', medicalCard: 'https://example.invalid/a/mec%201.pdf?x=1', driversLicenseCopy: '[{"name":"x', licenseFrontUpload: { dataUrl: 'data:image/png;base64,AAAA', fileName: 'front.png' }, drugScreenCompletedCopy: [{ name: 'screen.pdf', dataUrl: 'data:omitted' }] }
+  })
+
+  assert.deepEqual(files.map(file => [file.slot, file.fileName, Boolean(file.url), Boolean(file.dataUrl), file.gone]).sort(), [
+    ['license', 'front.png', false, true, false],
+    ['medical_certificate', 'mec 1.pdf', true, false, false],
+    ['pre_employment_drug_completed', 'screen.pdf', false, false, true]
+  ])
+})
+
+test('other DOT records keep what was typed, without license, birth date or medical details', () => {
+  const mapped = map.mapDotRecord(
+    { title: 'Roadside', status: 'CLOSED', updated_at: '2025-05-02T00:00:00Z', created_at: '2025-05-01T00:00:00Z', source_payload: { recordDate: '2025-05-01', dueDate: '2025-06-01', notes: 'Level II', unitNumber: 'T-4', licenseNumber: 'SECRET', medicalCardExpiry: '2027-01-01', id: 'x', details: { violations: 2, outOfOrder: true } } },
+    'roadside_inspection'
+  )
+
+  assert.deepEqual(mapped.record, { category: 'roadside_inspection', title: 'Roadside', record_date: '2025-05-01', due_on: '2025-06-01', status: 'closed', created_at: '2025-05-01T00:00:00.000Z' })
+  assert.equal(mapped.closedAt, '2025-05-02T00:00:00.000Z')
+  assert.deepEqual(mapped.lines, ['Level II', 'Violations: 2\nOut of order: Yes\nUnit number: T-4'])
+  assert.equal(mapped.notes.length, 1)
+  assert.equal(map.mapDotRecord({ title: 'A', status: 'Compliant', source_payload: {} }, 'other').record.status, 'open', '1.0 counts it open')
+})
+
+test("Producers' DOT rules are found by 1.0's tenant key", () => {
+  assert.ok(map.isProducersTenant({ tenant_key: 'producers-rice-mill' }))
+  assert.ok(!map.isProducersTenant({ tenant_key: 'other', display_name: 'Producers Rice Mill' }))
+})
