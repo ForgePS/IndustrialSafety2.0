@@ -128,7 +128,7 @@ const CorrectiveActionReportsPage = async ({ searchParams }: { searchParams: Pro
           const rows = capaReportBreakdown(records, breakdown.key, period, today, labels)
 
           return (
-            <Card key={breakdown.key} data-capa-breakdown={breakdown.key}>
+            <Card key={breakdown.key} className='min-w-0' data-capa-breakdown={breakdown.key}>
               <CardHeader>
                 <CardTitle>{breakdown.label}</CardTitle>
                 <CardDescription>Opened and closed in the period; open and overdue as of today.</CardDescription>

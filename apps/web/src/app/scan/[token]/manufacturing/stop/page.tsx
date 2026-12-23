@@ -3,6 +3,7 @@ import { redirect } from 'next/navigation'
 
 import ReportStopForm from '@/components/manufacturing/ReportStopForm'
 import ScanPageShell from '@/components/scan/ScanPageShell'
+import { appPath } from '@/lib/appPath'
 import { lineMachines } from '@/lib/forgeManufacturingServer'
 import { recordScanEvent } from '@/lib/forgeScanContext'
 import { scanPath } from '@/lib/forgeScanRules'
@@ -60,7 +61,7 @@ const ScanStopPage = async ({ params }: { params: Promise<{ token: string }> }) 
       <ReportStopForm
         lineId={line.id}
         machines={machines}
-        uploadUrl={viewer.kind === 'anonymous' ? null : `${scanPath(qr.token)}/manufacturing/photos`}
+        uploadUrl={viewer.kind === 'anonymous' ? null : appPath(`${scanPath(qr.token)}/manufacturing/photos`)}
         doneHref={scanPath(qr.token)}
         scanToken={qr.token}
         needsName={viewer.kind === 'anonymous'}

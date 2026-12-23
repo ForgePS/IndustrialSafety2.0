@@ -109,6 +109,7 @@ const config: Omit<Config, 'content'> = {
       },
       colors: {
         background: 'hsl(var(--background))',
+        backgroundPaper: 'hsl(var(--card))',
         foreground: 'hsl(var(--foreground))',
         border: 'hsl(var(--border) / 0.1)',
         input: 'hsl(var(--input) /  0.4)',
