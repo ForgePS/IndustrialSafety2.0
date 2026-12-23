@@ -2,7 +2,7 @@
  * Browser checks for the Drug & Alcohol Consent and Test on incidents (port of 1.0 Incidents -> Drug & alcohol
  * consent and test, used for post-accident testing): on a draft incident, add a consent form linked to an employee;
  * the save is refused without the employee signature, saves with one; a second employee typed by name; then both show
- * read-only on the submitted incident, and the printout has one page per employee with the company logo, every
+ * read-only on the approved incident, and the printout has one page per employee with the company logo, every
  * acknowledgment and the signatures. Each form also prints on its own (from the incident and from the editor), and
  * the incident report printout (/incidents/[id]/print) carries every consent form in full.
  *
@@ -61,7 +61,7 @@ const open = async (page, url) => {
 }
 
 const sign = async (page, pad) => {
-  await pad.scrollIntoViewIfNeeded()
+  await pad.evaluate(element => element.scrollIntoView({ block: 'center', behavior: 'instant' }))
   const box = await pad.boundingBox()
 
   await page.mouse.move(box.x + 20, box.y + 40)
@@ -165,8 +165,8 @@ test('a post-accident consent form is refused without a signature and saves with
   expect((await stored()).drug_alcohol_consents[0].employeeSignature).toBe(consent.employeeSignature)
 })
 
-test('the consent forms show on the submitted incident and print one page per employee with the logo', async ({ page }) => {
-  await rest(`/rest/v1/forge_incidents?id=eq.${fixture.incident.id}`, { method: 'PATCH', body: { status: 'submitted' }, prefer: 'return=minimal' })
+test('the consent forms show on the approved incident and print one page per employee with the logo', async ({ page }) => {
+  await rest(`/rest/v1/forge_incidents?id=eq.${fixture.incident.id}`, { method: 'PATCH', body: { status: 'approved' }, prefer: 'return=minimal' })
   await login(page, 'admin@forge2.local')
 
   const uploaded = await page.request.post(baseURL + '/company/settings/logo', {

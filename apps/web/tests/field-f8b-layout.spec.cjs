@@ -2,7 +2,8 @@
  * Field slice F8b, the validation pass: every page of every module at a phone and a tablet size, in a desktop browser.
  *
  * The pages come from the app's own folders, so a new one is covered without being added here. For each module, as the
- * seeded admin: every page without an id in its address, then one record's page for each kind it links to. A page fails
+ * seeded admin: every page without an id in its address, then one record's page for each kind it links to, and up to
+ * four of a kind named in words (/permits/hot-work, /reporting/incidents.log). A page fails
  * when it errors, scrolls sideways, or has a button, link or field that can't be reached because it is off the side.
  *
  * What was found is also written to VALIDATION_REPORT (a folder), with a picture of each page when VALIDATION_SHOTS=1.
@@ -110,6 +111,7 @@ for (const size of Object.keys(SIZES)) {
       const context = await browser.newContext({ viewport: SIZES[size], hasTouch: true })
       const page = await context.newPage()
       const found = {}
+      const named = {}
       const seen = new Set(addresses.map(address => address.replace(ID, '*')))
       const queue = [...addresses]
 
@@ -123,8 +125,16 @@ for (const size of Object.keys(SIZES)) {
         for (const link of await recordLinks(page).catch(() => [])) {
           const kind = link.replace(ID, '*')
 
-          if (!link.startsWith(`/${name}/`) || !kind.includes('*') || seen.has(kind) || LEFT_OUT.some(pattern => pattern.test(link))) continue
+          if (!link.startsWith(`/${name}/`) || seen.has(kind) || NEEDS_RECORD.includes(link) || LEFT_OUT.some(pattern => pattern.test(link))) continue
           seen.add(kind)
+
+          if (!kind.includes('*')) {
+            const folder = path.posix.dirname(link)
+
+            named[folder] = (named[folder] || 0) + 1
+            if (named[folder] > 4) continue
+          }
+
           queue.push(link)
         }
       }
