@@ -6,6 +6,7 @@ import { createServiceRoleClient } from '@repo/supabase/server'
 import { DOT_DOCUMENT_KEYS, DOT_DOCUMENTS } from '@/lib/forgeDotRules'
 import {
   cleanDate,
+  companyDriverBirthDateAccess,
   dbMessage,
   loadCompanyDriverInScope,
   loadDotRecordInScope,
@@ -252,6 +253,9 @@ export type CompanyDriverValues = {
   notes: string
 }
 
+/** The audit log says that a date of birth was saved, never what it is. */
+const withoutBirthDate = <T extends Record<string, any>>(row: T) => ('date_of_birth' in row ? { ...row, date_of_birth: row.date_of_birth ? '(private)' : null } : row)
+
 const companyDriverPatch = (values: Partial<CompanyDriverValues>) => {
   const dates = {
     license_expires_on: cleanDate(values.license_expires_on),
@@ -297,6 +301,8 @@ export const createCompanyDriver = async ({ personnelId, values }: { personnelId
 
   if ('error' in built) return { error: built.error }
 
+  const { date_of_birth: birthDate, ...rest } = built.patch
+  const patch = (await companyDriverBirthDateAccess(context, personnelId)).canEdit ? { ...rest, date_of_birth: birthDate } : rest
   const supabase = createServiceRoleClient() as any
 
   // Linking a person: their company-driver flag owns the roster row (a trigger creates it).
@@ -310,11 +316,13 @@ export const createCompanyDriver = async ({ personnelId, values }: { personnelId
 
     if (!row) return { error: 'Unable to add the driver.' }
 
-    const { error } = await supabase.from('forge_dot_company_drivers').update({ ...built.patch, updated_by: context.user.id }).eq('id', row.id)
+    // The trigger has already filled the row from their driver file; what was left blank here must not clear it.
+    const typed = Object.fromEntries(Object.entries(patch).filter(([, value]) => value !== null))
+    const { error } = await supabase.from('forge_dot_company_drivers').update({ ...typed, updated_by: context.user.id }).eq('id', row.id)
 
     if (error) return { error: dbMessage(error, 'Unable to add the driver.') }
 
-    await audit({ supabase, actorUserId: context.user.id, organizationId, action: 'dot.company_driver_created', entityType: 'dot_company_driver', entityId: row.id, after: built.patch })
+    await audit({ supabase, actorUserId: context.user.id, organizationId, action: 'dot.company_driver_created', entityType: 'dot_company_driver', entityId: row.id, after: withoutBirthDate(typed) })
     revalidatePath('/dot/company-drivers')
 
     return { id: row.id, message: 'Driver added.' }
@@ -322,13 +330,13 @@ export const createCompanyDriver = async ({ personnelId, values }: { personnelId
 
   const { data, error } = await supabase
     .from('forge_dot_company_drivers')
-    .insert({ organization_id: organizationId, ...built.patch, created_by: context.user.id, updated_by: context.user.id })
+    .insert({ organization_id: organizationId, ...patch, created_by: context.user.id, updated_by: context.user.id })
     .select('id')
     .single()
 
   if (error || !data) return { error: dbMessage(error, 'Unable to add the driver.') }
 
-  await audit({ supabase, actorUserId: context.user.id, organizationId, action: 'dot.company_driver_created', entityType: 'dot_company_driver', entityId: data.id, after: built.patch })
+  await audit({ supabase, actorUserId: context.user.id, organizationId, action: 'dot.company_driver_created', entityType: 'dot_company_driver', entityId: data.id, after: withoutBirthDate(patch) })
   revalidatePath('/dot/company-drivers')
 
   return { id: data.id, message: 'Driver added.' }
@@ -344,7 +352,11 @@ export const updateCompanyDriver = async ({ driverId, values }: { driverId: stri
 
   if ('error' in built) return { error: built.error }
 
-  const { error } = await supabase.from('forge_dot_company_drivers').update({ ...built.patch, updated_by: context.user.id }).eq('id', driverId)
+  // Someone who may not change the date of birth isn't sent it, so what they save must not replace it.
+  const { date_of_birth: birthDate, ...rest } = built.patch
+  const patch = (await companyDriverBirthDateAccess(context, row.personnel_id)).canEdit ? { ...rest, date_of_birth: birthDate } : rest
+
+  const { error } = await supabase.from('forge_dot_company_drivers').update({ ...patch, updated_by: context.user.id }).eq('id', driverId)
 
   if (error) return { error: dbMessage(error, 'Unable to save the driver.') }
 
@@ -358,7 +370,7 @@ export const updateCompanyDriver = async ({ driverId, values }: { driverId: stri
     })
   }
 
-  await audit({ supabase, actorUserId: context.user.id, organizationId, action: 'dot.company_driver_updated', entityType: 'dot_company_driver', entityId: driverId, before: row, after: built.patch })
+  await audit({ supabase, actorUserId: context.user.id, organizationId, action: 'dot.company_driver_updated', entityType: 'dot_company_driver', entityId: driverId, before: withoutBirthDate(row), after: withoutBirthDate(patch) })
   revalidatePath('/dot/company-drivers')
   revalidatePath('/dot/company-drivers/' + driverId)
 
