@@ -418,36 +418,29 @@ export const JSA_CORRECTIVE_ACTION_LIST_LIMIT = 500
 
 export const listBriefings = async (actor: JsaActor, filters: { status?: string | null; mine?: boolean } = {}) => {
   if (!can(actor, 'jsa_jha.view')) return fail('You do not have permission to view briefings.', 403)
-  const supabase = db()
-  const inScope = await jsaScopeFilter(actor, 'jsa_jha.view', { embedded: true })
+  const [inScope, person] = await Promise.all([jsaScopeFilter(actor, 'jsa_jha.view', { embedded: true }), filters.mine ? actorPersonnel(actor) : null])
+  const columns =
+    'id, execution_number, status, authorization_status, reassessment_required, scheduled_at, started_at, completed_at, work_location, jsa_id, created_by, forge_jsas!inner(jsa_number, title, revision_label)'
 
-  let query = supabase
+  let query = db()
     .from('forge_jsa_executions')
-    .select('id, execution_number, status, authorization_status, reassessment_required, scheduled_at, started_at, completed_at, work_location, jsa_id, created_by, forge_jsas!inner(jsa_number, title, revision_label)')
+    .select(person ? columns + ', my_place:forge_jsa_execution_participants(id)' : columns)
     .eq('organization_id', actor.organizationId)
 
   query = inScope(query)
+
+  // The caller's own: briefings they created or are on the crew of. Filtered here rather than after the limit, which
+  // would drop their older ones.
+  if (person) query = query.eq('my_place.personnel_id', person.id).or('created_by.eq.' + actor.userId + ',my_place.not.is.null')
+  else if (filters.mine) query = query.eq('created_by', actor.userId)
+
   if (filters.status === 'open') query = query.in('status', ['planned', 'briefing', 'active', 'stopped'])
   else if (filters.status) query = query.eq('status', filters.status)
   const { data, error } = await query.order('created_at', { ascending: false }).limit(BRIEFING_LIST_LIMIT)
 
   if (error) return fail(error.message, 500)
 
-  if (filters.mine) {
-    const person = await actorPersonnel(actor)
-
-    const { data: mine } = person
-      ? await supabase.from('forge_jsa_execution_participants').select('execution_id').eq('organization_id', actor.organizationId).eq('personnel_id', person.id)
-      : { data: [] }
-
-    const set = new Set((mine || []).map((m: any) => m.execution_id))
-
-    
-return { ok: true as const, rows: (data || []).filter((r: any) => set.has(r.id) || r.created_by === actor.userId) }
-  }
-
-  
-return { ok: true as const, rows: data || [] }
+  return { ok: true as const, rows: (data || []).map(({ my_place: _, ...row }: any) => row) }
 }
 
 // ------------------------------------------------------------------------------------------------ stop work
