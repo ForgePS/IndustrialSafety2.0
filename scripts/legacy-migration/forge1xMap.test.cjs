@@ -2318,3 +2318,21 @@ test('training sections and materials read as 1.0 shows them', () => {
   assert.equal(map.trainingMaterialShown({ status: 'PROCESSING', visibility: 'PUBLISHED' }), false)
   assert.equal(map.trainingMaterialShown({ status: 'ACTIVE', visibility: 'DRAFT' }), false)
 })
+
+test('quiz attempts keep 1.0\'s score, follow answers 2.0 trimmed, and never resume halfway', () => {
+  const question = id => ({ a: { id: 'A', kept: [0, 2] }, b: { id: 'B', kept: [0, 1] } })[id] || null
+  const base = { status: 'COMPLETED', employee_number: '7', question_ids: ['a', 'b', 'gone'], answers: [{ questionId: 'b', selectedIndex: 1 }, { questionId: 'a', selectedIndex: 2 }], score_correct: 2, score_total: 3, started_at: '2025-01-01T10:00:00Z', completed_at: '2025-01-01T10:05:00Z' }
+  const read = map.mapTrainingAttempt(base, null, 70, question)
+
+  assert.deepEqual([read.questionIds, read.answers, read.missing], [['A', 'B'], [1, 1], 1])
+  assert.deepEqual([read.attempt.channel, read.attempt.status, read.attempt.score_percent, read.attempt.passed], ['kiosk', 'submitted', 67, false])
+  assert.deepEqual(map.mapTrainingAttempt({ ...base, answers: [{ questionId: 'a', selectedIndex: 1 }] }, null, 70, question).answers, [null, null], 'an answer that was trimmed, and one never given')
+  const graded = map.mapTrainingAttempt({ ...base, user_id: 'u' }, { score_percent: 85, passing_percent: 80, result: 'PASSED' }, 70, question).attempt
+
+  assert.deepEqual([graded.channel, graded.score_percent, graded.passing_percent, graded.passed], ['online', 85, 80, true])
+  const open = map.mapTrainingAttempt({ ...base, status: 'IN_PROGRESS', completed_at: null }, null, 70, question)
+
+  assert.deepEqual([open.attempt.status, open.attempt.score_percent, open.attempt.passed, open.attempt.submitted_at, open.answers], ['abandoned', null, null, null, null])
+  assert.equal(map.kioskTokenHash('a'.repeat(64)), 'a'.repeat(64))
+  assert.equal(map.kioskTokenHash('raw-token'), null)
+})

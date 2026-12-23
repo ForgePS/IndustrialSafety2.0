@@ -315,9 +315,12 @@ export const materialSignedUrl = async (organizationId: string, courseId: string
 // Kiosk portal sessions
 // ---------------------------------------------------------------------------
 
+/** 2.0's kiosk tokens are 64 hex characters; the ones on 1.0's printed QR codes are base64url. Both are kept as a sha256. */
+const PORTAL_TOKEN_PATTERN = /^[A-Za-z0-9_-]{16,256}$/
+
 /** The active link for a raw token, or null. */
 export const resolvePortalLink = async (token: string) => {
-  if (!/^[a-f0-9]{64}$/.test(token)) return null
+  if (!PORTAL_TOKEN_PATTERN.test(token)) return null
 
   const supabase = createServiceRoleClient() as any
 

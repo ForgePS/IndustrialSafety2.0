@@ -2243,6 +2243,50 @@ export const planTrainingVersions = (course: Row, versions: Row[], ready: boolea
 }
 
 /** A 1.0 assignee's place in an assignment, as a 2.0 assignment's status. */
+/** 1.0's kiosk and assignment QR tokens are kept as a sha256, the way 2.0 keeps its kiosk links'. */
+export const kioskTokenHash = (value: unknown) => (/^[0-9a-f]{64}$/.test(text(value)) ? text(value) : null)
+
+/**
+ * A 1.0 quiz attempt as a 2.0 attempt (the assignment, version and number are the caller's). `completion` is the graded
+ * completion of the attempt, whose score 1.0 recorded; `passing` the assignment's mark. `question(id)` gives the copied
+ * question and which of 1.0's answers it kept: a question 2.0 doesn't have is left out, and the score stays 1.0's. An
+ * attempt nobody finished is abandoned, because 2.0 can't take it up halfway; the learner starts a new one.
+ */
+export const mapTrainingAttempt = (row: Row, completion: Row | null, passing: unknown, question: (id: string) => { id: string; kept: number[] } | null) => {
+  const finished = text(row.status).toUpperCase() === 'COMPLETED'
+  const given = (Array.isArray(row.answers) ? row.answers : []).map(record).filter(Boolean) as Row[]
+  const asked = (Array.isArray(row.question_ids) ? row.question_ids : []).map(String)
+  const copied = asked.map(id => ({ id, target: question(id) })).filter(item => item.target)
+  const total = Math.max(asInt(row.score_total) || 0, given.length)
+  const correct = asInt(row.score_correct) || 0
+  const percent = percentOf(completion?.score_percent).value ?? Math.min(100, Math.round((correct / Math.max(total, 1)) * 100))
+  const mark = Math.min(100, Math.max(1, asInt(completion?.passing_percent ?? passing) || 70))
+
+  return {
+    attempt: {
+      channel: text(row.employee_number) && !row.user_id ? 'kiosk' : 'online',
+      status: finished ? 'submitted' : 'abandoned',
+      score_correct: finished && total ? correct : null,
+      score_total: finished && total ? total : null,
+      score_percent: finished ? percent : null,
+      passing_percent: mark,
+      passed: finished ? (completion ? trainingResult(completion.result, percent >= mark ? 'passed' : 'failed') === 'passed' : percent >= mark) : null,
+      started_at: isoOf(row.started_at || row.created_at),
+      submitted_at: finished ? isoOf(row.completed_at || row.updated_at || row.started_at) : null
+    },
+    questionIds: copied.map(item => item.target?.id as string),
+    answers: finished
+      ? copied.map(item => {
+          const chosen = given.find(answer => String(answer.questionId) === item.id)
+          const index = chosen ? (item.target?.kept.indexOf(Number(chosen.selectedIndex)) ?? -1) : -1
+
+          return index < 0 ? null : index
+        })
+      : null,
+    missing: asked.length - copied.length
+  }
+}
+
 export const assignmentStatus = (assignee: Row, assignment: Row) => {
   const word = text(assignee.status).toUpperCase().replace(/[\s-]+/g, '_')
 

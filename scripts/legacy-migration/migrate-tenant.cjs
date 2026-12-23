@@ -61,9 +61,10 @@ const MODULES = ['structure', 'users', 'personnel', 'incidents', 'osha', 'correc
  * Counted apart in reports. Files belong to the incidents module when it's switched, photos (kept inside 1.0's
  * corrective actions and form answers) to corrective_actions and forms, certificates (on training records) and
  * training_people (people 1.0 knows only from training records, added to 2.0 as inactive personnel) and
- * training_content (versions, sections, questions, materials, folders, groups and their members) to training.
+ * training_content (versions, sections, questions, materials, folders, groups and their members) and
+ * training_activity (quiz attempts, learners' progress and kiosk links) to training.
  */
-const COUNTED = [...MODULES, 'files', 'photos', 'certificates', 'training_people', 'training_content', 'text_consents', 'signatures']
+const COUNTED = [...MODULES, 'files', 'photos', 'certificates', 'training_people', 'training_content', 'training_activity', 'text_consents', 'signatures']
 
 /** 1.0's document storage, which 2.0 keeps: files are recorded in 2.0 where 1.0 stored them (see storage.ts). */
 const LEGACY_DOCUMENTS_BUCKET = 'forge-1x-documents'
@@ -195,6 +196,8 @@ const loadSource = (db, tenantId) => {
   const correctiveActions = db.rows(`select * from industrial_corrective_actions where tenant_id = ${t} order by created_at, id`)
   const formSubmissions = db.rows(`select * from industrial_form_submissions where tenant_id = ${t} order by created_at, id`)
   const training = loadTrainingSource(db, t)
+  // 1.0's training kiosk is on unless its setting says otherwise.
+  const [kioskSetting] = db.rows(`select value_json from tenant_settings where tenant_id = ${t} and namespace = 'industrial.training' and setting_key = 'portal'`)
   // Safety Supplies (port slice 28d), when this 1.0 has the module.
   const supplies = loadSupplySource(db, t)
   // Disciplinary actions on personnel files (port slice 29), when this 1.0 has them.
@@ -257,6 +260,7 @@ const loadSource = (db, tenantId) => {
     formDefinitions: db.rows(`select * from industrial_form_definitions where tenant_id = ${t} order by created_at, id`),
     formSubmissions,
     ...training,
+    trainingKioskOn: map.unwrapPayload(kioskSetting?.value_json).portalEnabled !== false,
     ...supplies,
     // Equipment, when this 1.0 has it.
     ...loadEquipmentSource(db, t),
@@ -327,8 +331,8 @@ const photoCandidates = row => {
 
 /**
  * Training, when this 1.0 has it: training records (one completed course each), and the LMS's courses, assignments
- * with their assignees, graded completions, course content (versions, sections, questions, materials) and groups. Quiz
- * attempts are read for the deleted questions they still need.
+ * with their assignees, graded completions, course content (versions, sections, questions, materials), groups, quiz
+ * attempts, progress with its acknowledgements, and kiosk links.
  */
 const TRAINING_SOURCE = {
   trainingRecords: 'industrial_training_records',
@@ -344,7 +348,10 @@ const TRAINING_SOURCE = {
   trainingFolders: 'industrial_training_source_folders',
   trainingGroups: 'industrial_training_groups',
   trainingGroupMembers: 'industrial_training_group_members',
-  trainingCourseGroups: 'industrial_training_source_groups'
+  trainingCourseGroups: 'industrial_training_source_groups',
+  trainingProgress: 'industrial_training_progress',
+  trainingAcknowledgements: 'industrial_training_acknowledgements',
+  trainingAccessLinks: 'industrial_training_access_links'
 }
 
 const loadTrainingSource = (db, t) =>
@@ -728,6 +735,10 @@ const loadTarget = (db, organizationId) => {
     // Courses with content in 2.0 (kept as it is), and the material folders and active training groups there.
     coursesWithContent: db.rows(`select distinct course_id from forge_training_course_versions where organization_id = ${o}`).map(row => row.course_id),
     trainingFolders: db.rows(`select id, course_id, name from forge_training_material_folders where organization_id = ${o}`),
+    // Quiz attempts and progress 2.0 has on an assignment, and the token hash of each kiosk link.
+    trainingAttemptNumbers: db.rows(`select assignment_id, max(attempt_number) as last from forge_training_attempts where organization_id = ${o} group by assignment_id`),
+    trainingProgress: db.rows(`select assignment_id from forge_training_progress where organization_id = ${o}`).map(row => row.assignment_id),
+    portalLinks: db.rows(`select id, token_hash from forge_training_portal_links where organization_id = ${o}`),
     trainingGroups: db.rows(`select id, name from forge_training_groups where organization_id = ${o} and is_active`),
     // Equipment: asset numbers 2.0 uses, its next AST- number, and its areas (by location, for 1.0's area names).
     assetNumbers: db.rows(`select asset_number from forge_assets where organization_id = ${o}`).map(row => row.asset_number),
@@ -2953,6 +2964,230 @@ const buildPlan = ({ source, target, mapping, runId, operator, today }) => {
     sql.push(insert('public.forge_training_group_members', { group_id: groupId, personnel_id: person.id, organization_id: org, added_at: row.created_at }, ' on conflict do nothing'))
     link('industrial_training_group_members', row, 'forge_training_group_members.merged', groupId)
     content.toCopy += 1
+  }
+
+  // ---- training activity (port slice 39b): quiz attempts, learners' progress and kiosk links -----------------------
+  const activity = counts.training_activity
+  const time = value => Date.parse(value || '') || 0
+  const oldest = (a, b) => time(a.started_at || a.acknowledged_at) - time(b.started_at || b.acknowledged_at) || String(a.id).localeCompare(String(b.id))
+  const liveVersion = sourceId => (sourceId && existing('training_course_content', sourceId, 'forge_training_course_versions')) || null
+  const copiedVersion = (versionId, sourceId) => (versionId && existing('industrial_training_course_versions', versionId, 'forge_training_course_versions')) || liveVersion(sourceId)
+  const personnelById = new Map(source.personnel.map(row => [row.id, row]))
+  const assigneesOf = new Map()
+
+  for (const row of source.trainingAssignees) assigneesOf.set(row.assignment_id, [...(assigneesOf.get(row.assignment_id) || []), row])
+
+  /** Every way 1.0 names one person: personnel record, login, and employee number (unless two people share it). */
+  const namesOf = ({ personnel_id: personnelId, user_id: userId, employee_number: number }) => {
+    const key = map.employeeNumberKey(number)
+    const person = personnelById.get(personnelId || (userId && personnelByLogin.get(String(userId))) || (key && sourceByNumber.get(key)))
+    const personKey = map.employeeNumberKey(person?.employee_number)
+
+    return new Set([personnelId && `p:${personnelId}`, person && `p:${person.id}`, userId && `u:${userId}`, person?.user_auth_id && `u:${person.user_auth_id}`, key && sourceByNumber.get(key) !== null && `n:${key}`, personKey && sourceByNumber.get(personKey) !== null && `n:${personKey}`].filter(Boolean))
+  }
+  const assigneeFor = (assignmentId, who) => {
+    const rows = assigneesOf.get(assignmentId) || []
+    const names = namesOf(who)
+    const known = rows.find(row => [...namesOf(row)].some(name => names.has(name)))
+
+    if (known) return known.id
+    // A number two people share still names one of them when only one is on this assignment, as 1.0 read it.
+    const key = map.employeeNumberKey(who.employee_number)
+    const numbered = key ? rows.filter(row => map.employeeNumberKey(row.employee_number) === key) : []
+
+    return numbered.length === 1 ? numbered[0].id : null
+  }
+
+  const progressById = new Map(source.trainingProgress.map(row => [row.id, row]))
+  const completionById = new Map(source.trainingCompletions.map(row => [row.id, row]))
+  const completionOfAttempt = new Map(source.trainingCompletions.filter(row => row.attempt_id).map(row => [row.attempt_id, row]))
+  const acknowledgedBy = new Map()
+  let lostAcknowledgements = 0
+
+  for (const row of [...source.trainingAcknowledgements].sort(oldest)) {
+    const assigneeId = progressById.get(row.progress_id)?.assignee_id || completionById.get(row.completion_id)?.assignee_id || assigneeFor(map.record(row.request_metadata)?.assignmentId, row)
+
+    if (assigneeId && assigneeTarget.has(assigneeId)) acknowledgedBy.set(assigneeId, [...(acknowledgedBy.get(assigneeId) || []), row])
+    else lostAcknowledgements += 1
+  }
+  if (lostAcknowledgements) problem('training_activity', 'industrial_training_acknowledgements', null, `${lostAcknowledgements} acknowledgement(s) not copied: their assignment isn't in 2.0.`)
+
+  const questionRow = new Map(source.trainingQuestions.map(row => [String(row.id), row]))
+  const copiedQuestion = id => {
+    const targetId = existing('industrial_training_questions', id, 'forge_training_questions')
+    const kept = targetId && questionRow.has(id) ? map.mapTrainingQuestion(questionRow.get(id)).kept : null
+
+    return kept ? { id: targetId, kept } : null
+  }
+  const lastNumber = new Map(target.trainingAttemptNumbers.map(row => [row.assignment_id, Number(row.last)]))
+  const lastStart = new Map()
+  let practice = 0
+  let partial = 0
+
+  for (const row of [...source.trainingAttempts].sort(oldest)) {
+    if (row.archived_at) continue
+    activity.source += 1
+    const completion = completionOfAttempt.get(row.id) || null
+    const assigneeId = completion?.assignee_id || (row.assignment_id && assigneeFor(row.assignment_id, row))
+    const since = lastStart.get(assigneeId) || 0
+
+    if (assigneeId) lastStart.set(assigneeId, time(row.started_at))
+    if (existing('industrial_training_attempts', row.id, 'forge_training_attempts')) {
+      activity.copied += 1
+      continue
+    }
+
+    const assignmentId = assigneeId && assigneeTarget.get(assigneeId)
+
+    if (!assignmentId) {
+      if (!row.assignment_id && !completion) practice += 1
+      else problem('training_activity', 'industrial_training_attempts', row.id, 'Quiz attempt not copied: 2.0 has no assignment for the person who took it.')
+      activity.skipped += 1
+      continue
+    }
+
+    const { attempt, questionIds, answers, missing } = map.mapTrainingAttempt(row, completion, assignments.get(row.assignment_id || completion?.assignment_id)?.passing_percent, copiedQuestion)
+    // 1.0's kiosk asked for the acknowledgement just before the quiz: it is this attempt's when no other came between.
+    const acknowledged = attempt.status === 'submitted' ? (acknowledgedBy.get(assigneeId) || []).filter(item => time(item.acknowledged_at) <= time(row.started_at) && time(item.acknowledged_at) > since).pop() : null
+    const versionId = copiedVersion(row.course_version_id, row.source_id)
+    const number = (lastNumber.get(assignmentId) || 0) + 1
+    const id = crypto.randomUUID()
+    const starter = row.user_id ? userTarget.get(String(row.user_id)) : null
+    const completionId = completion && existing('industrial_training_completions', completion.id, 'forge_training_completions')
+    const ofAssignment = column => raw(`(select ${column} from public.forge_training_assignments where id = ${lit(assignmentId)})`)
+
+    lastNumber.set(assignmentId, number)
+    if (missing) partial += 1
+    sql.push(
+      insert('public.forge_training_attempts', {
+        id,
+        organization_id: org,
+        assignment_id: assignmentId,
+        course_id: ofAssignment('course_id'),
+        personnel_id: ofAssignment('personnel_id'),
+        version_id: versionId,
+        attempt_number: number,
+        ...attempt,
+        question_ids: raw(`array[${questionIds.map(lit).join(', ')}]::uuid[]`),
+        answers: answers ? raw(`array[${answers.map(answer => (answer === null ? 'null' : Number(answer))).join(', ')}]::integer[]`) : null,
+        acknowledged_at: acknowledged?.acknowledged_at || null,
+        acknowledgement_text: acknowledged?.acknowledgement_text || null,
+        started_by: starter ? raw(starter) : null,
+        completion_id: completionId || null
+      })
+    )
+    if (completionId) sql.push(`update public.forge_training_completions set attempt_id = coalesce(attempt_id, ${lit(id)}::uuid), version_id = coalesce(version_id, ${lit(versionId)}::uuid) where id = ${lit(completionId)} and archived_at is null;`)
+    link('industrial_training_attempts', row, 'forge_training_attempts', id)
+    activity.toCopy += 1
+  }
+  if (practice) problem('training_activity', 'industrial_training_attempts', null, `${practice} practice quiz(zes) not copied: they were on no assignment, and 2.0 keeps quizzes on assignments.`)
+  if (partial) problem('training_activity', 'industrial_training_attempts', null, `${partial} quiz attempt(s) had questions 2.0 doesn't have; the attempts keep 1.0's score and the questions that were copied.`)
+
+  // Progress is one row an assignment. An acknowledgement with no progress saved (a course of one material) makes one.
+  const hasProgress = new Set(target.trainingProgress)
+  const progressOf = new Map(source.trainingProgress.map(row => [row.assignee_id, row]))
+
+  for (const assigneeId of new Set([...progressOf.keys(), ...acknowledgedBy.keys()])) {
+    const row = progressOf.get(assigneeId)
+    const acknowledgements = acknowledgedBy.get(assigneeId) || []
+    const [first] = acknowledgements
+    const [sourceTable, sourceRow] = row ? ['industrial_training_progress', row] : ['industrial_training_acknowledgements', first]
+
+    activity.source += 1
+    if (existing(sourceTable, sourceRow.id, 'forge_training_progress')) {
+      activity.copied += 1
+      continue
+    }
+
+    const assignmentId = assigneeTarget.get(assigneeId)
+    const assignment = assignments.get(row?.assignment_id || source.trainingAssignees.find(item => item.id === assigneeId)?.assignment_id)
+    const versionId = copiedVersion(row?.version_id || assignment?.course_version_id, assignment?.source_id)
+    const why = !assignmentId ? "its assignment isn't in 2.0" : !versionId ? "its course has no content copied from this 1.0 edition" : hasProgress.has(assignmentId) ? 'the person already has progress in 2.0' : null
+
+    if (why) {
+      problem('training_activity', sourceTable, sourceRow.id, `Course progress not copied: ${why}.`)
+      activity.skipped += 1
+      continue
+    }
+
+    const done = (Array.isArray(row?.sections_completed) ? row.sections_completed : []).map(id => existing('industrial_training_course_sections', String(id), 'forge_training_sections')).filter(Boolean)
+    const newest = acknowledgements[acknowledgements.length - 1]
+    const opened = row?.first_opened_at || row?.created_at || first.acknowledged_at
+
+    hasProgress.add(assignmentId)
+    sql.push(
+      insert('public.forge_training_progress', {
+        assignment_id: assignmentId,
+        organization_id: org,
+        version_id: versionId,
+        sections_completed: raw(`array[${[...new Set(done)].map(lit).join(', ')}]::uuid[]`),
+        content_completed_at: row?.content_completed_at || null,
+        first_opened_at: opened,
+        last_accessed_at: row?.last_accessed_at || newest?.acknowledged_at || opened,
+        acknowledged_at: newest?.acknowledged_at || null,
+        acknowledgement_text: newest?.acknowledgement_text || null
+      })
+    )
+    link(sourceTable, sourceRow, 'forge_training_progress', assignmentId)
+    activity.toCopy += 1
+  }
+
+  // Kiosk QR codes keep working: 1.0 and 2.0 both keep the sha256 of the token, and 2.0's kiosk takes 1.0's tokens. The
+  // QR of one assignment opens the kiosk too, where the employee finds that training with the rest of theirs. The
+  // hash and the sealed token stay out of the link's snapshot.
+  const kioskHash = new Map(target.portalLinks.map(row => [row.id, row.token_hash]))
+  const openAssignment = row => !row.archived_at && map.text(row.status).toUpperCase() === 'ACTIVE'
+  const kiosks = [
+    ...source.trainingAccessLinks.filter(row => !row.archived_at).map(row => ['industrial_training_access_links', row]),
+    ...source.trainingAssignments.filter(openAssignment).map(row => ['industrial_training_assignments', row])
+  ]
+
+  for (const [sourceTable, row] of kiosks) {
+    const done = existing(sourceTable, row.id, 'forge_training_portal_links')
+    const hash = map.kioskTokenHash(row.public_token_hash)
+    const title = map.cleanName(row.title) || 'Training kiosk'
+
+    if (!hash && !done) continue
+    activity.source += 1
+    if (done) {
+      if (kioskHash.has(done) && kioskHash.get(done) !== hash) problem('training_activity', sourceTable, row.id, `The QR code of "${title}" was ${hash ? 'replaced' : 'turned off'} in 1.0 after it was copied: turn off its kiosk link in 2.0${hash ? ' and make a new one' : ''}.`)
+      activity.copied += 1
+      continue
+    }
+
+    const shared = sourceTable === 'industrial_training_access_links'
+    const locationId = shared && row.site_id ? siteLocation.get(row.site_id) || null : null
+    const off = !shared
+      ? null
+      : map.text(row.status).toUpperCase() !== 'ACTIVE'
+        ? 'it is off in 1.0'
+        : !source.trainingKioskOn
+          ? "1.0's training kiosk is turned off for this company"
+          : row.department_id
+            ? 'it was for one department, and a 2.0 kiosk is for a location or everyone'
+            : row.site_id && !locationId
+              ? 'its site has no 2.0 location'
+              : null
+    const id = crypto.randomUUID()
+    const maker = row.created_by_user_id ? userTarget.get(String(row.created_by_user_id)) : null
+    const { public_token_hash: _hash, policy_json: _sealed, ...snapshot } = row
+
+    if (off) problem('training_activity', sourceTable, row.id, `Kiosk link "${title}" is copied turned off: ${off}.`)
+    sql.push(
+      insert('public.forge_training_portal_links', {
+        id,
+        organization_id: org,
+        title: shared ? title : `${title} (assignment QR)`,
+        token_hash: hash,
+        location_id: locationId,
+        is_active: !off,
+        expires_at: shared ? row.expires_at || null : null,
+        created_by: maker ? raw(maker) : null,
+        created_at: row.public_token_issued_at || row.created_at
+      })
+    )
+    link(sourceTable, snapshot, 'forge_training_portal_links', id, { untimed: true })
+    activity.toCopy += 1
   }
 
   // ---- disciplinary actions: on the copied person's file, with their write-ups as evidence where 1.0 stored them -----
@@ -8226,6 +8461,10 @@ const TARGET_TABLES = {
   forge_dot_driver_files: 'public.forge_dot_driver_files',
   'forge_dot_driver_files.merged': 'public.forge_dot_driver_files',
   forge_dot_records: 'public.forge_dot_records',
+  forge_training_attempts: 'public.forge_training_attempts',
+  // Progress is the assignment's (it has no id of its own).
+  forge_training_progress: ['public.forge_training_progress', 'assignment_id'],
+  forge_training_portal_links: 'public.forge_training_portal_links',
   forge_fleet_dvirs: 'public.forge_fleet_dvirs',
   'forge_sanitation_zones.merged': 'public.forge_sanitation_zones',
   'forge_label_media_profiles.merged': 'public.forge_label_media_profiles',
@@ -8246,7 +8485,9 @@ const moduleOfLink = (sourceTable, targetTable) =>
     ? 'dot'
     : /^forge_training_(course_versions|sections|questions|material|group)/.test(targetTable)
       ? 'training_content'
-      : MODULE_OF[sourceTable]
+      : /^forge_training_(attempts|progress|portal_links)/.test(targetTable)
+        ? 'training_activity'
+        : MODULE_OF[sourceTable]
 
 /**
  * Things only the company can decide, which block switching a module until they're decided (problems marked

@@ -234,7 +234,7 @@ Each placed case gets a note saying how. What's still unplaced follows the mappi
 - **Certificates** uploaded on a training record stay where 1.0 stored them: each is a training attachment in 2.0 (`storage_bucket` `forge-1x-documents`) that opens from the record as 2.0's own do. Files 1.0 deleted, never finished, flagged, or of a type 2.0 doesn't keep on training records (PDF and images), documents from another part of 1.0, and any past 2.0's 10 a record aren't recorded, with a note.
 - **People** are found by their copied personnel record, else their 1.0 login, else their employee number ("EMP-0042" is 42): first an active 2.0 person with that number, then the copy of the one 1.0 person with it (archived ones included).
 - **People known only from training records.** An employee number on a training record that would be copied, with no 1.0 personnel record at all (mostly former employees: orientation, PPE sign-offs, LOTO training), becomes one inactive 2.0 person (`employment_status` `inactive`, not archived). They get the number and the name the records carry (the spreadsheet's `importEmployeeName`), else "Employee <number>". `custom_data` says they came from 1.0 training history only. Their training records, certificates, and any assignments or completions with that number belong to that person. Each person is linked in `forge_legacy_links` as `training_employee_number` / `<number key>`, so `apply` adds them once and `verify` checks they are still there. They are counted on their own line, `training_people`, which `plan`, `apply` and `verify` print, and a note gives the number and each person. Records with no employee number, archived records and records with no completion date add no one and still aren't copied. Anything else for someone with no 2.0 record isn't copied, with a note.
-- 1.0's quiz attempts, progress, acknowledgements and kiosk links aren't copied yet (port slice 39b).
+- Quiz attempts, progress, acknowledgements and kiosk links are copied too (below).
 
 **Training content** (part of module `training`, counted on its own line `training_content`; port slice 39a).
 
@@ -248,6 +248,19 @@ Each placed case gets a note saying how. What's still unplaced follows the mappi
 - **Courses that already have content in 2.0** keep it, and 1.0's isn't copied, with a note. When several 1.0 editions became one course, the edition 2.0's course came from (else the newest) gives the content, and the others are noted. Their materials still go in the library.
 - **Groups** come with their people; a group 2.0 already has by name gets 1.0's people added. 1.0 only labeled courses with groups, to filter by. In 2.0 a course on a group is one its people must keep current, so the labels aren't copied: a note lists them for the company to decide.
 - **After the copy:** a published version is frozen, so parts added to a course in 1.0 later are noted, to add in 2.0. Quiz options 1.0 kept on assignments have no place in 2.0: showing fewer answers, a timer, adaptive mode and instant feedback.
+
+**Training activity** (part of module `training`, counted on its own line `training_activity`; port slice 39b).
+
+- **Quiz attempts** go on the person's copied assignment, numbered in the order they were taken, with 1.0's score and passing mark. The passed attempt and its training record point at each other. Answers follow the copied questions. A question 2.0 doesn't have is left out of the attempt, with a note, and the score stays 1.0's.
+- **Who took it:** the attempt's graded completion says, else the personnel record, login or employee number. A number two people share counts only when one of them is on that assignment.
+- **Unfinished attempts** are copied as abandoned: 2.0 can't take up a 1.0 quiz halfway, so the person starts it again.
+- **Not copied, with a note:** practice quizzes (on no assignment; 2.0 keeps quizzes on assignments), and attempts by people with no 2.0 assignment.
+- **Progress** keeps the sections done, when the content was finished, and the last acknowledgement. An acknowledgement 1.0's kiosk took just before a quiz is also on that attempt. One with no progress saved makes a progress row. Progress a person already has in 2.0 is kept.
+- **Kiosk QR codes keep working.** 1.0 and 2.0 both keep only the sha256 of a kiosk token, so the copy keeps it and 2.0's `/training-portal/<token>` takes 1.0's tokens. 1.0 has to send its printed addresses there once training is switched ([DEPLOY_2X_PRODUCTION_PLAN.md](DEPLOY_2X_PRODUCTION_PLAN.md), "Needed in 1.0"). The sealed copy of the token isn't read into 2.0.
+  - A link for a site is for its 2.0 location.
+  - The QR code of a single active assignment becomes a kiosk link named "<assignment> (assignment QR)". It opens the employee's whole list of open training, not just that course.
+  - These are copied turned off, with a note: a link that is off in 1.0, one for a single department (2.0's are for a location or everyone), one whose site has no 2.0 location, and every shared link when 1.0's training kiosk is turned off.
+  - A link with no QR code isn't copied. One whose code is replaced or turned off in 1.0 after the copy is noted.
 
 **Equipment.** 1.0's equipment (`industrial_equipment`) becomes 2.0 assets. 1.0 kept a thin row and the rest in its payload, under the keys its Firebase import used; the copy reads both as 1.0's equipment screen does.
 - **Number:** 1.0's tag (equipment number or asset tag) is the asset number, unless 2.0 already uses it; then it gets 2.0's next `AST-` number, with the tag as its barcode and a note. Equipment with no tag gets the next number. 2.0's numbering carries on after copied `AST-000123`-style numbers.
