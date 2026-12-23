@@ -95,10 +95,8 @@ jobs:
       - run: pnpm --filter forge-industrial-safety-2.0-web type-check
       - run: pnpm --filter forge-industrial-safety-2.0-web build
 
+  # Starts with the other jobs, not after them: it is the longest, so waiting only made every pull request slower.
   browser-smoke:
-    needs:
-      - database
-      - web
     runs-on: ubuntu-latest
     timeout-minutes: 75
     steps:

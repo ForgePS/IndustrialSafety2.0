@@ -36,7 +36,7 @@ const crypto = require('crypto')
 const { execFileSync } = require('child_process')
 
 const sourceDb = require('./dev-source-db.cjs')
-const { layoutNamed, toLayout, parseUrl, runPsql } = require('../aurora/connection.cjs')
+const { layoutNamed, toLayout, parseUrl, pgOptions, runPsql } = require('../aurora/connection.cjs')
 const { openDockerPsql } = require('./dockerPsqlSession.cjs')
 
 const CONTAINER = process.env.FORGE_DB_CONTAINER || 'supabase_db_forge-industrial-safety-2-0'
@@ -288,13 +288,13 @@ const asSuperuser = (sql, database) => {
 }
 // Local runs read 1.0 from the Supabase container's forge1x_source; URL runs from FORGE_1X_DATABASE_URL.
 const SOURCE_ARGS = URLS ? [] : ['--source-db', sourceDb.DATABASE]
-// Local reads share one psql session: a `docker exec` for each of these hundreds of checks takes minutes.
-let localRead = null
+// Reads through a container share one psql session: a `docker exec` for each of these hundreds of checks takes minutes.
+let sharedRead = null
 const read = sql => {
-  if (URLS || !/^\s*(select|with)\b/i.test(sql)) return target(sql)
-  localRead = localRead || openDockerPsql({ container: CONTAINER })
+  if ((URLS && !process.env.FORGE_PSQL_DOCKER) || !/^\s*(select|with)\b/i.test(sql)) return target(sql)
+  sharedRead = sharedRead || openDockerPsql(URLS ? { container: process.env.FORGE_PSQL_DOCKER, connection: URLS.target, pgOptions: pgOptions(ON_TARGET) } : { container: CONTAINER })
 
-  return localRead(sql).trim()
+  return sharedRead(URLS ? toLayout(sql, LAYOUT) : sql).trim()
 }
 const rows = sql => {
   const output = read(sql)
