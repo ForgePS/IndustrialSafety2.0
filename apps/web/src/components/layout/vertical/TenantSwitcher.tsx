@@ -34,16 +34,16 @@ const TenantSwitcher = ({
 
   if (organizations.length === 1) {
     return (
-      <div className='border-input text-textSecondary flex items-center gap-2 text-sm max-md:order-last max-md:min-w-0 max-md:grow max-md:basis-[calc(100%-9rem)] md:rounded-md md:border md:px-3 md:py-2'>
-        <TbBuilding className='max-md:shrink-0' />
-        <span className='truncate md:max-w-52'>{organizations[0].name}</span>
+      <div className='border-input text-textSecondary flex items-center gap-2 text-sm max-lg:order-last min-w-0 max-lg:grow max-lg:basis-[calc(100%-9rem)] md:max-lg:basis-[calc(100%-19rem)] lg:rounded-md lg:border lg:px-3 lg:py-2'>
+        <TbBuilding className='shrink-0' />
+        <span className='truncate lg:max-w-52'>{organizations[0].name}</span>
       </div>
     )
   }
 
   return (
-    <div className='flex items-center gap-2 max-md:order-last max-md:min-w-0 max-md:grow max-md:basis-[calc(100%-9rem)]'>
-      <TbBuilding className='text-textSecondary max-md:hidden' />
+    <div className='flex items-center gap-2 max-lg:order-last min-w-0 max-lg:grow max-lg:basis-[calc(100%-9rem)] md:max-lg:basis-[calc(100%-19rem)]'>
+      <TbBuilding className='text-textSecondary shrink-0 max-lg:hidden' />
       <select
         value={activeOrganizationId || organizations[0].id}
         disabled={!ready || pending}
@@ -62,7 +62,7 @@ const TenantSwitcher = ({
             router.refresh()
           })
         }}
-        className={cn('border-input bg-card text-textSecondary h-[38px] rounded-md border px-3 max-md:h-10 max-md:w-full max-md:min-w-0 max-md:truncate max-md:px-2 max-md:text-base md:max-w-64', { 'opacity-100': !ready })}
+        className={cn('border-input bg-card text-textSecondary h-[38px] rounded-md border px-3 max-lg:h-10 min-w-0 truncate max-lg:w-full max-lg:px-2 max-lg:text-base lg:max-w-64', { 'opacity-100': !ready })}
         aria-label='Active company'
       >
         {organizations.map(organization => (
