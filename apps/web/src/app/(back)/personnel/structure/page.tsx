@@ -25,7 +25,7 @@ const PersonnelStructurePage = async () => {
   ] = await Promise.all([
     supabase.from('forge_departments').select('*').eq('organization_id', organizationId).order('is_active', { ascending: false }).order('name'),
     supabase.from('forge_positions').select('*').eq('organization_id', organizationId).order('is_active', { ascending: false }).order('name'),
-    supabase.from('locations').select('id, name, code').eq('organization_id', organizationId).eq('is_active', true).order('name'),
+    supabase.from('locations').select('id, name, code, is_active').eq('organization_id', organizationId).order('name'),
     supabase.from('divisions').select('id, name, code, is_active').eq('organization_id', organizationId).order('is_active', { ascending: false }).order('name'),
     selectAll<any>(supabase
       .from('forge_personnel')
@@ -95,7 +95,7 @@ const PersonnelStructurePage = async () => {
       <StructureManager
         departments={departmentRows}
         positions={positionRows}
-        locations={(locations || []).map((item: any) => ({ id: item.id, label: label(item) }))}
+        locations={(locations || []).map((item: any) => ({ id: item.id, label: label(item), isActive: item.is_active }))}
         divisions={divisionRows}
         people={(people || []).map((item: any) => ({ id: item.id, label: personnelDisplayName(item) }))}
       />
