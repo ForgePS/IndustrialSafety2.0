@@ -377,3 +377,26 @@ test('emergency contacts merge by name, then by place, and keep the rest', () =>
 test('a division is matched by location and its own text', () => {
   assert.equal(rules.rowValueKey('division', { location: 'STUTTGART', division: 'Parboil ' }), 'stuttgart|parboil')
 })
+
+test('names written in capitals are saved in normal case; any other name is kept as written', () => {
+  const cases = { SMITH: 'Smith', "MARY-ANN O'NEAL": "Mary-Ann O'Neal", MCDONALD: 'McDonald', 'DE LA CRUZ': 'De La Cruz', JR: 'Jr', III: 'III', 'J.': 'J.', TJ: 'TJ', JD: 'JD', TY: 'Ty', 'JOSÉ': 'José', "DAVID'S": "David's", DeWitt: 'DeWitt', 'van Dyk': 'van Dyk', '': '' }
+
+  for (const [from, to] of Object.entries(cases)) assert.equal(rules.nameCase(from), to, from)
+
+  const headers = ['First name', 'Middle name', 'Last name', 'Suffix', 'Emergency contact name', 'Emergency contact phone', 'Home address']
+  const { mapping } = rules.mapImportHeaders('personnel', headers)
+  const row = cells => rules.mapImportRow('personnel', headers, cells, mapping, 2).mapped
+  const capitals = row(['JO', 'B', 'MCGEE', 'JR', 'AL LEE', '1', '9 OAK ST'])
+
+  assert.deepEqual([capitals.first_name, capitals.middle_name, capitals.last_name, capitals.suffix, capitals.emergency_1_name], ['Jo', 'B', 'McGee', 'Jr', 'Al Lee'])
+  assert.equal(capitals.address_line1, '9 OAK ST', 'only names are rewritten')
+  assert.equal(row(['LEE', '', 'Smith', '', '', '', '']).first_name, 'LEE', 'a file that uses normal case is kept as written')
+})
+
+test('an update keeps a name or address that differs only in capitals', () => {
+  const person = { first_name: 'Ann', last_name: 'DeWitt', city: 'Stuttgart' }
+
+  assert.deepEqual(rules.updatePatch(person, { first_name: 'Ann', last_name: 'Dewitt', city: 'STUTTGART' }, rules.PERSON_KEEP_CASE), {})
+  assert.deepEqual(rules.updatePatch(person, { last_name: 'Jones' }, rules.PERSON_KEEP_CASE), { last_name: 'Jones' })
+  assert.deepEqual(rules.updatePatch({ name: 'mill' }, { name: 'Mill' }), { name: 'Mill' }, 'other records still take new capitals')
+})

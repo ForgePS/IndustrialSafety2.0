@@ -7,7 +7,7 @@ import type { EffectivePermission } from '@/lib/forgeEffectiveAccess'
 import { getEffectiveTenantAccess } from '@/lib/forgeEffectiveAccess'
 import { fetchAllRows, inChunks } from '@/lib/forgeFetchAll'
 import type { AdapterContext, ImportOptions, StagedRow, ValueSurvey } from '@/lib/forgeImportAdapters'
-import { IMPORT_ADAPTERS, personalDataProblem, surveyImportValues, targetTable } from '@/lib/forgeImportAdapters'
+import { IMPORT_ADAPTERS, personalDataProblem, personnelChanges, surveyImportValues, targetTable } from '@/lib/forgeImportAdapters'
 import { importRights, runProblem } from '@/lib/forgeImportAccess'
 import type { DuplicateMode, ImportSettings, ImportStatus, ImportType } from '@/lib/forgeImportRules'
 import { cleanValueMaps, DEFAULT_IMPORT_SETTINGS, DEFAULT_LOCATION_TYPES, IMPORT_TYPE_PERMISSION, IMPORT_TYPES, inFileDuplicates, mapImportRow, mappingProblems, parseCsv, plannedOperation, uniqueHeaders } from '@/lib/forgeImportRules'
@@ -665,6 +665,17 @@ export const importFilePreview = async (
     return { sample, survey: await surveyImportValues(contextFor(who, job, headers, options), job.import_type, mapped) }
   } catch {
     return { sample, survey: [] }
+  }
+}
+
+/** Old and new values of the people a checked personnel import would update, or null when they can't be read. */
+export const importPersonnelChanges = async (who: Who, job: ImportJob, rows: StagedRow[], showPrivate: boolean) => {
+  try {
+    return await personnelChanges(contextFor(who, job, job.headers, job.options as ImportOptions), rows, showPrivate)
+  } catch (error) {
+    console.error('Unable to load the import changes', job.id, error instanceof Error ? error.message : error)
+
+    return null
   }
 }
 

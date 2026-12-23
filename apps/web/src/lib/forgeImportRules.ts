@@ -596,6 +596,24 @@ export const parseListCell = (value: string): string[] => {
     .filter(Boolean)
 }
 
+const allCapitals = (value: unknown) => typeof value === 'string' && /\p{L}/u.test(value) && value === value.toUpperCase()
+
+const nameWord = (word: string) => {
+  if (/^(ii|iii|iv)$/i.test(word)) return word.toUpperCase()
+
+  // Initials used as a name: "JD", "TJ", "AJ" (no vowel, or ending in J).
+  if (/^[a-z]{2}$/i.test(word) && (!/[aeiouy]/i.test(word) || /j$/i.test(word)) && !/^(jr|sr)$/i.test(word)) return word.toUpperCase()
+
+  return word
+    .toLowerCase()
+    .replace(/(^|[^\p{L}'’])(\p{L})/gu, (_, before, letter) => before + letter.toUpperCase())
+    .replace(/^(o|d)(['’])(\p{L})/iu, (_, first, mark, letter) => first.toUpperCase() + mark + letter.toUpperCase())
+    .replace(/(^|-)Mc(\p{L})/gu, (_, before, letter) => `${before}Mc${letter.toUpperCase()}`)
+}
+
+/** A name written in capitals, in normal case: "MARY-ANN O'NEAL" → "Mary-Ann O'Neal". Any other name is kept as written. */
+export const nameCase = (value: string) => (allCapitals(value) ? value.split(' ').map(nameWord).join(' ') : value)
+
 export type MappedImportRow = {
   rowNumber: number
   raw: Record<string, string>
@@ -696,6 +714,13 @@ export const mapImportRow = (type: ImportType, headers: string[], cells: string[
   if (type === 'supply_items' || type === 'supply_stock') problems.push(...supplyRowProblems(type, mapped))
 
   if (type === 'personnel') {
+    // HR exports write names in capitals. Only when the whole name is: "JD Smith" keeps its initials.
+    if (allCapitals(mapped.first_name) && allCapitals(mapped.last_name)) {
+      for (const key of ['first_name', 'middle_name', 'last_name', 'suffix', ...EMERGENCY_SLOTS.map(slot => `emergency_${slot}_name`)]) {
+        if (typeof mapped[key] === 'string') mapped[key] = nameCase(mapped[key] as string)
+      }
+    }
+
     if (mapped.date_of_birth && (String(mapped.date_of_birth) < '1900-01-01' || String(mapped.date_of_birth) > new Date().toISOString().slice(0, 10))) {
       problems.push('Date of birth must be between 1900-01-01 and today.')
     }
@@ -817,6 +842,9 @@ export const SENSITIVE_IMPORT_KEYS = ['date_of_birth', 'sex', 'address_line1', '
 
 export const EMERGENCY_SLOTS = [1, 2] as const
 
+/** A person's fields that an update leaves alone when only the capitals differ. */
+export const PERSON_KEEP_CASE = ['first_name', 'middle_name', 'last_name', 'suffix', 'address_line1', 'address_line2', 'city', 'state_region'] as const
+
 export const MAX_EMERGENCY_CONTACTS = 5
 
 /** The relationship codes the HR export writes for emergency contacts, in words (F and OR as HR uses them, not Oracle's list). */
@@ -908,7 +936,7 @@ export const plannedOperation = (matched: boolean, mode: DuplicateMode, type: Im
 }
 
 /** Only the fields the row actually gives are written on update; empty cells never clear a value. */
-export const updatePatch = (existing: Record<string, unknown>, incoming: Record<string, unknown>) => {
+export const updatePatch = (existing: Record<string, unknown>, incoming: Record<string, unknown>, keepCase: readonly string[] = []) => {
   const patch: Record<string, unknown> = {}
 
   for (const [key, value] of Object.entries(incoming)) {
@@ -917,6 +945,9 @@ export const updatePatch = (existing: Record<string, unknown>, incoming: Record<
 
     // "1002" in the file is the same number as "EMP-1002" on file: keep the number as written there.
     if (key === 'employee_number' && employeeNumberKey(String(value)) === employeeNumberKey(existing[key] == null ? null : String(existing[key]))) continue
+
+    // The same text in other capitals is no change ("SMITH" never replaces "Smith").
+    if (keepCase.includes(key) && norm(existing[key]) === norm(value)) continue
     if (JSON.stringify(existing[key] ?? null) !== JSON.stringify(value)) patch[key] = value
   }
 

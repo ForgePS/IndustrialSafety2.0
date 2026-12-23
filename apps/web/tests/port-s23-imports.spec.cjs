@@ -330,6 +330,53 @@ test('people without an email get the shared address, which never matches or rep
   expect(await emails()).toMatchObject({ Uma: `uma.${RUN}@example.com`, Vic: SHARED, Wes: OWN, Xan: SHARED })
 })
 
+test('names in capitals keep their normal case, and the preview shows old and new values', async ({ page }) => {
+  const numbers = ['C1', 'C2', 'C3'].map(item => `PWS23-${RUN}-${item}`)
+  const people = async () => rest(`forge_personnel?organization_id=eq.${ORG}&employee_number=in.(${numbers.join(',')})&select=id,first_name,last_name,phone&order=employee_number`)
+
+  try {
+    await rest('forge_personnel', {
+      method: 'POST',
+      body: [
+        { organization_id: ORG, first_name: 'Ann', last_name: 'DeWitt', email: `ann.${RUN}@example.com`, employee_number: numbers[0], location_id: LOCATION, employment_status: 'active' },
+        { organization_id: ORG, first_name: 'Bea', last_name: 'Stone', email: `bea.${RUN}@example.com`, employee_number: numbers[1], location_id: LOCATION, employment_status: 'active' }
+      ]
+    })
+    const [ann] = await people()
+
+    await rest('forge_personnel_sensitive', { method: 'POST', body: { personnel_id: ann.id, organization_id: ORG, city: 'Stuttgart', country_code: 'US' } })
+    await login(page)
+    await upload(page, 'personnel', `${TAG}-caps-${RUN}.csv`, [
+      ['Employee number', 'First name', 'Last name', 'Phone', 'City', 'Emergency contact name', 'Emergency contact phone'],
+      [numbers[0], 'ANN', 'DEWITT', '555-0101', 'STUTTGART', 'AL LEE', '555-0109'],
+      [numbers[1], 'BEA', 'MCGEE', '', '', '', ''],
+      [numbers[2], 'CAL', "O'NEAL", '', '', '', '']
+    ])
+    await page.locator('input[name="duplicate_mode"][value="update"]').check()
+    await checkFile(page)
+    const changes = line => page.locator(`[data-import-line="${line}"] [data-row-change]`)
+
+    await expect(changes(2)).toHaveText(['Phone: (blank) → 555-0101', 'Emergency contacts: (blank) → Al Lee 555-0109'])
+    await expect(changes(3)).toHaveText(['Last name: Stone → McGee'])
+    await page.locator('[data-row-filter="names"]').click()
+    await expect(page.locator('[data-import-line="2"]')).toHaveCount(0, { timeout: 120000 })
+    await expect(page.locator('[data-import-line]')).toHaveCount(1)
+    await page.locator('[data-import-run]').click()
+    await expect(page.locator('[data-import-status="completed"]')).toBeVisible({ timeout: 300000 })
+    expect((await people()).map(item => [item.first_name, item.last_name, item.phone])).toEqual([['Ann', 'DeWitt', '555-0101'], ['Bea', 'McGee', null], ['Cal', "O'Neal", null]])
+    expect((await rest(`forge_personnel_sensitive?personnel_id=eq.${ann.id}&select=city`))[0].city).toBe('Stuttgart')
+  } finally {
+    const mine = `select id from public.forge_personnel where organization_id = '${ORG}' and employee_number in (${numbers.map(item => `'${item}'`).join(',')})`
+
+    psql(`begin; set local session_replication_role = replica;
+      delete from public.forge_personnel_sensitive where personnel_id in (${mine});
+      delete from public.forge_personnel_emergency_contacts where personnel_id in (${mine});
+      delete from public.forge_personnel_employment_events where personnel_id in (${mine});
+      delete from public.forge_personnel where id in (${mine});
+      commit;`)
+  }
+})
+
 test('a chemicals CSV with Forge 1.0 columns lands in the catalog restricted to the listed location', async ({ page }) => {
   await login(page)
   await upload(page, 'chemicals', `${TAG}-chemicals-${RUN}.csv`, [

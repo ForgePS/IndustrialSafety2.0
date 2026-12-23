@@ -30,6 +30,7 @@ import {
 import {
   activeLocations,
   importFilePreview,
+  importPersonnelChanges,
   loadImportJob,
   loadImportJournal,
   loadImportProfile,
@@ -45,8 +46,8 @@ import { requireTenantPermission } from '@/lib/forgeTenantAuth'
 export const metadata: Metadata = { title: 'Import' }
 
 const STARTED = ['running', 'completed', 'completed_with_errors', 'failed', 'rolling_back', 'rolled_back', 'partially_rolled_back']
-const ROW_FILTERS = ['all', 'invalid', 'warnings', 'duplicates', 'create', 'update', 'skip', 'created', 'updated', 'skipped', 'failed', 'rolled_back', 'rollback_refused']
-const FILTER_LABELS: Record<string, string> = { all: 'All', warnings: 'With warnings', duplicates: 'Matches a record', create: 'To create', update: 'To update', skip: 'To skip', ...ROW_STATUS_LABELS }
+const ROW_FILTERS = ['all', 'invalid', 'warnings', 'names', 'duplicates', 'create', 'update', 'skip', 'created', 'updated', 'skipped', 'failed', 'rolled_back', 'rollback_refused']
+const FILTER_LABELS: Record<string, string> = { all: 'All', warnings: 'With warnings', names: 'Name changes', duplicates: 'Matches a record', create: 'To create', update: 'To update', skip: 'To skip', ...ROW_STATUS_LABELS }
 const MAX_SHOWN = 1000
 
 const Stat = ({ label, value, name, tone }: { label: string; value: number; name: string; tone?: string }) => (
@@ -109,8 +110,13 @@ const ImportJobPage = async ({ params, searchParams }: { params: Promise<{ id: s
   const hidden = maySeePersonalData(context.access) ? new Set<string>() : personalHeaders(type, job.headers, initialMapping)
   const sample = Object.fromEntries(Object.entries(firstValues).map(([header, value]) => [header, value && hidden.has(header) ? 'Hidden' : value]))
 
+  // Before the run: what each update would change. Only for someone who may open anyone's record, private details only if they may see them.
+  const showChanges = checked && !started && type === 'personnel' && job.to_update > 0 && companyWideGrant(context.access, 'personnel.view')
+  const changes = showChanges ? await importPersonnelChanges({ organizationId, userId, access: context.access }, job, rows, maySeePersonalData(context.access)) : null
+
   const shown = rows.filter(row => {
     if (filter === 'all') return true
+    if (filter === 'names') return Boolean(changes?.get(row.id)?.some(change => ['first_name', 'last_name'].includes(change.key)))
     if (filter === 'warnings') return row.warnings.length > 0
     if (filter === 'duplicates') return Boolean(row.duplicate_of || row.duplicate_reason)
     if (['create', 'update', 'skip'].includes(filter)) return row.status !== 'invalid' && row.operation === filter
@@ -263,7 +269,7 @@ const ImportJobPage = async ({ params, searchParams }: { params: Promise<{ id: s
               )}
             </div>
             <div className='flex flex-wrap items-center gap-2 text-sm' data-row-filters>
-              {ROW_FILTERS.map(item => (
+              {ROW_FILTERS.filter(item => item !== 'names' || changes).map(item => (
                 <Link
                   key={item}
                   href={`/imports/${job.id}${item === 'all' ? '' : `?rows=${item}`}`}
@@ -285,6 +291,7 @@ const ImportJobPage = async ({ params, searchParams }: { params: Promise<{ id: s
                 </Button>
               ) : null}
             </div>
+            {showChanges && !changes ? <p className='text-warning text-sm'>The old and new values couldn&apos;t be loaded. Reload the page to try again.</p> : null}
             {shown.length ? (
               <div className='overflow-x-auto'>
                 <table className='w-full border-collapse text-sm' data-import-rows>
@@ -294,6 +301,7 @@ const ImportJobPage = async ({ params, searchParams }: { params: Promise<{ id: s
                       <th className='px-3 py-2 font-semibold'>Record</th>
                       <th className='px-3 py-2 font-semibold'>{started ? 'Outcome' : 'Plan'}</th>
                       <th className='px-3 py-2 font-semibold'>Matches</th>
+                      {changes ? <th className='px-3 py-2 font-semibold'>Changes</th> : null}
                       <th className='px-3 py-2 font-semibold'>Notes</th>
                     </tr>
                   </thead>
@@ -306,6 +314,16 @@ const ImportJobPage = async ({ params, searchParams }: { params: Promise<{ id: s
                           {started || row.status === 'invalid' ? <RowStatusBadge status={row.status} /> : <span data-plan={row.operation}>{OPERATION_LABELS[row.operation]}</span>}
                         </td>
                         <td className='text-textSecondary px-3 py-2 text-xs'>{row.duplicate_reason || ''}</td>
+                        {changes ? (
+                          <td className='px-3 py-2 text-xs' data-row-changes>
+                            {changes.get(row.id)?.map(change => (
+                              <p key={change.key} data-row-change={change.key}>
+                                <span className='text-textSecondary'>{change.label}:</span> {change.from || '(blank)'} → {change.to}
+                              </p>
+                            ))}
+                            {changes.get(row.id)?.length === 0 ? <p className='text-textSecondary'>{maySeePersonalData(context.access) ? 'Nothing to change' : 'Nothing to change that you can see'}</p> : null}
+                          </td>
+                        ) : null}
                         <td className='px-3 py-2 text-xs'>
                           {row.problems.map(problem => (
                             <p key={problem} className='text-error' data-row-problem>
