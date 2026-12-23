@@ -26,7 +26,18 @@ const failures = []
 
 const ALLOWED_EXTENSIONS = new Set(['pgcrypto', 'vector', 'btree_gist'])
 
+// These look tables or functions up by the schema name 'public', which matches nothing on Aurora. They are applied, so
+// they stay as they are: 20270307100000 repeats the step the two messaging ones missed.
+const SCHEMA_LOOKUP_KNOWN = new Set(['20261130120000', '20261203110000', '20261205100000', '20261205110000', '20261217100000'])
+
 const SQL_RULES = [
+  {
+    id: 'schema-lookup',
+    test: (code, statement, version) =>
+      !SCHEMA_LOOKUP_KNOWN.has(version) &&
+      /'public'\s*::\s*regnamespace|'public\.'\s*\|\||\b(nspname|schemaname|table_schema|routine_schema)\s*(=|in\b)\s*\(?\s*'public'/i.test(statement.replace(/--[^\n]*/g, '')),
+    message: "looks something up by the schema name 'public', which finds nothing on Aurora. Take the schema from a known table: (select relnamespace from pg_class where oid = 'public.forge_personnel'::regclass)"
+  },
   {
     id: 'auth-read',
     test: code => /\b(from|join|update|into|delete\s+from)\s+auth\s*\.\s*\w+/i.test(code),
@@ -103,7 +114,7 @@ for (const file of migrationFiles) {
     const code = codeOnly(statement)
 
     for (const rule of SQL_RULES) {
-      if (rule.test(code)) {
+      if (rule.test(code, statement, version)) {
         const line = source.slice(0, source.indexOf(statement.trim())).split('\n').length
 
         failures.push(`${file}:${line} [${rule.id}] statement ${index + 1} ${rule.message}`)
