@@ -19,7 +19,7 @@
  *   --out <dir>         Where reports, SQL and the draft mapping go. Default: .legacy-migration/ (git-ignored)
  *                       Both may be s3://bucket/prefix/ locations (an ECS task's own disk doesn't outlive it).
  *   --operator <name>   Who is running it, recorded on each run (apply, verify, switch).
- *   --module <name>     For switch: structure, users, personnel, incidents, osha, corrective_actions, forms, supplies, training, equipment, loto, scan, discipline, sanitation, printing, calendar, workers_comp, inspections, observations, jsas, fleet or dot.
+ *   --module <name>     For switch: structure, users, personnel, incidents, osha, corrective_actions, forms, supplies, training, equipment, loto, scan, discipline, sanitation, printing, calendar, workers_comp, inspections, observations, jsas, fleet, dot, documents or emergency_alerts.
  *   --accept-changed yes  For verify: accept records changed in 1.0 since they were copied (after bringing the changes across).
  *   --source-db <name>  Local only: the 1.0 database inside the local Supabase container (e.g. forge1x_source).
  *   --evidence-store <location>  Where apply uploads photos 1.0 kept inside records (FORGE_2X_EVIDENCE_STORE; on Aurora
@@ -55,7 +55,7 @@ const formSchema = require('../../apps/web/src/lib/forgeFormRules.ts')
 // 2.0's own count of days away and restricted, to compare with the days 1.0 had typed in.
 const wcRules = require('../../apps/web/src/lib/forgeWorkersCompRules.ts')
 
-const MODULES = ['structure', 'users', 'personnel', 'incidents', 'osha', 'corrective_actions', 'forms', 'supplies', 'training', 'equipment', 'loto', 'scan', 'discipline', 'sanitation', 'printing', 'calendar', 'workers_comp', 'inspections', 'observations', 'jsas', 'fleet', 'dot', 'documents']
+const MODULES = ['structure', 'users', 'personnel', 'incidents', 'osha', 'corrective_actions', 'forms', 'supplies', 'training', 'equipment', 'loto', 'scan', 'discipline', 'sanitation', 'printing', 'calendar', 'workers_comp', 'inspections', 'observations', 'jsas', 'fleet', 'dot', 'documents', 'emergency_alerts']
 
 /**
  * Counted apart in reports. Files belong to the incidents module when it's switched, photos (kept inside 1.0's
@@ -223,6 +223,8 @@ const loadSource = (db, tenantId) => {
 
   // Document Control (port slice 40), and the documents 1.0 linked to equipment.
   const controlled = loadDocumentSource(db, t)
+  // Emergency alerts (port slice 41), when this 1.0 has them.
+  const emergency = loadAlertSource(db, t)
 
   // Stored files records point at: incident attachments, training certificates, and photos kept as a document or a
   // storage key inside corrective actions, form answers and supply inspections (looked up for their size and state).
@@ -276,6 +278,7 @@ const loadSource = (db, tenantId) => {
     formSubmissions,
     ...training,
     ...controlled,
+    ...emergency,
     trainingKioskOn: map.unwrapPayload(kioskSetting?.value_json).portalEnabled !== false,
     ...supplies,
     // Equipment, when this 1.0 has it.
@@ -507,6 +510,32 @@ const loadDocumentSource = (db, t) => {
     // What a document distributed to a role was for.
     documentRoles: present.size ? db.rows(`select id, code from roles where tenant_id = ${t} or tenant_id is null`) : []
   }
+}
+
+/** Emergency alerts (port slice 41). Of the deliveries, only texts say anything the alert doesn't. */
+const ALERT_SOURCE = {
+  alerts: 'industrial_emergency_alerts',
+  alertVersions: 'industrial_emergency_alert_versions',
+  alertChannels: 'industrial_emergency_alert_channels',
+  alertRecipients: 'industrial_emergency_alert_recipients',
+  alertAcknowledgments: 'industrial_emergency_alert_acknowledgments',
+  alertTexts: 'industrial_emergency_alert_deliveries',
+  alertTemplates: 'industrial_emergency_alert_templates',
+  alertGroups: 'industrial_emergency_alert_groups',
+  alertGroupMembers: 'industrial_emergency_alert_group_members',
+  alertFeeds: 'industrial_emergency_alert_cap_feeds',
+  alertSettings: 'industrial_emergency_alert_settings'
+}
+
+const loadAlertSource = (db, t) => {
+  const present = new Set(db.rows(`select t from unnest(array[${Object.values(ALERT_SOURCE).map(lit).join(', ')}]) t where to_regclass('public.' || t) is not null`).map(row => row.t))
+
+  return Object.fromEntries(
+    Object.entries(ALERT_SOURCE).map(([key, table]) => [
+      key,
+      present.has(table) ? db.rows(`select to_jsonb(x) as row from ${table} x where tenant_id = ${t}${key === 'alertTexts' ? " and channel = 'SMS'" : ''} order by created_at, id`).map(item => item.row) : []
+    ])
+  )
 }
 
 /** Workers' comp (port slice 34): 1.0's carriers and cases, and what hangs off a case. */
@@ -786,6 +815,11 @@ const loadTarget = (db, organizationId) => {
     qrSequence: Number(db.rows(`select next_value from forge_qr_sequences where organization_id = ${o}`)[0]?.next_value || 1),
     qrCodes: db.rows(`select id, target_type, target_id from forge_qr_codes where organization_id = ${o} and id in (select target_id from forge_legacy_links where organization_id = ${o} and target_table = 'forge_qr_codes')`),
     assetLocations: db.rows(`select id, location_id from forge_assets where organization_id = ${o} and id in (select target_id from forge_legacy_links where organization_id = ${o} and target_table = 'forge_assets')`),
+    // Emergency alerts: names and numbers 2.0 uses, and whether it sends texts.
+    alertGroupNames: db.rows(`select name from forge_msg_groups where organization_id = ${o} and archived_at is null`).map(row => row.name),
+    alertTemplateNames: db.rows(`select name from forge_emergency_alert_templates where organization_id = ${o}`).map(row => row.name),
+    alertNumbers: db.rows(`select alert_number from forge_emergency_alerts where organization_id = ${o}`).map(row => row.alert_number),
+    textsOn: Boolean(db.rows(`select sms_enabled from forge_msg_settings where organization_id = ${o}`)[0]?.sms_enabled),
     // Document Control: its folders and numbers, and what is published and acknowledged of the documents copied before.
     documentFolders: db.rows(`select id, name from forge_document_folders where organization_id = ${o}`),
     documentNumbers: db.rows(`select document_number from forge_documents where organization_id = ${o}`).map(row => row.document_number),
@@ -933,6 +967,9 @@ const draftMapping = (source, target) => {
     // Active 1.0 QR codes 2.0 has no place for yet: "wait" (not copied, and scan can't be switched), "leave" (not
     // copied) or "location" (a scan-menu QR code on their site's location). Decide per company.
     scanUnplaced: 'wait',
+    // 1.0 has a web address that digital signs read alerts from, and 2.0 doesn't yet: "wait" (emergency_alerts can't be
+    // switched while one is on) or "leave" (the company knows its signs won't show alerts sent from 2.0).
+    alertSignFeeds: 'wait',
     // true lets employees who enter their number return equipment to service, as 1.0 did. 2.0's default is false.
     scanEmployeeReturnToService: false,
     // 1.0 equipment type (as written) → 2.0 asset type (forge1xMap ASSET_TYPES). Suggested from the name; a type not
@@ -6135,6 +6172,252 @@ const buildPlan = ({ source, target, mapping, runId, operator, today }) => {
     }
   }
 
+  // ---- emergency alerts (port slice 41): saved groups, templates, finished alerts with who they were for ------------
+  // Nothing is sent. An alert still active in 1.0 stays there until its all-clear, so 2.0 never raises one by copying it.
+  {
+    const count = counts.emergency_alerts
+    const note = (table, row, message, extra) => problem('emergency_alerts', table, row.id, message, extra)
+    const skip = (table, row, message, extra) => {
+      note(table, row, message, extra)
+      count.skipped += 1
+    }
+    const userValue = value => (value && userTarget.get(String(value)) ? raw(userTarget.get(String(value))) : null)
+    const userName = new Map(source.users.map(user => [String(user.id), map.text(user.name) || map.text(user.email)]))
+    const personName = new Map(source.personnel.map(row => [String(row.id), map.cleanName(row.display_name || [row.first_name, row.last_name].filter(Boolean).join(' '))]))
+    const group = (rows, key) => {
+      const lists = new Map()
+
+      for (const row of rows) {
+        const list = lists.get(String(row[key]))
+
+        if (list) list.push(row)
+        else lists.set(String(row[key]), [row])
+      }
+
+      return value => lists.get(String(value)) || []
+    }
+    /** A name 2.0 hasn't used: as it is, then with "(1.0)", then numbered. */
+    const freeName = (wanted, used) => {
+      let name = wanted.slice(0, 120).trim()
+
+      for (let number = 1; used.has(map.nameKey(name)); number += 1) name = `${wanted.slice(0, 108).trim()} (1.0${number > 1 ? ` ${number}` : ''})`
+      used.add(map.nameKey(name))
+
+      return name
+    }
+    const mapped = (ids, places) => ids.map(value => places.get(value)).filter(Boolean)
+
+    // Saved groups, which 2.0 shares between announcements and alerts.
+    const groupNames = new Set(target.alertGroupNames.map(map.nameKey))
+    const membersOf = group(source.alertGroupMembers, 'group_id')
+    const groupIds = new Map()
+
+    for (const row of source.alertGroups) {
+      count.source += 1
+      const done = existing('industrial_emergency_alert_groups', row.id, 'forge_msg_groups')
+
+      if (done) {
+        groupIds.set(String(row.id), done)
+        count.copied += 1
+        continue
+      }
+      const label = map.cleanName(row.name) || 'Group'
+      const plan = map.planAlertGroup(row, membersOf(row.id), source.personnel, source.departments, new Date())
+      const reach = { location_ids: mapped(plan.locationIds, siteLocation), department_ids: mapped(plan.departmentIds, sourceDepartment), personnel_ids: mapped(plan.personnelIds, personnelIds) }
+      const lost = plan.locationIds.length + plan.departmentIds.length + plan.personnelIds.length - reach.location_ids.length - reach.department_ids.length - reach.personnel_ids.length
+
+      if (plan.skip || !(reach.location_ids.length + reach.department_ids.length + reach.personnel_ids.length)) {
+        skip('industrial_emergency_alert_groups', row, `Alert group "${label}" not copied: ${plan.skip || "nothing in it is in 2.0"}.`)
+        continue
+      }
+      for (const message of plan.notes) note('industrial_emergency_alert_groups', row, `Alert group "${label}": ${message}.`)
+      if (lost) note('industrial_emergency_alert_groups', row, `Alert group "${label}": ${lost} of its people or places aren't in 2.0.`)
+      if (plan.archived) note('industrial_emergency_alert_groups', row, `Alert group "${label}" was off or had expired in 1.0; it is archived.`)
+      const id = crypto.randomUUID()
+      const name = plan.archived ? label.slice(0, 120).trim() : freeName(label, groupNames)
+
+      if (!plan.archived && name !== label) note('industrial_emergency_alert_groups', row, `Alert group "${label}" is named "${name}" in 2.0.`)
+      const array = ids => raw(`array[${ids.map(lit).join(', ')}]::uuid[]`)
+
+      // Groups are written only through Messaging's own functions, or with its switch on.
+      sql.push(
+        "select set_config('forge.msg_workflow', 'on', true);",
+        insert('public.forge_msg_groups', {
+          id,
+          organization_id: org,
+          name,
+          description: map.text(row.description).slice(0, 500).trim() || null,
+          location_ids: array([...new Set(reach.location_ids)]),
+          department_ids: array([...new Set(reach.department_ids)]),
+          personnel_ids: array([...new Set(reach.personnel_ids)]),
+          archived_at: plan.archived ? row.updated_at : null,
+          updated_by: userValue(row.created_by_user_id),
+          created_at: row.created_at
+        })
+      )
+      groupIds.set(String(row.id), id)
+      link('industrial_emergency_alert_groups', row, 'forge_msg_groups', id)
+      count.toCopy += 1
+    }
+
+    // Templates, and alerts written in 1.0 but never sent, which become templates that aren't offered.
+    const templateNames = new Set(target.alertTemplateNames.map(map.nameKey))
+    const template = (table, row, wanted, enabled, options) => {
+      const { notes, ...kind } = map.alertKind(row)
+      const { fits, ...words } = map.alertWords(row)
+      const id = crypto.randomUUID()
+      const name = freeName(wanted, templateNames)
+
+      if (name !== wanted) note(table, row, `Alert template "${wanted}" is named "${name}" in 2.0.`)
+      for (const message of notes) note(table, row, `Alert template "${name}": ${message}.`)
+      if (enabled && !fits) note(table, row, `Alert template "${name}" is longer than 2.0 sends (headline 120 characters, instructions 2,000), so it isn't offered: shorten it in Emergency Alerts, Templates, and turn it on.`)
+      sql.push(
+        insert('public.forge_emergency_alert_templates', { id, organization_id: org, name, ...kind, ...words, requires_response: row.requires_acknowledgment === true, enabled: enabled && fits, created_by: userValue(row.created_by_user_id), created_at: row.created_at, updated_at: row.updated_at })
+      )
+      link(table, row, 'forge_emergency_alert_templates', id, options)
+      count.toCopy += 1
+    }
+
+    for (const row of source.alertTemplates) {
+      count.source += 1
+      if (existing('industrial_emergency_alert_templates', row.id, 'forge_emergency_alert_templates')) count.copied += 1
+      else template('industrial_emergency_alert_templates', row, map.cleanName(row.name) || 'Template', row.enabled !== false)
+    }
+
+    const stepsOf = group(source.alertVersions, 'alert_id')
+    const recipientsOf = group(source.alertRecipients, 'alert_id')
+    const acknowledgmentOf = new Map(source.alertAcknowledgments.map(row => [String(row.recipient_id), row]))
+    const textOf = new Map(source.alertTexts.map(row => [String(row.recipient_id), row]))
+    const channelsOf = group(source.alertChannels, 'alert_id')
+    const usedNumbers = new Set(target.alertNumbers)
+
+    for (const row of source.alerts) {
+      count.source += 1
+      const label = map.text(row.alert_number) || row.id
+      const state = map.alertState(row)
+
+      if (existing('industrial_emergency_alerts', row.id, 'forge_emergency_alerts') || (state === 'unsent' && existing('industrial_emergency_alerts', row.id, 'forge_emergency_alert_templates'))) {
+        count.copied += 1
+        continue
+      }
+      if (state === 'active') {
+        skip('industrial_emergency_alerts', row, `Alert ${label} is still active in 1.0, so it isn't copied. Give the all-clear in 1.0, then apply again.`, { needs_decision: true })
+        continue
+      }
+      if (state === 'canceled') {
+        skip('industrial_emergency_alerts', row, `Alert ${label} not copied: it was canceled in 1.0 before it was sent.`)
+        continue
+      }
+      if (state === 'unsent') {
+        note('industrial_emergency_alerts', row, `Alert ${label} was written in 1.0 but never sent; it is a template that isn't offered.`)
+        // It can still be sent in 1.0, and is then copied as an alert too: that isn't a change to the template.
+        template('industrial_emergency_alerts', row, `Draft: ${map.alertWords(row).headline}`.slice(0, 120).trim(), false, { untimed: true })
+        continue
+      }
+
+      const { notes, ...kind } = map.alertKind(row)
+      const { fits: _fits, ...words } = map.alertWords(row)
+      const steps = [...stepsOf(row.id)].sort((a, b) => Number(a.version_number) - Number(b.version_number))
+      const allClear = steps.filter(step => map.alertStep(step).kind === 'all_clear').pop()
+      const audience = map.record(row.audience_json) || {}
+      const ids = key => (Array.isArray(audience[key]) ? audience[key].map(String) : [])
+      const chosen = { locationIds: mapped(ids('locationIds'), siteLocation), departmentIds: mapped(ids('departmentIds'), sourceDepartment), personnelIds: mapped(ids('personnelIds'), personnelIds), groupIds: mapped(ids('groupIds'), groupIds) }
+      const targeted = map.text(audience.scope).toUpperCase() === 'TARGETED' || ['locationIds', 'departmentIds', 'personnelIds', 'groupIds'].some(key => ids(key).length)
+      const recipients = recipientsOf(row.id)
+      const channel = name => channelsOf(row.id).find(item => map.text(item.channel).toUpperCase() === name && item.enabled !== false)
+      const [usedTexts, usedApp] = [Boolean(channel('SMS')), Boolean(channel('IN_APP'))]
+      const id = crypto.randomUUID()
+      const issued = row.issued_at || row.effective_at
+      let number = label.toUpperCase()
+
+      if (!/^EA-\d{8}-[0-9A-F]{6}([0-9A-F]{2})?$/.test(number) || usedNumbers.has(number)) {
+        number = `EA-${new Date(issued).toISOString().slice(0, 10).replaceAll('-', '')}-${String(row.id).replaceAll('-', '').slice(0, 8).toUpperCase()}`
+        while (usedNumbers.has(number)) number = `${number.slice(0, 12)}${crypto.randomBytes(4).toString('hex').toUpperCase()}`
+        note('industrial_emergency_alerts', row, `Alert ${label} is number ${number} in 2.0.`)
+      }
+      usedNumbers.add(number)
+      for (const message of notes) note('industrial_emergency_alerts', row, `Alert ${label}: ${message}.`)
+
+      sql.push(
+        insert('public.forge_emergency_alerts', {
+          id,
+          organization_id: org,
+          alert_number: number,
+          ...kind,
+          ...words,
+          is_drill: row.is_drill === true,
+          requires_response: row.requires_acknowledgment === true,
+          status: 'cleared',
+          audience: { scope: targeted ? 'targeted' : 'company', ...chosen },
+          location_ids: raw(`array[${[...new Set(chosen.locationIds)].map(lit).join(', ')}]::uuid[]`),
+          recipient_count: recipients.length,
+          sent_by: userValue(steps[0]?.created_by_user_id || row.created_by_user_id),
+          sent_at: issued,
+          cleared_by: userValue(allClear?.created_by_user_id),
+          cleared_at: row.cleared_at || row.closed_at || row.expires_at || row.updated_at,
+          updated_at: row.updated_at
+        })
+      )
+      // An alert with no steps kept in 1.0 still says what it said when it went out.
+      for (const step of steps.length ? steps : [{ change_type: 'ISSUE', ...row, created_at: issued }]) {
+        const stepId = crypto.randomUUID()
+
+        sql.push(insert('public.forge_emergency_alert_updates', { id: stepId, alert_id: id, organization_id: org, ...map.alertStep(step), created_by: userValue(step.created_by_user_id), created_at: step.created_at }))
+        if (steps.length) link('industrial_emergency_alert_versions', step, 'forge_emergency_alert_updates', stepId)
+      }
+
+      const people = recipients.map(person => {
+        const acknowledgment = acknowledgmentOf.get(String(person.id))
+        const text = map.alertText(usedTexts, person, textOf.get(String(person.id)) || null)
+
+        return {
+          organization_id: org,
+          alert_id: id,
+          personnel_id: personnelIds.get(person.personnel_id) || null,
+          user_id: userValue(person.user_id),
+          name: (personName.get(String(person.personnel_id)) || userName.get(String(person.user_id)) || 'Someone no longer in 1.0').slice(0, 300),
+          in_app: usedApp && Boolean(person.user_id),
+          ...text,
+          acknowledged_at: acknowledgment?.acknowledged_at || null,
+          acknowledgment_note: map.text(acknowledgment?.response_text) || null,
+          created_at: person.created_at
+        }
+      })
+
+      for (let start = 0; start < people.length; start += 500) {
+        const part = people.slice(start, start + 500)
+        const keys = Object.keys(part[0])
+
+        sql.push(`insert into public.forge_emergency_alert_legacy_people (${keys.join(', ')}) values ${part.map(item => `(${keys.map(key => lit(item[key])).join(', ')})`).join(',\n')};`)
+      }
+      // People who sign in to 2.0 keep seeing the alerts they were sent.
+      sql.push(
+        `insert into public.forge_emergency_alert_recipients (alert_id, organization_id, user_id, personnel_id, name, location_id, department_id, created_at)
+         select p.alert_id, p.organization_id, p.user_id, p.personnel_id, p.name, e.location_id, e.department_id, p.created_at
+         from public.forge_emergency_alert_legacy_people p left join public.forge_personnel e on e.id = p.personnel_id
+         where p.alert_id = ${lit(id)} and exists (select 1 from public.organization_memberships m where m.organization_id = p.organization_id and m.user_id = p.user_id and m.is_active)
+         on conflict do nothing;`
+      )
+      link('industrial_emergency_alerts', row, 'forge_emergency_alerts', id)
+      count.toCopy += 1
+    }
+
+    // What 1.0 does on its own that 2.0 won't until somebody acts.
+    const signs = source.alertFeeds.filter(row => row.enabled !== false)
+
+    if (source.alertSettings.some(row => row.sms_enabled) && !target.textsOn) {
+      note('industrial_emergency_alert_settings', source.alertSettings[0], '1.0 sends emergency alerts by text, and texts are off in 2.0: turn them on in Messaging, Settings, before the company sends alerts from 2.0.')
+    }
+    for (const row of signs) {
+      note(
+        'industrial_emergency_alert_cap_feeds',
+        row,
+        `Digital signs read 1.0's address for "${map.text(row.name)}", which won't show alerts sent from 2.0 (2.0 has no address for signs yet).`,
+        (mapping.alertSignFeeds || 'wait') === 'wait' ? { needs_decision: true } : {}
+      )
+    }
+  }
+
   // ---- scan: QR codes, their scan log, equipment status changes and issue reports --------------------------------
   // A 1.0 sticker keeps working in 2.0: the copy keeps the hash of its token (legacy_token_hash), and 2.0's scan page
   // sends a 1.0 token to the copied QR (forgeScanContext findQrTokenForLegacyToken).
@@ -8957,6 +9240,10 @@ const TARGET_TABLES = {
   forge_training_progress: ['public.forge_training_progress', 'assignment_id'],
   forge_training_portal_links: 'public.forge_training_portal_links',
   forge_fleet_dvirs: 'public.forge_fleet_dvirs',
+  forge_emergency_alerts: 'public.forge_emergency_alerts',
+  forge_emergency_alert_updates: 'public.forge_emergency_alert_updates',
+  forge_emergency_alert_templates: 'public.forge_emergency_alert_templates',
+  forge_msg_groups: 'public.forge_msg_groups',
   forge_document_folders: 'public.forge_document_folders',
   'forge_document_folders.merged': 'public.forge_document_folders',
   forge_documents: 'public.forge_documents',
@@ -8977,7 +9264,7 @@ const TARGET_TABLES = {
   )
 }
 
-const MODULE_OF = { ...Object.fromEntries(Object.values(DOCUMENT_SOURCE).map(table => [table, 'documents'])), industrial_sites: 'structure', industrial_departments: 'structure', industrial_positions: 'structure', users: 'users', industrial_personnel: 'personnel', industrial_incidents: 'incidents', industrial_osha_cases: 'osha', osha_form300a: 'osha', forge_documents: 'files', industrial_corrective_actions: 'corrective_actions', industrial_form_definitions: 'forms', industrial_form_submissions: 'forms', inline_photos: 'photos', training_course_name: 'training', training_employee_number: 'training_people', industrial_personnel_disciplinary_actions: 'discipline', ...Object.fromEntries(Object.values(SUPPLY_SOURCE).map(table => [table, 'supplies'])), ...Object.fromEntries(Object.values(TRAINING_SOURCE).map(table => [table, 'training'])), ...Object.fromEntries(Object.values(SCAN_SOURCE).map(table => [table, 'scan'])), qr_issue_reports: 'scan', industrial_equipment: 'equipment', industrial_equipment_document_links: 'equipment', ...Object.fromEntries([...Object.values(LOTO_SOURCE), ...LOTO_COUNTED, 'loto_equipment'].map(table => [table, 'loto'])), ...Object.fromEntries(Object.values(SANITATION_SOURCE).map(table => [table, 'sanitation'])), ...Object.fromEntries(Object.values(PRINT_SOURCE).map(table => [table, 'printing'])), ...Object.fromEntries(Object.values(CALENDAR_SOURCE).map(table => [table, 'calendar'])), ...Object.fromEntries(Object.values(WORKERS_COMP_SOURCE).map(table => [table, 'workers_comp'])), industrial_personnel_sms_consents: 'text_consents', industrial_personnel_sms_state: 'text_consents', industrial_inspections: 'inspections', platform_ehs_audit_templates: 'inspections', industrial_observations: 'observations', industrial_jsas: 'jsas', industrial_fleet_vehicles: 'fleet', industrial_fleet_mileage_history: 'fleet', industrial_fleet_engine_hours_history: 'fleet', industrial_fleet_assignment_history: 'fleet', industrial_fleet_maintenance: 'fleet', industrial_fleet_documents: 'fleet', industrial_fleet_drivers: 'fleet', industrial_dot_compliance_records: 'fleet', inline_driver_files: 'fleet' }
+const MODULE_OF = { ...Object.fromEntries(Object.values(ALERT_SOURCE).map(table => [table, 'emergency_alerts'])), ...Object.fromEntries(Object.values(DOCUMENT_SOURCE).map(table => [table, 'documents'])), industrial_sites: 'structure', industrial_departments: 'structure', industrial_positions: 'structure', users: 'users', industrial_personnel: 'personnel', industrial_incidents: 'incidents', industrial_osha_cases: 'osha', osha_form300a: 'osha', forge_documents: 'files', industrial_corrective_actions: 'corrective_actions', industrial_form_definitions: 'forms', industrial_form_submissions: 'forms', inline_photos: 'photos', training_course_name: 'training', training_employee_number: 'training_people', industrial_personnel_disciplinary_actions: 'discipline', ...Object.fromEntries(Object.values(SUPPLY_SOURCE).map(table => [table, 'supplies'])), ...Object.fromEntries(Object.values(TRAINING_SOURCE).map(table => [table, 'training'])), ...Object.fromEntries(Object.values(SCAN_SOURCE).map(table => [table, 'scan'])), qr_issue_reports: 'scan', industrial_equipment: 'equipment', industrial_equipment_document_links: 'equipment', ...Object.fromEntries([...Object.values(LOTO_SOURCE), ...LOTO_COUNTED, 'loto_equipment'].map(table => [table, 'loto'])), ...Object.fromEntries(Object.values(SANITATION_SOURCE).map(table => [table, 'sanitation'])), ...Object.fromEntries(Object.values(PRINT_SOURCE).map(table => [table, 'printing'])), ...Object.fromEntries(Object.values(CALENDAR_SOURCE).map(table => [table, 'calendar'])), ...Object.fromEntries(Object.values(WORKERS_COMP_SOURCE).map(table => [table, 'workers_comp'])), industrial_personnel_sms_consents: 'text_consents', industrial_personnel_sms_state: 'text_consents', industrial_inspections: 'inspections', platform_ehs_audit_templates: 'inspections', industrial_observations: 'observations', industrial_jsas: 'jsas', industrial_fleet_vehicles: 'fleet', industrial_fleet_mileage_history: 'fleet', industrial_fleet_engine_hours_history: 'fleet', industrial_fleet_assignment_history: 'fleet', industrial_fleet_maintenance: 'fleet', industrial_fleet_documents: 'fleet', industrial_fleet_drivers: 'fleet', industrial_dot_compliance_records: 'fleet', inline_driver_files: 'fleet' }
 
 /** The module a link counts in: its 1.0 table's, except 1.0's one DOT table, which two modules copy, and course content. */
 const moduleOfLink = (sourceTable, targetTable) =>
@@ -8991,11 +9278,13 @@ const moduleOfLink = (sourceTable, targetTable) =>
 
 /**
  * Things only the company can decide, which block switching a module until they're decided (problems marked
- * needs_decision): recordable OSHA cases with no location, active 1.0 QR codes 2.0 has no place for yet, and signed
+ * needs_decision): recordable OSHA cases with no location, alerts still active in 1.0 and the signs that show them, active
+ * 1.0 QR codes 2.0 has no place for yet, and signed
  * workers' comp forms whose PDF the company hasn't uploaded to 2.0.
  */
 const DECISIONS = {
   osha: n => `${n} recordable OSHA case(s) have no 2.0 location (set oshaUnplaced.recordable in the mapping file)`,
+  emergency_alerts: n => `${n} thing(s) to settle: alerts still active in 1.0 (give the all-clear there, then apply again), and digital signs that read 1.0's address (alertSignFeeds in the mapping file)`,
   scan: n => `${n} active 1.0 QR code(s) have no place in 2.0 yet (copy what they point at first, or set scanUnplaced in the mapping file)`,
   workers_comp: n => `${n} signed workers' comp form(s) wait for the company's form PDF (upload it in 2.0, then apply again)`
 }
@@ -9061,7 +9350,7 @@ const verify = async ({ source, targetDb, organizationId, plan, acceptChanged, e
 
   const current = new Map()
 
-  for (const [table, rows] of [...['documentFolders', 'controlledDocuments', 'documentVersions', 'companyDocuments', 'equipmentDocumentLinks'].map(key => [DOCUMENT_SOURCE[key], source[key]]), ...['trainingVersions', 'trainingSections', 'trainingQuestions', 'trainingMaterials', 'trainingFolders', 'trainingGroups'].map(key => [TRAINING_SOURCE[key], source[key]]), ['industrial_sites', source.sites], ['industrial_departments', source.departments], ['industrial_positions', source.positions], ['industrial_personnel', source.personnel], ['industrial_incidents', source.incidents], ['industrial_osha_cases', source.oshaCases], ['users', source.users], ['forge_documents', source.documents], ['industrial_corrective_actions', source.correctiveActions], ['industrial_form_definitions', source.formDefinitions], ['industrial_form_submissions', source.formSubmissions], ...Object.entries(SUPPLY_SOURCE).map(([key, table]) => [table, source[key]]), ...Object.entries(TRAINING_SOURCE).map(([key, table]) => [table, source[key]]), ...Object.entries(EQUIPMENT_SOURCE).map(([key, table]) => [table, source[key]]), [LOTO_SOURCE.lotoProcedures, source.lotoProcedures], ...Object.entries(SCAN_SOURCE).map(([key, table]) => [table, source[key]]), ...Object.entries(SANITATION_SOURCE).map(([key, table]) => [table, source[key]]), ['industrial_inspections', source.inspections], ['platform_ehs_audit_templates', source.ehsTemplates], ['industrial_observations', source.observations], ['industrial_jsas', source.jsas], ['industrial_fleet_vehicles', source.fleetVehicles], ['industrial_fleet_maintenance', source.fleetMaintenance], ['industrial_fleet_documents', source.fleetDocuments], ['industrial_fleet_drivers', source.fleetDrivers], ['industrial_dot_compliance_records', [...source.dvirs, ...source.dotRecords]], ...Object.entries(PRINT_SOURCE).map(([key, table]) => [table, source[key]]), ...Object.entries(CALENDAR_SOURCE).map(([key, table]) => [table, source[key]]), ...Object.entries(WORKERS_COMP_SOURCE).map(([key, table]) => [table, source[key]])]) {
+  for (const [table, rows] of [...['alerts', 'alertVersions', 'alertTemplates', 'alertGroups'].map(key => [ALERT_SOURCE[key], source[key]]), ...['documentFolders', 'controlledDocuments', 'documentVersions', 'companyDocuments', 'equipmentDocumentLinks'].map(key => [DOCUMENT_SOURCE[key], source[key]]), ...['trainingVersions', 'trainingSections', 'trainingQuestions', 'trainingMaterials', 'trainingFolders', 'trainingGroups'].map(key => [TRAINING_SOURCE[key], source[key]]), ['industrial_sites', source.sites], ['industrial_departments', source.departments], ['industrial_positions', source.positions], ['industrial_personnel', source.personnel], ['industrial_incidents', source.incidents], ['industrial_osha_cases', source.oshaCases], ['users', source.users], ['forge_documents', source.documents], ['industrial_corrective_actions', source.correctiveActions], ['industrial_form_definitions', source.formDefinitions], ['industrial_form_submissions', source.formSubmissions], ...Object.entries(SUPPLY_SOURCE).map(([key, table]) => [table, source[key]]), ...Object.entries(TRAINING_SOURCE).map(([key, table]) => [table, source[key]]), ...Object.entries(EQUIPMENT_SOURCE).map(([key, table]) => [table, source[key]]), [LOTO_SOURCE.lotoProcedures, source.lotoProcedures], ...Object.entries(SCAN_SOURCE).map(([key, table]) => [table, source[key]]), ...Object.entries(SANITATION_SOURCE).map(([key, table]) => [table, source[key]]), ['industrial_inspections', source.inspections], ['platform_ehs_audit_templates', source.ehsTemplates], ['industrial_observations', source.observations], ['industrial_jsas', source.jsas], ['industrial_fleet_vehicles', source.fleetVehicles], ['industrial_fleet_maintenance', source.fleetMaintenance], ['industrial_fleet_documents', source.fleetDocuments], ['industrial_fleet_drivers', source.fleetDrivers], ['industrial_dot_compliance_records', [...source.dvirs, ...source.dotRecords]], ...Object.entries(PRINT_SOURCE).map(([key, table]) => [table, source[key]]), ...Object.entries(CALENDAR_SOURCE).map(([key, table]) => [table, source[key]]), ...Object.entries(WORKERS_COMP_SOURCE).map(([key, table]) => [table, source[key]])]) {
     for (const row of rows) current.set(`${table}|${row.id}`, row.updated_at)
   }
 

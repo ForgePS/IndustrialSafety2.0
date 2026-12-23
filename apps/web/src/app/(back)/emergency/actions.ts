@@ -16,8 +16,9 @@ import {
   queueAlertNotices,
   rightFor
 } from '@/lib/forgeEmergency'
+import { alertAudience } from '@/lib/forgeEmergencyGroups'
 import { countTextable, textablePersonnel, textAlert } from '@/lib/forgeEmergencySms'
-import { alertNumber, audienceWithinScope, cleanAlertInput, cleanAlertMessage, cleanAudience, cleanPlanInput, cleanResponse, EXCLUSION_LABELS, isUuid, MAX_RECIPIENTS } from '@/lib/forgeEmergencyRules'
+import { alertNumber, cleanAlertInput, cleanAlertMessage, cleanPlanInput, cleanResponse, EXCLUSION_LABELS, isUuid, MAX_RECIPIENTS } from '@/lib/forgeEmergencyRules'
 import { getEffectiveTenantAccess } from '@/lib/forgeEffectiveAccess'
 import { selectInChunks } from '@/lib/forgeInChunks'
 import { tenantPermissionOrNull } from '@/lib/forgeLotoServer'
@@ -280,15 +281,11 @@ export const previewAudience = async (rawAudience: unknown, isDrill: boolean): P
 
   if (!right) return { error: isDrill ? "You don't have permission to send drill alerts." : "You don't have permission to send live alerts." }
 
-  const audience = cleanAudience(rawAudience)
+  const chosen = await alertAudience(who.organizationId, rawAudience, right.locations)
 
-  if ('error' in audience) return { error: audience.error }
+  if ('error' in chosen) return { error: chosen.error }
 
-  const outOfScope = audienceWithinScope(audience, right.locations)
-
-  if (outOfScope) return { error: outOfScope }
-
-  const resolved = await buildAudience(who.organizationId, audience)
+  const resolved = await buildAudience(who.organizationId, chosen.audience)
 
   return {
     recipients: resolved.recipients.length,
@@ -318,21 +315,20 @@ export const sendAlert = async (input: Record<string, unknown> & { audience: unk
   if (!right) return { error: clean.isDrill ? "You don't have permission to send drill alerts." : "You don't have permission to send live alerts." }
   if (input.confirmed !== true) return { error: 'Confirm before sending.' }
 
-  const audience = cleanAudience(input.audience)
+  const chosen = await alertAudience(who.organizationId, input.audience, right.locations)
 
-  if ('error' in audience) return { error: audience.error }
+  if ('error' in chosen) return { error: chosen.error }
 
-  const outOfScope = audienceWithinScope(audience, right.locations)
-
-  if (outOfScope) return { error: outOfScope }
-
+  const { picked, groupIds } = chosen
+  const audience = groupIds.length ? { ...chosen.audience, groupIds } : chosen.audience
   const supabase = db()
 
-  // Locations, departments and people must be this company's.
+  // Locations, departments and people picked by hand must be this company's. A saved group's were checked when it was
+  // saved, and somebody or somewhere deleted since only drops out of it: that must not stop an emergency alert.
   const checks: [string, string[]][] = [
-    ['locations', audience.locationIds],
-    ['forge_departments', audience.departmentIds],
-    ['forge_personnel', audience.personnelIds]
+    ['locations', picked.locationIds],
+    ['forge_departments', picked.departmentIds],
+    ['forge_personnel', picked.personnelIds]
   ]
 
   for (const [table, ids] of checks) {

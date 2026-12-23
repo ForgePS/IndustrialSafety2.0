@@ -24,6 +24,7 @@ const ComposeAlertForm = ({
   locations,
   departments,
   people,
+  groups,
   canSendLive,
   companyWideAllowed
 }: {
@@ -31,6 +32,9 @@ const ComposeAlertForm = ({
   locations: Option[]
   departments: Option[]
   people: Option[]
+
+  /** Messaging's saved groups this person may send to. */
+  groups: Option[]
   canSendLive: boolean
   companyWideAllowed: boolean
 }) => {
@@ -44,11 +48,12 @@ const ComposeAlertForm = ({
   const [locationIds, setLocationIds] = useState<string[]>([])
   const [departmentIds, setDepartmentIds] = useState<string[]>([])
   const [personnelIds, setPersonnelIds] = useState<string[]>([])
+  const [groupIds, setGroupIds] = useState<string[]>([])
   const [personSearch, setPersonSearch] = useState('')
   const [preview, setPreview] = useState<AudiencePreview | null>(null)
   const [confirming, setConfirming] = useState(false)
 
-  const audience = scope === 'company' ? { scope } : { scope, locationIds, departmentIds, personnelIds }
+  const audience = scope === 'company' ? { scope } : { scope, locationIds, departmentIds, personnelIds, groupIds }
 
   const changed = () => {
     setPreview(null)
@@ -175,11 +180,22 @@ const ComposeAlertForm = ({
             ) : null}
             <label className='flex items-center gap-2'>
               <input type='radio' name='scope' checked={scope === 'targeted'} onChange={() => (setScope('targeted'), changed())} />
-              {companyWideAllowed ? 'Chosen locations, departments or people' : 'Chosen locations'}
+              {companyWideAllowed ? 'Chosen locations, departments, people or saved groups' : 'Chosen locations'}
             </label>
           </div>
           {scope === 'targeted' ? (
             <div className='grid gap-4 md:grid-cols-2'>
+              {groups.length ? (
+                <div className='flex flex-col gap-1 md:col-span-2' data-emergency-groups>
+                  <span className='text-xs font-medium'>Saved groups</span>
+                  {groups.map(group => (
+                    <label key={group.id} className='flex items-center gap-2 text-sm'>
+                      <input type='checkbox' checked={groupIds.includes(group.id)} onChange={() => toggle(groupIds, setGroupIds, group.id)} />
+                      {group.name}
+                    </label>
+                  ))}
+                </div>
+              ) : null}
               <div className='flex flex-col gap-1'>
                 <span className='text-xs font-medium'>Locations</span>
                 {locations.map(location => (
