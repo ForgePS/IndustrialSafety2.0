@@ -283,13 +283,16 @@ export const submitLearnerQuiz = async (
   }
 }
 
-/** Short-lived signed link to a course material. */
+/** What a browser shows itself. Anything else (1.0's Office files) downloads under its own name. */
+const opensInBrowser = (type: string) => /^(image|video)\//.test(type) || type === 'application/pdf' || type === 'text/plain'
+
+/** Short-lived signed link to a course material. One copied from 1.0 is read where 1.0 stored it (storage_bucket). */
 export const materialSignedUrl = async (organizationId: string, courseId: string, materialId: string) => {
   const supabase = createServiceRoleClient() as any
 
   const { data: material } = await supabase
     .from('forge_training_materials')
-    .select('storage_path, file_name')
+    .select('storage_bucket, storage_path, file_name, content_type')
     .eq('organization_id', organizationId)
     .eq('course_id', courseId)
     .eq('id', materialId)
@@ -298,7 +301,12 @@ export const materialSignedUrl = async (organizationId: string, courseId: string
 
   if (!material) return { error: 'Material not found.' }
 
-  const { url, error } = await storage().createSignedUrl(TRAINING_BUCKET, material.storage_path, 600)
+  const { url, error } = await storage().createSignedUrl(
+    material.storage_bucket,
+    material.storage_path,
+    600,
+    opensInBrowser(material.content_type) ? {} : { downloadAs: material.file_name }
+  )
 
   return error || !url ? { error: 'Unable to open this material.' } : { url }
 }
@@ -307,9 +315,12 @@ export const materialSignedUrl = async (organizationId: string, courseId: string
 // Kiosk portal sessions
 // ---------------------------------------------------------------------------
 
+/** 2.0's kiosk tokens are 64 hex characters; the ones on 1.0's printed QR codes are base64url. Both are kept as a sha256. */
+const PORTAL_TOKEN_PATTERN = /^[A-Za-z0-9_-]{16,256}$/
+
 /** The active link for a raw token, or null. */
 export const resolvePortalLink = async (token: string) => {
-  if (!/^[a-f0-9]{64}$/.test(token)) return null
+  if (!PORTAL_TOKEN_PATTERN.test(token)) return null
 
   const supabase = createServiceRoleClient() as any
 

@@ -28,7 +28,7 @@ Migration: `apps/web/supabase/migrations/20261023140000_forge_training_lms.sql`.
 | --- | --- |
 | `forge_training_course_versions` | Content versions per course (`draft` / `published` / `retired`). Holds the pass mark (default 70%, as in 1.0), the questions per attempt, max attempts, and the optional acknowledgement. A course has at most one published version. |
 | `forge_training_sections` | Ordered reading sections in a version. Each can be required or optional, link one material, and carry an estimated time. |
-| `forge_training_materials` | Files in the private `forge-training` bucket: PDF, PNG, JPEG, WebP, MP4 or text, up to 50 MB. Learners open them through short-lived signed URLs. |
+| `forge_training_materials` | Files in the private `forge-training` bucket: PDF, PNG, JPEG, WebP, MP4 or text, up to 50 MB. Materials copied from 1.0 (port slice 39a) are read where 1.0 stored them, with 1.0's types and sizes. Learners open them through short-lived signed URLs. |
 | `forge_training_questions` | The question bank: 2–6 choices, the correct index and an explanation. |
 | `forge_training_progress` | Sections a learner has finished, per assignment. |
 | `forge_training_attempts` | Quiz attempts: the questions drawn, answers, score and pass/fail. One open attempt per assignment. |

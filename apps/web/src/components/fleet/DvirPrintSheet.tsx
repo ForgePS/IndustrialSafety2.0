@@ -122,7 +122,7 @@ export const DvirPrintSheet = ({ dvir, companyName }: { dvir: DvirPrintRecord; c
   const vehicle = dvir.vehicle
 
   return (
-    <article className='dvir-sheet bg-backgroundPaper flex flex-col gap-3 rounded-lg border p-6 text-gray-900' data-dvir-sheet={dvir.dvir_number}>
+    <article className='dvir-sheet bg-white flex flex-col gap-3 rounded-lg border p-6 text-gray-900' data-dvir-sheet={dvir.dvir_number}>
       <header className='flex flex-wrap items-start justify-between gap-2 border-b-2 border-gray-800 pb-2'>
         <div>
           <div className='text-[0.9em] font-semibold uppercase'>{companyName}</div>
