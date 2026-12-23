@@ -419,6 +419,7 @@ export const JSA_CORRECTIVE_ACTION_LIST_LIMIT = 500
 export const listBriefings = async (actor: JsaActor, filters: { status?: string | null; mine?: boolean } = {}) => {
   if (!can(actor, 'jsa_jha.view')) return fail('You do not have permission to view briefings.', 403)
   const [inScope, person] = await Promise.all([jsaScopeFilter(actor, 'jsa_jha.view', { embedded: true }), filters.mine ? actorPersonnel(actor) : null])
+
   const columns =
     'id, execution_number, status, authorization_status, reassessment_required, scheduled_at, started_at, completed_at, work_location, jsa_id, created_by, forge_jsas!inner(jsa_number, title, revision_label)'
 
@@ -440,7 +441,12 @@ export const listBriefings = async (actor: JsaActor, filters: { status?: string 
 
   if (error) return fail(error.message, 500)
 
-  return { ok: true as const, rows: (data || []).map(({ my_place: _, ...row }: any) => row) }
+  const rows: any[] = data || []
+
+  // Only there for the filter above.
+  for (const row of rows) delete row.my_place
+
+  return { ok: true as const, rows }
 }
 
 // ------------------------------------------------------------------------------------------------ stop work
