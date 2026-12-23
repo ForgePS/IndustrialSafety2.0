@@ -4,7 +4,7 @@ import { jsaScopeFilter, can, db, fail, isUuid, type JsaActor } from '@/lib/forg
 import { loadJsaWorkspace } from '@/lib/forgeJsaManagement'
 import { renderJsaPdf, type JsaPdfDocument } from '@/lib/forgeJsaPdf'
 import { JSA_LIKELIHOOD_LEVELS, JSA_SEVERITY_LEVELS } from '@/lib/forgeJsaRiskRules'
-import { VALIDATION_CHECKLIST_ITEMS, documentBanner, statusLabel } from '@/lib/forgeJsaWorkflowRules'
+import { VALIDATION_CHECKLIST_ITEMS, documentBanner, regulatoryReferenceLabel, statusLabel } from '@/lib/forgeJsaWorkflowRules'
 import { writeXlsx, type XlsxCell } from '@/lib/forgeXlsxWrite'
 
 /**
@@ -79,7 +79,7 @@ return {
     permits: w.permits.map((p: any) => p.permit_type_key.replace(/_/g, ' ') + (p.required ? ' (required)' : ' (when: ' + p.conditional_requirement + ')') + (p.verification_requirements ? ' - verify: ' + p.verification_requirements : '')),
     references: w.references.map(
       (r: any) =>
-        r.regulatory_authority + ' ' + r.standard_number + (r.section_number ? ' ' + r.section_number : '') + (r.edition ? ' (' + r.edition + ')' : '') + (r.applicability ? ' - ' + r.applicability : '') + (r.verified_date ? '' : ' [verify current edition and applicability]')
+        regulatoryReferenceLabel(r.regulatory_authority, r.standard_number) + (r.section_number ? ' ' + r.section_number : '') + (r.edition ? ' (' + r.edition + ')' : '') + (r.applicability ? ' - ' + r.applicability : '') + (r.verified_date ? '' : ' [verify current edition and applicability]')
     ),
     approvals: w.approvals.map(
       (a: any) =>
