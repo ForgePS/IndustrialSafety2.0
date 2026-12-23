@@ -244,7 +244,12 @@ const loadSource = (db, tenantId) => {
       ...dotRecords.filter(row => map.dotKind(row) === 'dqf').flatMap(row => map.dqfFiles(row).map(file => file.documentId).filter(Boolean))
     ])
   ]
-  const objectKeys = [...new Set(photos.filter(photo => photo.kind === 'object').map(photo => photo.objectKey))]
+  // Driver files 1.0 only links to in Firebase: 1.0's import may have recorded the stored one.
+  const firebaseKeys = [
+    ...fleetDrivers.flatMap(row => map.companyDriverFiles(map.unwrapPayload(row.source_payload))),
+    ...dotRecords.filter(row => map.dotKind(row) === 'dqf').flatMap(row => map.dqfFiles(row))
+  ].flatMap(file => map.firebaseFile(file.url, tenantId)?.key || [])
+  const objectKeys = [...new Set([...photos.filter(photo => photo.kind === 'object').map(photo => photo.objectKey), ...firebaseKeys])]
   const documents = [
     ...inBatches(documentIds, ids => db.rows(`select * from forge_documents where tenant_id = ${t} and id in (${ids.map(lit).join(', ')})`)),
     ...inBatches(objectKeys, keys => db.rows(`select * from forge_documents where tenant_id = ${t} and object_key in (${keys.map(lit).join(', ')})`))
@@ -869,7 +874,9 @@ const loadTarget = (db, organizationId) => {
     otherIncidents: db.rows(`select i.id from forge_incidents i where i.organization_id = ${o} and i.incident_type = 'other' and i.medical_refusal is null and i.id in (select target_id from forge_legacy_links where organization_id = ${o} and target_table = 'forge_incidents')`).map(row => row.id),
     incidentLocations: db.rows(`select i.id, i.location_id from forge_incidents i where i.organization_id = ${o} and i.id in (select target_id from forge_legacy_links where organization_id = ${o} and target_table = 'forge_incidents')`),
     // 1.0 objects already recorded in 2.0: each storage path is recorded once.
-    legacyPaths: db.rows(`select storage_path from forge_record_evidence where organization_id = ${o} and storage_bucket = 'forge-1x-documents' union all select storage_path from forge_training_completion_files where organization_id = ${o} and storage_bucket = 'forge-1x-documents' union all select storage_path from forge_dot_files where organization_id = ${o} and storage_bucket = 'forge-1x-documents' and company_driver_id is not null union all select storage_path from forge_training_materials where organization_id = ${o} and storage_bucket = 'forge-1x-documents'`).map(row => row.storage_path)
+    legacyPaths: db.rows(`select storage_path from forge_record_evidence where organization_id = ${o} and storage_bucket = 'forge-1x-documents' union all select storage_path from forge_training_completion_files where organization_id = ${o} and storage_bucket = 'forge-1x-documents' union all select storage_path from forge_dot_files where organization_id = ${o} and storage_bucket = 'forge-1x-documents' and company_driver_id is not null union all select storage_path from forge_training_materials where organization_id = ${o} and storage_bucket = 'forge-1x-documents'`).map(row => row.storage_path),
+    // 1.0 files on a driver or DQF already: each is on one document of one of them once.
+    dotPlaced: db.rows(`select concat_ws('|', storage_path, slot, coalesce(driver_file_id, company_driver_id, record_id)) as place from forge_dot_files where organization_id = ${o} and storage_bucket = 'forge-1x-documents'`).map(row => row.place)
   }
 }
 
@@ -1559,6 +1566,52 @@ const buildPlan = ({ source, target, mapping, runId, operator, today }) => {
             : !(Number(document.file_size_bytes) >= 1 && Number(document.file_size_bytes) <= maxBytes)
               ? `its size (${document.file_size_bytes} bytes) isn't between 1 byte and ${Math.round(maxBytes / 1048576)} MB`
               : null
+
+  // Driver files 1.0 only links to in Firebase, found where 1.0's import stored them (the mapping file lists them).
+  const dotPlaced = new Set(target.dotPlaced)
+  const placeOf = (key, slot, parentId) => `${key}|${slot}|${parentId}`
+  const importedFile = address => {
+    const found = mapping.firebaseFiles && map.firebaseFile(address, source.tenant.id)
+    const listed = found && found.business === mapping.firebaseFiles.business ? mapping.firebaseFiles.files[found.key] : null
+
+    if (!listed) return null
+    const document = documentsByKey.get(found.key)
+    const contentType = map.text(listed.contentType).toLowerCase().replace('image/jpg', 'image/jpeg')
+    const size = Number(listed.size)
+    const why =
+      (document && documentProblem(document, map.DOT_FILE_MAX_BYTES)) ||
+      (size > map.DOT_FILE_MAX_BYTES ? "it is over 2.0's 12 MB" : !map.DOT_FILE_TYPES.includes(contentType) ? `2.0 doesn't keep "${contentType}" files here` : null)
+
+    return { key: found.key, contentType, size, why }
+  }
+  /** Records an imported file on its driver or DQF, once a document. Returns why it can't be, or null. */
+  const placeImported = ({ imported, file, parent, createdAt, linkTable, linkId, targetTable, snapshot }) => {
+    const [parentId] = Object.values(parent)
+    const place = placeOf(imported.key, file.slot, parentId)
+
+    if (imported.why || dotPlaced.has(place)) return imported.why
+    const id = crypto.randomUUID()
+
+    dotPlaced.add(place)
+    sql.push(
+      insert('public.forge_dot_files', {
+        id,
+        organization_id: org,
+        ...parent,
+        slot: file.slot,
+        storage_bucket: LEGACY_DOCUMENTS_BUCKET,
+        storage_path: imported.key,
+        file_name: map.evidenceFileName(file.fileName),
+        content_type: imported.contentType,
+        byte_size: imported.size,
+        created_at: file.uploadedAt || createdAt
+      })
+    )
+    link(linkTable, { id: linkId, updated_at: null }, targetTable, id)
+    newLinks[newLinks.length - 1].snapshot = snapshot
+
+    return null
+  }
 
   /**
    * Records the photos `values` of a copied 1.0 record as evidence on its 2.0 record. Returns the new evidence ids,
@@ -5193,6 +5246,14 @@ const buildPlan = ({ source, target, mapping, runId, operator, today }) => {
     const rosterByPerson = new Map(target.companyDrivers.filter(row => row.personnel_id && !row.blank).map(row => [row.personnel_id, row.id]))
     const blankRoster = new Map(target.companyDrivers.filter(row => row.personnel_id && row.blank).map(row => [row.personnel_id, row.id]))
 
+    // 1.0 fills some license links from the driver's qualification file (/linked-dqf-license/<side>/<id>), whose stored
+    // copy is what they mean.
+    const licenseOnDqf = (row, address) => {
+      const linked = /\/linked-dqf-license\/(?:front|back)\/([^/?#]+)/.exec(address)?.[1].replace(/\.\w+$/, '')
+
+      return Boolean(linked) && source.dotRecords.some(record => map.dotKind(record) === 'dqf' && (String(record.id) === linked || (row.personnel_id && record.personnel_id === row.personnel_id)) && map.dqfFiles(record).some(file => file.slot === 'license' && file.documentId))
+    }
+
     // One person can have two 1.0 entries: the one still on 1.0's roster gives the details, not an archived one.
     for (const row of [...source.fleetDrivers].sort((a, b) => Number(Boolean(a.archived_at)) - Number(Boolean(b.archived_at)))) {
       count.source += 1
@@ -5254,6 +5315,8 @@ const buildPlan = ({ source, target, mapping, runId, operator, today }) => {
         if (file.documentId) {
           if (existing('forge_documents', file.documentId, 'forge_dot_files')) return
           const document = documents.get(file.documentId.toLowerCase())
+
+          if (document && dotPlaced.has(placeOf(document.object_key, file.slot, driverId))) return
           const contentType = (map.text(document?.mime_type) || file.contentType).toLowerCase().replace('image/jpg', 'image/jpeg')
           const why =
             documentProblem(document, map.DOT_FILE_MAX_BYTES) ||
@@ -5289,13 +5352,37 @@ const buildPlan = ({ source, target, mapping, runId, operator, today }) => {
             })
           )
           legacyPaths.add(document.object_key)
+          dotPlaced.add(placeOf(document.object_key, file.slot, driverId))
           link('forge_documents', document, 'forge_dot_files', id)
           return
         }
 
+        const imported = importedFile(file.url)
+
+        if (imported) {
+          const why = placeImported({
+            imported,
+            file,
+            parent: { company_driver_id: driverId },
+            createdAt: mapped.driver.created_at,
+            linkTable: 'inline_driver_files',
+            linkId: `${row.id}:${index}`,
+            targetTable: 'forge_dot_files',
+            snapshot: { driver: String(row.id), slot: file.slot, file_name: file.fileName }
+          })
+
+          if (why) note('industrial_fleet_drivers', row.id, `${what} not copied: ${why}.`)
+          return
+        }
         if (!created) return
         if (file.url) {
-          note('industrial_fleet_drivers', row.id, `${what} not copied: 1.0 kept only a web address for it, not the file.`)
+          note(
+            'industrial_fleet_drivers',
+            row.id,
+            licenseOnDqf(row, file.url)
+              ? `${what} is the license copy on the driver's qualification file, and is copied there (DOT).`
+              : `${what} not copied: 1.0 kept only a web address for it, not the file.`
+          )
           return
         }
 
@@ -5559,6 +5646,8 @@ const buildPlan = ({ source, target, mapping, runId, operator, today }) => {
         if (file.documentId) {
           if (existing('forge_documents', file.documentId, 'forge_dot_files.dqf')) return
           const document = documents.get(file.documentId)
+
+          if (document && dotPlaced.has(placeOf(document.object_key, file.slot, fileId))) return
           const contentType = (map.text(document?.mime_type) || file.contentType).toLowerCase().replace('image/jpg', 'image/jpeg')
           const why =
             documentProblem(document, map.DOT_FILE_MAX_BYTES) ||
@@ -5590,8 +5679,27 @@ const buildPlan = ({ source, target, mapping, runId, operator, today }) => {
               created_at: document.uploaded_at || document.created_at || file.uploadedAt
             })
           )
+          dotPlaced.add(placeOf(document.object_key, file.slot, fileId))
           link('forge_documents', document, 'forge_dot_files.dqf', id)
           newLinks[newLinks.length - 1].snapshot = { id: document.id, source: document.source, mime_type: document.mime_type, file_size_bytes: document.file_size_bytes, object_key: document.object_key }
+          return
+        }
+
+        const imported = importedFile(file.url)
+
+        if (imported) {
+          const problemWith = placeImported({
+            imported,
+            file,
+            parent: { driver_file_id: fileId },
+            createdAt: mapped.file.created_at,
+            linkTable: 'inline_dqf_files',
+            linkId: `${first}:${index}`,
+            targetTable: 'forge_dot_files.dqf',
+            snapshot: { dqf: String(first), slot: file.slot }
+          })
+
+          if (problemWith) note(first, `${what} not copied: ${problemWith}.`)
           return
         }
 

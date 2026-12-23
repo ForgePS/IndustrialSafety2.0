@@ -1023,6 +1023,12 @@ export type MappingFile = {
   scanForms?: Record<string, string>
   /** 1.0 form ids whose automatic EHS Director signature (autoEhsSignature) is turned on in 2.0 too. */
   autoSignatures?: string[]
+  /**
+   * Driver files 1.0 only links to in its old Firebase storage, which 1.0's import also put in 1.0's document storage:
+   * the company's Firebase id, and each stored object's size and type by its key there. A link whose file isn't listed is
+   * noted, not copied.
+   */
+  firebaseFiles?: { business: string; files: Record<string, { size: number; contentType: string }> }
   /** 1.0 let any employee who entered their number return equipment to service. 2.0 makes that a QR setting, off by default. */
   scanEmployeeReturnToService?: boolean
   /**
@@ -1095,6 +1101,16 @@ export const checkMapping = (mapping: MappingFile, known: { locationIds: string[
 
   if (mapping.scanForms !== undefined && !record(mapping.scanForms)) problems.push('scanForms: must be an object such as { "<1.0 QR id>": "<1.0 form id>" }.')
   if (mapping.autoSignatures !== undefined && !(Array.isArray(mapping.autoSignatures) && mapping.autoSignatures.every(id => typeof id === 'string'))) problems.push('autoSignatures: must be a list of 1.0 form ids.')
+  if (mapping.firebaseFiles !== undefined) {
+    const { business, files } = (record(mapping.firebaseFiles) ? mapping.firebaseFiles : {}) as Row
+
+    if (!/^business-\w+$/.test(text(business)) || !record(files)) problems.push('firebaseFiles: must be an object such as { "business": "business-123", "files": { "<1.0 storage key>": { "size": 1, "contentType": "application/pdf" } } }.')
+    else {
+      const wrong = Object.entries(files as Row).filter(([key, file]) => !key.startsWith(`tenants/${mapping.sourceTenantId}/`) || !record(file) || !(Number((file as Row).size) >= 1) || !text((file as Row).contentType))
+
+      if (wrong.length) problems.push(`firebaseFiles: ${wrong.length} file(s) aren't in this company's 1.0 storage, or have no size or type.`)
+    }
+  }
 
   if (mapping.scanEmployeeReturnToService !== undefined && typeof mapping.scanEmployeeReturnToService !== 'boolean') {
     problems.push('scanEmployeeReturnToService: must be true or false.')
@@ -6058,6 +6074,28 @@ const lastPathPart = (ref: string) => {
   } catch {
     return part
   }
+}
+
+/**
+ * Where 1.0's import put the file a Firebase Storage link points at: the same path in the company's own 1.0 storage, with
+ * the company's Firebase id replaced by its 1.0 id. Null for any other address.
+ */
+export const firebaseFile = (address: unknown, tenantId: string) => {
+  const match = /^https:\/\/firebasestorage\.googleapis\.com\/v0\/b\/[^/?#]+\/o\/([^/?#]+)/i.exec(text(address))
+
+  if (!match) return null
+  let parts: string[]
+
+  try {
+    parts = decodeURIComponent(match[1]).split('/')
+  } catch {
+    return null
+  }
+  const business = parts.find(part => /^business-\w+$/.test(part))
+
+  if (!business || parts.some(part => !part || part === '.' || part === '..')) return null
+
+  return { business, key: `tenants/${tenantId}/${parts.map(part => (part === business ? tenantId : part)).join('/')}` }
 }
 
 export type DriverFile = { slot: 'mvr_report' | 'mvr_consent' | 'license'; label: string; documentId: string | null; dataUrl: string | null; url: string | null; fileName: string; contentType: string; uploadedAt: string | null }

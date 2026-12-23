@@ -238,6 +238,11 @@ test('roles: a draft suggestion, and the mapping file is checked', () => {
   assert.deepEqual(map.checkMapping({ ...good, oshaUnplaced: { pending: 'skip', recordable: 'site:site-1', notRecordable: 'loc-1' } }, known), [])
   assert.deepEqual(map.checkMapping({ ...good, autoSignatures: ['form-1'] }, known), [])
   assert.deepEqual(map.checkMapping({ ...good, autoSignatures: 'form-1' }, known), ['autoSignatures: must be a list of 1.0 form ids.'])
+  const listed = files => map.checkMapping({ ...good, firebaseFiles: { business: 'business-1', files } }, known)
+
+  assert.deepEqual(listed({ 'tenants/t/dot/a.pdf': { size: 10, contentType: 'application/pdf' } }), [])
+  assert.match(listed({ 'tenants/other/dot/a.pdf': { size: 10, contentType: 'application/pdf' }, 'tenants/t/dot/b.pdf': { size: 0, contentType: 'application/pdf' } })[0], /^firebaseFiles: 2 file\(s\)/)
+  assert.match(map.checkMapping({ ...good, firebaseFiles: ['a.pdf'] }, known)[0], /^firebaseFiles: must be an object/)
   assert.deepEqual(map.checkMapping({ ...good, oshaUnplaced: { pending: 'site-1' } }, known), [], 'a bare 1.0 site id')
   assert.deepEqual(map.checkMapping({ ...good, oshaUnplaced: { pending: 'loc-9', voided: 'skip' } }, known), [
     'oshaUnplaced: "pending" is "loc-9", which is neither "skip", a location of this 2.0 company nor a site of this 1.0 company.',
@@ -2235,6 +2240,13 @@ test('DQF files: words, lost files, web addresses and files inside the record ar
     ['medical_certificate', 'mec 1.pdf', true, false, false],
     ['pre_employment_drug_completed', 'screen.pdf', false, false, true]
   ])
+})
+
+test("a Firebase link names the file 1.0's import stored for the same company", () => {
+  const link = path => `https://firebasestorage.googleapis.com/v0/b/old.appspot.com/o/${encodeURIComponent(path)}?alt=media&token=t`
+
+  assert.deepEqual(map.firebaseFile(link('dot/business-17/mvr/a b.pdf'), 'T1'), { business: 'business-17', key: 'tenants/T1/dot/T1/mvr/a b.pdf' })
+  for (const other of [null, '', 'https://example.invalid/o/business-17%2Fa.pdf', link('dot/a.pdf'), link('dot/business-17/../b.pdf'), 'https://firebasestorage.googleapis.com/v0/b/x/o/%E0%A4%A']) assert.equal(map.firebaseFile(other, 'T1'), null, String(other))
 })
 
 test('other DOT records keep what was typed, without license, birth date or medical details', () => {
