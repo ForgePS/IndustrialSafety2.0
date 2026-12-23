@@ -9,6 +9,7 @@
  * - OSHA cases and 300A: legacy/forge-platform/apps/platform-api/src/modules/industrial/osha-helpers.ts
  */
 
+import { DOT_CREDENTIAL_LABELS, DOT_DEFAULT_HIDDEN_DOCUMENTS, DOT_DOCUMENTS, type DotCredentialSlot } from '../../apps/web/src/lib/forgeDotRules.ts'
 import { DVIR_ITEMS } from '../../apps/web/src/lib/forgeFleetRules.ts'
 import {
   MEDICAL_REFUSAL_INCIDENT_TYPE,
@@ -6070,3 +6071,410 @@ export const dvirSnapshot = (row: Row) => {
   return { ...row, source_payload: kept }
 }
 
+// ---------------------------------------------------------------------------
+// DOT: driver qualification files and other DOT records (port slice 38)
+// ---------------------------------------------------------------------------
+
+/** 1.0's DQF worksheet dates (when a document was placed in the file) and the 2.0 document each is. */
+const DQF_DOCUMENTS: Record<string, string> = {
+  driversApplicationForEmployment: 'application',
+  employmentEligibilityI9: 'employment_eligibility_i9',
+  safetyPerformanceHistoryRequest: 'previous_employer_request',
+  previousEmployerSafetyPerformance: 'previous_employer_safety',
+  certificationOfRoadTest: 'road_test',
+  mvrReleaseForm: 'mvr_consent',
+  cdlSelfCertificationAffidavitAr: 'cdl_affidavit_ar',
+  cdlSelfCertificationAffidavitMs: 'cdl_affidavit_ms',
+  medicalExaminationReportMer: 'mer_form',
+  medicalExaminerNationalRegistryVerification: 'registry_verification',
+  consentDrugAlcoholTest: 'pre_employment_drug_consent',
+  drugScreenCompleted: 'pre_employment_drug_completed',
+  drugAlcoholClearinghouseConsent: 'clearinghouse_consent',
+  drugAlcoholClearinghouseCompleted: 'clearinghouse_completed',
+  drugAlcoholTestConsentForm: 'drug_alcohol_consent',
+  preEmploymentDrugAlcoholStatement: 'previous_da_statement',
+  drugAlcoholRecordsRequest: 'da_records_request',
+  drugAlcoholEmployeeCertifiedReceipt: 'da_certified_receipt',
+  drugAlcoholRecordkeepingLog: 'drug_alcohol_log',
+  documentationRefusalToTest: 'refusal_to_test',
+  observedBehaviorReasonableSuspicion: 'reasonable_suspicion',
+  documentationActualKnowledgeViolation: 'actual_knowledge',
+  driverStatementOnDutyHours: 'on_duty_hours',
+  certificationComplianceDriverLicense: 'dqf_review'
+}
+
+/** 1.0's upload fields and the 2.0 slot each goes in. */
+const DQF_FILE_SLOTS: Record<string, string> = {
+  ...Object.fromEntries(Object.entries(DQF_DOCUMENTS).map(([field, slot]) => [`${field}Copy`, slot])),
+  driversApplicationCopy: 'application',
+  driversLicenseCopy: 'license',
+  licenseFrontUpload: 'license',
+  licenseFrontUrl: 'license',
+  licenseBackUpload: 'license',
+  licenseBackUrl: 'license',
+  driversLicenseFront: 'license',
+  driversLicenseBack: 'license',
+  medicalCertCopy: 'medical_certificate',
+  medicalCard: 'medical_certificate',
+  mvrAnnualCopy: 'mvr',
+  mvrCompletedCopy: 'mvr',
+  diabeticEyeExamCopy: 'diabetic_eye_exam'
+}
+
+/** What 1.0 calls the documents a note or the file's own notes name. */
+const dqfSlotLabel = (slot: string) => DOT_DOCUMENTS.find(item => item.key === slot)?.label || DOT_CREDENTIAL_LABELS[slot as DotCredentialSlot] || slot
+
+/** 1.0 hides these from Producers Rice Mill's worksheet, on top of the ones it hides from everyone. */
+export const PRODUCERS_HIDDEN_DOT_DOCUMENTS = ['on_duty_hours', 'previous_da_statement', 'da_records_request', 'da_certified_receipt', 'actual_knowledge']
+
+/** 1.0's own test (its tenant key) for the DOT rules it hard-codes for Producers Rice Mill. */
+export const isProducersTenant = (tenant: Row) => [tenant.tenant_key, tenant.slug].some(value => text(value).toLowerCase() === 'producers-rice-mill')
+
+/** 2.0's DOT settings saying what 1.0 hard-codes for Producers: over 2.0's default hidden list only, never one the company chose. */
+export const producersDotSettingsSql = (organizationId: string) => {
+  const list = (keys: string[]) => `array[${keys.map(key => `'${key}'`).join(', ')}]::text[]`
+  const defaults = list(DOT_DEFAULT_HIDDEN_DOCUMENTS)
+  const current = 'public.forge_dot_settings.hidden_document_types'
+
+  return (
+    `insert into public.forge_dot_settings (organization_id, hidden_document_types, dot_drivers_are_company_drivers) values ('${organizationId}', ${list([...DOT_DEFAULT_HIDDEN_DOCUMENTS, ...PRODUCERS_HIDDEN_DOT_DOCUMENTS])}, true)` +
+    ` on conflict (organization_id) do update set hidden_document_types = case when ${current} <@ ${defaults} and ${current} @> ${defaults} then excluded.hidden_document_types else ${current} end, dot_drivers_are_company_drivers = true;`
+  )
+}
+
+export type DotKind = 'dvir' | 'roster' | 'fleet_vehicle' | 'dqf' | 'roadside_inspection' | 'accident' | 'drug_alcohol' | 'company' | 'other'
+
+const DOT_CATEGORY_KINDS: Record<string, DotKind> = { roadside: 'roadside_inspection', accidents: 'accident', accident: 'accident', drug_alcohol: 'drug_alcohol', company: 'company' }
+
+/**
+ * What a row of 1.0's one DOT table is. The category 1.0 saved decides; without a telling one, the same words 1.0's
+ * screens look for do. Rows 1.0 seeded by mistake from its roster, and copies of fleet vehicles, are those records.
+ */
+export const dotKind = (row: Row): DotKind => {
+  const payload = unwrapPayload(row.source_payload)
+
+  if (isDvirRecord(row) || isDvirFromInspection(row)) return 'dvir'
+  const seeded = text(payload.seededFrom).toLowerCase()
+  const collection = text(row.source_collection).toLowerCase()
+  const path = text(row.source_path).toLowerCase()
+
+  if (/industrial_fleet_drivers|is_company_driver/.test(seeded) || ['companyvehicledrivers', 'personneldriverqualification'].includes(collection) || path.includes('companyvehicledrivers')) return 'roster'
+  if (seeded.includes('industrial_fleet_vehicles')) return 'fleet_vehicle'
+  if (collection === 'dotaccidentsfromincidents' || seeded.includes('industrial_incidents')) return 'accident'
+  const category = fleetKey(payload.category).replace(/_*&_*|_and_/g, '_')
+
+  if (DOT_CATEGORY_KINDS[category]) return DOT_CATEGORY_KINDS[category]
+  const hay = [row.source_document_id, row.source_path, row.source_collection, row.title, payload.sourceDocumentId, payload.recordNumber, payload.category, payload.createdByName, payload.seededFrom].map(text).join(' ').toLowerCase()
+
+  // 1.0's server rule for a DQF, which is what sets a person as a DOT driver there.
+  if (/\bdrv-\d{4}-\d+\b|dqf\s*import/.test(hay) || collection.includes('dqf') || category.includes('dqf') || payload.dqf === true || category.includes('driver')) return 'dqf'
+  const words = `${hay} ${text(payload.recordType)} ${text(payload.type)}`.toLowerCase()
+
+  if (/\broadside\b|out[-\s]?of[-\s]?service|\boos\b|level (i|ii|iii) inspection/.test(words)) return 'roadside_inspection'
+  if (/\baccidents?\b|\bcrash(es)?\b|\bcollisions?\b/.test(words)) return 'accident'
+  if (/drug[\s-]*(&|and)?[\s-]*alcohol|\bdapm\b|\bda\b testing|\bclearinghouse\b/.test(words)) return 'drug_alcohol'
+  if (collection.includes('company')) return 'company'
+
+  return 'other'
+}
+
+/** The 1.0 ids and employee number that can name a DOT record's person, in the order 1.0 tries them. */
+export const dotPersonKeys = (row: Row) => {
+  const payload = unwrapPayload(row.source_payload)
+  const details = unwrapPayload(payload.details)
+
+  return {
+    ids: [...new Set([row.personnel_id, payload.personnelId, payload.id, payload._id, payload.firebaseId, payload.docId].map(text).filter(Boolean))],
+    employeeNumber: text(payload.employeeNumber || details.employeeNumber || payload.employee_number) || null,
+    name: cleanName(payload.driverName || payload.workerName || payload.personnelName || [payload.firstName, payload.lastName].map(text).filter(Boolean).join(' ')) || null
+  }
+}
+
+/** An employee number as 1.0 compares them: with or without "EMP-". */
+export const employeeKey = (value: unknown) => text(value).toLowerCase().replace(/^emp-?/, '')
+
+const filled = (value: unknown) => !(value === null || value === undefined || (typeof value === 'string' && !value.trim()) || (Array.isArray(value) && !value.length))
+
+/** A 1.0 DQF row as its worksheet reads it: `details`, then the top level over it, then the older field names. */
+const dqfSheet = (row: Row): Row => {
+  const payload = unwrapPayload(row.source_payload)
+  const sheet: Row = {}
+
+  for (const source of [unwrapPayload(payload.details), payload]) {
+    for (const [key, value] of Object.entries(source)) if (key !== 'details' && filled(value)) sheet[key] = value
+  }
+  const fallbacks: [string, string][] = [
+    ['cdlNumber', 'licenseNumber'],
+    ['cdlIssuingState', 'licenseState'],
+    ['cdlExpiry', 'licenseExpiryDate'],
+    ['medicalCertExpiry', 'medicalCardExpiry'],
+    ['mvrAnnual', 'nextMvrDueDate'],
+    ['mvrReleaseForm', 'mvrReleaseDate']
+  ]
+
+  // The spreadsheet import saved the MVR's expiry as its last pull date too, so there that one isn't a pull date.
+  if (!/dqf_xlsx/i.test(text(row.source_system)) && !/dqfworkbookimport/i.test(text(row.source_collection))) fallbacks.push(['mvrCompleted', 'lastMvrDate'])
+  for (const [key, older] of fallbacks) if (!filled(sheet[key]) && filled(sheet[older])) sheet[key] = sheet[older]
+
+  return sheet
+}
+
+export type DqfFile = { slot: string; label: string; field: string; documentId: string | null; dataUrl: string | null; gone: boolean; url: string | null; fileName: string; contentType: string; uploadedAt: string | null }
+
+/** Every file on a 1.0 DQF row, once: 1.0 repeats a file at the top level, under `details` and in older fields. */
+export const dqfFiles = (row: Row): DqfFile[] => {
+  const payload = unwrapPayload(row.source_payload)
+  const files: DqfFile[] = []
+  const seen = new Set<string>()
+
+  for (const source of [payload, unwrapPayload(payload.details)]) {
+    for (const [field, slot] of Object.entries(DQF_FILE_SLOTS)) {
+      let value: unknown = source[field]
+
+      if (typeof value === 'string' && /^\s*[[{"]/.test(value)) {
+        try {
+          value = JSON.parse(value)
+        } catch {
+          continue
+        }
+      }
+
+      for (const item of Array.isArray(value) ? value : [value]) {
+        if (!item || (typeof item !== 'string' && typeof item !== 'object')) continue
+        const entry: Row = typeof item === 'string' ? { url: item } : (item as Row)
+        const refs = [entry.documentId, entry.url, entry.dataUrl, entry.downloadURL, entry.downloadUrl, entry.src, entry.href].map(text).filter(Boolean)
+        const ref = refs.find(value => UUID_PATTERN.test(value)) || refs.find(value => value.startsWith('data:') && value !== 'data:omitted') || refs[0]
+
+        // A word such as "Yes" in an upload field isn't a file.
+        if (!ref || (typeof item === 'string' && !UUID_PATTERN.test(ref) && !/^(data:|https?:|gs:|\/|tenants\/)/i.test(ref))) continue
+        const id = `${slot}|${UUID_PATTERN.test(ref) ? ref.toLowerCase() : ref === 'data:omitted' ? `${ref}|${text(entry.name)}` : ref}`
+
+        if (seen.has(id)) continue
+        seen.add(id)
+        const isData = ref.startsWith('data:')
+
+        files.push({
+          slot,
+          label: dqfSlotLabel(slot),
+          field,
+          documentId: UUID_PATTERN.test(ref) ? ref.toLowerCase() : null,
+          dataUrl: isData && ref !== 'data:omitted' ? ref : null,
+          gone: ref === 'data:omitted',
+          url: !isData && !UUID_PATTERN.test(ref) ? ref : null,
+          fileName: text(entry.fileName || entry.name || entry.originalFilename) || (!isData && !UUID_PATTERN.test(ref) ? lastPathPart(ref) : '') || slot.replace(/_/g, '-'),
+          contentType: text(entry.contentType || entry.mimeType).toLowerCase().replace('image/jpg', 'image/jpeg'),
+          uploadedAt: safeIso(entry.uploadedAt)
+        })
+      }
+    }
+  }
+
+  return files
+}
+
+/** The number 1.0 gave a DQF in Firebase (DRV-2024-0012), wherever the row still has it. */
+const drvNumber = (row: Row) => {
+  const payload = unwrapPayload(row.source_payload)
+
+  return /\bDRV-\d{4}-\d+/i.exec([payload.recordNumber, row.source_document_id, payload.sourceDocumentId, row.source_path, row.title].map(text).join(' '))?.[0].toUpperCase() || null
+}
+
+/**
+ * One person's 1.0 DQF rows as one 2.0 DQF. 1.0 shows several rows for a person as one profile, the latest saved value
+ * winning, so they are merged that way here. Credentials become the file's columns; each worksheet date becomes when
+ * that document was placed in the file. 1.0's yearly MVR date is when it runs out. Text 1.0 has where a date belongs
+ * counts as on file, as it does in 1.0, and is kept in the file's notes.
+ */
+export const mapDqf = (rows: Row[]) => {
+  const newest = [...rows].sort((a, b) => Date.parse(text(b.updated_at) || '0') - Date.parse(text(a.updated_at) || '0'))
+  const sheet: Row = Object.assign({}, ...[...newest].reverse().map(dqfSheet))
+  const notes: string[] = []
+  const kept: string[] = []
+  const value = (key: string) => (typeof sheet[key] === 'object' ? firestoreValue(sheet[key]) : sheet[key])
+  const day = (key: string) => {
+    const raw = text(value(key))
+
+    return raw ? asDate(raw) : null
+  }
+  const credential = (key: string, label: string) => {
+    const on = day(key)
+
+    if (!on && text(value(key))) {
+      kept.push(`${label} in Forge 1.0: ${text(value(key))}`)
+      notes.push(`its ${label.toLowerCase()} isn't a date in 1.0; it is kept in the file's notes. Set the date in 2.0.`)
+    }
+
+    return on
+  }
+  const yesNo = (key: string) => {
+    const raw = value(key)
+
+    return raw === true || /^(yes|y|true)$/i.test(text(raw)) ? 'yes' : raw === false || /^(no|n|false)$/i.test(text(raw)) ? 'no' : /^n\/?a$/i.test(text(raw)) ? 'na' : null
+  }
+  const rawState = text(value('cdlIssuingState')).toUpperCase()
+  const state = /^[A-Z]{2}$/.test(rawState) ? rawState : null
+
+  if (rawState && !state) {
+    kept.push(`License state in Forge 1.0: ${rawState}`)
+    notes.push("its license state isn't a two-letter state; it is kept in the file's notes.")
+  }
+  const archived = newest.every(row => row.archived_at)
+  const reason = text(unwrapPayload(newest[0].source_payload).archivedReason)
+  const file = {
+    license_class: /non[\s_-]*cdl/i.test(text(value('driverLicenseClass'))) ? 'non_cdl' : 'cdl',
+    license_number: text(value('cdlNumber')) || null,
+    license_state: state,
+    license_expires_on: credential('cdlExpiry', 'License expiration'),
+    driver_restrictions: text(value('driverRestrictions')) || null,
+    medical_certificate_expires_on: credential('medicalCertExpiry', 'Medical certificate expiration'),
+    national_registry_number: text(value('nationalRegistryNumber')) || null,
+    registry_verified: yesNo('medicalExaminerNationalRegistryVerificationStatus') === 'yes',
+    diabetic_eye_exam_expires_on: credential('diabeticEyeExamExpiry', 'Diabetic eye exam expiration'),
+    mvr_completed_on: credential('mvrCompleted', 'MVR completed'),
+    mvr_expires_on: credential('mvrAnnual', 'Annual MVR')
+  }
+  const texts: Record<string, Row> = {
+    road_test: { driver_signature: text(value('certificationOfRoadTestDriverSignature')), examiner: text(value('certificationOfRoadTestPreceptorSignature')) },
+    registry_verification: { examiner_registration_number: text(value('medicalExaminerRegistrationNumber')) },
+    dqf_review: { evaluator: text(value('certificationComplianceEvaluatorName')), notes: text(value('dqfReviews')) }
+  }
+  const documents = Object.entries(DQF_DOCUMENTS).flatMap(([field, type]) => {
+    const raw = text(value(field))
+    const placed = day(field)
+    let onFile = type === 'dqf_review' ? yesNo('certificationComplianceOnFile') : type === 'registry_verification' ? yesNo('medicalExaminerNationalRegistryVerificationStatus') : null
+
+    if (raw && !placed) {
+      onFile = yesNo(field) || 'yes'
+      if (!yesNo(field)) {
+        kept.push(`${dqfSlotLabel(type)} in Forge 1.0: ${raw}`)
+        notes.push(`its ${dqfSlotLabel(type)} has text instead of a date in 1.0; it is marked on file, as in 1.0, and the text is kept in the file's notes.`)
+      }
+    }
+    const values = Object.fromEntries(Object.entries(texts[type] || {}).filter(([, item]) => item))
+
+    return placed || onFile || Object.keys(values).length ? [{ document_type: type, placed_on: placed, on_file: onFile, text_values: values }] : []
+  })
+
+  // What 1.0 kept on the worksheet that 2.0 has no field for.
+  for (const [key, label] of [
+    ['cdlClass', 'CDL class'],
+    ['endorsements', 'Endorsements'],
+    ['medicalExaminer', 'Medical examiner'],
+    ['terminalCode', 'Terminal'],
+    ['drugAlcoholTestRandom', 'Random drug and alcohol test'],
+    ['drugAlcoholTestNotification', 'Drug and alcohol test notification']
+  ]) {
+    const raw = text(value(key))
+
+    if (raw) kept.push(`${label} in Forge 1.0: ${raw}`)
+  }
+  const numbers = [...new Set(newest.map(drvNumber).filter(Boolean))]
+
+  if (numbers.length) kept.unshift(`Forge 1.0 file ${numbers.join(', ')}.`)
+  const files: DqfFile[] = []
+  const seen = new Set<string>()
+
+  for (const entry of newest.flatMap(dqfFiles)) {
+    const id = `${entry.slot}|${entry.documentId || entry.dataUrl || entry.url || `gone|${entry.fileName}`}`
+
+    if (!seen.has(id)) files.push(entry)
+    seen.add(id)
+  }
+
+  return {
+    file: { ...file, notes: [text(value('notes')), kept.join('\n')].filter(Boolean).join('\n\n') || null, created_at: rows.map(row => isoOf(row.created_at)).filter(Boolean).sort()[0] || null },
+    archivedAt: archived ? isoOf(newest[0].archived_at) : null,
+    archivedReason: !archived ? null : reason === 'personnel_is_dot_driver_off' ? 'dot_driver_off' : reason === 'personnel_terminated_or_archived' ? 'personnel_inactive' : 'manual',
+    workerClassification: text(value('workerClassification')) || null,
+    documents,
+    files,
+    notes
+  }
+}
+
+const DOT_OWN_KEYS = new Set(
+  'id _id docId firebaseId title name category dqf status recordDate dueDate notes details personnelId employeeNumber employee_number workerName driverName personnelName firstName middleName middleInitial lastName displayName reportedBy createdByName siteId siteName locationText location departmentId departmentName companyName divisionName recordType type seededFrom incidentId fleetVehicleId recordNumber dqfSeedVersion dqfSourceFile createdAt updatedAt archivedReason archivedFromStatus closedAt completedAt'.split(' ')
+)
+const DOT_PRIVATE = /licen[cs]e(number|state|expiry|class|front|back|copy)|^cdl|dateofbirth|birthdate|^dob$|ssn|social|medical|diabet|restriction/i
+const DOT_INTERNAL = /^(firebase|tenant|source|created|updated)|upload|dataurl|signature|copy$|count$|url$/i
+const spaced = (key: string) => {
+  const words = key.replace(/([a-z0-9])([A-Z])/g, '$1 $2').replace(/_/g, ' ').toLowerCase()
+
+  return words === 'vin' ? 'VIN' : words.charAt(0).toUpperCase() + words.slice(1)
+}
+
+/**
+ * A 1.0 DOT record that isn't a DQF or DVIR (roadside, accident, drug and alcohol, company, other) as a 2.0 one. 1.0 had
+ * no fields of its own for these, so its notes and whatever else was typed go in the description. License, birth date
+ * and medical details are left out. An accident 1.0 made from an incident is a short entry that names the incident,
+ * whose details are on the copied incident.
+ */
+export const mapDotRecord = (row: Row, kind: DotKind) => {
+  const payload = unwrapPayload(row.source_payload)
+  const notes: string[] = []
+  const status = text(row.status).toLowerCase()
+  const closed = Boolean(row.archived_at) || /closed|complet|archiv|resolv/.test(status)
+  const recordDate = fleetDate(row.record_date) || asDate(text(firestoreValue(payload.recordDate)))
+  const fromIncident = text(row.source_collection) === 'dotAccidentsFromIncidents' || /industrial_incidents/i.test(text(payload.seededFrom))
+  let dueOn = fromIncident ? null : asDate(text(firestoreValue(payload.dueDate)))
+
+  if (dueOn && recordDate && dueOn < recordDate) {
+    notes.push(`its due date (${dueOn}) is before its date (${recordDate}); the due date is left off.`)
+    dueOn = null
+  }
+  const person = dotPersonKeys(row).name
+  const lines: string[] = []
+
+  if (fromIncident) lines.push(`Added in Forge 1.0 from the incident "${text(row.title) || 'untitled'}". The details are on the incident.`)
+  else {
+    if (text(payload.notes)) lines.push(text(payload.notes))
+    const extra: string[] = []
+    let left = false
+
+    for (const [key, raw] of Object.entries({ ...unwrapPayload(payload.details), ...payload })) {
+      const value = text(typeof raw === 'object' ? '' : raw)
+
+      if (!value || value.length > 2000 || DOT_OWN_KEYS.has(key) || DOT_INTERNAL.test(key) || UUID_PATTERN.test(value)) continue
+      if (DOT_PRIVATE.test(key)) left = true
+      else extra.push(`${spaced(key)}: ${raw === true ? 'Yes' : raw === false ? 'No' : value}`)
+    }
+    if (extra.length) lines.push(extra.join('\n'))
+    if (left) notes.push("license, birth date or medical details typed on it aren't copied; 2.0 keeps those on the driver's qualification file.")
+  }
+  if (row.archived_at) lines.push(`Archived in Forge 1.0 on ${text(isoOf(row.archived_at)).slice(0, 10)}.`)
+  const title = cleanName(row.title) || cleanName(payload.title) || person || 'DOT record'
+
+  return {
+    personName: person,
+    place: text(payload.locationText || payload.location || payload.siteName) || null,
+    siteId: text(row.site_id || payload.siteId) || null,
+    record: { category: kind, title: title.slice(0, 300), record_date: recordDate, due_on: dueOn, status: closed ? 'closed' : 'open', created_at: isoOf(row.created_at) },
+    closedAt: closed ? safeIso(payload.closedAt) || safeIso(payload.completedAt) || isoOf(row.archived_at || row.updated_at || row.created_at) : null,
+    lines,
+    notes
+  }
+}
+
+/** What a link keeps of a 1.0 DOT row: what it was and where it came from, never license, medical, drug-test or file details. */
+export const dotSnapshot = (row: Row) => {
+  const payload = unwrapPayload(row.source_payload)
+  const keep = ['category', 'recordType', 'seededFrom', 'recordNumber', 'incidentId', 'fleetVehicleId', 'workerClassification', 'employmentStatus', 'hireDate', 'terminalCode', 'reportedBy', 'archivedReason', 'archivedFromStatus', 'dqf']
+  // The spreadsheet import used the license number as the record's own id.
+  const isLicense = /cdl:/i.test(`${text(row.source_document_id)} ${text(row.source_path)}`)
+
+  return {
+    id: row.id,
+    title: row.title,
+    status: row.status,
+    record_date: row.record_date,
+    personnel_id: row.personnel_id,
+    site_id: row.site_id,
+    source_system: row.source_system,
+    source_collection: row.source_collection,
+    source_document_id: isLicense ? null : row.source_document_id,
+    created_at: row.created_at,
+    updated_at: row.updated_at,
+    archived_at: row.archived_at,
+    source_payload: Object.fromEntries(keep.filter(key => filled(payload[key]) && typeof payload[key] !== 'object').map(key => [key, payload[key]]))
+  }
+}

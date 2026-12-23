@@ -1165,6 +1165,45 @@ const seedDrivers = () =>
       (${q(DVIR.NOT_DVIR)}, ${q(T)}, 'Roadside inspection', 'CLOSED', '2025-05-01', 'FORGE', 'dot', ${json({ recordType: 'ROADSIDE', notes: 'Not a DVIR' })}, '2025-05-01 13:00+00', '2025-05-01 13:00+00', null);
   `)
 
+// DOT (port slice 38). Pat has two open DQF rows, which 1.0 shows as one: the app's (its payload a JSON string, each file
+// repeated under details) and an older one from the spreadsheet import, whose id is the license number. The license photo
+// is stored once and used on the DQF; the MVR report is the one on the roster too. Kim's was archived with her. One row
+// names nobody 2.0 has. Then the other records: an accident made from an incident, a drug and alcohol one, one filed
+// under DVIRs without being one, copies of a roster driver and a vehicle, and a demo row.
+const DOT = Object.fromEntries(['PAT', 'PAT_SHEET', 'KIM', 'SAM', 'NOBODY', 'ACCIDENT', 'DRUG', 'MISFILED', 'ROSTER', 'VEHICLE', 'DEMO'].map(key => [key, id()]))
+const D_DQF_LICENSE = id()
+const D_DQF_MEDICAL = id()
+const D_DQF_GIF = id()
+const seedDot = () => {
+  const file = (documentId, name) => JSON.stringify([{ name, documentId, contentType: 'application/pdf' }])
+  const sheet = {
+    cdlNumber: 'DL-SECRET-1', cdlExpiry: '2028-03-01', cdlIssuingState: 'ar', driverLicenseClass: 'CDL DRIVER', medicalCertExpiry: '6/30/2027', mvrAnnual: '2026-02-01', mvrCompleted: '2025-02-01',
+    driversApplicationForEmployment: '2019-04-01', drugScreenCompleted: 'requested from lab', medicalExaminerNationalRegistryVerificationStatus: 'Yes', medicalExaminerRegistrationNumber: 'MEREG-5',
+    certificationComplianceDriverLicense: '2025-04-10', certificationComplianceEvaluatorName: 'Sam Ortiz', dqfReviews: 'All good',
+    driversLicenseCopy: file(D_DQF_LICENSE, 'license.pdf'), medicalCertCopy: file(D_DQF_MEDICAL, 'mec.pdf'), mvrAnnualCopy: file(D_MVR, 'mvr-2025.pdf'),
+    drugScreenCompletedCopy: JSON.stringify([{ name: 'screen.pdf', dataUrl: 'data:omitted' }]), certificationOfRoadTestCopy: JSON.stringify([{ name: 'road.png', dataUrl: PNG_URL }]), driversApplicationCopy: file(D_DQF_GIF, 'application.gif')
+  }
+
+  source(`
+    insert into forge_documents (id, tenant_id, original_filename, stored_filename, object_key, bucket_name, mime_type, file_size_bytes, malware_scan_status, upload_status, uploaded_at, uploaded_by_user_id, source) values
+      (${q(D_DQF_LICENSE)}, ${q(T)}, 'license.pdf', 'license.pdf', ${q(`tenants/${T}/dot/dqf/driversLicenseCopy/license.pdf`)}, 'forge-docs-test', 'application/pdf', 20480, 'PENDING', 'COMPLETE', '2025-02-01 16:00+00', ${q(U_ADMIN)}, 'INDUSTRIAL_DOT_DQF'),
+      (${q(D_DQF_MEDICAL)}, ${q(T)}, 'mec.pdf', 'mec.pdf', ${q(`tenants/${T}/dot/dqf/medicalCertCopy/mec.pdf`)}, 'forge-docs-test', 'application/pdf', 20480, 'PENDING', 'COMPLETE', '2025-02-01 16:00+00', null, 'INDUSTRIAL_DOT_DQF'),
+      (${q(D_DQF_GIF)}, ${q(T)}, 'application.gif', 'application.gif', ${q(`tenants/${T}/dot/dqf/driversApplicationCopy/a.gif`)}, 'forge-docs-test', 'image/gif', 20480, 'PENDING', 'COMPLETE', '2025-02-01 16:00+00', null, 'INDUSTRIAL_DOT_DQF');
+    insert into industrial_dot_compliance_records (id, tenant_id, site_id, personnel_id, title, status, record_date, source_system, source_collection, source_document_id, source_path, source_payload, created_at, updated_at, archived_at) values
+      (${q(DOT.PAT)}, ${q(T)}, ${q(SITE_MILL)}, ${q(P_PAT)}, 'Pat Lee DQF', 'Compliant', null, 'FORGE', null, null, null, ${q(JSON.stringify(JSON.stringify({ category: 'drivers', dqf: true, driverName: 'Pat Lee', ...sheet, details: sheet, notes: 'Night driver' })))}::jsonb, '2024-02-01 12:00+00', '2025-04-10 12:00+00', null),
+      (${q(DOT.PAT_SHEET)}, ${q(T)}, null, null, 'Lee, Pat', 'OPEN', null, 'DQF_XLSX', 'dqfWorkbookImport', 'cdl:DL-SECRET-1', 'dqf/cdl:DL-SECRET-1', ${json({ category: 'drivers', dqf: true, employeeNumber: '42x', personnelId: P_PAT, recordNumber: 'DRV-2024-0012', driverRestrictions: 'Diabetic', cdlNumber: 'OLD-NUMBER', lastMvrDate: '2024-02-01', nextMvrDueDate: '2024-02-01', certificationOfRoadTest: '2019-04-03', certificationOfRoadTestDriverSignature: 'Pat Lee' })}, '2024-01-01 12:00+00', '2024-01-01 12:00+00', null),
+      (${q(DOT.KIM)}, ${q(T)}, null, ${q(P_CLASH)}, 'Kim Diaz DQF', 'ARCHIVED', null, 'FORGE', null, null, null, ${json({ category: 'drivers', dqf: true, driverName: 'Kim Diaz', driverLicenseClass: 'Non-CDL DRIVER', archivedReason: 'personnel_terminated_or_archived' })}, '2024-02-01 12:00+00', '2025-01-10 12:00+00', '2025-01-10 12:00+00'),
+      (${q(DOT.SAM)}, ${q(T)}, null, null, 'Sam Ortiz DQF', 'DRAFT', null, 'FORGE', null, null, null, ${json({ category: 'drivers', driverName: 'Sam Ortiz', employeeNumber: 'EMP-7' })}, '2024-02-01 12:00+00', '2025-01-10 12:00+00', null),
+      (${q(DOT.NOBODY)}, ${q(T)}, null, null, 'Lee Gone DQF', 'OPEN', null, 'FORGE', null, null, null, ${json({ category: 'drivers', dqf: true, driverName: 'Lee Gone', cdlNumber: 'DL-SECRET-1' })}, '2024-02-01 12:00+00', '2024-02-01 12:00+00', null),
+      (${q(DOT.ACCIDENT)}, ${q(T)}, null, null, 'Backed into dock', 'OPEN', '2025-03-03', 'FORGE', 'dotAccidentsFromIncidents', 'incident:1', null, ${json({ incidentId: I_APP, seededFrom: 'industrial_incidents', description: 'Broken wrist', injuredBodyPart: 'wrist' })}, '2025-03-03 13:00+00', '2025-03-03 13:00+00', null),
+      (${q(DOT.DRUG)}, ${q(T)}, ${q(SITE_MILL)}, null, 'Consortium report', 'COMPLETED', null, 'FORGE', null, null, null, ${json({ category: 'drug-alcohol', recordDate: '2025-02-02', dueDate: '2025-01-01', workerName: 'Outside Driver', notes: 'Annual summary', unitNumber: 'T-4', dateOfBirth: '1980-02-03', licenseNumber: 'DL-SECRET-1' })}, '2025-02-02 13:00+00', '2025-02-05 13:00+00', null),
+      (${q(DOT.MISFILED)}, ${q(T)}, null, null, 'Trailer check', 'DRAFT', null, 'FORGE', null, null, null, ${json({ category: 'dvirs', details: {} })}, '2025-02-03 13:00+00', '2025-02-03 13:00+00', null),
+      (${q(DOT.ROSTER)}, ${q(T)}, null, ${q(P_PAT)}, 'Pat Lee', 'OPEN', null, 'FORGE', 'companyVehicleDrivers', 'r1', null, '{}'::jsonb, '2024-02-01 12:00+00', '2024-02-01 12:00+00', null),
+      (${q(DOT.VEHICLE)}, ${q(T)}, null, null, 'T-4', 'ACTIVE', null, 'FORGE', 'fleetVehicles', 'unit:T-4', null, ${json({ category: 'vehicles', seededFrom: 'industrial_fleet_vehicles' })}, '2024-02-01 12:00+00', '2024-02-01 12:00+00', null),
+      (${q(DOT.DEMO)}, ${q(T)}, null, null, 'Demo roadside', 'OPEN', null, 'FORGE_DEMO', null, null, null, ${json({ category: 'roadside' })}, '2024-02-01 12:00+00', '2024-02-01 12:00+00', null);
+  `)
+}
+
 const wcTemplate = key =>
   `insert into public.forge_wc_form_templates (organization_id, form_key, title, storage_path, file_name, size_bytes, sha256, page_count) values (${q(ORG)}, '${key}', 'Company form', '${ORG}/templates/${key}.pdf', '${key}.pdf', 1000, repeat('a', 64), 1);`
 
@@ -1282,6 +1321,7 @@ const main = () => {
   seedJsas()
   seedFleet()
   seedDrivers()
+  seedDot()
   seedTarget()
   seedPrintingTarget()
 
@@ -1751,6 +1791,63 @@ const main = () => {
   // fleet: vehicles numbered after 2.0's, the truck with its driver, insurance, meters replayed, status from its scan,
   // maintenance, documents in forge-fleet storage, its 1.0 inspection in its activity and its QR on it; the VIN 2.0 has
   // is that vehicle; a unit number 2.0 uses isn't repeated.
+  // DOT: Pat's two 1.0 rows are one open DQF, the newer row's values over the older's.
+  assert.deepEqual(report.counts.dot, { source: 11, copied: 0, toCopy: 8, skipped: 3 }, 'DQFs 5/4/1, other records 6/4/2')
+  const dqf = linkOf('industrial_dot_compliance_records', DOT.PAT_SHEET, 'forge_dot_driver_files')
+
+  assert.equal(linkOf('industrial_dot_compliance_records', DOT.PAT, 'forge_dot_driver_files.merged'), dqf)
+  assert.equal(
+    one(`select concat_ws('|', file_number ~ '^DQF-00000[1-3]$', personnel_id = ${q(linkOf('industrial_personnel', P_PAT))}, license_class, license_number, license_state, license_expires_on, driver_restrictions, medical_certificate_expires_on, registry_verified, mvr_completed_on, mvr_expires_on, archived_at is null, created_at at time zone 'UTC') from forge_dot_driver_files where id = ${q(dqf)}`),
+    't|t|cdl|DL-SECRET-1|AR|2028-03-01|Diabetic|2027-06-30|t|2025-02-01|2026-02-01|t|2024-01-01 12:00:00'
+  )
+  assert.match(one(`select replace(notes, E'\\n', ' / ') from forge_dot_driver_files where id = ${q(dqf)}`), /^Night driver.*Forge 1\.0 file DRV-2024-0012\..*Pre-Employment Drug Screen Completed in Forge 1\.0: requested from lab/)
+  assert.deepEqual(rows(`select concat_ws('|', document_type, coalesce(placed_on::text, '-'), coalesce(on_file, '-'), text_values) from forge_dot_dqf_documents where driver_file_id = ${q(dqf)} order by document_type`), [
+    'application|2019-04-01|-|{}',
+    'dqf_review|2025-04-10|-|{"notes": "All good", "evaluator": "Sam Ortiz"}',
+    'pre_employment_drug_completed|-|yes|{}',
+    'registry_verification|-|yes|{"examiner_registration_number": "MEREG-5"}',
+    'road_test|2019-04-03|-|{"driver_signature": "Pat Lee"}'
+  ])
+  // Its files: 1.0's stored ones read in place (the MVR report is on the roster as well), one from inside the record
+  // uploaded; the GIF and the one 1.0 lost are noted.
+  const dqfFiles = rows(`select concat_ws('|', slot, storage_bucket, file_name, content_type, storage_path) from forge_dot_files where driver_file_id = ${q(dqf)} order by slot`)
+
+  assert.deepEqual(dqfFiles.map(row => row.split('|').slice(0, 4).join('|')), ['license|forge-1x-documents|license.pdf|application/pdf', 'medical_certificate|forge-1x-documents|mec.pdf|application/pdf', 'mvr|forge-1x-documents|mvr-2025.pdf|application/pdf', 'road_test|forge-dot|road.png|image/png'])
+  assert.equal(one(`select count(*) from forge_dot_files where organization_id = ${q(ORG)} and storage_path = ${q(`tenants/${T}/fleet/mvr-report/${P_PAT}/mvr-2025.pdf`)}`), '2', 'one stored MVR on the roster and on the DQF')
+  assert.ok(fs.existsSync(path.join(EVIDENCE, 'forge-dot', ...dqfFiles[3].split('|')[4].split('/'))), 'the road test is uploaded')
+  // Kim's stays archived for 1.0's reason; Sam is found by employee number, with or without EMP-, and is a DOT driver now.
+  assert.equal(one(`select concat_ws('|', license_class, archived_reason, archived_at at time zone 'UTC') from forge_dot_driver_files where id = ${q(linkOf('industrial_dot_compliance_records', DOT.KIM, 'forge_dot_driver_files'))}`), 'non_cdl|personnel_inactive|2025-01-10 12:00:00')
+  assert.equal(one(`select concat_ws('|', p.id = ${q(linkOf('industrial_personnel', P_SAM))}, p.is_dot_driver, f.archived_at is null) from forge_dot_driver_files f join forge_personnel p on p.id = f.personnel_id where f.id = ${q(linkOf('industrial_dot_compliance_records', DOT.SAM, 'forge_dot_driver_files'))}`), 't|t|t')
+  assert.equal(one(`select next_value from forge_dot_sequences where organization_id = ${q(ORG)} and kind = 'dqf'`), '4')
+  // The other records, with 1.0's dates; private details typed on one are left out.
+  assert.deepEqual(
+    rows(`select concat_ws('|', record_number, category, title, coalesce(record_date::text, '-'), coalesce(due_on::text, '-'), status, coalesce(closed_at at time zone 'UTC', 'epoch'), replace(coalesce(description, '-'), E'\\n', ' / ')) from forge_dot_records where organization_id = ${q(ORG)} order by record_number`),
+    [
+      'DOT-000001|drug_alcohol|Consortium report|2025-02-02|-|closed|2025-02-05 13:00:00|Person in Forge 1.0: Outside Driver / Annual summary / Unit number: T-4',
+      'DOT-000002|other|Trailer check|-|-|open|1970-01-01 00:00:00|-',
+      'DOT-000003|accident|Backed into dock|2025-03-03|-|open|1970-01-01 00:00:00|Added in Forge 1.0 from the incident "Backed into dock". The details are on the incident.',
+      'DOT-000004|roadside_inspection|Roadside inspection|2025-05-01|-|closed|2025-05-01 13:00:00|Not a DVIR'
+    ]
+  )
+  const dotNotes = report.problems.filter(item => item.module === 'dot').map(item => item.message)
+
+  for (const expected of [/2 open records for this person/, /Pre-Employment Drug Screen Completed has text instead of a date/, /"image\/gif" files/, /no longer has the file itself/, /of Lee Gone not copied: it isn't linked to a person/, /due date \(2025-01-01\) is before/, /1 DOT record\(s\) 1\.0 made from its company drivers/, /1 DOT record\(s\) 1\.0 made from its fleet vehicles/, /license, birth date or medical details/]) {
+    assert.equal(dotNotes.filter(message => expected.test(message)).length, 1, `${expected} in:\n${dotNotes.join('\n')}`)
+  }
+  // Neither the notes nor what the links keep say a license number, a birth date, or what a drug screen or medical says.
+  assert.doesNotMatch(dotNotes.join('\n'), /DL-SECRET|OLD-NUMBER|requested from lab|Diabetic|1980-02-03/)
+  assert.equal(
+    one(`select count(*) from forge_legacy_links where organization_id = ${q(ORG)} and target_table ~ '^forge_dot_(driver_files|records|files\\.dqf)' and snapshot::text ~ '(DL-SECRET|OLD-NUMBER|requested from lab|Diabetic|1980-02-03|Broken wrist|base64|2028-03-01)'`),
+    '0'
+  )
+  // The settings 1.0 hard-codes for Producers: over 2.0's defaults (the fleet module already made the row), not over a choice.
+  const { producersDotSettingsSql, PRODUCERS_HIDDEN_DOT_DOCUMENTS } = require('./forge1xMap.ts')
+  const producersSettings = before =>
+    target(`begin; ${before} ${producersDotSettingsSql(ORG)} select concat_ws('|', cardinality(hidden_document_types), dot_drivers_are_company_drivers, insurer_name) from forge_dot_settings where organization_id = ${q(ORG)}; rollback;`)
+
+  assert.equal(producersSettings(''), `${3 + PRODUCERS_HIDDEN_DOT_DOCUMENTS.length}|t|Acme Mutual`)
+  assert.equal(producersSettings(`update public.forge_dot_settings set hidden_document_types = array['application'] where organization_id = ${q(ORG)};`), '1|t|Acme Mutual')
+
   assert.deepEqual(report.counts.fleet, { source: 12, copied: 0, toCopy: 9, skipped: 3 }, 'vehicles 5/4/1, drivers 2/2/0, DVIRs 5/3/2')
   const fleetNotes = report.problems.filter(item => item.module === 'fleet').map(item => item.message).join('\n')
 
@@ -1825,7 +1922,7 @@ const main = () => {
   // kept, defects with their follow-up; the one from an inspection, the one on a truck 2.0 hasn't and a non-DVIR aren't.
   assert.match(fleetNotes, /Pre-trip DVIR T-77 of 2025-08-01 not copied: its vehicle \(T-77\) isn't copied/)
   assert.equal(linkOf('industrial_dot_compliance_records', DVIR.FROM_INSPECTION), '')
-  assert.equal(linkOf('industrial_dot_compliance_records', DVIR.NOT_DVIR), '')
+  assert.equal(linkOf('industrial_dot_compliance_records', DVIR.NOT_DVIR, 'forge_fleet_dvirs'), '')
   assert.deepEqual(
     rows(`select concat_ws('|', d.dvir_number, v.vehicle_number, d.trip_type, d.inspection_date, d.status, d.condition_satisfactory, d.driver_name, coalesce(d.driver_signature->>'image' = ${q(SIG_JPG)}, false), coalesce(d.mechanic_action, '-'), coalesce(d.mechanic_name, '-'), d.reviewed_at is not null, d.submitted_via, jsonb_array_length(d.items))
       from forge_fleet_dvirs d join forge_fleet_vehicles v on v.id = d.vehicle_id where d.organization_id = ${q(ORG)} order by d.dvir_number`),
@@ -2590,6 +2687,7 @@ const main = () => {
   assert.match(again, /inspections\s+9\s+6\s+0\s+3/)
   assert.match(again, /observations\s+9\s+7\s+0\s+2/)
   assert.match(again, /jsas\s+4\s+3\s+0\s+1/)
+  assert.match(again, /\ndot\s+11\s+8\s+0\s+3/, '5 DQF rows and 6 other records')
   assert.match(again, /fleet\s+12\s+9\s+0\s+3/, '5 vehicles, 2 drivers (and a demo one), 5 DVIRs')
   assert.match(again, /corrective_actions\s+4\s+4\s+0\s+1/)
   assert.equal(one(`select count(*) from forge_corrective_actions where organization_id = ${q(ORG)}`), '5')
@@ -2629,6 +2727,7 @@ const main = () => {
   assert.match(cli(['switch', '--module', 'observations', '--operator', 'Test Operator']), /moved to 2\.0/)
   assert.match(cli(['switch', '--module', 'jsas', '--operator', 'Test Operator']), /moved to 2\.0/)
   assert.match(cli(['switch', '--module', 'fleet', '--operator', 'Test Operator']), /moved to 2\.0/)
+  assert.match(cli(['switch', '--module', 'dot', '--operator', 'Test Operator']), /moved to 2\.0/)
   // A signed form with no company PDF in 2.0 blocks switching workers' comp. Once the PDF is there, the next apply copies
   // the form, voided as it was, onto its case, which is archived.
   assert.match(cli(['switch', '--module', 'workers_comp', '--operator', 'Test Operator'], { fail: true }), /workers_comp can't be switched: 1 signed workers' comp form/)

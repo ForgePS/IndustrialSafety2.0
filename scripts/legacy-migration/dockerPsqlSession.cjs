@@ -56,7 +56,7 @@ if (!isMainThread && workerData?.dockerPsql) {
   parentPort.on('message', () => child.stdin.end())
 }
 
-const openDockerPsql = ({ container, database, pgOptions = '' }) => {
+const openSession = ({ container, database, pgOptions }) => {
   const signal = new SharedArrayBuffer(4)
   const flag = new Int32Array(signal)
   const { port1, port2 } = new MessageChannel()
@@ -73,9 +73,21 @@ const openDockerPsql = ({ container, database, pgOptions = '' }) => {
     Atomics.wait(flag, 0, 0)
     const { message } = receiveMessageOnPort(port1)
 
-    if (message.error !== undefined) throw new Error(`Query failed: ${message.error.trim()}`)
+    return message
+  }
+}
 
-    return message.output
+/** The reader. psql ends at an error, so the query after one starts a new session. */
+const openDockerPsql = ({ container, database, pgOptions = '' }) => {
+  let ask = null
+
+  return sql => {
+    ask = ask || openSession({ container, database, pgOptions })
+    const message = ask(sql)
+
+    if (message.error === undefined) return message.output
+    ask = null
+    throw new Error(`Query failed: ${message.error.trim()}`)
   }
 }
 
