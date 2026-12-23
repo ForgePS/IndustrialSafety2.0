@@ -259,9 +259,9 @@ test('every HR export column is saved, updated in place and rolled back', async 
 
     expect([hana.middle_name, hana.suffix, hana.work_phone, hana.secondary_email, hana.division_id]).toEqual(['B', 'JR', '2469', `hana.${RUN}@example.com`, division.id])
     expect(await sensitive(hana.id)).toMatchObject({ date_of_birth: '1963-11-02', sex: 'female', address_line1: '12 MAIN ST', city: 'STUTTGART', state_region: 'AR', postal_code: '72160' })
-    expect(await contacts(hana.id)).toEqual([['Al Lee', 'S', '870-555-0101', null], ['Cy Lee', 'C', '870-555-0102', null]])
+    expect(await contacts(hana.id)).toEqual([['Al Lee', 'Spouse', '870-555-0101', null], ['Cy Lee', 'Child', '870-555-0102', null]])
     expect(await sensitive(existing)).toMatchObject({ date_of_birth: '1971-03-04', sex: 'male', address_line1: '9 OAK', country_code: 'US' })
-    expect(await contacts(existing)).toEqual([['Kept Person', null, '1', null], ['Bo Lee', 'P', '870-555-0109', 'bo@example.com']])
+    expect(await contacts(existing)).toEqual([['Kept Person', null, '1', null], ['Bo Lee', 'Parent', '870-555-0109', 'bo@example.com']])
     const url = page.url()
 
     // The person's page shows them.
@@ -291,6 +291,43 @@ test('every HR export column is saved, updated in place and rolled back', async 
     await rest(`forge_personnel_emergency_contacts?personnel_id=eq.${existing}`, { method: 'DELETE' })
     await rest(`divisions?id=eq.${division.id}`, { method: 'DELETE' })
   }
+})
+
+test('people without an email get the shared address, which never matches or replaces anyone', async ({ page }) => {
+  const SHARED = `shared.${RUN}@example.com`
+  const OWN = `own.${RUN}@example.com`
+  const emails = async () =>
+    Object.fromEntries((await rest(`forge_personnel?organization_id=eq.${ORG}&last_name=eq.${encodeURIComponent(LAST)}&select=first_name,email`)).map(person => [person.first_name.replace(`${TAG} `, ''), person.email]))
+
+  await login(page)
+  await open(page, '/imports/settings')
+  await page.locator('input[name="default_personnel_email"]').fill(SHARED)
+  await page.locator('[data-import-settings-form] button[type="submit"]').click()
+  await expect(page.getByText('Settings saved.')).toBeVisible({ timeout: 120000 })
+
+  const run = async (label, rows) => {
+    await upload(page, 'personnel', `${TAG}-${label}-${RUN}.csv`, [['Employee number', 'First name', 'Last name', 'Email'], ...rows.map(([number, name, email]) => [`PWS23-${RUN}-${number}`, `${TAG} ${name}`, LAST, email])])
+    await page.locator('input[name="duplicate_mode"][value="update"]').check()
+    await checkFile(page)
+  }
+
+  const finish = async () => {
+    await page.locator('[data-import-run]').click()
+    await expect(page.locator('[data-import-status="completed"]')).toBeVisible({ timeout: 300000 })
+  }
+
+  // Two people without an email are two people, not repeats of each other.
+  await run('shared', [['S1', 'Uma', ''], ['S2', 'Vic', ''], ['S3', 'Wes', OWN]])
+  await expect(page.locator('[data-import-count="to_create"]')).toContainText('3')
+  await expect(page.locator('[data-import-line="2"] [data-row-warning]')).toContainText(`No email, so ${SHARED} is used.`)
+  await finish()
+  expect(await emails()).toMatchObject({ Uma: SHARED, Vic: SHARED, Wes: OWN })
+
+  // A new person isn't taken for one of them; a blank cell keeps Wes's own email; Uma's real one replaces the shared.
+  await run('shared-again', [['S1', 'Uma', `uma.${RUN}@example.com`], ['S3', 'Wes', ''], ['S4', 'Xan', '']])
+  await expect(page.locator('[data-import-count="to_create"]')).toContainText('1')
+  await finish()
+  expect(await emails()).toMatchObject({ Uma: `uma.${RUN}@example.com`, Vic: SHARED, Wes: OWN, Xan: SHARED })
 })
 
 test('a chemicals CSV with Forge 1.0 columns lands in the catalog restricted to the listed location', async ({ page }) => {

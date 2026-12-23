@@ -228,6 +228,7 @@ const TABLE_NAMES: Record<string, string> = {
   forge_training_assignments: 'training assignments',
   forge_training_attempts: 'quiz attempts',
   forge_training_completion_files: 'training files',
+  divisions: 'divisions',
   forge_departments: 'departments',
   forge_positions: 'positions',
   forge_fleet_vehicles: 'vehicles',
@@ -235,7 +236,8 @@ const TABLE_NAMES: Record<string, string> = {
   forge_fleet_maintenance: 'maintenance records',
   forge_fleet_documents: 'vehicle documents',
   forge_chemical_containers: 'chemical containers',
-  forge_tenant_user_location_access: 'user location access'
+  forge_tenant_user_location_access: 'user location access',
+  forge_tenant_user_division_access: 'user division access'
 }
 
 const tableName = (table: string) => TABLE_NAMES[table] || table.replace(/^forge_/, '').replace(/_/g, ' ')
@@ -421,6 +423,66 @@ const locationsAdapter: Adapter = {
 }
 
 // ---------------------------------------------------------------------------
+// Divisions (company-wide)
+// ---------------------------------------------------------------------------
+
+/** Inactive divisions are matched too: their names and codes stay taken in the database. */
+const divisionIndex = (divisions: Place[]) => matchIndex('divisions', divisions.map(row => ({ id: row.id, label: row.name, shape: { code: row.code, name: row.name } })))
+
+const divisionsAdapter: Adapter = {
+  prepare: async (ctx, rows) => {
+    const divisions = await loadDivisions(ctx)
+    const index = divisionIndex(divisions)
+    const inactive = new Set(divisions.filter(row => !row.is_active).map(row => row.id))
+
+    return rows.map(row => {
+      const existing = findMatch('divisions', index, row.mapped)
+
+      return { ...row, existing, warnings: existing && inactive.has(existing.id) ? [...row.warnings, 'The matching division is inactive, and the import leaves it inactive. Reactivate it under Personnel.'] : row.warnings }
+    })
+  },
+  apply: (ctx, row) =>
+    simpleApply(ctx, row, {
+      table: 'divisions',
+      values: mapped => ({ name: mapped.name, code: mapped.code }),
+      stillNew: async mapped => {
+        const { data, error } = await db().from('divisions').select('id, name, code, is_active').eq('organization_id', ctx.organizationId)
+
+        if (error) throw new Error('Unable to load divisions: ' + error.message)
+        const hit = findMatch('divisions', divisionIndex((data || []) as Place[]), mapped)
+
+        return hit ? hit.reason : null
+      },
+      create: async values => {
+        const record = await insertRecord('divisions', { ...values, organization_id: ctx.organizationId }, 'Unable to save division.')
+
+        await audit(ctx, 'personnel.division_created', 'division', record.id, record)
+
+        return record
+      },
+      update: async (existing, patch) => {
+        const record = await updateRecord('divisions', ctx.organizationId, existing.id, { ...patch, updated_at: new Date().toISOString() }, 'Unable to save division.')
+
+        await audit(ctx, 'personnel.division_updated', 'division', record.id, record, existing)
+
+        return record
+      }
+    }),
+  rollback: (ctx, row) =>
+    simpleRollback(ctx, row, {
+      table: 'divisions',
+      remove: async record => {
+        await deleteRecord('divisions', ctx.organizationId, record.id, 'Unable to remove the division.')
+        await audit(ctx, 'personnel.division_removed', 'division', record.id, null, record)
+      },
+      restore: async (record, before) => {
+        await updateRecord('divisions', ctx.organizationId, record.id, { ...before, updated_at: new Date().toISOString() }, 'Unable to restore the division.')
+        await audit(ctx, 'personnel.division_updated', 'division', record.id, before, record)
+      }
+    })
+}
+
+// ---------------------------------------------------------------------------
 // Departments and positions (Personnel structure)
 // ---------------------------------------------------------------------------
 
@@ -599,6 +661,19 @@ const loadPeople = (ctx: AdapterContext) =>
       'Unable to load personnel'
     )
   )
+
+/** The company's address for people without one (Import Center settings). It is shared, so it never identifies anyone. */
+const loadSharedEmail = (ctx: AdapterContext) =>
+  cached(ctx, 'shared email', async () => {
+    const { data, error } = await db().from('forge_import_settings').select('default_personnel_email').eq('organization_id', ctx.organizationId).maybeSingle()
+
+    if (error) throw new Error('Unable to load the import settings: ' + error.message)
+
+    return (data?.default_personnel_email as string) || null
+  })
+
+/** People (or a row) as they can be matched: the shared address counts as no email. */
+const withoutSharedEmail = <T extends Record<string, any>>(record: T, shared: string | null): T => (shared && present(record.email) && norm(record.email) === norm(shared) ? { ...record, email: null } : record)
 
 const personName = (person: Pick<Person, 'first_name' | 'last_name'>) => `${person.first_name} ${person.last_name}`.trim()
 
@@ -791,14 +866,18 @@ const personnelAdapter: Adapter = {
   prepare: async (ctx, rows) => {
     const wantsSex = rows.some(row => present(row.mapped.sex))
 
-    const [locations, departments, positions, people, divisions, sexes] = await Promise.all([
+    const [locations, departments, positions, everyone, divisions, shared, sexes] = await Promise.all([
       loadLocations(ctx),
       loadDepartments(ctx),
       loadPositions(ctx),
       loadPeople(ctx),
       loadDivisions(ctx),
+      loadSharedEmail(ctx),
       wantsSex ? getEffectiveLookup({ organizationId: ctx.organizationId, lookupKey: 'personnel.sex' }) : null
     ])
+
+    const people = everyone.map(person => withoutSharedEmail(person, shared))
+    const hasEmail = new Set(everyone.filter(person => present(person.email)).map(person => person.id))
 
     const index = matchIndex(
       'personnel',
@@ -862,7 +941,15 @@ const personnelAdapter: Adapter = {
         } else row.warnings.push(`No one with the email ${row.mapped.supervisor_email} is in Personnel; the supervisor is left blank.`)
       }
 
-      row.existing = findMatch('personnel', index, row.mapped)
+      row.matchShape = { ...withoutSharedEmail(row.mapped, shared) }
+      row.existing = findMatch('personnel', index, row.matchShape)
+
+      // No email in the file or on record: the shared address (an email that couldn't be read is a problem instead).
+      if (shared && !present(row.mapped.email) && !(row.existing && hasEmail.has(row.existing.id))) {
+        row.mapped.email = shared
+        row.warnings.push(`No email, so ${shared} is used.`)
+      }
+
       if (row.existing && row.mapped.supervisor_personnel_id === row.existing.id) row.problems.push('A person cannot be their own supervisor.')
 
       return row
@@ -872,7 +959,10 @@ const personnelAdapter: Adapter = {
     const result = await simpleApply(ctx, row, {
       table: 'forge_personnel',
       values: personnelValues,
-      stillNew: async mapped => {
+      stillNew: async row_ => {
+        const shared = await loadSharedEmail(ctx)
+        const mapped = withoutSharedEmail(row_, shared)
+
         // Only the people who could match this row (same employee number key or email), not the whole company.
         const like = (value: unknown) => String(value).trim().replace(/[\\%_]/g, match => `\\${match}`)
         const emp = present(mapped.employee_number) ? employeeNumberKey(String(mapped.employee_number)) : null
@@ -897,7 +987,7 @@ const personnelAdapter: Adapter = {
           'personnel',
           matchIndex(
             'personnel',
-            candidates.map(person => ({ id: person.id, label: personName(person), shape: person }))
+            candidates.map(person => ({ id: person.id, label: personName(person), shape: withoutSharedEmail(person, shared) }))
           ),
           mapped
         )
@@ -919,6 +1009,10 @@ const personnelAdapter: Adapter = {
         return record
       },
       update: async (existing, patch) => {
+        const shared = await loadSharedEmail(ctx)
+
+        // The shared address never replaces an email the person has (they may have got one since the file was checked).
+        if (shared && present(existing.email) && norm(patch.email) === norm(shared)) delete patch.email
         await checkPersonnel(ctx, { ...existing, ...patch }, existing)
 
         const record = await updateRecord(
@@ -1023,7 +1117,8 @@ const addMonths = (date: string, months: number) => {
 
 const trainingAdapter: Adapter = {
   prepare: async (ctx, rows) => {
-    const [people, courses] = await Promise.all([loadPeople(ctx), loadCourses(ctx)])
+    const [everyone, courses, shared] = await Promise.all([loadPeople(ctx), loadCourses(ctx), loadSharedEmail(ctx)])
+    const people = everyone.map(person => withoutSharedEmail(person, shared))
     const byNumber = new Map(people.filter(person => employeeNumberKey(person.employee_number)).map(person => [employeeNumberKey(person.employee_number) as string, person]))
     const byEmail = new Map(people.filter(person => person.email).map(person => [norm(person.email), person]))
 
@@ -2299,6 +2394,7 @@ export const surveyImportValues = async (ctx: AdapterContext, type: ImportType, 
 export const IMPORT_ADAPTERS: Record<ImportType, Adapter> = {
   personnel: personnelAdapter,
   locations: locationsAdapter,
+  divisions: divisionsAdapter,
   departments: departmentsAdapter,
   positions: positionsAdapter,
   training_completions: trainingAdapter,
