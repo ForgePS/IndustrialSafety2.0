@@ -55,8 +55,9 @@ Ports Forge 1.0's Document Control module (`legacy/forge-platform/apps/platform-
 
 - Schedule `/api/documents/cron`.
 - No dashboard count for versions waiting for approval.
-- Links from other records (incidents, LOTO, training) to controlled documents.
+- Links from other records (incidents, LOTO, training) to controlled documents. Equipment has them (slice 40, `forge_asset_documents`).
 - Reminders for people who haven't acknowledged.
 - Library access is worked out per document in application code; this is not paged for very large libraries.
 - Reminder dedupe is per document, so a manager added after a reminder went out won't get that one.
-- 1.0 data migration.
+
+1.0 data is copied by slice 40 (docs/DATA_MIGRATION_1X.md, "Document Control").

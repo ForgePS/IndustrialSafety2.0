@@ -430,14 +430,14 @@ export const sdsTarget = async (organizationId: string, sds: Sds): Promise<strin
   if (sds.document_id) {
     const { data: doc } = await db().from('forge_documents').select('id, current_version_id').eq('organization_id', organizationId).eq('id', sds.document_id).maybeSingle()
 
-    let versionQuery = db().from('forge_document_versions').select('id, storage_path, status').eq('organization_id', organizationId).eq('document_id', sds.document_id)
+    let versionQuery = db().from('forge_document_versions').select('id, storage_bucket, storage_path, status').eq('organization_id', organizationId).eq('document_id', sds.document_id)
 
     versionQuery = doc?.current_version_id ? versionQuery.eq('id', doc.current_version_id) : versionQuery.order('version_number', { ascending: false }).limit(1)
     const { data: versions } = await versionQuery
     const version = Array.isArray(versions) ? versions[0] : versions
 
     if (!version?.storage_path) return null
-    const { url } = await storage().createSignedUrl('forge-documents', version.storage_path, 300)
+    const { url } = await storage().createSignedUrl(version.storage_bucket, version.storage_path, 300)
 
     return url
   }

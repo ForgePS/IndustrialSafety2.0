@@ -38,7 +38,7 @@ export const DOCUMENT_COLUMNS =
   'id, organization_id, document_number, name, description, category, location_id, status, owner_user_id, review_interval_months, review_due_on, last_reviewed_on, last_reviewed_by, requires_acknowledgment, current_version_id, obsolete_reason, obsoleted_at, obsoleted_by, archived_at, archived_by, created_by, updated_by, created_at, updated_at'
 
 export const VERSION_COLUMNS =
-  'id, organization_id, document_id, version_number, file_name, content_type, size_bytes, storage_path, change_summary, status, submitted_by, submitted_at, approved_by, approved_at, effective_on, approval_note, rejected_by, rejected_at, rejection_reason, superseded_at, created_by, created_at'
+  'id, organization_id, document_id, version_number, file_name, content_type, size_bytes, storage_bucket, storage_path, change_summary, status, submitted_by, submitted_at, approved_by, approved_at, effective_on, approval_note, rejected_by, rejected_at, rejection_reason, superseded_at, created_by, created_at'
 
 export const grantFor = (context: Pick<DocumentContext, 'access'>, permissionKey: string): DocumentGrant => {
   const grant = context.access.effective.find(item => item.permissionKey === permissionKey && item.allowed)
