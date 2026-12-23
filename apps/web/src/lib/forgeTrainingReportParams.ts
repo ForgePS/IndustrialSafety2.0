@@ -8,14 +8,22 @@ const UUID = /^[0-9a-f-]{36}$/i
 
 type Params = Record<string, string | string[] | undefined>
 
-const one = (params: Params, key: string) => {
-  const value = params[key]
+/** The most courses one search takes: their ids all go in the page's address. */
+export const MAX_COURSES = 100
 
-  return String(Array.isArray(value) ? value[0] : value || '').trim()
+/** Every value of a key: a form sends `course` once per chosen course. */
+const all = (params: Params, key: string) => [params[key] ?? []].flat().map(value => value.trim()).filter(Boolean)
+
+const one = (params: Params, key: string) => all(params, key)[0] || ''
+
+const courseIdsFrom = (params: Params) => {
+  const ids = [...new Set(all(params, 'course').filter(id => UUID.test(id)))].slice(0, MAX_COURSES)
+
+  return ids.length ? ids : undefined
 }
 
 export const recordFiltersFrom = (params: Params): RecordFilters => ({
-  courseId: UUID.test(one(params, 'course')) ? one(params, 'course') : undefined,
+  courseIds: courseIdsFrom(params),
   q: one(params, 'q').slice(0, 100) || undefined,
   from: ISO.test(one(params, 'from')) ? one(params, 'from') : undefined,
   to: ISO.test(one(params, 'to')) ? one(params, 'to') : undefined,
@@ -53,7 +61,7 @@ export const qcParamsFrom = (params: Params) => {
 export const queryString = (params: Params, keys: string[]) => {
   const query = new URLSearchParams()
 
-  for (const key of keys) if (one(params, key)) query.set(key, one(params, key))
+  for (const key of keys) for (const value of all(params, key)) query.append(key, value)
 
   const text = query.toString()
 

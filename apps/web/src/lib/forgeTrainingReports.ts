@@ -54,7 +54,7 @@ export const getActiveCourses = async (organizationId: string) => {
 // Records search
 // ---------------------------------------------------------------------------
 
-export type RecordFilters = { courseId?: string; q?: string; from?: string; to?: string; source?: string; result?: string }
+export type RecordFilters = { courseIds?: string[]; q?: string; from?: string; to?: string; source?: string; result?: string }
 
 export const TRAINING_SOURCE_LABELS: Record<string, string> = { manual: 'Recorded', online: 'Online', kiosk: 'Kiosk', paper: 'Paper' }
 
@@ -73,7 +73,7 @@ export const searchTrainingRecords = async (scope: Scope, filters: RecordFilters
       .eq('organization_id', scope.organizationId)
       .is('archived_at', null)
 
-    if (filters.courseId) query = query.eq('course_id', filters.courseId)
+    if (filters.courseIds?.length) query = query.in('course_id', filters.courseIds)
     if (filters.from) query = query.gte('completed_at', filters.from + 'T00:00:00Z')
     if (filters.to) query = query.lte('completed_at', filters.to + 'T23:59:59Z')
     if (filters.source) query = query.eq('source', filters.source)
