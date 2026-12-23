@@ -74,12 +74,15 @@ const Header = async ({
 
   return (
     <LayoutHeader>
-      <div className={clsx(verticalLayoutClasses.headerContent, 'is-full flex items-center justify-between gap-4')}>
-        <div className='flex min-w-0 items-center gap-2.5'>
+      {/* Below md the header has two lines: the menu and buttons, then the open company and search. */}
+      <div className={clsx(verticalLayoutClasses.headerContent, 'is-full flex items-center justify-between gap-4 max-md:flex-wrap max-md:gap-2')}>
+        <div className='flex min-w-0 items-center gap-2.5 max-md:contents'>
           <SidebarTrigger className='-mis-2.5 shrink-0' />
-          <Separator orientation='vertical' className='!bs-6' />
+          <Separator orientation='vertical' className='!bs-6 max-md:hidden' />
           <TenantSwitcher organizations={organizations} activeOrganizationId={activeOrganizationId} />
-          <Search data={transformSearchData(permissionFilteredData)} roles={roles} />
+          <div className='border-input max-md:is-32 max-md:order-last max-md:shrink-0 max-md:rounded-md max-md:border md:contents'>
+            <Search data={transformSearchData(permissionFilteredData)} roles={roles} />
+          </div>
         </div>
         {/* Small gaps below lg so these buttons don't cover search. */}
         <div className='flex items-center gap-0.5 sm:gap-2.5 lg:gap-5'>
