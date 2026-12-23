@@ -112,8 +112,8 @@ const grants = keys =>
  * The JSA lists with more JSAs than fit in a URL. The briefings and the open corrective actions belong to a few JSAs
  * spread through the list, and newer closed actions fill the list's limit, so a cut-off anywhere loses some.
  */
-async function checkJsaLists(ORG, locationId) {
-  const { listBriefings, listJsaCorrectiveActions } = await lib('forgeJsaBriefings')
+async function checkJsaLists(ORG, locationId, personId) {
+  const { BRIEFING_LIST_LIMIT, listBriefings, listJsaCorrectiveActions } = await lib('forgeJsaBriefings')
   const [other] = await request('/rest/v1/locations', { method: 'POST', body: { organization_id: ORG, name: 'Second plant', code: 'SECOND' } })
 
   // Every fourth JSA is at the main plant and made by someone else; the rest are at the second plant. The first is ADMIN's.
@@ -156,6 +156,33 @@ async function checkJsaLists(ORG, locationId) {
     assert(briefings.ok && jsaIds(briefings) === [...wanted].sort().join(), `JSA briefings with ${JSAS} JSAs, ${scope} scope: exactly the ${expected} in scope${briefings.ok ? '' : ' (' + briefings.error + ')'}`)
     assert(open.ok && jsaIds(open) === [...wanted].sort().join(), `open JSA corrective actions, ${scope} scope: exactly the ${expected} in scope, though older than ${JSA_ACTIONS - picked.length} closed ones`)
   }
+
+  // mine=true: the caller's two old briefings (one they created, one they are on the crew of) behind more newer ones
+  // than the list shows.
+  const [me] = await request('/rest/v1/forge_personnel', { method: 'POST', body: { organization_id: ORG, first_name: 'Scale', last_name: 'Admin', employee_number: 'SC-ME', employment_status: 'active', created_by: ADMIN, updated_by: ADMIN } })
+
+  psql(`begin; set local forge.jsa_lifecycle_bypass = 'on';
+    insert into ${SCHEMA}.forge_jsa_executions (organization_id, jsa_id, execution_number, status, created_by, created_at) values
+    ('${ORG}', '${jsas[1].id}', 'SC-MINE-CREATED', 'briefing', '${ADMIN}', '2025-01-01'),
+    ('${ORG}', '${jsas[400].id}', 'SC-MINE-CREW', 'briefing', null, '2025-01-01');
+    insert into ${SCHEMA}.forge_jsa_executions (organization_id, jsa_id, execution_number, status, created_at)
+    select '${ORG}', '${jsas[400].id}', 'SC-OTHER-' || n, 'briefing', '2026-01-01' from generate_series(1, ${BRIEFING_LIST_LIMIT + 10}) n;
+    insert into ${SCHEMA}.forge_jsa_execution_participants (organization_id, execution_id, personnel_id)
+    select '${ORG}', id, p from ${SCHEMA}.forge_jsa_executions, unnest(array['${me.id}', '${personId}']::uuid[]) p
+    where organization_id = '${ORG}' and execution_number = 'SC-MINE-CREW'; commit;`)
+
+  const mineFor = async scope => {
+    const result = await listBriefings({ organizationId: ORG, userId: ADMIN, email: null, permissions: new Map([['jsa_jha.view', scope]]) }, { status: 'briefing', mine: true })
+
+    if (result.ok) assert(result.rows.every(row => !('my_place' in row)), 'my briefings return the same columns as the full list')
+
+    return result.ok ? result.rows.map(row => row.execution_number).sort().join() : result.error
+  }
+
+  assert((await mineFor('organization')) === 'SC-MINE-CREATED', 'my briefings without a personnel record: only the one I created')
+  await request(`/rest/v1/forge_personnel?id=eq.${me.id}`, { method: 'PATCH', body: { auth_user_id: ADMIN } })
+  assert((await mineFor('organization')) === 'SC-MINE-CREATED,SC-MINE-CREW', `my briefings: the one I created and the one I am on, though older than ${BRIEFING_LIST_LIMIT + 10} others`)
+  assert((await mineFor('location')) === 'SC-MINE-CREW', 'my briefings still leave out JSAs outside my locations')
 }
 
 async function main() {
@@ -396,7 +423,7 @@ async function main() {
     assert(dashboard.incidentTrend && dashboard.incidentYears && dashboard.injuryHistory, 'dashboard incident panels load')
     assert(dashboard.taskScheduler && dashboard.safetyIndex, 'dashboard task and safety index panels load')
 
-    await checkJsaLists(ORG, location.id)
+    await checkJsaLists(ORG, location.id, people[1].id)
 
     console.log('All scale checks passed.')
   } finally {
