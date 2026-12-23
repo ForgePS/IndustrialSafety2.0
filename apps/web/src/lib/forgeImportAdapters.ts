@@ -12,7 +12,7 @@ import { runFleetImport } from '@/lib/forgeFleetImport'
 import { mapCsvHeaders, mapCsvRow, VEHICLE_FIELD_BY_KEY } from '@/lib/forgeFleetImportRules'
 import { companyWideGrant } from '@/lib/forgeImportAccess'
 import type { DuplicateMode, EmergencyContact, ImportType, MappedImportRow, ValueMaps, ValueMatchField } from '@/lib/forgeImportRules'
-import { changedSince, containerUnit, DOCK_IMPORT_KEYS, DOCK_UPDATE_KEYS, fieldsFor, importMatchKeys, IMPORT_TARGET_TABLE, mapsPersonalData, mergeContacts, PERSONAL_IMPORT_PERMISSION, personNameKeys, plainContact, ppeKeys, rowContacts, rowValueKey, sameContacts, SENSITIVE_IMPORT_KEYS, valueMatchFor, RACK_IMPORT_KEYS, RACK_UPDATE_KEYS, SUPPLY_ITEM_SAVE_KEYS, SUPPLY_ITEM_UPDATE_KEYS, supplyTracking, updatePatch, warehouseRecordProblems, withoutNameSuffix } from '@/lib/forgeImportRules'
+import { changedSince, containerUnit, DOCK_IMPORT_KEYS, DOCK_UPDATE_KEYS, fieldsFor, importMatchKeys, IMPORT_TARGET_TABLE, mapsPersonalData, mergeContacts, PERSON_KEEP_CASE, PERSONAL_IMPORT_PERMISSION, personNameKeys, plainContact, ppeKeys, rowContacts, rowValueKey, sameContacts, SENSITIVE_IMPORT_KEYS, valueMatchFor, RACK_IMPORT_KEYS, RACK_UPDATE_KEYS, SUPPLY_ITEM_SAVE_KEYS, SUPPLY_ITEM_UPDATE_KEYS, supplyTracking, updatePatch, warehouseRecordProblems, withoutNameSuffix } from '@/lib/forgeImportRules'
 import { getEffectiveLookup } from '@/lib/forgeLookups'
 import { personnelWriteErrorMessage, validatePersonnelStructure } from '@/lib/forgePersonnelStructure'
 import { companyTimeZone as supplyTimeZone, supplyRpc } from '@/lib/forgeSupplyAccess'
@@ -270,6 +270,7 @@ const simpleApply = async (
   spec: {
     table: string
     values: (mapped: Record<string, any>) => Record<string, unknown>
+    keepCase?: readonly string[]
     stillNew?: (mapped: Record<string, any>) => Promise<string | null>
     create: (values: Record<string, unknown>) => Promise<Record<string, any>>
     update: (existing: Record<string, any>, patch: Record<string, unknown>) => Promise<Record<string, any>>
@@ -289,7 +290,7 @@ const simpleApply = async (
   const existing = await loadRecord(spec.table, ctx.organizationId, row.duplicate_of)
 
   if (!existing) return { outcome: 'failed', error: 'The matching record no longer exists. Check the file again.' }
-  const patch = updatePatch(existing, values)
+  const patch = updatePatch(existing, values, spec.keepCase)
   const keys = Object.keys(patch)
 
   if (!keys.length) return { outcome: 'skipped', error: 'Nothing to change.' }
@@ -827,7 +828,7 @@ const applyPrivate = async (ctx: AdapterContext, personId: string, mapped: Recor
 
   if (Object.keys(values).length) {
     const existing = (await loadSensitive(ctx, personId)) || {}
-    const patch = updatePatch(existing, values)
+    const patch = updatePatch(existing, values, PERSON_KEEP_CASE)
 
     if (Object.keys(patch).length) {
       before.sensitive = pick(existing, Object.keys(patch))
@@ -959,6 +960,7 @@ const personnelAdapter: Adapter = {
     const result = await simpleApply(ctx, row, {
       table: 'forge_personnel',
       values: personnelValues,
+      keepCase: PERSON_KEEP_CASE,
       stillNew: async row_ => {
         const shared = await loadSharedEmail(ctx)
         const mapped = withoutSharedEmail(row_, shared)
@@ -1081,6 +1083,82 @@ const personnelAdapter: Adapter = {
 
     return done
   }
+}
+
+export type RowChange = { key: string; label: string; from: string; to: string }
+
+const CHANGE_LABELS: Record<string, string> = { location_id: 'Location', division_id: 'Division', department_id: 'Department', position_id: 'Position', supervisor_personnel_id: 'Supervisor' }
+
+const contactsText = (contacts: EmergencyContact[]) =>
+  contacts.map(contact => [contact.name, contact.relationship && `(${contact.relationship})`, contact.phone, contact.alternate_phone].filter(Boolean).join(' ')).join('; ')
+
+/**
+ * What a checked personnel import would change on the people it updates, old and new values by row id, worked out as
+ * the run does (applyPrivate and the adapter's update). Private details are left out unless the viewer may see them.
+ */
+export const personnelChanges = async (ctx: AdapterContext, rows: StagedRow[], showPrivate: boolean): Promise<Map<string, RowChange[]>> => {
+  const updates = rows.filter(row => row.operation === 'update' && row.status !== 'invalid' && row.duplicate_of)
+  const result = new Map<string, RowChange[]>()
+
+  if (!updates.length) return result
+
+  const all = <T>(table: string, columns: string, order: string) =>
+    fetchAllRows<T>(() => db().from(table).select(columns).eq('organization_id', ctx.organizationId).order(order), 'Unable to load the current values')
+
+  const hasPrivate = showPrivate && updates.some(row => SENSITIVE_IMPORT_KEYS.some(key => present(row.mapped[key])) || rowContacts(row.mapped).length)
+
+  const [people, sensitive, contacts, locations, divisions, departments, positions, shared] = await Promise.all([
+    all<Record<string, any>>('forge_personnel', ['id', ...PERSONNEL_COLUMNS].join(', '), 'id'),
+    hasPrivate ? all<Record<string, any>>('forge_personnel_sensitive', ['personnel_id', ...SENSITIVE_IMPORT_KEYS].join(', '), 'personnel_id') : [],
+    hasPrivate ? all<Record<string, any>>('forge_personnel_emergency_contacts', '*', 'id') : [],
+    loadLocations(ctx),
+    loadDivisions(ctx),
+    loadDepartments(ctx),
+    loadPositions(ctx),
+    loadSharedEmail(ctx)
+  ])
+
+  const byId = new Map(people.map(person => [person.id as string, person]))
+  const sensitiveOf = new Map(sensitive.map(item => [item.personnel_id as string, item]))
+  const contactsOf = new Map<string, Record<string, any>[]>()
+
+  for (const contact of contacts) contactsOf.set(contact.personnel_id, [...(contactsOf.get(contact.personnel_id) ?? []), contact])
+
+  const names = new Map<string, string>([...locations, ...divisions, ...departments, ...positions].map(item => [item.id, item.name]))
+  const labels = new Map(fieldsFor('personnel').map(field => [field.key as string, field.label]))
+
+  const text = (key: string, value: unknown) => {
+    if (!present(value)) return ''
+    if (key === 'supervisor_personnel_id') return byId.has(String(value)) ? personName(byId.get(String(value)) as Person) : 'Unknown'
+
+    return key.endsWith('_id') ? names.get(String(value)) || 'Unknown' : String(value)
+  }
+
+  for (const row of updates) {
+    const person = byId.get(row.duplicate_of as string)
+
+    if (!person) continue
+    const patch = updatePatch(person, defined(personnelValues(row.mapped)), PERSON_KEEP_CASE)
+
+    delete patch.supervisor_user_id // shown as the supervisor
+    if (shared && present(person.email) && norm(patch.email) === norm(shared)) delete patch.email
+    const changes = Object.entries(patch).map(([key, value]) => ({ key, label: CHANGE_LABELS[key] || labels.get(key) || key, from: text(key, person[key]), to: text(key, value) }))
+
+    if (hasPrivate) {
+      const current = sensitiveOf.get(person.id) || {}
+      const values = Object.fromEntries(SENSITIVE_IMPORT_KEYS.map(key => [key, row.mapped[key]]))
+
+      for (const [key, value] of Object.entries(updatePatch(current, values, PERSON_KEEP_CASE))) changes.push({ key, label: labels.get(key) || key, from: text(key, current[key]), to: text(key, value) })
+      const existing = (contactsOf.get(person.id) ?? []).sort((a, b) => a.priority - b.priority).map(plainContact)
+      const merged = mergeContacts(existing, rowContacts(row.mapped))
+
+      if (!sameContacts(existing, merged)) changes.push({ key: 'emergency_contacts', label: 'Emergency contacts', from: contactsText(existing), to: contactsText(merged) })
+    }
+
+    result.set(row.id, changes)
+  }
+
+  return result
 }
 
 /** Why this person can't check or run a file mapped this way, or null: private columns need their own permission. */
