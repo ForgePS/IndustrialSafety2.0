@@ -24,12 +24,24 @@ export const SUPPLY_SCAN_TARGET_TYPES = ['supply_station'] as const
 
 /** Port slice 30c: sanitation area and pest device stickers, made from the area and device pages. */
 export const SANITATION_SCAN_TARGET_TYPES = ['sanitation_area', 'pest_device'] as const
+
+/**
+ * 1.0 stickers 2.0 had no other place for, made only by the copy from 1.0 (scripts/legacy-migration): a sticker on one
+ * LOTO procedure that 1.0 deleted (it still opens that procedure), and a sticker that points at nothing (its name and
+ * "Report an issue", filed at its location).
+ */
+export const LEGACY_SCAN_TARGET_TYPES = ['loto_procedure', 'unassigned'] as const
+
+/** The company's emergency text alert sign-up sticker (1.0's EMERGENCY_SMS_SIGNUP), copied from 1.0. It opens the sign-up page, not a menu. */
+export const SMS_SIGNUP_SCAN_TARGET_TYPES = ['sms_signup'] as const
 export type ScanTargetType =
   | (typeof SCAN_TARGET_TYPES)[number]
   | (typeof WAREHOUSE_SCAN_TARGET_TYPES)[number]
   | (typeof MFG_SCAN_TARGET_TYPES)[number]
   | (typeof SUPPLY_SCAN_TARGET_TYPES)[number]
   | (typeof SANITATION_SCAN_TARGET_TYPES)[number]
+  | (typeof LEGACY_SCAN_TARGET_TYPES)[number]
+  | (typeof SMS_SIGNUP_SCAN_TARGET_TYPES)[number]
 
 export const SCAN_ACCESS_MODES = ['signed_in', 'employee_number', 'public_report'] as const
 export type ScanAccessMode = (typeof SCAN_ACCESS_MODES)[number]
@@ -58,11 +70,13 @@ export const SCAN_EVENT_ACTIONS = [
   'history',
   'view_loto',
   'fill_form',
+  'form_submit',
   'open_record',
   'dvir_submit',
   'view_sds',
   'open_sds',
-  'supply_request'
+  'supply_request',
+  'sms_signup'
 ] as const
 export type ScanEventAction = (typeof SCAN_EVENT_ACTIONS)[number]
 
@@ -78,6 +92,8 @@ export const SCAN_EVENT_LABELS: Record<ScanEventAction, string> = {
   history: 'Viewed history',
   view_loto: 'Viewed LOTO',
   fill_form: 'Opened form',
+  form_submit: 'Form submitted',
+  sms_signup: 'Signed up for emergency texts',
   open_record: 'Opened record',
   dvir_submit: 'DVIR submitted',
   view_sds: 'Viewed safety data sheets',
@@ -106,6 +122,9 @@ export type QrActionConfig = {
 
   /** Published form templates offered as "Fill out" actions (signed-in users with forms.submit). */
   formTemplateIds: string[]
+
+  /** 1.0's "open the form directly": a form's sticker offers only its form, and an employee number goes straight to it. */
+  formOnly: boolean
 }
 
 export const DEFAULT_QR_ACTION_CONFIG: QrActionConfig = {
@@ -117,7 +136,8 @@ export const DEFAULT_QR_ACTION_CONFIG: QrActionConfig = {
   outOfServiceOnFailedInspection: true,
   history: true,
   lotoView: true,
-  formTemplateIds: []
+  formTemplateIds: [],
+  formOnly: false
 }
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
@@ -164,7 +184,8 @@ export const parseQrActionConfig = (input: unknown): QrActionConfig => {
     outOfServiceOnFailedInspection: flag(raw, ['outOfServiceOnFailedInspection', 'out_of_service_on_failed_inspection'], d.outOfServiceOnFailedInspection),
     history: flag(raw, ['history', 'equipmentHistory', 'equipment_history'], d.history),
     lotoView: flag(raw, ['lotoView', 'viewLoto', 'view_loto'], d.lotoView),
-    formTemplateIds
+    formTemplateIds,
+    formOnly: flag(raw, ['formOnly', 'form_only', 'openFormDirectly'], d.formOnly)
   }
 }
 
@@ -222,6 +243,9 @@ export type ScanAction = {
   /** Set for actions that leave the scan page. */
   href?: string
 
+  /** Where someone without forms.submit opens it: a form from its own sticker, signed with an employee number. */
+  employeeHref?: string
+
   /** Shown but not usable until the viewer identifies or signs in. */
   locked?: 'identify' | 'sign_in'
 
@@ -259,7 +283,7 @@ export type ScanMenuInput = {
   chemicalSds?: boolean
 
   /** Published templates for config.formTemplateIds (and the target form), in display order. */
-  forms?: { id: string; title: string }[]
+  forms?: { id: string; title: string; employeeFill?: boolean }[]
 
   /** Port slice 24: the rack's status (removed racks offer nothing) or the dock door's status. */
   warehouseStatus?: string | null
@@ -436,8 +460,28 @@ const buildSanitationScanActions = (input: ScanMenuInput): ScanAction[] => {
   ]
 }
 
+/**
+ * 1.0's menu for its stickers on one LOTO procedure (scan-actions.ts): report a problem without signing in, and view
+ * the procedure. A sticker that points at nothing offers only the report.
+ */
+const buildLegacyScanActions = (input: ScanMenuInput): ScanAction[] => {
+  const actions: ScanAction[] = []
+
+  if (input.config.reportIssue) {
+    actions.push({ id: 'report_issue', label: 'Report an issue', description: 'Tell the safety team about a problem here. Creates a Corrective Action.' })
+  }
+
+  if (input.targetType === 'loto_procedure' && input.config.lotoView) {
+    actions.push({ id: 'view_loto', label: 'Lockout / Tagout procedure', description: 'Open the energy control procedure on this sticker.', href: `/q/${input.token}/loto` })
+  }
+
+  return actions
+}
+
 /** Every action this QR offers, before the viewer filter. */
 export const buildScanActions = (input: ScanMenuInput): ScanAction[] => {
+  if (input.targetType === 'sms_signup') return []
+  if (input.targetType === 'loto_procedure' || input.targetType === 'unassigned') return buildLegacyScanActions(input)
   if (input.targetType === 'vehicle') return buildVehicleScanActions(input)
   if (input.targetType === 'warehouse_rack' || input.targetType === 'warehouse_dock') return buildWarehouseScanActions(input)
   if (input.targetType === 'mfg_line') return buildMfgScanActions(input)
@@ -450,7 +494,9 @@ export const buildScanActions = (input: ScanMenuInput): ScanAction[] => {
   const retired = input.assetStatus === 'retired'
   const actions: ScanAction[] = []
 
-  if (config.reportIssue) {
+  const formOnly = targetType === 'form' && config.formOnly && Boolean(input.forms?.length)
+
+  if (config.reportIssue && !formOnly) {
     actions.push({ id: 'report_issue', label: 'Report an issue', description: 'Tell the safety team about a problem here. Creates a Corrective Action.' })
   }
 
@@ -536,7 +582,8 @@ export const buildScanActions = (input: ScanMenuInput): ScanAction[] => {
       label: `Fill out: ${form.title}`,
       description: 'Opens the form in Forge. Requires sign-in.',
       formTemplateId: form.id,
-      href: `/forms/fill/${form.id}`
+      href: `/forms/fill/${form.id}`,
+      ...(form.employeeFill ? { description: 'Fill it in and sign it.', employeeHref: `/scan/${input.token}/form` } : {})
     })
   }
 
@@ -621,7 +668,7 @@ export const canUseScanAction = (action: ScanAction, viewer: ScanViewer, accessM
     case 'history':
       return viewer.kind === 'employee' || has(viewer, 'assets_equipment.view', 'qr_management.view_scans')
     case 'fill_form':
-      return has(viewer, 'forms.submit')
+      return has(viewer, 'forms.submit') || (Boolean(action.employeeHref) && viewer.kind !== 'anonymous' && Boolean(viewer.personnelId))
     case 'open_record':
       return has(viewer, 'assets_equipment.view')
     default:
@@ -635,11 +682,15 @@ export const canUseScanAction = (action: ScanAction, viewer: ScanViewer, accessM
  * could never use are dropped.
  */
 export const scanMenuForViewer = (actions: ScanAction[], viewer: ScanViewer, accessMode: ScanAccessMode, config: QrActionConfig): ScanAction[] => {
-  const asEmployee: ScanViewer = { kind: 'employee', personnelId: '', name: '' }
+  const asEmployee: ScanViewer = { kind: 'employee', personnelId: 'identified', name: '' }
   const identifyPossible = viewer.kind === 'anonymous' && allowsEmployeeIdentification(accessMode)
 
   return actions.flatMap(action => {
-    if (canUseScanAction(action, viewer, accessMode, config)) return [action]
+    if (canUseScanAction(action, viewer, accessMode, config)) {
+      // Without forms.submit the form opens on the sticker's own page, not in Forge.
+      return [action.employeeHref && !has(viewer, 'forms.submit') ? { ...action, href: action.employeeHref } : action]
+    }
+
     if (viewer.kind === 'user') return []
     if (identifyPossible && canUseScanAction(action, asEmployee, accessMode, config)) return [{ ...action, locked: 'identify' as const }]
     if (action.id === 'fill_form' || action.id === 'open_record' || viewer.kind === 'anonymous') return [{ ...action, locked: 'sign_in' as const }]

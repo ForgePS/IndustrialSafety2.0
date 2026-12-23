@@ -11,8 +11,10 @@ import {
   IncidentTrendBlock,
   InjuryHistoryBlock,
   InspectionsBySiteBlock,
+  MyRemindersBlock,
   TaskSchedulerBlock,
   TasksDueBlock,
+  UpcomingEventsBlock,
   WorkspaceBlock
 } from '@/components/dashboard/DashboardBlocks'
 import DashboardCustomize from '@/components/dashboard/DashboardCustomize'
@@ -59,6 +61,8 @@ const DashboardPage = async ({ searchParams }: { searchParams: Promise<Record<st
   const blocks: Partial<Record<DashboardBlockId, ReactNode>> = {
     attention: <AttentionBlock items={data.attention} quickActions={data.quickActions} />,
     'tasks-due': data.tasksDue ? <TasksDueBlock tasks={data.tasksDue} /> : null,
+    calendar: data.calendar ? <UpcomingEventsBlock calendar={data.calendar} /> : null,
+    reminders: data.calendar ? <MyRemindersBlock calendar={data.calendar} /> : null,
     'safety-index': data.safetyIndex ? <SafetyIndexCard periods={data.safetyIndex.periods} dotCompliance={data.safetyIndex.dotCompliance} /> : null,
     'task-scheduler': data.taskScheduler ? <TaskSchedulerBlock schedule={data.taskScheduler} /> : null,
     'incident-trend': data.incidentTrend ? <IncidentTrendBlock months={data.incidentTrend} years={data.incidentYears} todayIso={data.todayIso} /> : null,

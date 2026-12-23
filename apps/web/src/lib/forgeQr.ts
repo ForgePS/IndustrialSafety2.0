@@ -100,6 +100,9 @@ export const qrCodeWithinScope = async ({
   if (!scope) return false
   if (qrCode.target_type === 'form') return true
 
+  // The emergency text sign-up sticker is for the whole company.
+  if (qrCode.target_type === 'sms_signup') return scope === 'organization'
+
   // Waypoint Area Cards follow the area's location.
   if (qrCode.target_type === 'area') {
     const { data: area } = await (createServiceRoleClient() as any)
@@ -112,8 +115,22 @@ export const qrCodeWithinScope = async ({
     return Boolean(area) && locationWithinScope({ organizationId, userId, scope, locationId: area.location_id })
   }
 
-  if (qrCode.target_type === 'location') {
+  if (qrCode.target_type === 'location' || qrCode.target_type === 'unassigned') {
     return locationWithinScope({ organizationId, userId, scope, locationId: qrCode.target_id })
+  }
+
+  // A 1.0 sticker on one LOTO procedure follows the procedure's asset's location.
+  if (qrCode.target_type === 'loto_procedure') {
+    const { data: procedure } = await (createServiceRoleClient() as any)
+      .from('forge_loto_procedures')
+      .select('forge_assets(location_id)')
+      .eq('organization_id', organizationId)
+      .eq('id', qrCode.target_id)
+      .maybeSingle()
+
+    const locationId = procedure?.forge_assets?.location_id
+
+    return Boolean(locationId) && locationWithinScope({ organizationId, userId, scope, locationId })
   }
 
   if (qrCode.target_type === 'vehicle') {
@@ -209,18 +226,22 @@ export const getScopedQrCodes = async ({
   const stationIds = warehouseIds('supply_station')
   const sanitationAreaIds = warehouseIds('sanitation_area')
   const pestDeviceIds = warehouseIds('pest_device')
+  const lotoProcedureIds = warehouseIds('loto_procedure')
+  const unassignedIds = warehouseIds('unassigned')
 
   // Target lookups by id, in slices so a company with thousands of QR codes stays under the URL and row limits.
   const targetsById = (table: string, columns: string, ids: string[]) =>
     selectInChunks<any>(ids, chunk => supabase.from(table).select(columns).eq('organization_id', organizationId).in('id', chunk).order('id'))
 
-  const [racksResult, docksResult, linesResult, stationsResult, sanitationAreasResult, pestDevicesResult] = await Promise.all([
+  const [racksResult, docksResult, linesResult, stationsResult, sanitationAreasResult, pestDevicesResult, lotoProceduresResult, unassignedResult] = await Promise.all([
     targetsById('forge_warehouse_racks', 'id, rack_number, label, location_id', rackIds),
     targetsById('forge_warehouse_docks', 'id, door_number, location_id', dockIds),
     targetsById('forge_mfg_lines', 'id, line_number, name, location_id', mfgLineIds),
     targetsById('forge_supply_stations', 'id, name, location_id', stationIds),
     targetsById('forge_sanitation_areas', 'id, name, location_id', sanitationAreaIds),
-    targetsById('forge_sanitation_pest_devices', 'id, device_number, placement, location_id', pestDeviceIds)
+    targetsById('forge_sanitation_pest_devices', 'id, device_number, placement, location_id', pestDeviceIds),
+    targetsById('forge_loto_procedures', 'id, procedure_number, title, forge_assets(location_id)', lotoProcedureIds),
+    targetsById('locations', 'id, name', unassignedIds)
   ])
 
   const warehouseLocationById = new Map<string, string>()
@@ -256,13 +277,25 @@ export const getScopedQrCodes = async ({
     warehouseNameById.set(device.id, { name: device.placement || device.device_number, detail: device.device_number })
   }
 
+  // QRs copied from 1.0 stickers: one LOTO procedure (its asset's location), or nothing (the location its reports go to).
+  for (const procedure of (lotoProceduresResult.data || []) as any[]) {
+    if (procedure.forge_assets?.location_id) warehouseLocationById.set(procedure.id, procedure.forge_assets.location_id)
+    warehouseNameById.set(procedure.id, { name: procedure.title, detail: procedure.procedure_number })
+  }
+
+  for (const location of (unassignedResult.data || []) as any[]) {
+    warehouseLocationById.set(location.id, location.id)
+    warehouseNameById.set(location.id, { name: 'Nothing (Forge 1.0)', detail: location.name })
+  }
+
   const rows = (data || []).filter((row: any) => {
     if (!allowedAssetIds || !allowedLocationIds || !allowedVehicleIds) return true
     if (row.target_type === 'asset') return allowedAssetIds.has(row.target_id)
     if (row.target_type === 'vehicle') return allowedVehicleIds.has(row.target_id)
     if (row.target_type === 'location') return allowedLocationIds.has(row.target_id)
     if (row.target_type === 'form') return Boolean(permission.scope)
-    if (PLACED_QR_TABLES[row.target_type]) return warehouseLocationById.has(row.target_id) && allowedLocationIds.has(warehouseLocationById.get(row.target_id) as string)
+    if (row.target_type === 'sms_signup') return permission.scope === 'organization'
+    if (PLACED_QR_TABLES[row.target_type] || row.target_type === 'loto_procedure' || row.target_type === 'unassigned') return warehouseLocationById.has(row.target_id) && allowedLocationIds.has(warehouseLocationById.get(row.target_id) as string)
 
     return false
   })
@@ -316,7 +349,21 @@ export const getScopedQrCodes = async ({
 }
 
 export type QrTarget = {
-  type: 'asset' | 'location' | 'form' | 'vehicle' | 'area' | 'warehouse_rack' | 'warehouse_dock' | 'mfg_line' | 'supply_station' | 'sanitation_area' | 'pest_device'
+  type:
+    | 'asset'
+    | 'location'
+    | 'form'
+    | 'vehicle'
+    | 'area'
+    | 'warehouse_rack'
+    | 'warehouse_dock'
+    | 'mfg_line'
+    | 'supply_station'
+    | 'sanitation_area'
+    | 'pest_device'
+    | 'loto_procedure'
+    | 'unassigned'
+    | 'sms_signup'
   id: string
   name: string
   detail: string | null
@@ -440,6 +487,24 @@ export const getQrTarget = async ({
           asset: null
         }
       : null
+  }
+
+  if (targetType === 'loto_procedure') {
+    const { data } = await supabase.from('forge_loto_procedures').select('id, procedure_number, title').eq('organization_id', organizationId).eq('id', targetId).maybeSingle()
+
+    return data ? { type: 'loto_procedure', id: data.id, name: data.title, detail: data.procedure_number, href: '/loto/' + data.id, asset: null } : null
+  }
+
+  if (targetType === 'sms_signup') {
+    return targetId === organizationId
+      ? { type: 'sms_signup', id: organizationId, name: 'Emergency text alert sign-up', detail: 'Employees sign up for emergency texts', href: '/messaging/consents', asset: null }
+      : null
+  }
+
+  if (targetType === 'unassigned') {
+    const { data } = await supabase.from('locations').select('id, name').eq('organization_id', organizationId).eq('id', targetId).maybeSingle()
+
+    return data ? { type: 'unassigned', id: data.id, name: 'Nothing (Forge 1.0)', detail: 'Reports go to ' + data.name, href: null, asset: null } : null
   }
 
   if (targetType === 'sanitation_area') {

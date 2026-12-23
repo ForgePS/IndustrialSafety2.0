@@ -3,6 +3,7 @@
 import { Fragment } from 'react'
 
 import { formatDay, formatSize, formatTime } from '@/components/messaging/format'
+import { appPath } from '@/lib/appPath'
 import { linkParts, messagePreview } from '@/lib/forgeMessagingRules'
 import type { ThreadMember, ThreadMessage, ThreadReply } from '@/lib/forgeMessagingServer'
 
@@ -87,7 +88,7 @@ const ThreadMessages = ({
                   ))}
                   {message.files.map(file => (
                     <p key={file.id} className='text-sm'>
-                      <a href={'/messaging/files/' + file.id} target='_blank' rel='noopener noreferrer' className='text-primary break-all underline' data-message-file={file.name}>
+                      <a href={appPath('/messaging/files/' + file.id)} target='_blank' rel='noopener noreferrer' className='text-primary break-all underline' data-message-file={file.name}>
                         {file.name}
                       </a>{' '}
                       <span className='text-textSecondary text-xs'>{formatSize(file.size)}</span>

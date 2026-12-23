@@ -20,6 +20,7 @@ import {
   trainingGapsFromDb,
   viewGrant
 } from '@/lib/forgeChemicalAccess'
+import { appPath } from '@/lib/appPath'
 import { addDays, formatDate, STORAGE_TYPES, todayIn, totalQuantity } from '@/lib/forgeChemicalRules'
 import { requireTenantPermission } from '@/lib/forgeTenantAuth'
 
@@ -110,7 +111,7 @@ const InventoryPage = async ({ searchParams }: { searchParams: Promise<Record<st
             </Link>
           </Button>
           <Button asChild variant='outline'>
-            <a href={'/chemicals/inventory/export' + (locationId ? '?location=' + locationId : '')} data-inventory-csv>
+            <a href={appPath('/chemicals/inventory/export' + (locationId ? '?location=' + locationId : ''))} data-inventory-csv>
               Export CSV
             </a>
           </Button>

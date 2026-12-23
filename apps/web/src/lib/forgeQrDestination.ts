@@ -30,7 +30,10 @@ export const QR_TARGET_TYPE_LABELS: Record<ScanTargetType, string> = {
   mfg_line: 'Production line',
   supply_station: 'Supply request station',
   sanitation_area: 'Sanitation area',
-  pest_device: 'Pest device'
+  pest_device: 'Pest device',
+  loto_procedure: 'LOTO procedure (from Forge 1.0)',
+  unassigned: 'Nothing (from Forge 1.0)',
+  sms_signup: 'Emergency text alert sign-up (from Forge 1.0)'
 }
 
 /** Actions an asset QR can open straight away; location, form and vehicle QRs always open the scan menu. */
@@ -106,6 +109,8 @@ export const scanRecordHref = (recordType: string | null | undefined, recordId: 
       return '/sanitation/areas/' + recordId
     case 'pest_device':
       return '/sanitation/pests/' + recordId
+    case 'loto_procedure':
+      return '/loto/' + recordId
     default:
       return null
   }
@@ -132,7 +137,8 @@ export const SCAN_RECORD_TYPE_LABELS: Record<string, string> = {
   supply_station: 'Supply request station',
   supply_request: 'Supply request',
   sanitation_area: 'Sanitation area',
-  pest_device: 'Pest device'
+  pest_device: 'Pest device',
+  loto_procedure: 'LOTO procedure'
 }
 
 export type QrScanSummary = {

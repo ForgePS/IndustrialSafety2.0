@@ -4,6 +4,7 @@ import type { ScanQr, ScanTarget } from '@/lib/forgeScanContext'
 import { loadScanQr, loadScanTarget, resolveScanViewer, scanMenuTargetInput } from '@/lib/forgeScanContext'
 import type { ScanAction, ScanActionId, ScanViewer } from '@/lib/forgeScanRules'
 import { buildScanActions } from '@/lib/forgeScanRules'
+import { loadScanForm } from '@/lib/forgeFormKiosk'
 
 import { locationHasSds } from './sds/data'
 
@@ -26,17 +27,21 @@ const loadForms = async (qr: ScanQr) => {
 
   if (!ids.length) return []
 
-  const { data } = await db()
-    .from('forge_form_templates')
-    .select('id, title')
-    .eq('organization_id', qr.organizationId)
-    .eq('status', 'active')
-    .is('archived_at', null)
-    .in('id', ids)
+  // An employee number is enough for the form this sticker is for. Other linked forms need a sign-in.
+  const [{ data }, own] = await Promise.all([
+    db()
+      .from('forge_form_templates')
+      .select('id, title')
+      .eq('organization_id', qr.organizationId)
+      .eq('status', 'active')
+      .is('archived_at', null)
+      .in('id', ids),
+    qr.targetType === 'form' ? loadScanForm(qr.organizationId, qr.targetId) : Promise.resolve(null)
+  ])
 
   const byId = new Map<string, string>((data || []).map((row: any) => [row.id, row.title]))
 
-  return ids.filter(id => byId.has(id)).map(id => ({ id, title: byId.get(id) as string }))
+  return ids.filter(id => byId.has(id)).map(id => ({ id, title: byId.get(id) as string, employeeFill: Boolean(own) && id === qr.targetId }))
 }
 
 const hasApprovedLoto = async (qr: ScanQr, target: ScanTarget) => {
@@ -110,6 +115,7 @@ export const findScanAction = (context: ScanMenuContext, id: ScanActionId) => co
 /** ?next= values the identify form forwards to after success. */
 export const SCAN_NEXT_PATHS: Record<string, string> = {
   report: 'report',
+  form: 'form',
   'inspect-daily': 'inspect/daily',
   'inspect-weekly': 'inspect/weekly',
   'inspect-monthly': 'inspect/monthly',

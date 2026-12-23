@@ -1,14 +1,22 @@
 /**
- * NX-02R — JSA create draft enforcement, active-only execution, revision TX, AI scope.
+ * NX-02R — JSA create draft enforcement, field-authorized-only execution, revision TX, AI scope.
+ *
+ * On the JSA Management workflow a JSA reaches field use only through site validation and signed
+ * reviews (draft → site_validation → supervisor_review → safety_manager_review → approved → active),
+ * status changes outside the workflow are refused, and an execution can only be created against a
+ * revision with authorized_for_field_use = true.
  * Run: node apps/web/tests/nx02r-jsa-hardening-db.cjs
  */
 const fs = require('fs')
 const path = require('path')
+const { createJsaFlow } = require('./nx02-jsa-flow.cjs')
 
 const envPath = path.join(__dirname, '..', '.env.local')
-for (const line of fs.readFileSync(envPath, 'utf8').split(/\r?\n/)) {
-  const m = line.match(/^([A-Z0-9_]+)=(.*)$/)
-  if (m && !process.env[m[1]]) process.env[m[1]] = m[2]
+if (fs.existsSync(envPath)) {
+  for (const line of fs.readFileSync(envPath, 'utf8').split(/\r?\n/)) {
+    const m = line.match(/^([A-Z0-9_]+)=(.*)$/)
+    if (m && !process.env[m[1]]) process.env[m[1]] = m[2]
+  }
 }
 
 const BASE = process.env.NEXT_PUBLIC_SUPABASE_URL || 'http://127.0.0.1:35421'
@@ -21,6 +29,17 @@ const ORG_B = '30000000-0000-4000-8000-000000000100'
 const USER_A = '20000000-0000-4000-8000-000000000001'
 const LOC_A = '20000000-0000-4000-8000-000000000300'
 const PERSON_A = '20000000-0000-4000-8000-000000000600'
+const LOC_B = '30000000-0000-4000-8000-000000000300'
+
+// Locations this run inserted, removed on exit so later suites and browser specs see the seed's locations.
+const createdLocationIds = []
+
+async function removeCreatedLocations() {
+  for (const id of createdLocationIds.splice(0)) {
+    const res = await request('DELETE', '/rest/v1/locations?id=eq.' + id)
+    if (!res.ok) throw new Error('Unable to remove test location ' + id + ': ' + JSON.stringify(res.data))
+  }
+}
 
 async function request(method, urlPath, body) {
   const res = await fetch(BASE + urlPath, {
@@ -51,33 +70,40 @@ function assert(cond, msg) {
   if (!cond) throw new Error(msg)
 }
 
-async function createDraft(title) {
-  const matrices = await request(
-    'GET',
-    '/rest/v1/forge_risk_matrices?organization_id=is.null&matrix_key=eq.forge.core.5x5&is_active=eq.true&select=id,version&order=version.desc&limit=1'
-  )
-  const matrix = Array.isArray(matrices.data) ? matrices.data[0] : null
-  const { data, ok, status } = await request('POST', '/rest/v1/forge_jsas', {
+const flow = createJsaFlow({
+  baseUrl: BASE,
+  serviceKey: KEY,
+  organizationId: ORG_A,
+  actorUserId: USER_A,
+  source: 'nx02r'
+})
+
+const first = data => (Array.isArray(data) ? data[0] : data)
+
+async function insertPlannedExecution(jsaId, label) {
+  return request('POST', '/rest/v1/forge_jsa_executions', {
     organization_id: ORG_A,
-    jsa_number: 'JSA-NX02R-' + Date.now() + '-' + Math.floor(Math.random() * 1000),
-    title,
-    status: 'draft',
-    version: 1,
+    jsa_id: jsaId,
+    execution_number: 'EXE-NX02R-' + label + '-' + Date.now() + '-' + Math.floor(Math.random() * 1000),
+    status: 'planned',
     location_id: LOC_A,
-    prepared_by_personnel_id: PERSON_A,
-    risk_matrix_id: matrix?.id || null,
-    risk_matrix_version: matrix?.version || null,
-    created_by: USER_A,
-    updated_by: USER_A
+    lead_personnel_id: PERSON_A,
+    created_by: USER_A
   })
-  assert(ok, 'draft create failed ' + status + ' ' + JSON.stringify(data))
-  return Array.isArray(data) ? data[0] : data
 }
 
-async function allowNonDraftInsert(fn) {
-  await request('POST', '/rest/v1/rpc/forge_set_config_local', null).catch(() => null)
-  // Use raw SQL via rpc if available; else insert draft and update (updates allowed).
-  return fn()
+function assertFieldUseDenied(res, label) {
+  assert(!res.ok, 'execution on ' + label + ' parent must DENY, got ' + res.status + ' ' + JSON.stringify(res.data))
+  assert(
+    /active, site-validated/i.test(JSON.stringify(res.data)),
+    'deny on ' + label + ' must cite the field-use gate: ' + JSON.stringify(res.data)
+  )
+  console.log('  execution create on ' + label + ' parent DENY')
+}
+
+async function executionStatus(id) {
+  const { data } = await request('GET', '/rest/v1/forge_jsa_executions?id=eq.' + id + '&select=status')
+  return first(data)?.status
 }
 
 async function main() {
@@ -138,233 +164,58 @@ async function main() {
     console.log('  create status=active DENY (trigger)')
   }
 
-  // 2) createExecution against non-active statuses
-  const draft = await createDraft('NX-02R exec draft ' + Date.now())
-  // For every non-active parent status, a planned execution must not be able to enter briefing
-  // (DB-level gate in forge_perform_jsa_execution_transition). The TS create gate for the same
-  // statuses is exercised end-to-end in nx02r-jsa-execution.spec.cjs (replayed server action).
-  for (const status of ['draft', 'in_review', 'approved', 'superseded', 'retired']) {
-    await request(
-      'PATCH',
-      '/rest/v1/forge_jsas?id=eq.' + draft.id + '&organization_id=eq.' + ORG_A,
-      { status }
-    )
-    const { data: row } = await request(
-      'GET',
-      '/rest/v1/forge_jsas?id=eq.' + draft.id + '&select=status'
-    )
-    const current = Array.isArray(row) ? row[0]?.status : row?.status
-    assert(current === status, 'fixture status not set: ' + status)
-
-    const planned = await request('POST', '/rest/v1/forge_jsa_executions', {
-      organization_id: ORG_A,
-      jsa_id: draft.id,
-      execution_number: 'EXE-NX02R-DENY-' + status + '-' + Date.now(),
-      status: 'planned',
-      location_id: LOC_A,
-      lead_personnel_id: PERSON_A,
-      created_by: USER_A
-    })
-    assert(planned.ok, 'planned fixture insert failed for ' + status + ' ' + JSON.stringify(planned.data))
-    const plannedRow = Array.isArray(planned.data) ? planned.data[0] : planned.data
-
-    const deny = await rpc('forge_perform_jsa_execution_transition', {
-      p_organization_id: ORG_A,
-      p_execution_id: plannedRow.id,
-      p_expected_status: 'planned',
-      p_to_status: 'briefing',
-      p_actor_user_id: USER_A,
-      p_idempotency_key: 'nx02r-exec-status-deny-' + status + '-' + plannedRow.id
-    })
-    assert(
-      deny.data?.ok === false || !deny.ok,
-      'briefing on ' + status + ' parent must DENY: ' + JSON.stringify(deny.data)
-    )
-    const { data: after } = await request(
-      'GET',
-      '/rest/v1/forge_jsa_executions?id=eq.' + plannedRow.id + '&select=status'
-    )
-    const afterStatus = Array.isArray(after) ? after[0]?.status : after?.status
-    assert(afterStatus === 'planned', 'execution must remain planned for ' + status)
-    const denyText = JSON.stringify(deny.data || '')
-    assert(/active/i.test(denyText), 'deny must cite the ACTIVE-parent rule: ' + denyText)
-    console.log('  execution briefing on ' + status + ' parent DENY: ' + denyText.slice(0, 120))
+  // 2) Status changes outside the workflow are refused (lifecycle + workflow guards), including the
+  //    suspended/in_review detours, and site validation cannot be marked directly.
+  const draft = await flow.createDraft({ title: 'NX-02R exec gate ' + Date.now(), locationId: LOC_A, extra: { prepared_by_personnel_id: PERSON_A } })
+  const validationTamper = await request('PATCH', '/rest/v1/forge_jsas?id=eq.' + draft.id + '&organization_id=eq.' + ORG_A, { validation_status: 'validated' })
+  assert(!validationTamper.ok, 'direct validation_status PATCH must be refused')
+  assert((await flow.load(draft.id)).validation_status === 'not_validated', 'validation must stay not_validated')
+  console.log('  direct validation_status PATCH DENY')
+  for (const status of ['in_review', 'supervisor_review', 'safety_manager_review', 'suspended', 'approved', 'active', 'superseded', 'retired', 'archived']) {
+    const tamper = await request('PATCH', '/rest/v1/forge_jsas?id=eq.' + draft.id + '&organization_id=eq.' + ORG_A, { status })
+    const current = (await flow.load(draft.id)).status
+    assert(!tamper.ok || current === 'draft', 'direct status PATCH to ' + status + ' must be refused')
+    assert(current === 'draft', 'status must stay draft after refused PATCH to ' + status)
+    console.log('  direct status PATCH draft→' + status + ' DENY')
   }
 
-  // Put back to approved then activate via RPC for positive path
-  await request(
-    'PATCH',
-    '/rest/v1/forge_jsas?id=eq.' + draft.id + '&organization_id=eq.' + ORG_A,
-    { status: 'draft' }
-  )
+  // 3) Executions only against a field-authorized revision: every pre-active stage is refused.
+  assertFieldUseDenied(await insertPlannedExecution(draft.id, 'draft'), 'draft')
+  await flow.seedContent(draft.id)
+  await flow.submit(draft.id)
+  assertFieldUseDenied(await insertPlannedExecution(draft.id, 'site-validation'), 'site_validation')
+  await flow.completeValidationInputs(draft.id)
+  await flow.mustDecide(draft.id, 'site_validation', 'validated')
+  assertFieldUseDenied(await insertPlannedExecution(draft.id, 'supervisor-review'), 'supervisor_review')
+  await flow.mustDecide(draft.id, 'supervisor_review', 'approved')
+  assertFieldUseDenied(await insertPlannedExecution(draft.id, 'safety-manager-review'), 'safety_manager_review')
+  await flow.mustDecide(draft.id, 'safety_manager_review', 'approved')
+  const approved = await flow.load(draft.id)
+  assert(approved.status === 'approved' && approved.authorized_for_field_use === false, 'approved revision is not field-authorized')
+  assertFieldUseDenied(await insertPlannedExecution(draft.id, 'approved'), 'approved')
 
-  // Seed minimal content + transition to active using existing atomic RPCs
-  const stepRes = await request('POST', '/rest/v1/forge_jsa_steps', {
-    organization_id: ORG_A,
-    jsa_id: draft.id,
-    step_number: 1,
-    title: 'Step 1',
-    sort_order: 100,
-    created_by: USER_A
-  })
-  assert(stepRes.ok, 'step insert failed')
-  const step = Array.isArray(stepRes.data) ? stepRes.data[0] : stepRes.data
+  const act = await flow.activate(draft.id, { rowVersion: approved.row_version, idem: 'nx02r-act-' + draft.id })
+  assert(act?.ok, 'activate failed ' + JSON.stringify(act))
+  const active = await flow.load(draft.id)
+  assert(active.status === 'active' && active.authorized_for_field_use === true, 'active, validated revision is field-authorized')
 
-  // Ensure matrix exists
-  await rpc('forge_ensure_tenant_default_risk_matrix', {
+  // Execution create against ACTIVE — planned executions allowed
+  const execCreate = await insertPlannedExecution(draft.id, 'active')
+  assert(execCreate.ok, 'planned execution on active should allow ' + JSON.stringify(execCreate.data))
+  const execution = first(execCreate.data)
+  const pendingCreate = await insertPlannedExecution(draft.id, 'active-pending')
+  assert(pendingCreate.ok, 'second planned execution on active should allow')
+  const pendingExecution = first(pendingCreate.data)
+
+  const toBriefing = await rpc('forge_perform_jsa_execution_transition', {
     p_organization_id: ORG_A,
-    p_actor_user_id: USER_A
-  }).catch(() => null)
-
-  const { data: matrices } = await request(
-    'GET',
-    '/rest/v1/forge_risk_matrices?organization_id=eq.' +
-      ORG_A +
-      '&is_active=eq.true&select=id,version&limit=1'
-  )
-  const matrix = Array.isArray(matrices) ? matrices[0] : matrices
-  if (matrix?.id) {
-    await request(
-      'PATCH',
-      '/rest/v1/forge_jsas?id=eq.' + draft.id,
-      { risk_matrix_id: matrix.id, risk_matrix_version: matrix.version }
-    )
-  }
-
-  const { data: levels } = await request(
-    'GET',
-    '/rest/v1/forge_risk_likelihood_levels?risk_matrix_id=eq.' +
-      (matrix?.id || '') +
-      '&select=level_key&limit=1'
-  )
-  const lik = Array.isArray(levels) && levels[0] ? levels[0].level_key : 'possible'
-  const { data: sevs } = await request(
-    'GET',
-    '/rest/v1/forge_risk_severity_levels?risk_matrix_id=eq.' +
-      (matrix?.id || '') +
-      '&select=level_key&limit=1'
-  )
-  const sev = Array.isArray(sevs) && sevs[0] ? sevs[0].level_key : 'moderate'
-
-  const hazRes = await request('POST', '/rest/v1/forge_jsa_hazards', {
-    organization_id: ORG_A,
-    jsa_id: draft.id,
-    step_id: step.id,
-    hazard_description: 'Hazard',
-    likelihood_key: lik,
-    severity_key: sev,
-    residual_likelihood_key: lik,
-    residual_severity_key: sev,
-    residual_score: 4,
-    risk_score: 6,
-    sort_order: 100,
-    created_by: USER_A
-  })
-  assert(hazRes.ok, 'hazard insert ' + JSON.stringify(hazRes.data))
-  const hazard = Array.isArray(hazRes.data) ? hazRes.data[0] : hazRes.data
-
-  await request('POST', '/rest/v1/forge_jsa_controls', {
-    organization_id: ORG_A,
-    jsa_id: draft.id,
-    hazard_id: hazard.id,
-    control_type: 'administrative',
-    title: 'Control',
-    created_by: USER_A
-  })
-
-  let tr = await rpc('forge_perform_jsa_version_transition', {
-    p_organization_id: ORG_A,
-    p_jsa_id: draft.id,
-    p_expected_status: 'draft',
-    p_to_status: 'in_review',
-    p_transition_key: 'submit',
+    p_execution_id: execution.id,
+    p_expected_status: 'planned',
+    p_to_status: 'briefing',
     p_actor_user_id: USER_A,
-    p_comment: null,
-    p_jsa_patch: {},
-    p_metadata: { source: 'nx02r' },
-    p_idempotency_key: 'nx02r-sub-' + draft.id,
-    p_expected_row_version: null,
-    p_fail_after_domain_update: false
+    p_idempotency_key: 'nx02r-exec-brief-' + execution.id
   })
-  assert(tr.data?.ok, 'submit failed ' + JSON.stringify(tr.data))
-
-  tr = await rpc('forge_perform_jsa_version_transition', {
-    p_organization_id: ORG_A,
-    p_jsa_id: draft.id,
-    p_expected_status: 'in_review',
-    p_to_status: 'approved',
-    p_transition_key: 'approve',
-    p_actor_user_id: USER_A,
-    p_comment: null,
-    p_jsa_patch: {},
-    p_metadata: { source: 'nx02r' },
-    p_idempotency_key: 'nx02r-apr-' + draft.id,
-    p_expected_row_version: null,
-    p_fail_after_domain_update: false
-  })
-  assert(tr.data?.ok, 'approve failed ' + JSON.stringify(tr.data))
-
-  const act = await rpc('forge_activate_jsa_revision', {
-    p_organization_id: ORG_A,
-    p_jsa_id: draft.id,
-    p_actor_user_id: USER_A,
-    p_comment: null,
-    p_metadata: { source: 'nx02r' },
-    p_idempotency_key: 'nx02r-act-' + draft.id,
-    p_expected_row_version: null,
-    p_fail_after_supersede: false
-  })
-  assert(act.data?.ok, 'activate failed ' + JSON.stringify(act.data))
-
-  // Execution create against ACTIVE — insert planned execution OK
-  const execNum = 'JEX-NX02R-' + Date.now()
-  const execCreate = await request('POST', '/rest/v1/forge_jsa_executions', {
-    organization_id: ORG_A,
-    jsa_id: draft.id,
-    execution_number: execNum,
-    status: 'planned',
-    location_id: LOC_A,
-    lead_personnel_id: PERSON_A,
-    created_by: USER_A
-  })
-  assert(execCreate.ok, 'planned execution on active should allow')
-  const execution = Array.isArray(execCreate.data) ? execCreate.data[0] : execCreate.data
-
-  // Revision from active — create V2 draft via RPC
-  const rev1 = await rpc('forge_create_jsa_revision', {
-    p_organization_id: ORG_A,
-    p_source_jsa_id: draft.id,
-    p_actor_user_id: USER_A,
-    p_change_summary: 'NX-02R revision 1',
-    p_idempotency_key: 'nx02r-rev1-' + draft.id,
-    p_fail_after: null
-  })
-  assert(rev1.data?.ok, 'revision create failed ' + JSON.stringify(rev1.data))
-  assert(Number(rev1.data.version) === 2, 'expected V2 got ' + rev1.data.version)
-
-  // Idempotent retry
-  const revDup = await rpc('forge_create_jsa_revision', {
-    p_organization_id: ORG_A,
-    p_source_jsa_id: draft.id,
-    p_actor_user_id: USER_A,
-    p_change_summary: 'NX-02R revision 1',
-    p_idempotency_key: 'nx02r-rev1-' + draft.id,
-    p_fail_after: null
-  })
-  assert(revDup.data?.ok && revDup.data?.duplicate, 'idempotent revision expected')
-  assert(revDup.data.jsa_id === rev1.data.jsa_id, 'idempotent must return same revision')
-
-  // Concurrent-style second revision from V1 must get V3 (lineage max+1)
-  const rev2 = await rpc('forge_create_jsa_revision', {
-    p_organization_id: ORG_A,
-    p_source_jsa_id: draft.id,
-    p_actor_user_id: USER_A,
-    p_change_summary: 'NX-02R revision from V1 again',
-    p_idempotency_key: 'nx02r-rev2-' + draft.id,
-    p_fail_after: null
-  })
-  assert(rev2.data?.ok, 'second revision failed ' + JSON.stringify(rev2.data))
-  assert(Number(rev2.data.version) === 3, 'expected V3 from lineage max got ' + rev2.data.version)
+  assert(toBriefing.data?.ok === true, 'briefing on active parent must ALLOW ' + JSON.stringify(toBriefing.data))
 
   async function countLineageVersions() {
     const { data } = await request(
@@ -380,6 +231,7 @@ async function main() {
     return (Array.isArray(data) ? data : []).map(r => Number(r.version))
   }
 
+  // 4) Revision transaction: failure injection leaves no orphan versions.
   const beforeFail = await countLineageVersions()
   for (const point of ['after_jsa_insert', 'after_steps', 'after_hazards', 'after_controls', 'after_lineage']) {
     const fail = await rpc('forge_create_jsa_revision', {
@@ -394,6 +246,10 @@ async function main() {
       !fail.ok || fail.data?.ok === false || fail.status >= 400,
       'fail_after ' + point + ' should error: ' + JSON.stringify(fail.data)
     )
+    assert(
+      /NX02R_FORCED_FAILURE/.test(JSON.stringify(fail.data)),
+      'fail_after ' + point + ' must fail at the injection point: ' + JSON.stringify(fail.data)
+    )
     const afterFail = await countLineageVersions()
     assert(
       afterFail.length === beforeFail.length &&
@@ -403,7 +259,57 @@ async function main() {
     console.log('  failure injection ' + point + ' rolled back')
   }
 
-  // Concurrent revision creation — two distinct keys must yield consecutive unique versions
+  // Revision from active — create V2 draft via RPC
+  const rev1 = await rpc('forge_create_jsa_revision', {
+    p_organization_id: ORG_A,
+    p_source_jsa_id: draft.id,
+    p_actor_user_id: USER_A,
+    p_change_summary: 'NX-02R revision 1',
+    p_idempotency_key: 'nx02r-rev1-' + draft.id,
+    p_fail_after: null
+  })
+  assert(rev1.data?.ok, 'revision create failed ' + JSON.stringify(rev1.data))
+  assert(Number(rev1.data.version) === 2, 'expected V2 got ' + rev1.data.version)
+  const rev1Row = await flow.load(rev1.data.jsa_id)
+  assert(rev1Row.status === 'draft' && rev1Row.validation_status === 'not_validated', 'revision starts as an unvalidated draft')
+  assert(rev1Row.authorized_for_field_use === false, 'revision draft is not field-authorized')
+  assertFieldUseDenied(await insertPlannedExecution(rev1.data.jsa_id, 'revision-draft'), 'revision draft')
+
+  // Idempotent retry
+  const revDup = await rpc('forge_create_jsa_revision', {
+    p_organization_id: ORG_A,
+    p_source_jsa_id: draft.id,
+    p_actor_user_id: USER_A,
+    p_change_summary: 'NX-02R revision 1',
+    p_idempotency_key: 'nx02r-rev1-' + draft.id,
+    p_fail_after: null
+  })
+  assert(revDup.data?.ok && revDup.data?.duplicate, 'idempotent revision expected')
+  assert(revDup.data.jsa_id === rev1.data.jsa_id, 'idempotent must return same revision')
+
+  // Only one open revision per lineage: a second key is refused while V2 is in progress.
+  const revOpen = await rpc('forge_create_jsa_revision', {
+    p_organization_id: ORG_A,
+    p_source_jsa_id: draft.id,
+    p_actor_user_id: USER_A,
+    p_change_summary: 'NX-02R second open revision',
+    p_idempotency_key: 'nx02r-rev-open-' + draft.id,
+    p_fail_after: null
+  })
+  assert(revOpen.data?.ok === false, 'second open revision must be refused ' + JSON.stringify(revOpen.data))
+  assert(/in progress/i.test(String(revOpen.data?.error || '')), 'refusal must cite the open revision')
+
+  // Close V2 through the workflow: signed supervisor rejection.
+  const { data: copiedSteps } = await request('GET', '/rest/v1/forge_jsa_steps?jsa_id=eq.' + rev1.data.jsa_id + '&select=id')
+  assert((copiedSteps || []).length === 1, 'revision must carry the job steps forward')
+  await flow.submit(rev1.data.jsa_id)
+  await flow.completeValidationInputs(rev1.data.jsa_id)
+  await flow.mustDecide(rev1.data.jsa_id, 'site_validation', 'validated')
+  const rejected = await flow.decide(rev1.data.jsa_id, 'supervisor_review', 'rejected', 'NX-02R: superseded by a later revision')
+  assert(rejected?.ok === true, 'supervisor rejection failed ' + JSON.stringify(rejected))
+  assert((await flow.load(rev1.data.jsa_id)).status === 'rejected', 'V2 must be rejected')
+
+  // Concurrent revision creation — the lineage lock serializes: exactly one opens V3.
   const [c1, c2] = await Promise.all([
     rpc('forge_create_jsa_revision', {
       p_organization_id: ORG_A,
@@ -422,30 +328,42 @@ async function main() {
       p_fail_after: null
     })
   ])
-  assert(c1.data?.ok && c2.data?.ok, 'concurrent revisions must both succeed or serialize safely')
+  const winners = [c1, c2].filter(c => c.data?.ok === true)
+  const losers = [c1, c2].filter(c => c.data?.ok !== true)
+  assert(winners.length === 1, 'exactly one concurrent revision must open: ' + JSON.stringify([c1.data, c2.data]))
+  assert(/in progress/i.test(String(losers[0].data?.error || '')), 'the other must be refused as in progress')
+  const rev2 = winners[0]
+  assert(Number(rev2.data.version) === 3, 'expected V3 from lineage max got ' + rev2.data.version)
+  console.log('  concurrent revisions serialized: V' + rev2.data.version + ' opened, other refused')
+
+  // Activate V3 through the workflow: V1 is superseded and loses field authorization.
+  const rev2Row = await flow.driveToApproved(rev2.data.jsa_id)
+  const act3 = await flow.activate(rev2.data.jsa_id, { rowVersion: rev2Row.row_version })
+  assert(act3?.ok, 'V3 activate failed ' + JSON.stringify(act3))
+  const v1After = await flow.load(draft.id)
+  assert(v1After.status === 'superseded', 'V1 must be superseded, got ' + v1After.status)
+  assert(v1After.authorized_for_field_use === false, 'superseded V1 must not be field-authorized')
+  assert(v1After.active_version_id === rev2.data.jsa_id, 'lineage must point at V3')
+  assertFieldUseDenied(await insertPlannedExecution(draft.id, 'superseded'), 'superseded')
+
+  // Executions created while V1 was active can no longer progress.
+  const denyBriefing = await rpc('forge_perform_jsa_execution_transition', {
+    p_organization_id: ORG_A,
+    p_execution_id: pendingExecution.id,
+    p_expected_status: 'planned',
+    p_to_status: 'briefing',
+    p_actor_user_id: USER_A,
+    p_idempotency_key: 'nx02r-exec-status-deny-superseded-' + pendingExecution.id
+  })
   assert(
-    Number(c1.data.version) !== Number(c2.data.version),
-    'concurrent revisions must not share the same version'
+    denyBriefing.data?.ok === false || !denyBriefing.ok,
+    'briefing on superseded parent must DENY: ' + JSON.stringify(denyBriefing.data)
   )
-  assert(c1.data.jsa_id !== c2.data.jsa_id, 'concurrent revisions must be distinct rows')
-  console.log(
-    '  concurrent revisions V' + c1.data.version + ' and V' + c2.data.version
-  )
+  assert(/active/i.test(JSON.stringify(denyBriefing.data || '')), 'deny must cite the ACTIVE-parent rule')
+  assert((await executionStatus(pendingExecution.id)) === 'planned', 'execution must remain planned')
+  console.log('  planned execution briefing after supersede DENY')
 
-  // Supersede V1 then deny execution activation for planned exec on superseded parent
-  await request('PATCH', '/rest/v1/forge_jsas?id=eq.' + draft.id, { status: 'superseded' })
-  await request('PATCH', '/rest/v1/forge_jsas?id=eq.' + rev2.data.jsa_id, {
-    status: 'active',
-    approved_by: USER_A,
-    approved_at: new Date().toISOString()
-  })
-  await request('PATCH', '/rest/v1/forge_jsas?id=eq.' + draft.id, {
-    active_version_id: rev2.data.jsa_id
-  })
-
-  await request('PATCH', '/rest/v1/forge_jsa_executions?id=eq.' + execution.id, {
-    status: 'briefing'
-  })
+  await flow.authorizeBriefing(execution.id)
   const denyAct = await rpc('forge_perform_jsa_execution_transition', {
     p_organization_id: ORG_A,
     p_execution_id: execution.id,
@@ -455,33 +373,44 @@ async function main() {
     p_idempotency_key: 'nx02r-exec-deny-' + execution.id
   })
   assert(
-    denyAct.data?.ok === false,
+    denyAct.data?.ok === false || !denyAct.ok,
     'activation against superseded parent must DENY: ' + JSON.stringify(denyAct.data)
   )
-  console.log('  planned execution activate after supersede DENY')
+  assert((await executionStatus(execution.id)) === 'briefing', 'execution must remain in briefing')
+  console.log('  briefing execution activate after supersede DENY')
+
+  // Suspending the active V3 removes field authorization for new work.
+  const suspended = await flow.transition(rev2.data.jsa_id, 'suspended', 'suspend', { comment: 'NX-02R suspension check' })
+  assert(suspended?.ok === true, 'suspend failed ' + JSON.stringify(suspended))
+  const v3Suspended = await flow.load(rev2.data.jsa_id)
+  assert(v3Suspended.status === 'suspended' && v3Suspended.authorized_for_field_use === false, 'suspended V3 not field-authorized')
+  assertFieldUseDenied(await insertPlannedExecution(rev2.data.jsa_id, 'suspended'), 'suspended')
 
   // Cross-tenant location cannot satisfy org-scoped assignment (service-role insert still tenant-keyed)
   const locB = await request('POST', '/rest/v1/locations', {
-    id: '30000000-0000-4000-8000-000000000300',
+    id: LOC_B,
     organization_id: ORG_B,
     name: 'Tenant B Location',
     code: 'TB-LOC',
     is_active: true
   }).catch(() => ({ ok: false }))
-  if (!locB.ok) {
+  if (locB.ok) {
+    createdLocationIds.push(LOC_B)
+  } else {
     await request('POST', '/rest/v1/organizations', {
       id: ORG_B,
       name: 'NX-02R Outside Tenant',
       slug: 'nx02r-outside-' + Date.now(),
       status: 'active'
     }).catch(() => null)
-    await request('POST', '/rest/v1/locations', {
-      id: '30000000-0000-4000-8000-000000000300',
+    const retry = await request('POST', '/rest/v1/locations', {
+      id: LOC_B,
       organization_id: ORG_B,
       name: 'Tenant B Location',
       code: 'TB-LOC',
       is_active: true
-    }).catch(() => null)
+    }).catch(() => ({ ok: false }))
+    if (retry.ok) createdLocationIds.push(LOC_B)
   }
 
   // Assignment validator source contract
@@ -497,7 +426,9 @@ async function main() {
   console.log('NX-02R JSA hardening DB checks passed.')
 }
 
-main().catch(err => {
-  console.error(err)
-  process.exit(1)
-})
+main()
+  .finally(removeCreatedLocations)
+  .catch(err => {
+    console.error(err)
+    process.exit(1)
+  })

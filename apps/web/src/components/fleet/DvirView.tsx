@@ -3,13 +3,14 @@ import { DVIR_ITEMS, DVIR_SECTION_LABELS } from '@/lib/forgeFleetRules'
 import type { MechanicAction } from '@/lib/forgeFleetDvirRules'
 import { DVIR_ANSWER_LABELS, MECHANIC_ACTION_LABELS } from '@/lib/forgeFleetDvirRules'
 
-type Signature = { image?: string; signedAt?: string; signedByName?: string } | null
+type Signature = { image?: string | null; signedAt?: string | null; signedByName?: string; method?: string } | null
 
 const SECTIONS: DvirSection[] = ['truck', 'safety', 'trailer']
 
 const when = (value: string | null | undefined) => (value ? new Date(value).toLocaleString('en-US', { dateStyle: 'medium', timeStyle: 'short' }) : '')
 
-const safeImage = (value: unknown) => (typeof value === 'string' && /^data:image\/png;base64,/.test(value) ? value : '')
+// 2.0 draws PNG signatures; DVIRs copied from 1.0 keep 1.0's JPEG ones (port slice 37b).
+const safeImage = (value: unknown) => (typeof value === 'string' && /^data:image\/(png|jpeg);base64,[A-Za-z0-9+/=]+$/.test(value) ? value : '')
 
 const answerClass = (answer: DvirAnswer | undefined) =>
   answer === 'no' ? 'font-bold text-red-700 dark:text-red-400' : answer === 'yes' ? 'text-green-700 dark:text-green-400' : 'text-textSecondary'
@@ -53,7 +54,7 @@ const SignatureEntry = ({ testId, role, signature, name, detail }: { testId: str
       {signature ? (
         <>
           <div className='font-medium'>{name || signature.signedByName}</div>
-          <div className='text-textSecondary text-xs'>Signed {when(signature.signedAt)}</div>
+          <div className='text-textSecondary text-xs'>{signature.method === 'none' ? 'Forge 1.0 kept no signature' : `Signed ${when(signature.signedAt)}`}</div>
           {detail ? <div className='text-sm'>{detail}</div> : null}
           {image ? (
             // eslint-disable-next-line @next/next/no-img-element

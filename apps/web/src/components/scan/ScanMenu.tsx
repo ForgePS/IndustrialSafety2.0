@@ -71,6 +71,7 @@ const ICONS: Record<ScanActionId, IconType> = {
 /** ?next= key for actions that live on their own scan page. */
 const NEXT_KEYS: Partial<Record<ScanActionId, string>> = {
   report_issue: 'report',
+  fill_form: 'form',
   inspect_daily: 'inspect-daily',
   inspect_weekly: 'inspect-weekly',
   inspect_monthly: 'inspect-monthly',
@@ -89,6 +90,7 @@ const NEXT_KEYS: Partial<Record<ScanActionId, string>> = {
 
 const NEXT_LABELS: Record<string, string> = {
   report: 'report an issue',
+  form: 'fill in and sign the form',
   'inspect-daily': 'start the daily inspection',
   'inspect-weekly': 'start the weekly inspection',
   'inspect-monthly': 'start the monthly inspection',
@@ -114,8 +116,8 @@ const WAREHOUSE_NEXT: Record<string, string> = {
 }
 
 const nextSubPath = (next: string | null) =>
-  next === 'report'
-    ? 'report'
+  next === 'report' || next === 'form'
+    ? next
     : next === 'history'
       ? 'history'
       : next?.startsWith('inspect-')

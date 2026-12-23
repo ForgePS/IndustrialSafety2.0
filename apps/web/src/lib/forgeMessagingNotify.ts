@@ -7,6 +7,7 @@ import { messagingOn, MSG_FEATURE, msgRights } from '@/lib/forgeMessagingAccess'
 import type { Announcement } from '@/lib/forgeMessagingAnnounce'
 import { loadAnnouncement, publishAnnouncement } from '@/lib/forgeMessagingAnnounce'
 import { msgAudit, msgRpc, must } from '@/lib/forgeMessagingServer'
+import { pushNow } from '@/lib/forgePush'
 import { dispatchSms } from '@/lib/forgeSms'
 
 /**
@@ -25,7 +26,9 @@ const db = () => createServiceRoleClient() as any
 /** Tells a conversation's other members about a message (see forge_msg_queue_notices). Never throws. */
 export const queueMessageNotices = async (organizationId: string, messageId: string) => {
   try {
-    must(await db().rpc('forge_msg_queue_notices', { p_organization_id: organizationId, p_message_id: messageId }), 'message notices')
+    const queued = must(await db().rpc('forge_msg_queue_notices', { p_organization_id: organizationId, p_message_id: messageId }), 'message notices')
+
+    if (Number(queued)) await pushNow()
   } catch (failure) {
     console.error('[messaging] message notices', messageId, (failure as Error).message)
   }

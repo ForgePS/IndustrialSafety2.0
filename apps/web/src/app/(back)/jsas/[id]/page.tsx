@@ -5,11 +5,13 @@ import { Badge } from '@repo/ui/components/ui/badge'
 import { Button } from '@repo/ui/components/ui/button'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@repo/ui/components/ui/card'
 import { createServiceRoleClient } from '@repo/supabase/server'
+
 import JsaControls from '../JsaControls'
 import JsaCrossModuleActions from '../JsaCrossModuleActions'
 import JsaRecordForm from '../JsaRecordForm'
 import { JsaActionsPanel, JsaRequirementsPanel, JsaStepsHazardsPanel, CreateJsaFromTemplateButton } from '../JsaDetailPanels'
 import type { JsaFormValues } from '../actions'
+import FromForge1xCard from '@/components/workflow/FromForge1xCard'
 import RecordActivityTimeline from '@/components/workflow/RecordActivityTimeline'
 import RecordCommentsPanel from '@/components/workflow/RecordCommentsPanel'
 import RecordEvidencePanel from '@/components/workflow/RecordEvidencePanel'
@@ -41,9 +43,12 @@ export const metadata: Metadata = { title: 'JSA' }
 const toDatetimeLocal = (value: string | null | undefined) => {
   if (!value) return ''
   const date = new Date(value)
+
   if (Number.isNaN(date.getTime())) return ''
   const pad = (n: number) => String(n).padStart(2, '0')
-  return (
+
+  
+return (
     date.getFullYear() +
     '-' +
     pad(date.getMonth() + 1) +
@@ -93,6 +98,8 @@ const JsaDetailPage = async ({
   if (!detail || !form) notFound()
 
   const record = detail.jsa
+  const legacy1x = ((record as { custom_data?: unknown }).custom_data || {}) as Record<string, any>
+
   const permissions = new Map(
     context.access.effective
       .filter(item => item.allowed)
@@ -174,10 +181,12 @@ const JsaDetailPage = async ({
     ])
 
   const scope = (assignPermission || editPermission || context.permission).scope
+
   const locations =
     scope === 'organization'
       ? allLocations || []
       : (allLocations || []).filter((item: any) => assignments.locationIds.includes(item.id))
+
   const divisions =
     scope === 'organization'
       ? allDivisions || []
@@ -207,6 +216,7 @@ const JsaDetailPage = async ({
       key: item.level_key,
       label: item.label
     })) || []
+
   const severityOptions =
     activeMatrix?.severityLevels.map(item => ({
       key: item.level_key,
@@ -236,6 +246,7 @@ const JsaDetailPage = async ({
     resourceType,
     resourceId: record.id
   })
+
   if (!workflowInstance) {
     workflowInstance = await ensureWorkflowInstance({
       organizationId,
@@ -291,12 +302,18 @@ const JsaDetailPage = async ({
     })
   ])
 
+  // Signed review decisions (validation, supervisor and safety manager stages) are recorded in the JSA builder's
+  // review panel, never as a bare status change.
+  const lifecycleTransitions = allowedTransitions.filter(item => !(item.rule_config as { signature?: boolean } | null)?.signature)
+
   const canManageLinks = context.access.effective.some(
     item => item.permissionKey === 'records.links.manage' && item.allowed
   )
+
   const canComment = context.access.effective.some(
     item => item.permissionKey === 'records.comments.create' && item.allowed
   )
+
   const canUploadEvidence = context.access.effective.some(
     item => item.permissionKey === 'records.evidence.upload' && item.allowed
   )
@@ -326,6 +343,9 @@ const JsaDetailPage = async ({
           </div>
         </div>
         <div className='flex flex-wrap items-center gap-2'>
+          <Button asChild variant='outline' data-testid='jsa-print'>
+            <Link href={'/jsas/' + record.id + '/print'}>Print / PDF</Link>
+          </Button>
           <CreateJsaFromTemplateButton
             jsaId={record.id}
             isTemplate={Boolean(record.is_template)}
@@ -337,6 +357,12 @@ const JsaDetailPage = async ({
             canCreateRisk={canCreateRisk}
             canLinkAsset={canLinkAsset}
           />
+          <Button asChild>
+            <Link href={'/jsas/' + record.id + '/manage'}>Builder &amp; review</Link>
+          </Button>
+          <Button variant='outline' asChild>
+            <Link href={'/jsas/' + record.id + '/field'}>Field view</Link>
+          </Button>
           <Button variant='outline' asChild>
             <Link href='/jsas'>Back to list</Link>
           </Button>
@@ -346,7 +372,7 @@ const JsaDetailPage = async ({
       <div className='flex flex-col gap-4'>
         <JsaControls
           jsaId={record.id}
-          transitions={allowedTransitions.map(item => ({
+          transitions={lifecycleTransitions.map(item => ({
             transition_key: item.transition_key,
             name: item.name,
             requires_comment: Boolean(item.requires_comment)
@@ -371,7 +397,7 @@ const JsaDetailPage = async ({
 
         <WorkflowActionMenu
           currentStateKey={workflowInstance.current_state_key}
-          transitions={allowedTransitions.map(item => ({
+          transitions={lifecycleTransitions.map(item => ({
             transition_key: item.transition_key,
             name: item.name,
             from_state_key: item.from_state_key,
@@ -405,6 +431,24 @@ const JsaDetailPage = async ({
           outbound={recordLinks.outbound}
           inbound={recordLinks.inbound}
           canManage={canManageLinks}
+        />
+
+        <FromForge1xCard
+          testId='jsa-forge-1x'
+          customData={legacy1x}
+          fields={[
+            ['Status in Forge 1.0', legacy1x.status_in_1x ? `${legacy1x.status_in_1x}. Copied as a draft for review and approval in 2.0.` : null],
+            ['Location in Forge 1.0', legacy1x.location_in_1x],
+            ['Department in Forge 1.0', legacy1x.department_in_1x],
+            [
+              'Crew sign-offs in Forge 1.0',
+              Array.isArray(legacy1x.crew_sign_offs_1x)
+                ? legacy1x.crew_sign_offs_1x
+                    .map((sign: any) => `${sign?.name || 'A crew member'}${sign?.at ? `, ${String(sign.at).slice(0, 10)}` : ''}${sign?.signed === 'drawn' ? ' (signature in evidence)' : sign?.signed === 'typed' ? ' (typed name)' : ''}`)
+                    .join('\n')
+                : null
+            ]
+          ]}
         />
 
         <RecordEvidencePanel

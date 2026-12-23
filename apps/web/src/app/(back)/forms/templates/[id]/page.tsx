@@ -1,7 +1,9 @@
 import type { Metadata } from 'next'
 import { notFound } from 'next/navigation'
 
+import AutoSignaturePanel from '@/components/forms/AutoSignaturePanel'
 import FormBuilder from '@/components/forms/FormBuilder'
+import { loadAutoSignatureState } from '@/lib/forgeFormAutoSign'
 import { requireTenantPermission } from '@/lib/forgeTenantAuth'
 
 import { loadBuilderOptions, loadBuilderTemplate } from '../builderData'
@@ -16,7 +18,14 @@ const EditFormTemplatePage = async ({ params }: { params: Promise<{ id: string }
 
   if (!template) notFound()
 
-  return <FormBuilder key={template.id} initial={template} {...options} />
+  const autoSignature = await loadAutoSignatureState(organizationId, id, String(context.user.id))
+
+  return (
+    <>
+      <AutoSignaturePanel templateId={id} state={autoSignature} viewerUserId={String(context.user.id)} />
+      <FormBuilder key={template.id} initial={template} {...options} />
+    </>
+  )
 }
 
 export default EditFormTemplatePage

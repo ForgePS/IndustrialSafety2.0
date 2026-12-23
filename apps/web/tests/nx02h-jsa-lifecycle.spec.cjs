@@ -1,5 +1,6 @@
 /**
  * NX-02H — JSA/JHA lifecycle Playwright coverage (hardened; full revision/execution in nx02r-*).
+ * Lifecycle follows the JSA Management workflow; see activateJsaViaWorkflow in nx02h-playwright-helpers.cjs.
  */
 const { test, expect } = require('@playwright/test')
 const {
@@ -53,7 +54,7 @@ test.describe('NX-02H JSA lifecycle', () => {
     await addJsaStepHazardControl(page)
   })
 
-  test('submit / approve / activate via JsaControls', async () => {
+  test('submit → site validation → signed reviews → publish (active)', async () => {
     await page.goto(jsaUrl)
     await activateJsaViaWorkflow(page)
   })

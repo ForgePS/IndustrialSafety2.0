@@ -305,3 +305,65 @@ test('employeeSideUserIds: the person the form is about and whoever signed its o
   assert.equal(rules.employeeSideUserIds(fields, {}, null).size, 0)
   assert.match(rules.EMPLOYEE_CANNOT_SIGN_AS_SUPERVISOR, /can’t also sign as the supervisor/)
 })
+
+test("a supervisor's printed name and date are theirs to fill in, not the employee's", () => {
+  const fields = schema([
+    { id: 'employee-name', label: 'Employee Printed Name:', type: 'text', required: true },
+    { id: 'employee-signature', label: 'Employee Signature:', type: 'signature', required: true },
+    { id: 'date-1', label: 'Date:', type: 'date', required: true },
+    { id: 'supervisor-name', label: 'Supervisor Printed Name:', type: 'text', required: true },
+    { id: 'supervisor-signature', label: 'Supervisor Signature:', type: 'signature', required: true },
+    { id: 'date-2', label: 'Date:', type: 'date', required: true }
+  ])
+
+  assert.deepEqual([...rules.signerOnlyFieldIds(fields)], ['supervisor-name', 'date-2'])
+  assert.deepEqual(rules.signerCompanionAnswers(fields, {}, 'supervisor-signature', { name: 'Lee Boss', date: '2026-12-21' }), { 'supervisor-name': 'Lee Boss', 'date-2': '2026-12-21' })
+  assert.deepEqual(rules.signerCompanionAnswers(fields, { 'supervisor-name': 'L. Boss' }, 'supervisor-signature', { name: 'Lee Boss', date: '2026-12-21' }), { 'date-2': '2026-12-21' }, 'what is filled in stays')
+  assert.deepEqual(rules.signerCompanionAnswers(fields, {}, 'employee-signature', { name: 'Pat', date: '2026-12-21' }), {})
+
+  // Nobody signs as supervisor here, so the employee gives the name.
+  assert.equal(rules.signerOnlyFieldIds(schema([{ id: 'boss', label: 'Supervisor name', type: 'text' }])).size, 0)
+})
+
+test('planAutoSignature signs the EHS Director (and, if chosen, the Supervisor) once the employee has signed', () => {
+  const fields = schema([
+    { id: 'emp-name', label: 'Employee Printed Name', type: 'text' },
+    { id: 'emp-sig', label: 'Employee Signature', type: 'signature', signatory: 'any' },
+    { id: 'sup-name', label: 'Supervisor Printed Name', type: 'text' },
+    { id: 'sup-sig', label: 'Supervisor Signature', type: 'signature', signatory: 'supervisor' },
+    { id: 'sup-date', label: 'Date', type: 'date' },
+    { id: 'ehs-sig', label: 'EHS Director Signature', type: 'signature', signatory: 'ehs_director' },
+    { id: 'ehs-date', label: 'Date', type: 'date' }
+  ])
+  const employeeSigned = { 'emp-name': 'Pat Lee', 'emp-sig': SIG }
+
+  // Not before the employee signs.
+  assert.deepEqual(rules.planAutoSignature(fields, {}, { includeSupervisor: true }), [])
+  assert.deepEqual(rules.planAutoSignature(fields, employeeSigned, { includeSupervisor: false }), ['ehs-sig'])
+  assert.deepEqual(rules.planAutoSignature(fields, employeeSigned, { includeSupervisor: true }), ['sup-sig', 'ehs-sig'])
+  // A signature already given isn't signed over.
+  assert.deepEqual(rules.planAutoSignature(fields, { ...employeeSigned, 'sup-sig': SIG }, { includeSupervisor: true }), ['ehs-sig'])
+
+  const signed = rules.autoSignedAnswers(fields, employeeSigned, ['sup-sig', 'ehs-sig'], {
+    image: 'data:image/jpeg;base64,AAAA',
+    name: 'Dana Director',
+    userId: 'u-dir',
+    at: '2026-12-22T15:00:00.000Z'
+  })
+
+  assert.deepEqual(signed['ehs-sig'], { image: 'data:image/jpeg;base64,AAAA', signedAt: '2026-12-22T15:00:00.000Z', signedByName: 'Dana Director', signedByUserId: 'u-dir', method: 'automatic' })
+  assert.equal(signed['sup-sig'].method, 'automatic')
+  // The signer's printed name and date where the form asks; the employee's own answers are left alone.
+  assert.equal(signed['sup-name'], 'Dana Director')
+  assert.equal(signed['sup-date'], '2026-12-22')
+  assert.equal(signed['ehs-date'], '2026-12-22')
+  assert.equal(signed['emp-name'], 'Pat Lee')
+  assert.equal(rules.resolveSubmissionStatus(fields, signed, 'submit', null), 'submitted')
+  assert.equal(rules.resolveSubmissionStatus(fields, rules.autoSignedAnswers(fields, employeeSigned, ['ehs-sig'], { image: 'x', name: 'D', userId: 'u', at: '2026-12-22T00:00:00Z' }), 'submit', null), 'pending_signature')
+})
+
+test('planAutoSignature with no employee signature on the form signs at once', () => {
+  const fields = schema([{ id: 'ok', label: 'Reviewed', type: 'checkbox' }, { id: 'ehs-sig', label: 'EHS Director Signature', type: 'signature', signatory: 'ehs_director' }])
+
+  assert.deepEqual(rules.planAutoSignature(fields, {}, { includeSupervisor: false }), ['ehs-sig'])
+})

@@ -86,7 +86,7 @@ jobs:
         run: node scripts/portability/check-portability.cjs
       - run: node scripts/portability/translate-migrations.cjs --check
       - run: node --test scripts/portability/sql.test.cjs scripts/aurora/connection.test.cjs scripts/aurora/migrate-aurora.test.cjs scripts/aurora/tools-image.test.cjs
-      - run: node --experimental-strip-types --test apps/web/tests/forge-ai-foundation.test.cjs apps/web/tests/forge-ai-agents.test.cjs apps/web/tests/forge-ai-risk-monitoring.test.cjs apps/web/tests/forge-ai-recommendations.test.cjs apps/web/tests/forge-ai-command-center.test.cjs apps/web/tests/platform-cognito.test.cjs apps/web/tests/platform-storage-s3.test.cjs apps/web/tests/navigation-groups.test.cjs apps/web/tests/waypoint-rules.test.cjs apps/web/tests/forms-person-assignment-rules.test.cjs scripts/legacy-migration/forge1xMap.test.cjs apps/web/tests/forge-in-chunks.test.cjs apps/web/tests/forge-fetch-all.test.cjs apps/web/tests/option-filter.test.cjs
+      - run: node --experimental-strip-types --test apps/web/tests/forge-ai-foundation.test.cjs apps/web/tests/forge-ai-agents.test.cjs apps/web/tests/forge-ai-risk-monitoring.test.cjs apps/web/tests/forge-ai-recommendations.test.cjs apps/web/tests/forge-ai-command-center.test.cjs apps/web/tests/platform-cognito.test.cjs apps/web/tests/platform-storage-s3.test.cjs apps/web/tests/navigation-groups.test.cjs apps/web/tests/waypoint-rules.test.cjs apps/web/tests/forms-person-assignment-rules.test.cjs scripts/legacy-migration/forge1xMap.test.cjs apps/web/tests/forge-in-chunks.test.cjs apps/web/tests/forge-fetch-all.test.cjs apps/web/tests/option-filter.test.cjs apps/web/tests/app-path.test.cjs apps/web/tests/jsa-management-rules.test.cjs
       - run: pnpm --filter forge-industrial-safety-2.0-web type-check
       - run: pnpm --filter forge-industrial-safety-2.0-web build
 
@@ -184,6 +184,41 @@ jobs:
       # real personnel, incident, training, document library and dashboard server code.
       - name: Run real company size database regression
         run: node --experimental-strip-types apps/web/tests/scale-db.cjs
+
+      # NX-02: JSA management, observations, the risk matrix and register, workflows, AI capabilities and lifecycle
+      # locks, through Supabase REST with the service role key. All use 2.0's Supabase layout (none needs the Aurora
+      # one). The two suites that add locations remove them again, so the NX-02 browser specs still find the seed's
+      # single location until setup-nx02r-playwright.mjs runs.
+      - name: Run NX-02 JSA, observation, risk and workflow database regression
+        run: |
+          set -e
+          for suite in \
+            nx02-jsa-db \
+            nx02-observations-db \
+            nx02-risk-matrix-db \
+            nx02-risk-register-db \
+            nx02-workflow-transitions-db \
+            nx02-workflows-db \
+            nx02h-ai-capabilities-db \
+            nx02h-jsa-atomic-db \
+            nx02h-observation-atomic-db \
+            nx02h-relationship-attacks-db \
+            nx02h-risk-atomic-db \
+            nx02r-ai-scope-db \
+            nx02r-jsa-hardening-db \
+            nx02r2-lifecycle-locks-db; do
+            echo "::group::$suite"
+            node "apps/web/tests/$suite.cjs"
+            echo "::endgroup::"
+          done
+          # Guard for the browser specs: Tenant A must still have exactly one location.
+          locations=$(curl -fsS "$API_URL/rest/v1/locations?organization_id=eq.20000000-0000-4000-8000-000000000100&select=id" \
+            -H "apikey: $SERVICE_ROLE_KEY" -H "Authorization: Bearer $SERVICE_ROLE_KEY")
+          count=$(echo "$locations" | jq length)
+          if [ "$count" -ne 1 ]; then
+            echo "Expected one Tenant A location after the NX-02 database suites, found $count: $locations"
+            exit 1
+          fi
 
       - name: Install Playwright Chromium
         run: pnpm exec playwright install --with-deps chromium
@@ -291,6 +326,41 @@ jobs:
           SMOKE_BASE_URL: http://127.0.0.1:3000
           FORGE_AI_CRON_SECRET: forge-test-cron-secret
         run: pnpm exec playwright test apps/web/tests/forge-ai-security.spec.cjs --reporter=line --workers=1
+
+      # NX-02: JSA management, observations and the risk register, end to end. Then the workflow-instance first-load
+      # race: simultaneous first loads of a new record must not 500 and must offer workflow actions.
+      - name: Run NX-02 JSA, observation and risk browser regression
+        env:
+          SMOKE_BASE_URL: http://127.0.0.1:3000
+        run: >-
+          pnpm exec playwright test --reporter=line --workers=1
+          apps/web/tests/jsa-pages.spec.cjs
+          apps/web/tests/nx02h-jsa-lifecycle.spec.cjs
+          apps/web/tests/nx02r-jsa-revision.spec.cjs
+          apps/web/tests/nx02r-jsa-create-tamper.spec.cjs
+          apps/web/tests/nx02h-jsa-template.spec.cjs
+          apps/web/tests/nx02r-jsa-template.spec.cjs
+          apps/web/tests/nx02h-anonymous-observation.spec.cjs
+          apps/web/tests/nx02h-risk-lifecycle.spec.cjs
+          apps/web/tests/nx02h-risk-matrix.spec.cjs
+          apps/web/tests/nx02r-incident-finding-risk.spec.cjs
+          apps/web/tests/workflow-instance-first-load.spec.cjs
+
+      # Adds a second location, personnel and crew to the seed company. These specs need it; the ones above and the
+      # suites before them expect one location, so it runs only here, after them.
+      - name: Prepare NX-02 execution and cross-tenant fixtures
+        run: node apps/web/tests/setup-nx02r-playwright.mjs
+
+      - name: Run NX-02 execution, cross-tenant and closed-record browser regression
+        env:
+          SMOKE_BASE_URL: http://127.0.0.1:3000
+        run: >-
+          pnpm exec playwright test --reporter=line --workers=1
+          apps/web/tests/nx02r-jsa-execution.spec.cjs
+          apps/web/tests/nx02r-cross-tenant-location.spec.cjs
+          apps/web/tests/nx02-risk-prevention-smoke.spec.cjs
+          apps/web/tests/nx02h-observation-lifecycle.spec.cjs
+          apps/web/tests/nx02r2-closed-record-locks.spec.cjs
 
       # Portability phase 1: 2.0 signed in through a local stand-in for 1.0's Cognito session, with
       # Supabase Auth unused. NEXT_PUBLIC_* values are fixed at build time, so this needs its own

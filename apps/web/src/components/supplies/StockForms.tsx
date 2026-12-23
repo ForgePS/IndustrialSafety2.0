@@ -553,7 +553,8 @@ export const IssueForm = ({
   requireSignature,
   canOverride,
   initialRoomId,
-  initialPersonId
+  initialPersonId,
+  doneHref = '/supplies/issues/'
 }: {
   data: Data
   people: PersonOption[]
@@ -562,6 +563,9 @@ export const IssueForm = ({
   canOverride: boolean
   initialRoomId?: string
   initialPersonId?: string
+
+  /** Where to go after issuing, with the issue's id appended. */
+  doneHref?: string
 }) => {
   const { pending, router, startTransition } = useSubmit()
   const [roomId, setRoomId] = useState(initialRoomId || (data.rooms.length === 1 ? data.rooms[0].id : ''))
@@ -653,7 +657,7 @@ export const IssueForm = ({
 
           if (result.error) return void toast('error', result.error)
           toast('success', result.message || 'Issued.')
-          router.push('/supplies/issues/' + result.id)
+          router.push(doneHref + result.id)
           router.refresh()
         })
       }}

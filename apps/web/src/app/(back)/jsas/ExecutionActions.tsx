@@ -77,14 +77,14 @@ export const ExecutionCrewPanel = ({
   const canEditCrew = status === 'planned' || status === 'briefing' || status === 'stopped'
 
   return (
-    <div className='grid gap-3'>
+    <div className='grid grid-cols-[minmax(0,1fr)] gap-3'>
       {canEditCrew ? (
         <div className='flex flex-wrap items-end gap-2'>
-          <div className='grid min-w-[220px] flex-1 gap-1'>
+          <div className='grid min-w-0 flex-[1_1_220px] gap-1'>
             <Label htmlFor='crew-person'>Add crew</Label>
             <select
               id='crew-person'
-              className='border-input bg-background h-10 rounded-md border px-3 text-sm'
+              className='border-input bg-background h-10 w-full min-w-0 rounded-md border px-3 text-sm'
               value={personnelId}
               onChange={event => setPersonnelId(event.target.value)}
               disabled={pending}
@@ -135,17 +135,17 @@ export const ExecutionCrewPanel = ({
         </div>
       ) : null}
 
-      <ul className='grid gap-2'>
+      <ul className='grid grid-cols-[minmax(0,1fr)] gap-2'>
         {participants.map(participant => (
           <li
             key={participant.id}
             className='flex flex-wrap items-center justify-between gap-2 rounded-md border p-3 text-sm'
           >
-            <div>
+            <div className='min-w-0 break-words'>
               <div className='font-medium'>{participant.name}</div>
               <div className='text-textSecondary'>{participant.role}</div>
             </div>
-            <div className='flex items-center gap-2'>
+            <div className='flex flex-wrap items-center gap-2'>
               <span className='text-textSecondary text-xs'>
                 {participant.acknowledged_at ? 'Acknowledged' : 'Pending ack'}
               </span>

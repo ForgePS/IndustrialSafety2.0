@@ -83,7 +83,15 @@ const ScanPageShell = async ({
                           ? ['Sanitation area', target.zoneName, target.locationName].filter(Boolean).join(' · ')
                           : target.type === 'pest_device'
                             ? ['Pest device ' + target.number, target.locationName].filter(Boolean).join(' · ')
-                            : 'Form'}
+                            : target.type === 'loto_procedure'
+                              ? ['LOTO procedure ' + target.number, target.status === 'approved' ? null : target.status === 'retired' ? 'Retired' : target.status, target.locationName]
+                                  .filter(Boolean)
+                                  .join(' · ')
+                              : target.type === 'unassigned'
+                                ? target.locationName
+                                : target.type === 'sms_signup'
+                                  ? 'Emergency text alerts'
+                                  : 'Form'}
             {' · '}
             {qr.qrNumber}
           </p>
@@ -99,9 +107,12 @@ const ScanPageShell = async ({
           ) : null}
         </header>
 
-        <p className='text-textSecondary text-sm' data-testid='scan-viewer' data-viewer={viewer.kind}>
-          {viewer.kind === 'anonymous' ? 'Not identified.' : `Using as ${viewer.name}${viewer.kind === 'user' ? ' (signed in)' : ' (employee number)'}.`}
-        </p>
+        {/* The sign-up sticker asks each person who they are on its own form. */}
+        {target.type === 'sms_signup' ? null : (
+          <p className='text-textSecondary text-sm' data-testid='scan-viewer' data-viewer={viewer.kind}>
+            {viewer.kind === 'anonymous' ? 'Not identified.' : `Using as ${viewer.name}${viewer.kind === 'user' ? ' (signed in)' : ' (employee number)'}.`}
+          </p>
+        )}
 
         {back ? (
           <Link href={scanPath(qr.token)} className='text-primary text-sm font-semibold'>

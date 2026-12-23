@@ -8,7 +8,7 @@ import { printingPage } from '@/lib/forgeLabels'
 import { isUuid } from '@/lib/forgeLabelRules'
 import { canSeeJob, listPrinters, loadJob, peopleNames, printGrant, printingDb, printingRights } from '@/lib/forgePrinting'
 import type { JobStatus } from '@/lib/forgePrintingRules'
-import { canCancel, STATUS_LABELS } from '@/lib/forgePrintingRules'
+import { canCancel, isDirectPrinter, STATUS_LABELS, takesJobs } from '@/lib/forgePrintingRules'
 
 export const metadata: Metadata = { title: 'Print job' }
 
@@ -25,17 +25,22 @@ const JobPage = async ({ params }: { params: Promise<{ id: string }> }) => {
 
   const [{ data: events }, { data: printer }, printers] = await Promise.all([
     printingDb().from('forge_print_job_events').select('id, event, status, message, source, actor_user_id, created_at').eq('job_id', job.id).order('created_at'),
-    job.printer_id ? printingDb().from('forge_printers').select('name, display_name').eq('id', job.printer_id).maybeSingle() : Promise.resolve({ data: null }),
+    job.printer_id ? printingDb().from('forge_printers').select('name, display_name, bridge_id, transport_type, bluetooth_saved_id').eq('id', job.printer_id).maybeSingle() : Promise.resolve({ data: null }),
     printGrant(who) ? listPrinters(who.organizationId, printGrant(who)!, true) : Promise.resolve([])
   ])
 
-  const allowed = printers.filter(item => item.bridge_id)
+  const allowed = printers.filter(takesJobs)
   const people = await peopleNames([job.requested_by || '', ...(events || []).map((event: any) => event.actor_user_id || '')])
   const values = Object.entries(job.field_values || {})
 
   return (
     <div className='flex flex-col gap-6'>
       <PrintingHeader title={job.label_name} description={(printer ? 'To ' + (printer.display_name || printer.name) + ' · ' : '') + job.copies + (job.copies === 1 ? ' copy' : ' copies')}>
+        {job.batch_id ? (
+          <Link href={'/printing/batches/' + job.batch_id} className='text-primary text-sm hover:underline' data-job-batch>
+            Label {job.batch_index} of its batch
+          </Link>
+        ) : null}
         <Link href='/printing/jobs' className='text-primary text-sm hover:underline'>
           All print jobs
         </Link>
@@ -86,7 +91,13 @@ const JobPage = async ({ params }: { params: Promise<{ id: string }> }) => {
           ) : null}
         </section>
       </div>
-      <JobActions job={job} printers={allowed.map(item => ({ id: item.id, name: item.display_name || item.name }))} canCancel={canCancel(job.status)} needsReason={['COMPLETED', 'SENT_TO_PRINTER'].includes(job.status)} />
+      <JobActions
+        job={job}
+        printers={allowed.map(item => ({ id: item.id, name: item.display_name || item.name, direct: isDirectPrinter(item), savedId: item.bluetooth_saved_id }))}
+        canCancel={canCancel(job.status)}
+        needsReason={['COMPLETED', 'SENT_TO_PRINTER'].includes(job.status)}
+        bluetooth={printer && !job.bridge_id && isDirectPrinter(printer) ? { savedId: printer.bluetooth_saved_id } : null}
+      />
       <section className='flex flex-col gap-2'>
         <h2 className='text-lg font-semibold'>What happened</h2>
         <ol className='flex flex-col gap-2 text-sm' data-job-events>

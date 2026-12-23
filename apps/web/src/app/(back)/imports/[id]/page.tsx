@@ -8,9 +8,10 @@ import { Card, CardContent, CardHeader, CardTitle } from '@repo/ui/components/ui
 import { formatWhen, ImportStatusBadge, ImportTabs, RowStatusBadge } from '@/components/imports/ImportBits'
 import { ImportApproval, ImportBackgroundToggle, ImportRetryButton, ImportRollback, ImportRunButton, ImportScanReview, ImportStartInBackground, ImportTakeOver } from '@/components/imports/ImportJobControls'
 import ImportMappingForm from '@/components/imports/ImportMappingForm'
+import { appPath } from '@/lib/appPath'
 import type { ImportOptions } from '@/lib/forgeImportAdapters'
 import { vehicleColumns } from '@/lib/forgeImportAdapters'
-import { importRights, runnableTypes, runProblem } from '@/lib/forgeImportAccess'
+import { companyWideGrant, importRights, maySeePersonalData, runnableTypes, runProblem } from '@/lib/forgeImportAccess'
 import {
   fieldsFor,
   importActionProblem,
@@ -18,6 +19,8 @@ import {
   IMPORT_TYPE_LABELS,
   mapImportHeaders,
   OPERATION_LABELS,
+  PERSONAL_IMPORT_PERMISSION,
+  personalHeaders,
   rollbackOpen,
   ROW_STATUS_LABELS,
   rowsLabel,
@@ -91,14 +94,20 @@ const ImportJobPage = async ({ params, searchParams }: { params: Promise<{ id: s
   const runIssue = runProblem(rights, type, job.options?.duplicate_mode)
   const canRun = !runIssue
   const userId = context.user.id
-  const initialMapping = Object.keys(job.mapping || {}).length ? job.mapping : mapImportHeaders(type, job.headers, (profile?.mapping as Record<string, string | null>) || {}).mapping
+
+  // Private personnel columns are offered only to someone who may import them, and their values shown only to someone who may see them.
+  const personalData = companyWideGrant(context.access, PERSONAL_IMPORT_PERMISSION)
+  const initialMapping = Object.keys(job.mapping || {}).length ? job.mapping : mapImportHeaders(type, job.headers, (profile?.mapping as Record<string, string | null>) || {}, { personalData }).mapping
   const initialOptions = { ...(profile?.options || {}), ...(checked ? job.options : {}) }
 
   // The first value of each column, and (slice 23f) the location, department and position values that need matching.
-  const { sample, survey } =
+  const { sample: firstValues, survey } =
     passed && ['uploaded', 'validated', 'awaiting_approval'].includes(job.status)
       ? await importFilePreview({ organizationId, userId, access: context.access }, job, initialMapping, { duplicate_mode: 'skip', ...(initialOptions as object) } as ImportOptions)
-      : { sample: {}, survey: [] }
+      : { sample: {} as Record<string, string>, survey: [] }
+
+  const hidden = maySeePersonalData(context.access) ? new Set<string>() : personalHeaders(type, job.headers, initialMapping)
+  const sample = Object.fromEntries(Object.entries(firstValues).map(([header, value]) => [header, value && hidden.has(header) ? 'Hidden' : value]))
 
   const shown = rows.filter(row => {
     if (filter === 'all') return true
@@ -208,7 +217,7 @@ const ImportJobPage = async ({ params, searchParams }: { params: Promise<{ id: s
               type={type}
               headers={job.headers}
               sample={sample}
-              fields={fieldsFor(type)}
+              fields={fieldsFor(type, { personalData })}
               initialMapping={initialMapping}
               initialOptions={initialOptions as any}
               locations={locations}
@@ -269,7 +278,7 @@ const ImportJobPage = async ({ params, searchParams }: { params: Promise<{ id: s
               {errorsCount ? (
                 <Button variant='outline' size='sm' asChild>
                   {/* eslint-disable-next-line @next/next/no-html-link-for-pages */}
-                  <a href={`/imports/${job.id}/errors`} download data-import-errors-csv>
+                  <a href={appPath(`/imports/${job.id}/errors`)} download data-import-errors-csv>
                     <TbDownload />
                     Rows not imported (CSV)
                   </a>

@@ -6,6 +6,8 @@ import { cn } from '@repo/ui/lib/utils'
 
 import IncidentTrendChart from '@/components/dashboard/IncidentTrendChart'
 import InjuryHistoryChart from '@/components/dashboard/InjuryHistoryChart'
+import { clockTime, dayOf, longDay, whenText } from '@/lib/forgeCalendarRules'
+import type { DashboardCalendar } from '@/lib/forgeCalendarReminders'
 import type { DashboardData, QuickAction } from '@/lib/forgeDashboard'
 import type { AttentionItem, AttentionTone } from '@/lib/forgeDashboardRules'
 import type { EffectiveExperienceElement } from '@/lib/forgeExperience'
@@ -99,6 +101,69 @@ export const TasksDueBlock = ({ tasks }: { tasks: NonNullable<DashboardData['tas
         </ul>
       ) : (
         <p className='text-textSecondary text-sm'>No open tasks are assigned to you.</p>
+      )}
+    </CardContent>
+  </Card>
+)
+
+/** 1.0's upcoming-events block: the calendar's next seven days. */
+export const UpcomingEventsBlock = ({ calendar }: { calendar: DashboardCalendar }) => (
+  <Card className='h-full' data-testid='dashboard-calendar'>
+    <CardHeader className='flex flex-row items-start justify-between gap-3 space-y-0'>
+      <div>
+        <CardTitle>Upcoming Events</CardTitle>
+        <CardDescription>The calendar for the next seven days.</CardDescription>
+      </div>
+      <Link href='/calendar?view=agenda' className='text-primary shrink-0 text-xs hover:underline'>
+        Calendar
+      </Link>
+    </CardHeader>
+    <CardContent>
+      {calendar.events.length ? (
+        <ul className='divide-border flex flex-col divide-y'>
+          {calendar.events.map(item => (
+            <li key={item.id + item.starts_at}>
+              <Link href={`/calendar/events/${item.id}?on=${encodeURIComponent(item.starts_at)}`} className='hover:text-primary flex flex-col py-2 text-sm' data-upcoming-event={item.title}>
+                <span className='truncate font-medium'>{item.title}</span>
+                <span className='text-textSecondary text-xs'>{whenText(item, item.all_day, calendar.timeZone)}</span>
+              </Link>
+            </li>
+          ))}
+        </ul>
+      ) : (
+        <p className='text-textSecondary text-sm'>Nothing on the calendar in the next seven days.</p>
+      )}
+      {calendar.moreEvents ? <p className='text-textSecondary mt-2 text-xs'>And {calendar.moreEvents} more.</p> : null}
+    </CardContent>
+  </Card>
+)
+
+/** 1.0's reminders block: the person's next reminders. */
+export const MyRemindersBlock = ({ calendar }: { calendar: DashboardCalendar }) => (
+  <Card className='h-full' data-testid='dashboard-reminders'>
+    <CardHeader className='flex flex-row items-start justify-between gap-3 space-y-0'>
+      <div>
+        <CardTitle>My Reminders</CardTitle>
+        <CardDescription>Your next reminders.</CardDescription>
+      </div>
+      <Link href='/reminders' className='text-primary shrink-0 text-xs hover:underline'>
+        Reminders
+      </Link>
+    </CardHeader>
+    <CardContent>
+      {calendar.reminders.length ? (
+        <ul className='divide-border flex flex-col divide-y'>
+          {calendar.reminders.map(item => (
+            <li key={item.id} className='flex items-center justify-between gap-3 py-2 text-sm' data-my-reminder={item.title}>
+              <span className='min-w-0 truncate font-medium'>{item.title}</span>
+              <span className='text-textSecondary shrink-0 text-xs'>
+                {longDay(dayOf(item.next_at, calendar.timeZone)).replace(/, \d{4}$/, '')}, {clockTime(item.next_at, calendar.timeZone)}
+              </span>
+            </li>
+          ))}
+        </ul>
+      ) : (
+        <p className='text-textSecondary text-sm'>No reminders are waiting for you.</p>
       )}
     </CardContent>
   </Card>

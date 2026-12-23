@@ -11,6 +11,8 @@ import { Label } from '@repo/ui/components/ui/label'
 import { toast } from '@repo/ui/utils/toast'
 
 import { createPortalLink, deactivatePortalLink } from './actions'
+import PrintLabelButton from '@/components/printing/PrintLabelButton'
+import { trainingPortalLabel } from '@/lib/forgeModuleLabels'
 import { generateForgeQrSvg } from '@/lib/forgeQrSvg'
 
 type Link = { id: string; title: string; locationName: string | null; isActive: boolean; expiresAt: string | null; lastUsedAt: string | null; activeSessions: number }
@@ -23,11 +25,11 @@ const qrFor = (url: string) => {
   }
 }
 
-const PortalManager = ({ links, locations }: { links: Link[]; locations: Array<{ id: string; label: string }> }) => {
+const PortalManager = ({ links, locations, canPrintLabels = false }: { links: Link[]; locations: Array<{ id: string; label: string }>; canPrintLabels?: boolean }) => {
   const router = useRouter()
   const [pending, startTransition] = useTransition()
   const [form, setForm] = useState({ title: '', location_id: '', expires_at: '' })
-  const [created, setCreated] = useState<{ url: string; qr: string | null } | null>(null)
+  const [created, setCreated] = useState<{ url: string; qr: string | null; title: string } | null>(null)
 
   const create = () =>
     startTransition(async () => {
@@ -39,7 +41,7 @@ const PortalManager = ({ links, locations }: { links: Link[]; locations: Array<{
         return
       }
 
-      setCreated({ url: result.url, qr: qrFor(result.url) })
+      setCreated({ url: result.url, qr: qrFor(result.url), title: form.title })
       setForm({ title: '', location_id: '', expires_at: '' })
       router.refresh()
     })
@@ -94,6 +96,7 @@ const PortalManager = ({ links, locations }: { links: Link[]; locations: Array<{
             <Input readOnly value={created.url} data-testid='portal-created-url' onFocus={event => event.target.select()} />
             <div className='flex flex-wrap gap-3'>
               <Button variant='outline' onClick={() => navigator.clipboard?.writeText(created.url).then(() => toast('success', 'Link copied.'))}>Copy Link</Button>
+              {canPrintLabels ? <PrintLabelButton module='training' recordType='training_portal' items={[trainingPortalLabel({ name: created.title, url: created.url })]} /> : null}
               <Button variant='tonalDefault' onClick={() => setCreated(null)}>Done</Button>
             </div>
             {created.qr ? <div className='w-48 rounded bg-white p-2' dangerouslySetInnerHTML={{ __html: created.qr }} /> : null}

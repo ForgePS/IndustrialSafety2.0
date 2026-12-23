@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState } from 'react'
 
+import { appPath } from '@/lib/appPath'
 import type { ThreadMessage, ThreadView } from '@/lib/forgeMessagingServer'
 
 const POLL_MS = 5000
@@ -41,7 +42,7 @@ export const useThread = (initial: ThreadView) => {
 
   // The latest values, for work that outlives a render.
   const state = useRef({ messages, removed: new Set<string>(), lost: false, polling: false, again: false })
-  const url = `/messaging/t/${initial.id}/messages`
+  const url = appPath(`/messaging/t/${initial.id}/messages`)
 
   const lose = useCallback(() => {
     state.current.lost = true

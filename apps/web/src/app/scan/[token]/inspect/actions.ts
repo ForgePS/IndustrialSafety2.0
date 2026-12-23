@@ -3,6 +3,8 @@
 import { cookies } from 'next/headers'
 import { redirect } from 'next/navigation'
 
+import { fieldSessionForScan } from '@/lib/forgeField'
+import { fieldInspectionPath } from '@/lib/forgeFieldRules'
 import { ACTIVE_ORGANIZATION_COOKIE } from '@/lib/forgeTenantContext'
 import { loadScanQr, loadScanTarget, resolveScanViewer } from '@/lib/forgeScanContext'
 import type { CompleteScanInspectionResult } from '@/lib/forgeScanInspections'
@@ -50,7 +52,11 @@ export const beginScanInspection = async (token: string, frequency: string): Pro
       path: '/',
       maxAge: 60 * 60 * 24 * 365
     })
-    redirect(`/inspections/${started.inspectionId}`)
+
+    // Field slice F3: Field users continue in the Field runner.
+    const field = await fieldSessionForScan(loaded.qr.organizationId, loaded.viewer.kind)
+
+    redirect(field ? fieldInspectionPath(started.inspectionId) : `/inspections/${started.inspectionId}`)
   }
 
   redirect(page)

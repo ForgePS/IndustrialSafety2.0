@@ -1,0 +1,245 @@
+{
+  "code": "JSA-019",
+  "title": "Grain Fumigation",
+  "category": "rice-storage",
+  "description": "Primary hazards: Toxic gas exposure.",
+  "source_reference": "Forge_Rice_JSA_Manual.docx (FIS-RICE-JSA-MAN-001, Rev 00, prepared 17 December 2026), JSA-019; Forge_Rice_JSA_Master_Register.xlsx",
+  "authorized_personnel": "Licensed/certified pesticide applicator and trained support",
+  "training_requirements": [
+    "Licensed/certified pesticide applicator and trained support",
+    "New assignment and annual grain handling training per 1910.272(e), plus task-specific qualifications and retraining when conditions change. Communicate hazards to contractors. Assess OSHA/state/federal applicability, pesticide label and licensing, boiler/rail requirements, and local fire code."
+  ],
+  "emergency_procedures": "Withdraw to fresh air without entering contaminated zone, isolate area, notify emergency responders and applicator; provide product label/SDS. No unprotected rescue.",
+  "stop_work_criteria": [
+    "Unauthorized person in exclusion zone, gas alarm/leak, monitoring failure, label deviation or missing clearance."
+  ],
+  "site_validation_requirements": [
+    "Product label, SDS, gas monitoring, exclusion zone and clearance",
+    "Verify actual SOP, equipment and risk scores",
+    "Record equipment/location",
+    "Maximum draft risk: initial 25 (Critical) / residual 10 (High). HOLD: reduce and reassess before work."
+  ],
+  "ppe": [
+    {
+      "type": "safety_glasses",
+      "requirement": "Safety glasses",
+      "mandatory": true
+    },
+    {
+      "type": "safety_footwear",
+      "requirement": "Safety-toe footwear",
+      "mandatory": true
+    },
+    {
+      "type": "chemical_gloves",
+      "requirement": "SDS/label-selected chemical gloves",
+      "mandatory": true
+    },
+    {
+      "type": "chemical_goggles",
+      "requirement": "SDS/label-selected goggles",
+      "mandatory": true
+    },
+    {
+      "type": "face_shield",
+      "requirement": "SDS/label-selected face shield",
+      "mandatory": true
+    },
+    {
+      "type": "chemical_apron",
+      "requirement": "SDS/label-selected protective clothing",
+      "mandatory": true
+    },
+    {
+      "type": "air_purifying_respirator",
+      "requirement": "Respirator",
+      "mandatory": false,
+      "conditional": "Only as specified by approved program"
+    }
+  ],
+  "permits": [
+    {
+      "type": "fumigation",
+      "required": true,
+      "verification": "Fumigation plan/authorization per product label and law. Permit / authorization per source manual: \"Fumigation plan/authorization per product label and law; entry permit where applicable\""
+    },
+    {
+      "type": "confined_space",
+      "required": false,
+      "conditional": "Entry permit where applicable",
+      "verification": "Permit / authorization per source manual: \"Fumigation plan/authorization per product label and law; entry permit where applicable\""
+    },
+    {
+      "type": "bin_entry",
+      "required": false,
+      "conditional": "Entry permit where applicable",
+      "verification": "Permit / authorization per source manual: \"Fumigation plan/authorization per product label and law; entry permit where applicable\""
+    }
+  ],
+  "permits_note": "Source manual: Fumigation plan/authorization per product label and law; entry permit where applicable",
+  "regulatory_references": [
+    {
+      "authority": "OSHA",
+      "standard_number": "29 CFR 1910.272",
+      "facility_scope": "grain_handling",
+      "applicability": "1910.272(a)–(n) applies to rice mills; (o)–(q) apply only to grain elevators. Determine whether receiving/storage operations separately qualify as an elevator.",
+      "source_url": "https://www.osha.gov/laws-regs/regulations/standardnumber/1910/1910.272"
+    },
+    {
+      "authority": "OSHA",
+      "standard_number": "29 CFR 1910.1200",
+      "facility_scope": "all",
+      "applicability": "Verify exact paragraphs and current applicability during site validation."
+    },
+    {
+      "authority": "OSHA",
+      "standard_number": "29 CFR 1910.134",
+      "facility_scope": "verify",
+      "applicability": "Verify exact paragraphs and current applicability during site validation."
+    },
+    {
+      "authority": "OSHA",
+      "standard_number": "29 CFR 1910.132",
+      "facility_scope": "all",
+      "applicability": "Verify exact paragraphs and current applicability during site validation."
+    }
+  ],
+  "steps": [
+    {
+      "number": 1,
+      "title": "Plan treatment",
+      "hazards": [
+        {
+          "description": "Toxic release or incompatible conditions",
+          "initial": {
+            "likelihood": 5,
+            "severity": 5
+          },
+          "residual": {
+            "likelihood": 2,
+            "severity": 5
+          },
+          "controls": [
+            {
+              "type": "administrative",
+              "description": "Only authorized applicator follows EPA-approved label and applicable state requirements",
+              "mandatory": true,
+              "verification_required": true
+            },
+            {
+              "type": "administrative",
+              "description": "Review SDS, monitoring and emergency plan",
+              "mandatory": true,
+              "verification_required": true
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "number": 2,
+      "title": "Isolate treatment area",
+      "hazards": [
+        {
+          "description": "Unauthorized exposure",
+          "initial": {
+            "likelihood": 5,
+            "severity": 5
+          },
+          "residual": {
+            "likelihood": 2,
+            "severity": 5
+          },
+          "controls": [
+            {
+              "type": "administrative",
+              "description": "Establish labeled exclusion zone, notify occupants, secure access and prevent migration to occupied areas",
+              "mandatory": true,
+              "verification_required": true
+            },
+            {
+              "type": "administrative",
+              "description": "Coordinate ventilation isolation",
+              "mandatory": true,
+              "verification_required": true
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "number": 3,
+      "title": "Treatment and monitoring",
+      "hazards": [
+        {
+          "description": "Poisoning, fire/reactivity",
+          "initial": {
+            "likelihood": 5,
+            "severity": 5
+          },
+          "residual": {
+            "likelihood": 2,
+            "severity": 5
+          },
+          "controls": [
+            {
+              "type": "administrative",
+              "description": "Applicator follows label and validated plan",
+              "mandatory": true,
+              "verification_required": true
+            },
+            {
+              "type": "administrative",
+              "description": "Use calibrated product-specific monitoring and prescribed respiratory protection",
+              "mandatory": true,
+              "verification_required": true
+            },
+            {
+              "type": "administrative",
+              "description": "No untrained handling",
+              "mandatory": true,
+              "verification_required": true
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "number": 4,
+      "title": "Clear and reopen",
+      "hazards": [
+        {
+          "description": "Residual toxic gas",
+          "initial": {
+            "likelihood": 5,
+            "severity": 5
+          },
+          "residual": {
+            "likelihood": 2,
+            "severity": 5
+          },
+          "controls": [
+            {
+              "type": "administrative",
+              "description": "Only applicator authorizes reentry after verified label clearance criteria",
+              "mandatory": true,
+              "verification_required": true
+            },
+            {
+              "type": "administrative",
+              "description": "Maintain signs and monitoring until release",
+              "mandatory": true,
+              "verification_required": true
+            },
+            {
+              "type": "administrative",
+              "description": "Record results",
+              "mandatory": true,
+              "verification_required": true
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

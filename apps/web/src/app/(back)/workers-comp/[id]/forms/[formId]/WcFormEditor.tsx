@@ -13,6 +13,7 @@ import { toast } from '@repo/ui/utils/toast'
 
 import { emailWcCaseForm, saveWcCaseFormDraft, signWcCaseForm, voidWcCaseForm } from '../actions'
 import SignaturePad from '@/components/common/SignaturePad'
+import { appPath } from '@/lib/appPath'
 
 type Field = { key: string; label: string; kind: 'text' | 'date' | 'initials'; maxLength: number; required?: boolean }
 
@@ -152,8 +153,8 @@ const WcFormEditor = ({
           ) : null}
 
           <div className='flex flex-wrap gap-3'>
-            <Button variant='outline' asChild><a href={pdfUrl} target='_blank' rel='noopener'>Print</a></Button>
-            <Button variant='outline' asChild><a href={`${pdfUrl}?download=1`}>Download PDF</a></Button>
+            <Button variant='outline' asChild><a href={appPath(pdfUrl)} target='_blank' rel='noopener'>Print</a></Button>
+            <Button variant='outline' asChild><a href={appPath(`${pdfUrl}?download=1`)}>Download PDF</a></Button>
           </div>
           {form.status === 'draft' ? <p className='text-textSecondary text-xs'>A draft prints without a signature, so it can also be signed on paper.</p> : null}
         </CardContent>

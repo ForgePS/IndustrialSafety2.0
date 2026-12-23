@@ -3,9 +3,12 @@ import Link from 'next/link'
 import { TbChevronRight } from 'react-icons/tb'
 
 import { FieldCompanySwitch, FieldSignOut } from '@/components/field/FieldMeControls'
+import FieldPushSwitch from '@/components/field/FieldPushSwitch'
+import { FIELD_UNSENT_PATH } from '@/lib/fieldOffline/rules'
 import { fieldPage, loadMyWork } from '@/lib/forgeField'
 import { currentCertifications, type CertificationState } from '@/lib/forgeFieldRules'
 import { getMyTraining } from '@/lib/forgeTraining'
+import { pushKeys } from '@/lib/forgeWebPush'
 
 export const metadata: Metadata = { title: 'Me' }
 
@@ -47,7 +50,7 @@ const FieldMe = async () => {
             Training
           </h2>
           <div className='border-divider overflow-hidden rounded-lg border'>
-            <Link href='/field/work?kind=training' className={row}>
+            <Link href='/field/training' className={row}>
               <span className='text-textPrimary flex-1 font-semibold'>Assigned to me</span>
               <span className='text-textSecondary text-sm'>{trainingDue} open</span>
               <TbChevronRight className='text-textSecondary text-xl' aria-hidden />
@@ -77,7 +80,21 @@ const FieldMe = async () => {
         </h2>
         <FieldCompanySwitch organizations={session.organizations.map(org => ({ id: org.id, name: org.name }))} activeId={session.organizationId} />
         <p className='text-textSecondary text-sm'>Choose which location&apos;s work you see with the location at the top of the screen.</p>
+        <FieldPushSwitch
+          organizationId={session.organizationId}
+          userId={session.userId}
+          companyName={session.organizations.length > 1 ? session.organizationName : null}
+          publicKey={pushKeys()?.publicKey || null}
+        />
         <div className='border-divider overflow-hidden rounded-lg border'>
+          <Link href='/field/me/records' className={row} data-testid='field-my-records'>
+            <span className='text-textPrimary flex-1 font-semibold'>My records</span>
+            <TbChevronRight className='text-textSecondary text-xl' aria-hidden />
+          </Link>
+          <Link href={FIELD_UNSENT_PATH} className={row} data-testid='field-offline-link'>
+            <span className='text-textPrimary flex-1 font-semibold'>Offline and unsent work</span>
+            <TbChevronRight className='text-textSecondary text-xl' aria-hidden />
+          </Link>
           <Link href='/my-profile' className={row}>
             <span className='text-textPrimary flex-1 font-semibold'>My profile and password</span>
             <TbChevronRight className='text-textSecondary text-xl' aria-hidden />
@@ -90,7 +107,7 @@ const FieldMe = async () => {
         <p className='text-textSecondary text-sm'>
           To keep the Field app on your phone&apos;s home screen: in Safari, tap Share then Add to Home Screen; in Chrome, open the menu and tap Install app or Add to Home screen.
         </p>
-        <FieldSignOut />
+        <FieldSignOut userId={session.userId} />
       </section>
     </div>
   )

@@ -4,6 +4,7 @@ import { Button } from '@repo/ui/components/ui/button'
 import { Card, CardContent, CardHeader, CardTitle } from '@repo/ui/components/ui/card'
 
 import TrainingReportShell from '@/components/training/TrainingReportShell'
+import { appPath } from '@/lib/appPath'
 import { queryString } from '@/lib/forgeTrainingReportParams'
 import { getOverdueTraining } from '@/lib/forgeTrainingReports'
 import { requireTenantPermission } from '@/lib/forgeTenantAuth'
@@ -45,7 +46,7 @@ const OverdueTrainingPage = async ({ searchParams }: { searchParams: Promise<Rec
       description='Open training past its due date, whether or not it was started.'
       csvHref={'/api/training/reports/overdue' + queryString(params, ['q', 'department'])}
     >
-      <form className='flex flex-wrap items-center gap-3' action='/training/reports/overdue'>
+      <form className='flex flex-wrap items-center gap-3' action={appPath('/training/reports/overdue')}>
         <input name='q' aria-label='Search' defaultValue={q} placeholder='Name, employee # or course' className={field + ' w-64'} />
         <select name='department' aria-label='Department' defaultValue={department} className={field}>
           <option value=''>All departments</option>

@@ -8,6 +8,7 @@ import { toast } from '@repo/ui/utils/toast'
 
 import type { ItemChoice, RoomChoice } from '@/app/(back)/supplies/purchasingData'
 import { checkKit, restockKit, saveKit, setKitStatus } from '@/app/(back)/supplies/purchasingActions'
+import { appPath } from '@/lib/appPath'
 import { formatQuantity, KIT_TYPE_LABELS, KIT_TYPES, kitShortfall } from '@/lib/forgeSupplyRules'
 
 import { field } from './ItemForm'
@@ -539,7 +540,7 @@ export const KitStatusButtons = ({
           action={async () => {
             const result = await setKitStatus(kitId, 'archived')
 
-            if (!result.error) window.location.assign('/supplies/kits')
+            if (!result.error) window.location.assign(appPath('/supplies/kits'))
 
             return result
           }}

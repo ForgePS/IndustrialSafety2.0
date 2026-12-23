@@ -50,10 +50,10 @@ const InspectionForm = ({
   today: string
   earliest: string
 
-  /** Scan mode: a server action bound to the QR token (the crane comes from the token, not the browser). */
+  /** Scan mode, and the Field app (F8a): a server action bound to the QR token (the crane comes from the token, not the browser). */
   submit?: (input: InspectionSubmission) => Promise<{ error?: string; id?: string; result?: string; message?: string }>
 
-  /** Where to go after saving; defaults to the inspection record. */
+  /** Where to go after saving ({id} is the inspection); defaults to the inspection record. */
   doneHref?: string
 }) => {
   const router = useRouter()
@@ -93,7 +93,7 @@ const InspectionForm = ({
           }
 
           toast(result.result === 'pass' ? 'success' : 'error', result.message || 'Inspection recorded.')
-          router.push(doneHref || '/cranes/inspections/' + result.id)
+          router.push(doneHref ? doneHref.replace('{id}', result.id || '') : '/cranes/inspections/' + result.id)
         })
       }}
     >

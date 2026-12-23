@@ -7,6 +7,7 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@
 
 import DotHeader, { allowedFrom } from '@/components/dot/DotHeader'
 import DotStatusPill from '@/components/dot/DotStatusPill'
+import { appPath } from '@/lib/appPath'
 import { getScopedDriverFiles } from '@/lib/forgeDot'
 import { DOT_DQF_ATTENTION_KINDS, DOT_ISSUE_LABELS, driverMatchesAttentionFilter, formatUsDate, type DotIssueKind } from '@/lib/forgeDotRules'
 import { requireTenantPermission } from '@/lib/forgeTenantAuth'
@@ -59,7 +60,7 @@ const DriverFilesPage = async ({ searchParams }: { searchParams: Promise<{ view?
         }
       />
 
-      <form className='flex flex-wrap items-center gap-3' action='/dot/drivers'>
+      <form className='flex flex-wrap items-center gap-3' action={appPath('/dot/drivers')}>
         <input
           name='q'
           defaultValue={q || ''}

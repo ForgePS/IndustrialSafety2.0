@@ -2,6 +2,7 @@ import type { ReactNode } from 'react'
 
 import Link from 'next/link'
 
+import { appPath } from '@/lib/appPath'
 import type { FormField, SignatureAnswer } from '@/lib/forgeFormRules'
 import { formatAnswer, isDeferredSignatureField, isFieldVisible, isSignatureAnswerPresent, YES_NO_NA_OPTIONS, yesNoNotesFieldId } from '@/lib/forgeFormRules'
 import FormPrintButton from './FormPrintButton'
@@ -154,7 +155,7 @@ const SignatureBlock = ({ field, value, blank }: { field: FormField; value: unkn
           <div className='text-sm'>
             {signature.signedByName ? `Signed by ${signature.signedByName}` : 'Signed'}
             {signature.signedAt ? ` · ${formatDateTime(signature.signedAt)}` : ''}
-            {signature.method === 'imported' ? ' · imported from Forge 1.0' : signature.method === 'remote_link' ? ' · signed by link' : signature.method === 'kiosk' ? ' · signed at the employee kiosk' : ''}
+            {signature.method === 'imported' ? ' · imported from Forge 1.0' : signature.method === 'remote_link' ? ' · signed by link' : signature.method === 'automatic' ? ' · signed automatically' : signature.method === 'kiosk' ? ' · signed at the employee kiosk' : ''}
           </div>
         </div>
       ) : blank ? (
@@ -212,7 +213,7 @@ const FilledValue = ({ field, answers }: { field: FormField; answers: Record<str
     return (
       <div className='flex flex-wrap gap-2'>
         {ids.map(id => (
-          <img key={id} src={`/forms/submissions/photos/${id}`} alt='Form photo' className='h-24 w-24 rounded border object-cover' />
+          <img key={id} src={appPath(`/forms/submissions/photos/${id}`)} alt='Form photo' className='h-24 w-24 rounded border object-cover' />
         ))}
       </div>
     )

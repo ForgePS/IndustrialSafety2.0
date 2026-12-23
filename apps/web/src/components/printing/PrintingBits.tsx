@@ -11,8 +11,11 @@ const TABS = [
   { key: 'templates', label: 'Label templates', href: '/printing' },
   { key: 'jobs', label: 'Print jobs', href: '/printing/jobs' },
   { key: 'printers', label: 'Printers', href: '/printing/printers' },
+  { key: 'routing', label: 'Routing', href: '/printing/routing' },
+  { key: 'supplies', label: 'Supplies', href: '/printing/supplies' },
   { key: 'bridges', label: 'Bridges', href: '/printing/bridges' },
-  { key: 'media', label: 'Media profiles', href: '/printing/media' }
+  { key: 'media', label: 'Media profiles', href: '/printing/media' },
+  { key: 'analytics', label: 'Analytics', href: '/printing/analytics' }
 ]
 
 export const PrintingTabs = ({ active }: { active: string }) => (
@@ -80,6 +83,22 @@ const JOB_CLASSES: Record<string, string> = {
 export const JobStatusBadge = ({ status, label }: { status: string; label: string }) => (
   <Badge size='sm' className={JOB_CLASSES[status] || 'bg-primary/15 text-primary'} data-job-status={status}>
     {label}
+  </Badge>
+)
+
+const BATCH_STATUS: Record<string, { label: string; className: string }> = {
+  QUEUED: { label: 'Waiting', className: 'bg-primary/15 text-primary' },
+  PRINTING: { label: 'Printing', className: 'bg-primary/15 text-primary' },
+  COMPLETED: { label: 'Printed', className: 'bg-success/20 text-success' },
+  PARTIAL: { label: 'Partly printed', className: 'bg-amber-100 text-amber-800 dark:bg-amber-900/40 dark:text-amber-200' },
+  FAILED: { label: 'Failed', className: 'bg-destructive text-destructive-foreground' },
+  CANCELLED: { label: 'Cancelled', className: 'bg-muted text-textSecondary' }
+}
+
+/** Slice 32c: a print batch's status. */
+export const BatchStatusBadge = ({ status }: { status: string }) => (
+  <Badge size='sm' className={BATCH_STATUS[status]?.className || 'bg-primary/15 text-primary'} data-batch-status={status}>
+    {BATCH_STATUS[status]?.label || status}
   </Badge>
 )
 

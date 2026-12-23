@@ -3,11 +3,13 @@ import type { Metadata } from 'next'
 import { Badge } from '@repo/ui/components/ui/badge'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@repo/ui/components/ui/card'
 import { createServiceRoleClient } from '@repo/supabase/server'
+
 import InspectionChecklist from '../InspectionChecklist'
 import InspectionFindings from '../InspectionFindings'
 import InspectionRecordForm from '../InspectionRecordForm'
 import InspectionWorkflowActions from '../InspectionWorkflowActions'
 import type { InspectionFormValues } from '../actions'
+import { listRecordEvidence } from '@/lib/forgeEvidence'
 import { getEffectiveForm } from '@/lib/forgeForms'
 import { getEffectiveLookup } from '@/lib/forgeLookups'
 import { getFindingCapas } from '@/lib/forgeInspectionCapa'
@@ -17,6 +19,10 @@ import { requireTenantPermission } from '@/lib/forgeTenantAuth'
 import { loadScanInspectionOrigin } from '@/lib/forgeScanInspections'
 import { scanInspectionOriginLabel } from '@/lib/forgeScanInspectionRules'
 import ForgeAiContextButton from '@/components/forge-ai/ForgeAiContextButton'
+import FromForge1xCard from '@/components/workflow/FromForge1xCard'
+import RecordEvidencePanel from '@/components/workflow/RecordEvidencePanel'
+import RecordLabelButton, { pageLink } from '@/components/printing/RecordLabelButton'
+import { INSPECTION_DEFAULTS, inspectionLabel } from '@/lib/forgeModuleLabels'
 
 export const metadata: Metadata = { title: 'Inspection' }
 
@@ -65,6 +71,11 @@ const InspectionDetailPage = async ({ params }: { params: Promise<{ id: string }
   })
 
   if (!mayView) notFound()
+
+  // Photos and signatures: those added in 2.0, and those an inspection copied from Forge 1.0 kept (port slice 35a).
+  const evidence = await listRecordEvidence({ organizationId, resourceType: 'inspection', resourceId: inspection.id })
+  const canUploadEvidence = context.access.effective.some(item => item.permissionKey === 'records.evidence.upload' && item.allowed)
+
 
   const permissionByKey = new Map(
     context.access.effective
@@ -151,13 +162,26 @@ const InspectionDetailPage = async ({ params }: { params: Promise<{ id: string }
             </p>
           ) : null}
         </div>
-        {canUseAi ? (
-          <ForgeAiContextButton
-            contextType='inspection'
-            recordId={inspection.id}
-            recordLabel={inspection.inspection_number}
+        <div className='flex flex-wrap gap-2'>
+          {canUseAi ? (
+            <ForgeAiContextButton
+              contextType='inspection'
+              recordId={inspection.id}
+              recordLabel={inspection.inspection_number}
+            />
+          ) : null}
+          <RecordLabelButton
+            module='inspections'
+            recordType='inspection'
+            items={[
+              inspectionLabel(
+                { ...inspection, status: statusLabels[inspection.status] || inspection.status, template_name_snapshot: inspection.template_name_snapshot || inspection.forge_inspection_templates?.name },
+                { location: inspection.locations?.name, url: pageLink('/inspections/' + inspection.id) }
+              )
+            ]}
+            defaultIncluded={INSPECTION_DEFAULTS}
           />
-        ) : null}
+        </div>
       </div>
 
       {inspection.status === 'returned' && inspection.return_reason ? (
@@ -219,6 +243,19 @@ const InspectionDetailPage = async ({ params }: { params: Promise<{ id: string }
         canViewCapas={canViewCapas}
         severityLabels={severityLabels}
         statusLabels={findingStatusLabels}
+      />
+
+      <RecordEvidencePanel resourceType='inspection' resourceId={inspection.id} evidence={evidence} canUpload={canUploadEvidence} />
+
+      <FromForge1xCard
+        testId='inspection-forge-1x'
+        customData={inspection.custom_data}
+        fields={[
+          ['Title in Forge 1.0', inspection.custom_data?.title_in_1x],
+          ['Performed by', inspection.custom_data?.performed_by_name],
+          ['Signed by', inspection.custom_data?.signed_by_name],
+          ['Responsible for findings', inspection.custom_data?.responsible_name]
+        ]}
       />
 
       <InspectionWorkflowActions

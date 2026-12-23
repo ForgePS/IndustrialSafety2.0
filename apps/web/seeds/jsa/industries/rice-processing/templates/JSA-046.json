@@ -1,0 +1,255 @@
+{
+  "code": "JSA-046",
+  "title": "Bulk Rice Loadout",
+  "category": "packaging-distribution",
+  "description": "Primary hazards: Falls, dust, vehicle movement.",
+  "source_reference": "Forge_Rice_JSA_Manual.docx (FIS-RICE-JSA-MAN-001, Rev 00, prepared 17 December 2026), JSA-046; Forge_Rice_JSA_Master_Register.xlsx",
+  "authorized_personnel": "Loadout operator and driver",
+  "training_requirements": [
+    "Loadout operator and driver",
+    "New assignment and annual grain handling training per 1910.272(e), plus task-specific qualifications and retraining when conditions change. Communicate hazards to contractors. Assess OSHA/state/federal applicability, pesticide label and licensing, boiler/rail requirements, and local fire code."
+  ],
+  "emergency_procedures": "Stop activity, protect area below, summon EMS and activate site fall-rescue plan if suspended. No improvised rescue.",
+  "stop_work_criteria": [
+    "Loss of agreed signal/visibility, pedestrian in exclusion zone, restraint/guard failure, unstable load or unexpected movement."
+  ],
+  "site_validation_requirements": [
+    "Spout position, vehicle access and overfill detection",
+    "Verify actual SOP, equipment and risk scores",
+    "Record equipment/location",
+    "Maximum draft risk: initial 25 (Critical) / residual 5 (Moderate). Verify all controls and ratings before approval."
+  ],
+  "ppe": [
+    {
+      "type": "safety_glasses",
+      "requirement": "Safety glasses",
+      "mandatory": true
+    },
+    {
+      "type": "safety_footwear",
+      "requirement": "Safety-toe footwear",
+      "mandatory": true
+    },
+    {
+      "type": "high_visibility_vest",
+      "requirement": "High-visibility apparel",
+      "mandatory": true
+    },
+    {
+      "type": "hard_hat",
+      "requirement": "Hard hat",
+      "mandatory": true
+    },
+    {
+      "type": "full_body_harness",
+      "requirement": "Fall/retrieval harness",
+      "mandatory": false,
+      "conditional": "Applicable fall/retrieval equipment (verify system and rescue)"
+    },
+    {
+      "type": "lifeline_lanyard",
+      "requirement": "Fall/retrieval lifeline or lanyard",
+      "mandatory": false,
+      "conditional": "Applicable fall/retrieval equipment (verify system and rescue)"
+    },
+    {
+      "type": "hearing_protection",
+      "requirement": "Hearing protection",
+      "mandatory": false,
+      "conditional": "As determined by exposure assessment/program"
+    },
+    {
+      "type": "dust_respirator",
+      "requirement": "Respiratory protection",
+      "mandatory": false,
+      "conditional": "As determined by exposure assessment/program"
+    }
+  ],
+  "permits": [
+    {
+      "type": "other",
+      "required": true,
+      "verification": "Traffic control. Permit / authorization per source manual: \"Traffic control; work at height if applicable\""
+    },
+    {
+      "type": "working_at_heights",
+      "required": false,
+      "conditional": "Work at height if applicable",
+      "verification": "Permit / authorization per source manual: \"Traffic control; work at height if applicable\""
+    }
+  ],
+  "permits_note": "Source manual: Traffic control; work at height if applicable",
+  "regulatory_references": [
+    {
+      "authority": "OSHA",
+      "standard_number": "29 CFR 1910.272",
+      "facility_scope": "grain_handling",
+      "applicability": "1910.272(a)–(n) applies to rice mills; (o)–(q) apply only to grain elevators. Determine whether receiving/storage operations separately qualify as an elevator.",
+      "source_url": "https://www.osha.gov/laws-regs/regulations/standardnumber/1910/1910.272"
+    },
+    {
+      "authority": "OSHA",
+      "standard_number": "29 CFR 1910.28",
+      "facility_scope": "all",
+      "applicability": "Verify exact paragraphs and current applicability during site validation."
+    },
+    {
+      "authority": "OSHA",
+      "standard_number": "29 CFR 1910.147",
+      "facility_scope": "all",
+      "applicability": "Verify exact paragraphs and current applicability during site validation.",
+      "source_url": "https://www.osha.gov/laws-regs/regulations/standardnumber/1910/1910.147"
+    },
+    {
+      "authority": "OSHA",
+      "standard_number": "29 CFR 1910.132",
+      "facility_scope": "all",
+      "applicability": "Verify exact paragraphs and current applicability during site validation."
+    },
+    {
+      "authority": "NFPA",
+      "standard_number": "NFPA 660",
+      "edition": "2025",
+      "applicability": "Consensus standard; adoption by jurisdiction, insurer or contract must be verified.",
+      "facility_scope": "verify"
+    }
+  ],
+  "steps": [
+    {
+      "number": 1,
+      "title": "Position truck",
+      "hazards": [
+        {
+          "description": "Vehicle strike or rollaway",
+          "initial": {
+            "likelihood": 4,
+            "severity": 5
+          },
+          "residual": {
+            "likelihood": 1,
+            "severity": 5
+          },
+          "controls": [
+            {
+              "type": "administrative",
+              "description": "Use controlled bay signals and parking brake",
+              "mandatory": true,
+              "verification_required": true
+            },
+            {
+              "type": "administrative",
+              "description": "Keep staff clear of approach",
+              "mandatory": true,
+              "verification_required": true
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "number": 2,
+      "title": "Connect loading spout",
+      "hazards": [
+        {
+          "description": "Fall, pinch, dust",
+          "initial": {
+            "likelihood": 4,
+            "severity": 5
+          },
+          "residual": {
+            "likelihood": 1,
+            "severity": 5
+          },
+          "controls": [
+            {
+              "type": "engineering",
+              "description": "Use ground-controlled telescopic spout or guarded platform",
+              "mandatory": true,
+              "verification_required": true
+            },
+            {
+              "type": "administrative",
+              "description": "No standing on grain",
+              "mandatory": true,
+              "verification_required": true
+            },
+            {
+              "type": "engineering",
+              "description": "Confirm seals/extraction",
+              "mandatory": true,
+              "verification_required": true
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "number": 3,
+      "title": "Fill vehicle",
+      "hazards": [
+        {
+          "description": "Overflow, dust ignition",
+          "initial": {
+            "likelihood": 5,
+            "severity": 5
+          },
+          "residual": {
+            "likelihood": 1,
+            "severity": 5
+          },
+          "controls": [
+            {
+              "type": "administrative",
+              "description": "Monitor weight, levels and dust system",
+              "mandatory": true,
+              "verification_required": true
+            },
+            {
+              "type": "administrative",
+              "description": "Stop before capacity",
+              "mandatory": true,
+              "verification_required": true
+            },
+            {
+              "type": "administrative",
+              "description": "No personnel inside trailer",
+              "mandatory": true,
+              "verification_required": true
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "number": 4,
+      "title": "Disconnect and release",
+      "hazards": [
+        {
+          "description": "Falling spout, residual grain",
+          "initial": {
+            "likelihood": 4,
+            "severity": 5
+          },
+          "residual": {
+            "likelihood": 1,
+            "severity": 5
+          },
+          "controls": [
+            {
+              "type": "administrative",
+              "description": "Stop feed, retract spout from safe station and secure hatch using approved access",
+              "mandatory": true,
+              "verification_required": true
+            },
+            {
+              "type": "administrative",
+              "description": "Release after clear",
+              "mandatory": true,
+              "verification_required": true
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

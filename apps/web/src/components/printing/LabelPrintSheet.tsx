@@ -1,6 +1,6 @@
 'use client'
 
-import { useMemo, useState, useTransition } from 'react'
+import { useMemo, useRef, useState, useTransition } from 'react'
 
 import { useRouter } from 'next/navigation'
 import { Button } from '@repo/ui/components/ui/button'
@@ -10,8 +10,12 @@ import { printToPrinter } from '@/app/(back)/printing/printer-actions'
 
 import type { LabelField, LabelLayout } from '@/lib/forgeLabelRender'
 import { builtInValues, labelValues, renderLabel } from '@/lib/forgeLabelRender'
+import type { Destinations } from '@/lib/forgePrintRouting'
 
+import { printLabelSvgs } from './printLabelSvgs'
 import { field } from './PrintingBits'
+import { firstTarget, useDestination } from './useDestination'
+import { useDirectPrint } from './useDirectPrint'
 
 /**
  * Port slice 32a: print a template from the browser. The label prints at its real size, one a page: choose the label
@@ -27,42 +31,6 @@ const today = () => {
   return { date: `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}`, time: `${pad(now.getHours())}:${pad(now.getMinutes())}` }
 }
 
-/** Prints the labels from a hidden frame holding only them, one a page at the label's size. */
-const printLabels = (svg: string, count: number, widthIn: number, heightIn: number) => {
-  const frame = document.createElement('iframe')
-
-  frame.setAttribute('aria-hidden', 'true')
-  frame.style.cssText = 'position:fixed;right:0;bottom:0;width:0;height:0;border:0;visibility:hidden'
-  document.body.appendChild(frame)
-  const doc = frame.contentDocument!
-
-  doc.open()
-  doc.write(
-    '<!doctype html><html><head><title>Labels</title><style>' +
-      `@page{size:${widthIn}in ${heightIn}in;margin:0}html,body{margin:0;padding:0;background:#fff}` +
-      `.label{width:${widthIn}in;height:${heightIn}in;overflow:hidden;break-after:page}.label:last-child{break-after:auto}` +
-      `.label svg{display:block;width:${widthIn}in;height:${heightIn}in}` +
-      '</style></head><body>' +
-      Array.from({ length: count }, () => '<div class="label">' + svg + '</div>').join('') +
-      '</body></html>'
-  )
-  doc.close()
-  const win = frame.contentWindow!
-
-  win.addEventListener('afterprint', () => setTimeout(() => frame.remove(), 0))
-  setTimeout(() => {
-    win.focus()
-    win.print()
-
-    // Browsers without afterprint in frames still clean up.
-    setTimeout(() => frame.remove(), 60_000)
-  }, 50)
-}
-
-export type PrinterChoice = { id: string; name: string; note: string | null; isDefault: boolean }
-
-const BROWSER = 'browser'
-
 const LabelPrintSheet = ({
   layout,
   widthIn,
@@ -71,7 +39,7 @@ const LabelPrintSheet = ({
   fields,
   templateId,
   version,
-  printers = []
+  places = null
 }: {
   layout: LabelLayout
   widthIn: number
@@ -80,14 +48,21 @@ const LabelPrintSheet = ({
   fields: LabelField[]
   templateId?: string
   version?: string | null
-  printers?: PrinterChoice[]
+  places?: Destinations | null
 }) => {
   const router = useRouter()
   const [pending, startTransition] = useTransition()
   const [entered, setEntered] = useState<Record<string, string>>({})
   const [copies, setCopies] = useState(1)
-  const [target, setTarget] = useState((printers.find(printer => printer.isDefault) || printers[0])?.id || BROWSER)
-  const chosen = printers.find(printer => printer.id === target)
+  const offered = places && (places.printers.length || places.hasRules) ? places : null
+  const to = useDestination(offered, {}, offered ? firstTarget(offered, null) : undefined)
+  const jobId = useRef<string | null>(null)
+
+  const direct = useDirectPrint(() => {
+    if (jobId.current) router.push('/printing/jobs/' + jobId.current)
+  })
+
+  const toPrinter = Boolean(templateId) && to.toPrinter
   const now = useMemo(today, [])
   const { values, missing } = useMemo(() => labelValues(fields, entered, builtInValues(now.date, now.time)), [fields, entered, now])
   const shown = useMemo(() => renderLabel(layout, { widthIn, heightIn, dpi }, values, { frame: true }), [layout, widthIn, heightIn, dpi, values])
@@ -98,14 +73,26 @@ const LabelPrintSheet = ({
     <div className='grid gap-6 lg:grid-cols-[minmax(0,1fr)_minmax(0,auto)]' data-label-print>
       <form
         className='flex max-w-xl flex-col gap-3 print:hidden'
-        onSubmit={event => {
+        onSubmit={async event => {
           event.preventDefault()
-          if (missing.length || !printed.printable) return
-          if (!chosen || !templateId) return printLabels(printed.svg, count, widthIn, heightIn)
+          if (missing.length || !printed.printable || !to.ready) return
+          if (!toPrinter) return printLabelSvgs(Array.from({ length: count }, () => printed.svg), widthIn, heightIn)
+          if (to.route?.direct && !(await direct.connect(to.route.savedId))) return
           startTransition(async () => {
-            const result = await printToPrinter({ templateId, printerId: chosen.id, values: entered, copies: count, version: version || undefined })
+            const result = await printToPrinter({ templateId, ...to.fields, values: entered, copies: count, version: version || undefined })
 
-            if (result.error) return void toast('error', result.error)
+            if (result.error) {
+              to.recheck()
+
+              return void toast('error', result.error)
+            }
+
+            if (result.direct) {
+              jobId.current = result.id || null
+
+              return void direct.print(result.direct)
+            }
+
             toast('success', result.message || 'Sent.')
             if (result.warning) toast('warning', result.warning)
             if (result.id) router.push('/printing/jobs/' + result.id)
@@ -128,32 +115,19 @@ const LabelPrintSheet = ({
             />
           </label>
         ))}
-        {printers.length ? (
-          <label className='flex flex-col gap-1 text-sm font-medium'>
-            Printer
-            <select className={field} value={target} onChange={event => setTarget(event.target.value)} data-print-target>
-              {printers.map(printer => (
-                <option key={printer.id} value={printer.id}>
-                  {printer.name}
-                  {printer.isDefault ? ' (default)' : ''}
-                </option>
-              ))}
-              <option value={BROWSER}>This computer’s print dialog</option>
-            </select>
-            {chosen?.note ? <span className='text-xs font-normal text-amber-700 dark:text-amber-300'>{chosen.note}</span> : null}
-          </label>
-        ) : null}
+        {templateId ? to.picker : null}
         <label className='flex w-32 flex-col gap-1 text-sm font-medium'>
           Copies
           <input className={field} type='number' min={1} max={100} name='copies' value={copies} onChange={event => setCopies(Number(event.target.value))} />
         </label>
         {missing.length ? <p className='text-sm text-amber-700 dark:text-amber-300'>Fill in {missing.join(', ')}.</p> : null}
+        {direct.panel}
         <div>
-          <Button type='submit' disabled={pending || missing.length > 0 || !printed.printable} data-print-now>
-            {chosen ? 'Send ' + (count === 1 ? 'label' : count + ' labels') + ' to printer' : 'Print ' + (count === 1 ? 'label' : count + ' labels')}
+          <Button type='submit' disabled={pending || direct.busy || direct.paused || missing.length > 0 || !printed.printable || !to.ready} data-print-now>
+            {toPrinter ? 'Send ' + (count === 1 ? 'label' : count + ' labels') + ' to printer' : 'Print ' + (count === 1 ? 'label' : count + ' labels')}
           </Button>
         </div>
-        {chosen ? null : (
+        {toPrinter ? null : (
           <p className='text-textSecondary text-xs'>
             In the print dialog, choose the label printer and {widthIn} × {heightIn} in labels, with margins off and scale at 100%.
           </p>

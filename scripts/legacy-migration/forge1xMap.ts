@@ -9,6 +9,7 @@
  * - OSHA cases and 300A: legacy/forge-platform/apps/platform-api/src/modules/industrial/osha-helpers.ts
  */
 
+import { DVIR_ITEMS } from '../../apps/web/src/lib/forgeFleetRules.ts'
 import {
   MEDICAL_REFUSAL_INCIDENT_TYPE,
   isMedicalRefusalSignature,
@@ -32,6 +33,16 @@ import {
 } from '../../apps/web/src/lib/forgeReasonableSuspicionRules.ts'
 import { normalizeLotoArrows, normalizePrecautions, normalizeRestorationChecks, normalizeSequence, lotoEnergyLetter } from '../../apps/web/src/lib/forgeLotoRules.ts'
 import {
+  WC_LIFTING_OPTIONS,
+  WC_LOWER_EXTREMITY_LABELS,
+  WC_SIT_OPTIONS,
+  WC_STAND_WALK_OPTIONS,
+  WC_UPPER_EXTREMITY_LABELS,
+  addDaysIso,
+  thursdayWeekOf
+} from '../../apps/web/src/lib/forgeWorkersCompRules.ts'
+import { addDays as calendarAddDays, dayOf as calendarDayOf, nextReminder as calendarNextReminder, startOfDay as calendarStartOfDay } from '../../apps/web/src/lib/forgeCalendarRules.ts'
+import {
   COMPLIANCE_FRAMEWORKS,
   FACILITY_TYPES,
   TEMPLATE_CATEGORIES,
@@ -42,6 +53,8 @@ import {
   type Responses,
   type Section
 } from '../../apps/web/src/lib/forgeSanitationRules.ts'
+
+import { normalizeFields, normalizeLayout } from '../../apps/web/src/lib/forgeLabelRender.ts'
 
 export type Row = Record<string, unknown>
 
@@ -1005,6 +1018,10 @@ export type MappingFile = {
    * stickers stop working at the switch) or "location" (copied as a scan-menu QR code on their site's location).
    */
   scanUnplaced?: string
+  /** 1.0 QR id → the 1.0 form its sticker opens in 2.0, for a sticker whose own 1.0 page has no place in 2.0. */
+  scanForms?: Record<string, string>
+  /** 1.0 form ids whose automatic EHS Director signature (autoEhsSignature) is turned on in 2.0 too. */
+  autoSignatures?: string[]
   /** 1.0 let any employee who entered their number return equipment to service. 2.0 makes that a QR setting, off by default. */
   scanEmployeeReturnToService?: boolean
   /**
@@ -1074,6 +1091,9 @@ export const checkMapping = (mapping: MappingFile, known: { locationIds: string[
   if (mapping.scanUnplaced !== undefined && !(SCAN_UNPLACED_CHOICES as readonly string[]).includes(mapping.scanUnplaced)) {
     problems.push(`scanUnplaced: "${mapping.scanUnplaced}" isn't one of ${SCAN_UNPLACED_CHOICES.join(', ')}.`)
   }
+
+  if (mapping.scanForms !== undefined && !record(mapping.scanForms)) problems.push('scanForms: must be an object such as { "<1.0 QR id>": "<1.0 form id>" }.')
+  if (mapping.autoSignatures !== undefined && !(Array.isArray(mapping.autoSignatures) && mapping.autoSignatures.every(id => typeof id === 'string'))) problems.push('autoSignatures: must be a list of 1.0 form ids.')
 
   if (mapping.scanEmployeeReturnToService !== undefined && typeof mapping.scanEmployeeReturnToService !== 'boolean') {
     problems.push('scanEmployeeReturnToService: must be true or false.')
@@ -2182,9 +2202,11 @@ const SCAN_NO_PLACE: Record<string, string> = {
   SUPPLY_KIT: "2.0's supply QR codes are request stations, not items, kits, units or rooms",
   SUPPLY_SERIAL: "2.0's supply QR codes are request stations, not items, kits, units or rooms",
   SUPPLY_LOCATION: "2.0's supply QR codes are request stations, not items, kits, units or rooms",
-  TRAINING: '2.0 has no QR code for a training assignment',
-  EMERGENCY_SMS_SIGNUP: '2.0 has no QR code for the emergency text sign-up'
+  TRAINING: '2.0 has no QR code for a training assignment'
 }
+
+/** 1.0's emergency text alert sign-up sticker (EMERGENCY_SMS_SIGNUP_QR_TARGET): 2.0's 'sms_signup' QR, on the company. */
+export const SMS_SIGNUP_TARGET = 'EMERGENCY_SMS_SIGNUP'
 
 export const scanTargetKey = (value: unknown) => text(value).toUpperCase().replace(/[\s-]+/g, '_')
 
@@ -2232,6 +2254,10 @@ const SCAN_FLAG_ALIASES: Record<string, string[]> = {
   lotoView: ['viewLoto', 'view_loto', 'loto', 'allowLoto']
 }
 
+const SCAN_FORM_IDS = ['formDefinitionId', 'form_definition_id', 'formId']
+const SCAN_FORM_ONLY = ['formOnly', 'form_only', 'openFormDirectly']
+const SCAN_VIEW_FORMS = ['viewForms', 'view_forms', 'allowForms']
+
 const SCAN_LINKED_IDS: Array<[string[], string]> = [
   [['lotoProcedureId', 'loto_procedure_id', 'lotoId'], 'a LOTO procedure'],
   [['jsaId', 'jsa_id'], 'a JSA'],
@@ -2244,7 +2270,7 @@ const SCAN_LINKED_IDS: Array<[string[], string]> = [
  * A 1.0 action_config as 2.0's (forgeScanRules QrActionConfig). In 1.0 a switch that isn't set is on, as in 2.0.
  * 1.0's inspection checklists and the records a QR linked to aren't copied, so those come back as notes.
  */
-export const mapScanConfig = (raw: unknown, options: { employeeReturnToService?: boolean; lotoCopied?: boolean } = {}) => {
+export const mapScanConfig = (raw: unknown, options: { employeeReturnToService?: boolean; lotoCopied?: boolean; formCopied?: boolean } = {}) => {
   const config = record(raw) || {}
   const flag = (aliases: string[]) => {
     for (const alias of aliases) {
@@ -2267,6 +2293,9 @@ export const mapScanConfig = (raw: unknown, options: { employeeReturnToService?:
     if (aliases.some(alias => text(config[alias]))) notes.push(`It linked to ${what} in 1.0, which 2.0's scan menu doesn't carry.`)
   }
 
+  // The form is on the menu of the sticker that's for it; a sticker for something else doesn't carry it.
+  if (scanFormId(raw) && !options.formCopied) notes.push("It linked to a form in 1.0, which 2.0's scan menu doesn't carry.")
+
   const returnToService = flag(SCAN_FLAG_ALIASES.returnToService)
 
   return {
@@ -2280,7 +2309,9 @@ export const mapScanConfig = (raw: unknown, options: { employeeReturnToService?:
       outOfServiceOnFailedInspection: true,
       history: flag(SCAN_FLAG_ALIASES.history),
       lotoView: flag(SCAN_FLAG_ALIASES.lotoView),
-      formTemplateIds: []
+      formTemplateIds: [],
+      // 1.0's "open the form directly": only the form, straight after the employee number.
+      ...(options.formCopied ? { formOnly: SCAN_FORM_ONLY.some(alias => asBool(config[alias]) === true) } : {})
     },
     notes
   }
@@ -2291,6 +2322,236 @@ export const scanLotoProcedureId = (raw: unknown) => {
   const config = record(raw) || {}
 
   return SCAN_LINKED_IDS[0][0].map(alias => text(config[alias])).find(Boolean) || ''
+}
+
+/** The form a 1.0 QR's settings link to ("Fill out form", unless that is turned off), or ''. */
+export const scanFormId = (raw: unknown) => {
+  const config = record(raw) || {}
+
+  if (SCAN_VIEW_FORMS.map(alias => asBool(config[alias])).find(value => value !== null) === false) return ''
+
+  return SCAN_FORM_IDS.map(alias => text(config[alias])).find(Boolean) || ''
+}
+
+/**
+ * What a 1.0 QR points at, as 1.0's scan page reads it: its target, else (a sticker kept without a target) the form its
+ * settings name (scan-actions.ts open_form; industrial-public-qr.service.ts linkedFormId), else the LOTO procedure they
+ * name, which 1.0's menu and LOTO page open (scan-actions.ts addLinkedSafetyActions,
+ * industrial-public-qr.service.ts getPublicLotoProcedure).
+ */
+export const scanEffectiveTarget = (row: Row): { type: string; id: string } => {
+  const type = scanTargetKey(row.target_type)
+  const id = text(row.target_id)
+
+  if (id) return { type, id }
+
+  const loto = scanLotoProcedureId(row.action_config)
+  const form = scanFormId(row.action_config)
+
+  if (form && (!loto || type === 'FORM')) return { type: 'FORM', id: form }
+
+  return loto ? { type: 'LOTO_PROCEDURE', id: loto } : { type, id: '' }
+}
+
+// ---------------------------------------------------------------------------
+// Automatic EHS Director signature (1.0's autoEhsSignature form setting) and saved signatures
+// ---------------------------------------------------------------------------
+
+/** A 1.0 form's autoEhsSignature setting (in its source payload), or null. As 1.0's autoEhsSignatureSetting. */
+export const autoEhsSignature = (sourcePayload: unknown): { userId: string; enabledAt: string; includeSupervisor: boolean } | null => {
+  const raw = unwrapPayload(sourcePayload).autoEhsSignature
+
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null
+
+  const setting = raw as Row
+  const userId = text(setting.userId)
+  const enabledAt = text(setting.enabledAt)
+
+  return /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(userId) && enabledAt ? { userId, enabledAt, includeSupervisor: setting.includeSupervisor === true } : null
+}
+
+export const SAVED_SIGNATURE_MAX = 300_000
+
+/**
+ * A 1.0 person's saved signature (signature_url, else signatureUrl in their payload, as 1.0 reads it), when 2.0 can
+ * keep it: a PNG or JPEG data URL of at most 300,000 characters. Otherwise why not (null when they have none).
+ */
+export const savedSignatureImage = (person: Row): { image: string } | { reason: string } | null => {
+  const value = text(person.signature_url) || text(unwrapPayload(person.source_payload).signatureUrl)
+
+  if (!value) return null
+  if (!/^data:image\/(png|jpeg);base64,[A-Za-z0-9+/=]+$/.test(value)) return { reason: "their 1.0 saved signature isn't a PNG or JPEG image kept in the record" }
+  if (value.length > SAVED_SIGNATURE_MAX) return { reason: 'their 1.0 saved signature is larger than 2.0 keeps' }
+
+  return { image: value }
+}
+
+/** 1.0's QR target for a safety supply request station (industrial-supply-request-qr.service.ts). */
+export const SUPPLY_STATION_TARGET = 'SUPPLY_REQUEST_STATION'
+
+// ---------------------------------------------------------------------------
+// Emergency text consents (1.0 industrial_personnel_sms_consents and the person's sms_authorized_at / sms_opted_out_at)
+// ---------------------------------------------------------------------------
+
+/** E.164, 10-digit numbers taken as US numbers: the same as 2.0's forge_sms_e164. Null when it isn't a phone number. */
+export const smsE164 = (value: unknown): string | null => {
+  const raw = text(value)
+  const digits = raw.replace(/[^0-9]/g, '')
+  const phone = raw.startsWith('+') ? '+' + digits : digits.length === 10 ? '+1' + digits : digits.length === 11 && digits.startsWith('1') ? '+' + digits : ''
+
+  return /^\+[1-9][0-9]{9,14}$/.test(phone) ? phone : null
+}
+
+/** A 2.0 consent row, as forge_sms_consents keeps it (only what the plan needs to compare). */
+export type SmsConsent2x = { action: 'authorized' | 'revoked'; method: string; phone: string; created_at: string }
+
+export type SmsConsentCopy = {
+  /** industrial_personnel_sms_consents (a 1.0 record), or industrial_personnel_sms_state (the person's 1.0 state). */
+  sourceTable: 'industrial_personnel_sms_consents' | 'industrial_personnel_sms_state'
+  sourceId: string
+  consent: SmsConsent2x & { consent_text: string | null; consent_version: string | null; signature_name: string | null; evidence_note: string; actor_user_id: string | null }
+}
+
+const SMS_1X_METHODS: Record<string, string> = { QR_SELF_SERVICE: 'signed on the sign-up QR code', ADMIN: 'recorded by an administrator' }
+const later = (a: string, b: string) => Date.parse(a) > Date.parse(b)
+
+/**
+ * What to add to 2.0 for one person's emergency text consent, so 2.0 texts them exactly when 1.0 does: 1.0's signed
+ * records (`rows`, the ones not copied yet, oldest first), then, when 1.0's state differs from where that leaves 2.0,
+ * one more row for it. 1.0 texts a person whose sms_authorized_at is set and sms_opted_out_at isn't, at the number on
+ * their record; some were authorized before 1.0 kept signed records. `existing` is the person's 2.0 rows, oldest
+ * first. A consent signed or revoked in 2.0 itself is newer than 1.0's: nothing older from 1.0 goes over it.
+ * Copied rows are method 'forge_1x', and keep 1.0's wording, version and signature when 1.0 has them.
+ */
+export const planSmsConsents = (person: Row, rows: Row[], existing: SmsConsent2x[]): { copies: SmsConsentCopy[]; notes: string[] } => {
+  const copies: SmsConsentCopy[] = []
+  const notes: string[] = []
+  const own = existing.filter(row => row.method !== 'forge_1x').map(row => row.created_at)
+  const ownLatest = own.length ? own.reduce((a, b) => (later(b, a) ? b : a)) : null
+  let latest: SmsConsent2x | null = existing.length ? existing[existing.length - 1] : null
+
+  for (const row of [...rows].sort((a, b) => Date.parse(text(a.created_at)) - Date.parse(text(b.created_at)))) {
+    const action = text(row.action).toUpperCase() === 'REVOKED' ? 'revoked' : text(row.action).toUpperCase() === 'AUTHORIZED' ? 'authorized' : null
+    const at = text(row.created_at)
+
+    if (ownLatest && !later(at, ownLatest)) {
+      notes.push(`A 1.0 text consent record of ${at.slice(0, 10)} is older than one made in 2.0; not copied.`)
+      continue
+    }
+
+    if (!action) {
+      notes.push(`A 1.0 text consent record has action "${text(row.action)}"; not copied.`)
+      continue
+    }
+
+    const phone = smsE164(row.phone_number) || (action === 'revoked' && latest ? latest.phone : null)
+
+    if (!phone) {
+      notes.push(`A 1.0 text consent record of ${at.slice(0, 10)} has no valid mobile number; not copied.`)
+      continue
+    }
+
+    const how = SMS_1X_METHODS[text(row.method).toUpperCase()] || text(row.method).toLowerCase() || 'recorded'
+    const consent = {
+      action,
+      method: 'forge_1x',
+      phone,
+      consent_text: text(row.consent_text) || null,
+      consent_version: text(row.consent_version) || null,
+      signature_name: text(row.signature_name).slice(0, 200) || null,
+      evidence_note: `Copied from Forge 1.0, where it was ${how}.`,
+      actor_user_id: text(row.actor_user_id) || null,
+      created_at: at
+    } as const
+
+    copies.push({ sourceTable: 'industrial_personnel_sms_consents', sourceId: text(row.id), consent })
+    latest = consent
+  }
+
+  const authorizedAt = text(person.sms_authorized_at)
+  const optedOutAt = text(person.sms_opted_out_at)
+  const stateAt = optedOutAt || authorizedAt || text(person.updated_at) || text(person.created_at)
+
+  // Signed or revoked in 2.0 since 1.0's last change: 2.0 decides.
+  if (ownLatest && (!stateAt || !later(stateAt, ownLatest))) return { copies, notes }
+
+  const state = (action: 'authorized' | 'revoked', phone: string, at: string, note: string): SmsConsentCopy => ({
+    sourceTable: 'industrial_personnel_sms_state',
+    sourceId: [text(person.id), action, phone, at].join('|'),
+    consent: { action, method: 'forge_1x', phone, consent_text: null, consent_version: null, signature_name: null, evidence_note: note, actor_user_id: null, created_at: at }
+  })
+
+  if (authorizedAt && !optedOutAt) {
+    const phone = smsE164(person.phone)
+
+    if (!phone) notes.push("1.0 sends them emergency texts, but the number on their record isn't a valid mobile number: not signed up in 2.0.")
+    else if (!(latest?.action === 'authorized' && latest.phone === phone)) {
+      copies.push(
+        state(
+          'authorized',
+          phone,
+          authorizedAt,
+          latest?.action === 'authorized'
+            ? `Copied from Forge 1.0: signed up there on ${authorizedAt.slice(0, 10)}, and 1.0 texts the number now on their record.`
+            : `Copied from Forge 1.0: signed up there on ${authorizedAt.slice(0, 10)}, before 1.0 kept signed records.`
+        )
+      )
+    }
+  } else if (latest?.action === 'authorized') {
+    copies.push(state('revoked', latest.phone, stateAt, optedOutAt ? `Copied from Forge 1.0: opted out there on ${optedOutAt.slice(0, 10)}.` : 'Copied from Forge 1.0, where they are not signed up for texts.'))
+  }
+
+  return { copies, notes }
+}
+
+const STATION_CATALOG: Record<string, string> = { ALL_SITE: 'requestable', CATEGORIES: 'categories', ITEMS: 'items', LOCATION_ONLY: 'in_stock' }
+const STATION_STOCK: Record<string, string> = { HIDDEN: 'hidden', AVAILABILITY: 'availability', EXACT: 'exact' }
+
+/**
+ * A 1.0 supply request station (a qr_links row; its settings are action_config.supplyRequestStation, read with 1.0's
+ * defaults as parseStationConfig does) as 2.0's forge_supply_stations fields, the QR's access mode, the 1.0 ids still to
+ * map (categories, items, people) and notes. 1.0 lets anyone request when the station allows anonymous requests or
+ * doesn't require an employee ID: 2.0's public_report. Otherwise the requester gives an employee number (employee_number).
+ */
+export const mapSupplyStation = (row: Row) => {
+  const config = record(row.action_config) || {}
+  const station = record(config.supplyRequestStation) || config
+  const flag = (key: string, fallback: boolean) => {
+    const value = asBool(station[key])
+
+    return value === null ? fallback : value
+  }
+  const ids = (key: string) => (Array.isArray(station[key]) ? (station[key] as unknown[]).map(text).filter(Boolean) : [])
+  const catalog = text(station.catalogMode).toUpperCase()
+  const stock = text(station.inventoryVisibility).toUpperCase()
+  const allowAnonymous = flag('allowAnonymous', false)
+  const requireEmployeeId = flag('requireEmployeeId', true)
+  const notes: string[] = []
+
+  if (flag('allowAttachments', false)) notes.push("it took photos with a request in 1.0; 2.0's request stations take none.")
+  if (catalog && !STATION_CATALOG[catalog]) notes.push(`its 1.0 catalog setting "${text(station.catalogMode)}" isn't one of 2.0's; it offers every requestable item.`)
+
+  const primary = text(station.primaryRecipientUserId)
+
+  return {
+    station: {
+      name: cleanName(row.label) || text(row.display_code) || 'Supply request station',
+      description: text(row.description) || null,
+      work_area: text(station.workArea) || null,
+      allow_contractors: flag('allowContractors', false),
+      allow_custom_items: flag('allowCustomItems', false),
+      allow_urgent: flag('allowUrgent', true),
+      allow_notes: flag('allowNotes', true),
+      catalog_mode: STATION_CATALOG[catalog] || 'requestable',
+      stock_display: STATION_STOCK[stock] || 'availability',
+      allow_out_of_stock: flag('allowOutOfStockRequests', true)
+    },
+    accessMode: allowAnonymous || !requireEmployeeId ? 'public_report' : 'employee_number',
+    categoryIds: ids('categoryIds'),
+    itemIds: ids('itemIds'),
+    notifyUserIds: [...new Set([...(primary ? [primary] : []), ...ids('notifyUserIds')])],
+    notes
+  }
 }
 
 /** The QR number: 1.0's display code (printed on the sticker) when it can be one, else null for 2.0 to number it. */
@@ -3651,3 +3912,2161 @@ export const sanitationCounters = (numbers: string[]) => {
 
   return [...high].map(([key, last]) => ({ kind: key.split('|')[0], year: Number(key.split('|')[1]), last }))
 }
+
+// ---------------------------------------------------------------------------
+// Labels & Printing (port slice 32e): label templates and media, bridges, printers, routing, supplies, print history
+// ---------------------------------------------------------------------------
+
+const printText = (value: unknown, max: number) => text(value).slice(0, max) || null
+
+const printInt = (value: unknown, min: number, max: number, fallback: number) => {
+  const n = Number(value)
+
+  return value !== null && value !== '' && Number.isFinite(n) ? Math.min(max, Math.max(min, Math.round(n))) : fallback
+}
+
+/** A size 2.0 keeps (inches, above 0 and up to 24, to the thousandth), else null. */
+const printInches = (value: unknown) => {
+  const n = Number(value)
+
+  return value !== null && value !== '' && Number.isFinite(n) && n > 0 && n <= 24 ? Math.round(n * 1000) / 1000 : null
+}
+
+const printDpi = (value: unknown) => {
+  const n = Number(value)
+
+  return value !== null && value !== '' && Number.isInteger(n) && n >= 72 && n <= 1200 ? n : null
+}
+
+const printFlag = (value: unknown, fallback: boolean) => (typeof value === 'boolean' ? value : fallback)
+
+const shortId = (value: unknown) => text(value).replace(/-/g, '').slice(0, 6).toUpperCase()
+
+/**
+ * A 1.0 template code as 2.0 takes it (letters, digits, dot, dash and underscore, up to 120): kept when 2.0 hasn't
+ * used it, otherwise the same with -1X-<id>.
+ */
+export const labelTemplateCode = (value: unknown, sourceId: unknown, taken: { has: (code: string) => boolean }) => {
+  const original = text(value)
+  const cleaned = original.replace(/[^A-Za-z0-9._-]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 110) || 'LABEL'
+
+  if (!taken.has(cleaned.toLowerCase())) return { code: cleaned, changed: cleaned !== original, taken: false }
+
+  return { code: `${cleaned}-1X-${shortId(sourceId)}`, changed: true, taken: true }
+}
+
+/**
+ * What each of a 1.0 template's versions is in 2.0, which keeps one published version and one draft: the newest
+ * published one stays published and the newest draft a draft; every other version is archived.
+ */
+export const labelVersionStatuses = (versions: Row[]) => {
+  const statuses = new Map<string, 'draft' | 'published' | 'archived'>()
+  let published = false
+  let draft = false
+
+  for (const row of [...versions].sort((a, b) => Number(b.version) - Number(a.version))) {
+    const status = text(row.status).toUpperCase()
+
+    if (status === 'PUBLISHED' && !published) {
+      published = true
+      statuses.set(String(row.id), 'published')
+    } else if (status === 'DRAFT' && !draft) {
+      draft = true
+      statuses.set(String(row.id), 'draft')
+    } else statuses.set(String(row.id), 'archived')
+  }
+
+  return statuses
+}
+
+/**
+ * A 1.0 template version: its size, DPI, layout (1.0's layout_json, which 2.0's renderer reads as it is) and its fields
+ * (1.0 kept them as rows). A size 2.0 can't print (over 24 inches) leaves it out.
+ */
+export const mapLabelVersion = (row: Row, fieldRows: Row[]) => {
+  const width = printInches(row.width_inches)
+  const height = printInches(row.height_inches)
+
+  if (!width || !height) return { skip: `its size (${text(row.width_inches) || '?'} × ${text(row.height_inches) || '?'} in) isn't one 2.0 prints (up to 24 inches)` }
+  const notes: string[] = []
+  const dpi = printDpi(row.dpi)
+
+  if (!dpi) notes.push(`Its DPI (${text(row.dpi) || 'none'}) isn't one 2.0 prints at; it is 300.`)
+  const layout = normalizeLayout(unwrapPayload(row.layout_json))
+
+  if (JSON.stringify(layout).length > 250000) return { skip: 'its layout is larger than 2.0 keeps (250 KB)' }
+  const seen = new Set<string>()
+  const fields = normalizeFields(
+    fieldRows.map(field => ({ key: text(field.field_key), type: field.field_type, label: field.label, required: field.required === true, defaultValue: field.default_value ?? undefined }))
+  ).filter(field => !seen.has(field.key) && seen.add(field.key))
+
+  if (fields.length < fieldRows.length) notes.push(`${fieldRows.length - fields.length} of its fields aren't kept: a key 2.0 doesn't take (letters, digits, . _ -), listed twice, or past 100 fields.`)
+
+  return { version: { version: Number(row.version), width_in: width, height_in: height, dpi: dpi || 300, layout, fields }, notes }
+}
+
+/** A 1.0 media profile (label stock). */
+export const mapPrintMedia = (row: Row) => {
+  const width = printInches(row.width_inches)
+  const height = printInches(row.height_inches)
+  const name = printText(row.name, 300)
+
+  if (!name) return { skip: 'it has no name' }
+  if (!width || !height) return { skip: `its size (${text(row.width_inches) || '?'} × ${text(row.height_inches) || '?'} in) isn't one 2.0 keeps (up to 24 inches)` }
+  const printableWidth = printInches(row.printable_width)
+  const printableHeight = printInches(row.printable_height)
+  const orientation = text(row.orientation).toLowerCase()
+
+  return {
+    media: {
+      name,
+      manufacturer: printText(row.manufacturer, 120) || 'Brady',
+      printer_model: printText(row.printer_model, 120) || 'i4311',
+      part_number: printText(row.part_number, 120),
+      width_in: width,
+      height_in: height,
+      continuous: printFlag(row.continuous, false),
+      die_cut: printFlag(row.die_cut, true),
+      printable_width_in: printableWidth && printableWidth <= width ? printableWidth : null,
+      printable_height_in: printableHeight && printableHeight <= height ? printableHeight : null,
+      orientation: ['portrait', 'landscape'].includes(orientation) ? orientation : null
+    }
+  }
+}
+
+/**
+ * A 1.0 printer bridge. It stays paired: 1.0 kept its access token as the plain SHA-256, as 2.0 does. It is offline
+ * until it reaches 2.0 (its server address is changed to 2.0's). One that never finished pairing isn't copied.
+ */
+export const mapPrintBridge = (row: Row) => {
+  const status = text(row.status).toUpperCase()
+  const deviceId = printText(row.device_id, 300)
+
+  if (status === 'PAIRING') return { skip: 'it never finished pairing in 1.0 (pair it in 2.0)' }
+  if (!deviceId) return { skip: 'it has no device id' }
+  const notes: string[] = []
+  const hash = text(row.access_token_hash).toLowerCase()
+  const paired = /^[0-9a-f]{64}$/.test(hash)
+
+  if (!paired) notes.push("1.0's copy of its access token isn't a SHA-256 2.0 can check: pair it again in 2.0.")
+
+  return {
+    bridge: {
+      name: printText(row.name, 200) || printText(row.computer_name, 200) || 'Printer bridge',
+      device_id: deviceId,
+      status: status === 'DISABLED' ? 'DISABLED' : 'OFFLINE',
+      enabled: printFlag(row.enabled, true),
+      access_token_hash: paired ? hash : null,
+      computer_name: printText(row.computer_name, 300),
+      os_version: printText(row.os_version, 300),
+      bridge_version: printText(row.bridge_version, 64),
+      registered_at: row.registered_at || null,
+      last_seen_at: row.last_seen_at || null
+    },
+    notes
+  }
+}
+
+/** Printer settings 1.0 kept that 2.0 has no place for (the printer's own driver settings apply). */
+const PRINTER_PROFILE_EXTRAS: [string, string][] = [
+  ['darkness', 'darkness'],
+  ['speed', 'speed'],
+  ['x_offset', 'horizontal offset'],
+  ['y_offset', 'vertical offset'],
+  ['default_cut_mode', 'cut mode'],
+  ['default_orientation', 'orientation'],
+  ['preferred_transport', 'preferred transport']
+]
+
+/**
+ * A 1.0 printer, with its printer profile (1.0 industrial_printer_profiles): the profile's DPI is the printer's. It
+ * comes across offline and not ready: the bridge reports its state when it reaches 2.0.
+ */
+export const mapPrinter = (row: Row, profile: Row | null) => {
+  const notes: string[] = []
+  const bluetooth = text(row.transport_type).toUpperCase() === 'BRADY_WEB_BLUETOOTH'
+  const device = [row.device_identifier, row.windows_queue_name, row.bluetooth_saved_id, row.bluetooth_device_id, row.name].map(value => text(value)).find(Boolean) || text(row.id)
+  const dpi = printDpi(profile?.dpi) || printDpi(row.dpi)
+  const extras = PRINTER_PROFILE_EXTRAS.filter(([key]) => profile && text(profile[key]) !== '').map(([, label]) => label)
+  const copies = profile ? Number(profile.default_copies) : 1
+
+  if (extras.length || (Number.isFinite(copies) && copies > 1)) notes.push(`Its 1.0 print settings aren't kept (2.0 has no place for them): ${[...extras, ...(copies > 1 ? [`${copies} copies by default`] : [])].join(', ')}.`)
+  if (row.division_id || row.department_id) notes.push("Its division or department isn't kept: 2.0 places printers by location.")
+  if (!dpi && (row.dpi != null || profile?.dpi != null)) notes.push('Its DPI isn\'t one 2.0 prints at; it is 300.')
+  const battery = Number(row.battery_percent)
+
+  return {
+    printer: {
+      device_identifier: device.slice(0, 500),
+      name: printText(row.name, 300) || printText(row.display_name, 300) || 'Printer',
+      display_name: printText(row.display_name, 300),
+      manufacturer: printText(row.manufacturer, 120),
+      model: printText(row.model, 200),
+      serial_number: printText(row.serial_number, 120),
+      connection_type: printText(row.connection_type, 32),
+      transport_type: printText(row.transport_type, 64) || (bluetooth ? 'BRADY_WEB_BLUETOOTH' : 'WINDOWS_SPOOLER'),
+      windows_queue_name: printText(row.windows_queue_name, 500),
+      bluetooth_device_id: printText(row.bluetooth_device_id, 500),
+      bluetooth_saved_id: printText(row.bluetooth_saved_id, 500),
+      dpi: dpi || 300,
+      max_print_width_in: Number(row.max_print_width_inches) > 0 ? Math.round(Number(row.max_print_width_inches) * 1000) / 1000 : null,
+      supports_bitmap: printFlag(row.supports_bitmap, true),
+      supports_cut: printFlag(row.supports_cut, false),
+      supports_feed: printFlag(row.supports_feed, true),
+      supports_multiple_copies: printFlag(row.supports_multiple_copies, true),
+      ribbon_ok: typeof row.ribbon_ok === 'boolean' ? row.ribbon_ok : null,
+      media_ok: typeof row.media_ok === 'boolean' ? row.media_ok : null,
+      battery_percent: row.battery_percent != null && Number.isFinite(battery) ? Math.min(100, Math.max(0, Math.round(battery))) : null,
+      supply_name: printText(row.supply_name, 200),
+      last_health_at: row.last_health_at || null,
+      last_seen_at: row.last_seen_at || null,
+      enabled: printFlag(row.enabled, true),
+      is_default: row.is_default === true
+    },
+    bluetooth: bluetooth || (!row.bridge_id && !!text(row.bluetooth_saved_id)),
+    notes
+  }
+}
+
+/** A 1.0 group's printers in the order 2.0 tries them: the primary first, then by 1.0's order. */
+export const printerGroupOrder = (members: Row[]) =>
+  [...members]
+    .sort(
+      (a, b) =>
+        Number(b.is_primary === true) - Number(a.is_primary === true) ||
+        Number(a.sort_order || 0) - Number(b.sort_order || 0) ||
+        text(a.created_at).localeCompare(text(b.created_at)) ||
+        text(a.id).localeCompare(text(b.id))
+    )
+    .map(row => String(row.printer_id))
+    .filter((id, index, list) => list.indexOf(id) === index)
+    .slice(0, 50)
+
+/** 2.0 tries a group's printers in order and takes the first one available. */
+export const printerGroupStrategyNote = (strategy: unknown) => {
+  const value = text(strategy).toUpperCase()
+
+  return !value || ['PRIMARY_FAILOVER', 'FIRST_AVAILABLE'].includes(value)
+    ? null
+    : `It was ${value.toLowerCase().replace(/_/g, ' ')} in 1.0; 2.0 tries a group's printers in order and uses the first one available.`
+}
+
+const UUID_TEXT = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
+
+/** A 1.0 routing rule: its conditions (site, department, module, record type) and where it sends labels. */
+export const mapPrintRoutingRule = (row: Row) => {
+  const conditions = unwrapPayload(row.conditions_json)
+  const action = unwrapPayload(row.action_json)
+  const id = (value: unknown) => (UUID_TEXT.test(text(value)) ? text(value).toLowerCase() : null)
+
+  return {
+    name: printText(row.name, 200) || 'Routing rule',
+    priority: printInt(row.priority, 0, 1000, 100),
+    enabled: printFlag(row.enabled, true),
+    siteId: id(conditions.locationId),
+    departmentId: id(conditions.divisionId),
+    module: printText(conditions.module, 64),
+    recordType: printText(conditions.recordType, 64),
+    printerId: id(action.printerId),
+    groupId: id(action.printerGroupId)
+  }
+}
+
+export const PRINT_SUPPLY_TYPES = ['PAPER', 'LABELS', 'RIBBON', 'TONER', 'INK', 'CARDS', 'SPECIALTY_MEDIA', 'OTHER']
+
+/** A 1.0 print supply, at the level 1.0 last counted. The people it alerts are 1.0 user ids (alertUsers). */
+export const mapPrintSupply = (row: Row) => {
+  const notes: string[] = []
+  const type = text(row.supply_type).toUpperCase() || 'LABELS'
+  const warning = printInt(row.warning_threshold, 0, 10000000, 50)
+  let critical = printInt(row.critical_threshold, 0, 10000000, 15)
+
+  if (!PRINT_SUPPLY_TYPES.includes(type)) notes.push(`Its type (${text(row.supply_type)}) isn't one 2.0 has; it is "other".`)
+  if (critical > warning) {
+    notes.push(`Its critical level (${critical}) was above its low level (${warning}); 2.0 needs it at or below, so it is ${warning}.`)
+    critical = warning
+  }
+
+  return {
+    supply: {
+      supply_type: PRINT_SUPPLY_TYPES.includes(type) ? type : 'OTHER',
+      name: printText(row.name, 200) || 'Print supply',
+      sku: printText(row.sku, 120),
+      unit: printText(row.unit, 64) || 'labels',
+      starting_quantity: printInt(row.starting_quantity, 0, 10000000, 0),
+      estimated_remaining: printInt(row.estimated_remaining, 0, 10000000, 0),
+      units_consumed: printInt(row.units_consumed, 0, Number.MAX_SAFE_INTEGER, 0),
+      warning_threshold: warning,
+      critical_threshold: critical,
+      enabled: printFlag(row.enabled, true),
+      last_replaced_at: row.last_replaced_at || null
+    },
+    alertUsers: [...new Set(jsonList(row.alert_user_ids).map(value => text(value)).filter(Boolean))].slice(0, 50),
+    notes
+  }
+}
+
+const PRINT_JOB_FINAL = ['COMPLETED', 'SENT_TO_PRINTER', 'FAILED', 'CANCELLED', 'EXPIRED']
+
+/**
+ * A 1.0 print job, as history. 2.0 never prints a copied job: one 1.0 hadn't finished is expired, saying what it was.
+ * 1.0 didn't keep the values a label was printed with, only its rendered label (legacy_artifact_key, read where 1.0
+ * stored it). Sizes 1.0 left out are its template version's.
+ */
+export const mapPrintJob = (row: Row, { template, version }: { template?: Row | null; version?: Row | null } = {}) => {
+  const status = text(row.status).toUpperCase()
+  const finished = PRINT_JOB_FINAL.includes(status)
+  const created = text(row.created_at)
+  const orientation = text(row.orientation).toUpperCase()
+  const sha = text(row.artifact_sha256).toLowerCase()
+  const moduleKey = printText(row.module, 64)
+  const expires = row.expires_at || (Number.isFinite(Date.parse(created)) ? new Date(Date.parse(created) + 86400000).toISOString() : null)
+
+  return {
+    job: {
+      label_name: printText(template?.name, 300) || (moduleKey ? `${moduleKey} label` : 'Label from Forge 1.0'),
+      width_in: printInches(row.width_inches) || printInches(version?.width_inches) || 4,
+      height_in: printInches(row.height_inches) || printInches(version?.height_inches) || 2,
+      dpi: printDpi(row.dpi) || printDpi(version?.dpi) || 300,
+      copies: printInt(row.copies, 1, 100, 1),
+      orientation: ['PORTRAIT', 'LANDSCAPE'].includes(orientation) ? orientation : 'AUTO',
+      priority: printInt(row.priority, -10, 10, 0),
+      status: finished ? status : 'EXPIRED',
+      artifact_type: text(row.artifact_type).toUpperCase() === 'PDF' ? 'PDF' : 'PNG',
+      artifact_sha256: /^[0-9a-f]{64}$/.test(sha) ? sha : null,
+      legacy_artifact_key: printText(row.artifact_storage_key, 1024),
+      source_module: moduleKey,
+      record_type: printText(row.record_type, 64),
+      reprint_reason: printText(row.reprint_reason, 1000),
+      error_code: finished ? printText(row.error_code, 120) : 'NOT_FINISHED_IN_1X',
+      error_message: finished
+        ? printText(row.error_message, 2000)
+        : `It was ${status ? status.toLowerCase().replace(/_/g, ' ') : 'not finished'} in Forge 1.0 when it was copied to 2.0, so 2.0 doesn't print it.`,
+      created_at: row.created_at || null,
+      queued_at: row.queued_at || row.created_at || null,
+      expires_at: expires,
+      delivered_at: row.delivered_at || null,
+      received_at: row.received_at || null,
+      started_at: row.started_at || null,
+      completed_at: row.completed_at || null,
+      failed_at: row.failed_at || null
+    },
+    unfinished: finished ? null : status || 'UNKNOWN'
+  }
+}
+
+/** One event of a 1.0 print job (2.0's events are append-only, as 1.0's). */
+export const mapPrintJobEvent = (row: Row) => {
+  const source = text(row.source).toLowerCase()
+  const metadata = unwrapPayload(row.metadata_json)
+
+  return {
+    event: printText(row.event, 120) || 'event',
+    status: printText(row.status, 64),
+    message: printText(row.message, 2000),
+    source: ['user', 'bridge', 'system'].includes(source) ? source : 'system',
+    metadata: JSON.stringify(metadata).length <= 12000 ? metadata : { truncated: true },
+    created_at: row.created_at || null
+  }
+}
+
+/** A 1.0 print batch. Its counts and status follow its jobs in 2.0. */
+export const mapPrintBatch = (row: Row) => ({
+  name: printText(row.name, 300) || 'Batch from Forge 1.0',
+  copies_per_item: printInt(row.copies_per_item, 1, 100, 1),
+  stop_on_fail: printFlag(row.stop_on_fail, true),
+  created_at: row.created_at || null,
+  finished_at: row.completed_at || null
+})
+
+// ---------------------------------------------------------------------------
+// Calendar (port slice 31c): categories, events and reminders
+// ---------------------------------------------------------------------------
+
+const CALENDAR_DEFAULT_COLOR = '#696cff'
+const CALENDAR_DAY_MS = 86_400_000
+const CALENDAR_MAX_EVENT_MS = 366 * CALENDAR_DAY_MS
+
+/** A 1.0 category color as 2.0 keeps it (#rrggbb, lower case); #rgb is widened. Anything else falls back to 1.0's default. */
+export const calendarColor = (value: unknown) => {
+  const raw = text(value).toLowerCase()
+
+  if (/^#[0-9a-f]{6}$/.test(raw)) return { color: raw, changed: false }
+  if (/^#[0-9a-f]{3}$/.test(raw)) return { color: '#' + [...raw.slice(1)].map(c => c + c).join(''), changed: false }
+
+  return { color: CALENDAR_DEFAULT_COLOR, changed: true }
+}
+
+/** A 1.0 calendar category. Archived ones aren't copied (2.0 lists only active categories); null for those and nameless ones. */
+export const mapCalendarCategory = (row: Row) => {
+  const name = text(row.name).slice(0, 120)
+
+  if (!name || row.archived_at) return null
+  const notes: string[] = []
+  const color = calendarColor(row.color)
+
+  if (color.changed) notes.push(`Its color "${text(row.color)}" isn't one 2.0 reads; it has 1.0's default color.`)
+  const order = Math.round(Number(row.sort_order))
+
+  return {
+    category: { name, color: color.color, sort_order: Number.isFinite(order) ? Math.min(10000, Math.max(0, order)) : 100, created_at: isoOf(row.created_at), updated_at: isoOf(row.updated_at || row.created_at) },
+    notes
+  }
+}
+
+const calendarRepeat = (rule: unknown) => {
+  const found = /FREQ=(DAILY|WEEKLY|MONTHLY)/.exec(text(rule).toUpperCase())
+
+  return found ? (found[1].toLowerCase() as 'daily' | 'weekly' | 'monthly') : 'none'
+}
+
+/**
+ * A 1.0 calendar event in 2.0's terms, in the company's time zone. 1.0's "all day" was a flag on whatever times were
+ * typed, so an all-day event runs from local midnight on its first day to local midnight after its last, as 2.0 keeps
+ * them. A cancelled one (status CANCELLED, or archived) is copied cancelled. `{ error }` when it can't be copied.
+ */
+export const mapCalendarEvent = (row: Row, timeZone: string) => {
+  const notes: string[] = []
+  const start = new Date(String(row.starts_at || ''))
+  let end = new Date(String(row.ends_at || row.starts_at || ''))
+
+  if (Number.isNaN(start.getTime())) return { error: "it has no start time 1.0's calendar could read" }
+  if (Number.isNaN(end.getTime()) || end < start) {
+    notes.push('Its end was before its start; it ends when it starts.')
+    end = start
+  }
+
+  const allDay = Boolean(row.all_day)
+  let startsAt = start
+  let endsAt = end
+
+  if (allDay) {
+    const firstDay = calendarDayOf(start, timeZone)
+    const lastDay = end > start ? calendarDayOf(new Date(end.getTime() - 1), timeZone) : firstDay
+
+    startsAt = calendarStartOfDay(firstDay, timeZone)
+    endsAt = calendarStartOfDay(calendarAddDays(lastDay < firstDay ? firstDay : lastDay, 1), timeZone)
+  }
+
+  if (endsAt.getTime() - startsAt.getTime() > CALENDAR_MAX_EVENT_MS) {
+    notes.push('It ran over 366 days, the longest 2.0 has; it ends 366 days after it starts.')
+    endsAt = allDay ? calendarStartOfDay(calendarAddDays(calendarDayOf(startsAt, timeZone), 366), timeZone) : new Date(startsAt.getTime() + CALENDAR_MAX_EVENT_MS)
+  }
+
+  const repeat = calendarRepeat(row.recurrence_rule)
+
+  if (text(row.recurrence_rule) && repeat === 'none') notes.push(`Its repeat "${text(row.recurrence_rule)}" isn't daily, weekly or monthly; it is copied as happening once.`)
+  let until = repeat !== 'none' && row.recurrence_until ? calendarDayOf(new Date(String(row.recurrence_until)), timeZone) : null
+  const firstDay = calendarDayOf(startsAt, timeZone)
+
+  if (until && until < firstDay) until = firstDay
+  const count = repeat !== 'none' && row.recurrence_count != null && Number.isFinite(Number(row.recurrence_count)) ? Math.min(366, Math.max(1, Math.round(Number(row.recurrence_count)))) : null
+  const title = text(row.title) || 'Event from Forge 1.0'
+  const description = text(row.description)
+
+  if (title.length > 500) notes.push("Its title was longer than 2.0's 500 characters; the rest is cut.")
+  if (description.length > 5000) notes.push("Its description was longer than 2.0's 5,000 characters; the rest is cut.")
+  const cancelled = Boolean(row.archived_at) || text(row.status).toUpperCase() === 'CANCELLED'
+
+  return {
+    event: {
+      title: title.slice(0, 500),
+      description: description.slice(0, 5000) || null,
+      starts_at: startsAt.toISOString(),
+      ends_at: endsAt.toISOString(),
+      all_day: allDay,
+      repeat,
+      repeat_until: until,
+      repeat_count: count,
+      created_at: isoOf(row.created_at),
+      archived_at: cancelled ? isoOf(row.archived_at || row.updated_at || row.created_at) : null
+    },
+    cancelled,
+    notes
+  }
+}
+
+const REMINDER_CHANNELS: Record<string, 'in_app' | 'email' | 'both'> = { IN_APP: 'in_app', EMAIL: 'email', BOTH: 'both' }
+
+/**
+ * A 1.0 reminder in 2.0's terms. 1.0 kept one time for each. A pending reminder on an event becomes one "before" the
+ * event, by the minutes between them, so it goes off before each time the event happens and moves with it, as 2.0's
+ * do; a pending one whose time has passed (1.0 would have sent it the next time someone opened the reminders) is
+ * copied cancelled rather than sent late. `event` is the copied event's 2.0 timing and whether it was cancelled.
+ */
+export const mapCalendarReminder = (
+  row: Row,
+  { event, timeZone, now, hasTask }: { event: (Parameters<typeof calendarNextReminder>[0] & { cancelled: boolean }) | null; timeZone: string; now: Date; hasTask: boolean }
+) => {
+  const notes: string[] = []
+  const remindAt = new Date(String(row.remind_at || ''))
+
+  if (Number.isNaN(remindAt.getTime())) return { error: 'it has no time 1.0 could read' }
+  const channelKey = text(row.channel).toUpperCase()
+  const channel = REMINDER_CHANNELS[channelKey] || 'in_app'
+
+  if (!REMINDER_CHANNELS[channelKey]) notes.push(`Its channel "${text(row.channel)}" isn't one 2.0 has; it reminds in the app.`)
+  let title = text(row.title) || null
+
+  if (title && title.length > 200) {
+    notes.push("Its title was longer than 2.0's 200 characters; the rest is cut.")
+    title = title.slice(0, 200)
+  }
+
+  if (!event && !title) title = hasTask ? 'Task reminder from Forge 1.0' : 'Reminder from Forge 1.0'
+  const status = row.archived_at ? 'CANCELLED' : text(row.status).toUpperCase() || 'PENDING'
+  const cancelledAt = isoOf(row.archived_at || row.updated_at || row.created_at)
+  const base = { title, channel, created_at: isoOf(row.created_at) }
+
+  if (status === 'SENT') return { reminder: { ...base, kind: 'at', next_at: remindAt.toISOString(), status: 'sent', sent_count: 1, last_sent_at: isoOf(row.sent_at || row.updated_at) || remindAt.toISOString() }, notes }
+  if (status !== 'PENDING') return { reminder: { ...base, kind: 'at', next_at: remindAt.toISOString(), status: 'cancelled', cancelled_at: cancelledAt }, notes }
+
+  if (event && event.cancelled) {
+    notes.push('Its event was cancelled in 1.0; the reminder is copied cancelled.')
+
+    return { reminder: { ...base, kind: 'at', next_at: remindAt.toISOString(), status: 'cancelled', cancelled_at: cancelledAt }, notes }
+  }
+
+  const minutes = event ? Math.round((new Date(event.starts_at).getTime() - remindAt.getTime()) / 60000) : null
+
+  if (event && minutes !== null && minutes >= 0 && minutes <= 525600) {
+    const next = calendarNextReminder(event, minutes, now, timeZone)
+
+    if (next) return { reminder: { ...base, title: null, kind: 'before', offset_minutes: minutes, next_at: next.next_at, occurrence_at: next.occurrence_at, status: 'pending' }, notes }
+    notes.push("Its event won't happen again; the reminder is copied cancelled.")
+
+    return { reminder: { ...base, kind: 'at', next_at: remindAt.toISOString(), status: 'cancelled', cancelled_at: now.toISOString() }, notes }
+  }
+
+  if (remindAt <= now) {
+    notes.push("Its time had passed and 1.0 hadn't sent it; it is copied cancelled rather than sent late.")
+
+    return { reminder: { ...base, kind: 'at', next_at: remindAt.toISOString(), status: 'cancelled', cancelled_at: now.toISOString() }, notes }
+  }
+
+  return { reminder: { ...base, kind: 'at', next_at: remindAt.toISOString(), status: 'pending' }, notes }
+}
+
+// ---------------------------------------------------------------------------
+// Workers' comp (port slice 34): claims and what hangs off them
+// ---------------------------------------------------------------------------
+//
+// Read as 1.0's screens read them (legacy/forge-platform/apps/platform-api/src/modules/industrial):
+// workers-comp-helpers.ts hydrateWorkersCompFromSource, wc-restrictions-accommodations.ts and
+// workers-comp-forms.service.ts. Notes never repeat what a claim, restriction, visit or form says: they are kept in
+// the run's report, which people without medical access may read.
+
+const lines = (...parts: unknown[]) => {
+  const kept: string[] = []
+
+  for (const part of parts) {
+    const value = text(part)
+
+    if (value && !kept.includes(value)) kept.push(value)
+  }
+
+  return kept.join('\n') || null
+}
+
+/** The first of these that is a real date, as YYYY-MM-DD. */
+const firstDay = (...values: unknown[]) => {
+  for (const value of values) {
+    const day = asDate(value)
+
+    if (day) return day
+  }
+
+  return null
+}
+
+const isLiveStatus = (value: unknown) => ['', 'ACTIVE', 'OPEN'].includes(text(value).toUpperCase())
+
+/** A 1.0 insurance carrier. 1.0 kept its contact details in one free-form object. Null when it has no name. */
+export const mapWcCarrier = (row: Row) => {
+  const name = cleanName(row.name)
+
+  if (!name) return null
+  const contact = { ...unwrapPayload(row.source_payload), ...unwrapPayload(row.contact) }
+
+  return {
+    name,
+    policy_number: firstText(contact, ['policyNumber', 'policy_number', 'policy']) || null,
+    // The payload also carries the carrier's own name.
+    contact_name: [contact.contactName, contact.adjuster, contact.adjusterName, contact.name].map(cleanName).find(value => value && nameKey(value) !== nameKey(name)) || null,
+    phone: firstText(contact, ['phone', 'phoneNumber', 'telephone']) || null,
+    email: firstText(contact, ['email', 'emailAddress']) || null,
+    claims_address: firstText(contact, ['claimsAddress', 'address', 'mailingAddress']) || null,
+    is_active: !row.archived_at && isLiveStatus(row.status),
+    created_at: isoOf(row.created_at)
+  }
+}
+
+const WC_SEVERITY_FROM: Record<string, string> = {
+  minor: 'minor',
+  first_aid: 'minor',
+  moderate: 'moderate',
+  medical_only: 'moderate',
+  medical_treatment: 'moderate',
+  restricted: 'restricted',
+  restricted_duty: 'restricted',
+  lost_time: 'lost_time',
+  fatality: 'fatality',
+  fatal: 'fatality',
+  death: 'fatality'
+}
+
+/** 1.0's workflow stage, read as its case page reads it. */
+export const wcStage = (raw: unknown) => {
+  const stage = lowerKey(raw)
+
+  if (!stage || stage === 'reported' || stage === 'intake') return 'intake'
+  if (stage === 'closed') return 'closed'
+  if (stage.includes('medical') && stage.includes('review')) return 'medical_review'
+  if (stage.includes('treat')) return 'treatment'
+  if (stage.includes('return') || stage.includes('rtw')) return 'return_to_work'
+  if (stage.includes('claim')) return 'claim_admin'
+  if (stage.includes('invest')) return 'investigation'
+
+  return null
+}
+
+const SELF_PAY = /^(self[\s-]*(pay|paid|insured|insurance|funded)|no carrier|none|n\/?a)$/i
+
+/** A 1.0 case number that is 1.0's or 2.0's own (WC-2025-0007), not a number an insurer gave the claim. */
+const OWN_CASE_NUMBER = /^WC-\d{4}-\d+$/i
+
+export type WcCaseContext = { today: string; personName: string | null; incidentDate: string | null; locationName: string | null }
+
+/**
+ * A 1.0 claim in 2.0's terms, with what the copy resolves against other records (person, carrier, OSHA case) beside it.
+ * What was saved on the case wins over what its import carried, except the stage, as in 1.0.
+ */
+export const mapWcCase = (row: Row, { today, personName, incidentDate, locationName }: WcCaseContext) => {
+  const notes: string[] = []
+  const payload = unwrapPayload(row.source_payload)
+  const claim = record(payload.claim) || {}
+  const employee = record(payload.employee) || {}
+  const intake = record(payload.intake) || {}
+  const next = record(payload.nextAction) || {}
+  const saved = unwrapPayload(row.claim_summary)
+  const adjusters = [saved, claim].map(source => record(jsonList(source.adjusters)[0]) || {})
+  const pick = (...values: unknown[]) => values.map(text).find(Boolean) || ''
+
+  // Dates: when it happened, and when it was reported (never before it happened, never in the future).
+  const injuries = [saved.dateOfInjury, intake.incidentDate, claim.dateOfInjury].map(asDate).filter((day): day is string => Boolean(day))
+  const reported = firstDay(intake.reportedDate, row.reported_at)
+  let injury = injuries.find(day => day <= today) || null
+
+  if (!injury) {
+    injury = [incidentDate, reported, dayOf(row.created_at)].find(day => day && day <= today) || today
+    notes.push(`${injuries.length ? 'Its injury date is in the future' : 'It has no injury date'}; copied with ${injury === incidentDate ? "its incident's date" : injury === reported ? 'the day it was reported' : 'the day it was added'} (${injury}).`)
+  }
+
+  let reportedDate = reported
+
+  if (reportedDate && (reportedDate < injury || reportedDate > today)) {
+    notes.push(`It was reported ${reportedDate < injury ? 'before its injury date' : 'in the future'} in 1.0; copied without the reported date.`)
+    reportedDate = null
+  }
+
+  // Status and stage: 2.0's closed cases are in the closed stage, and the other way round.
+  const rawStage = pick(payload.workflowStage, row.workflow_stage)
+  let stage = wcStage(rawStage)
+
+  if (!stage) {
+    notes.push(`Its stage "${rawStage}" isn't one 2.0 has; copied in intake.`)
+    stage = 'intake'
+  }
+
+  const rawStatus = text(row.status).toUpperCase()
+  const closed = rawStatus === 'CLOSED' || stage === 'closed'
+  const archived = Boolean(row.archived_at) || rawStatus === 'ARCHIVED'
+
+  if (closed) stage = 'closed'
+
+  const rawSeverity = pick(row.severity, payload.severity)
+  const severity = WC_SEVERITY_FROM[lowerKey(rawSeverity)] || null
+
+  if (rawSeverity && !severity) notes.push(`Its severity "${rawSeverity}" isn't one 2.0 has; copied without one.`)
+
+  const workerName = cleanName(personName || pick(payload.workerName, employee.employeeName, employee.name))
+
+  if (!workerName) notes.push('It names nobody; copied as "Unknown employee".')
+
+  // Its number. 1.0 kept one number for the case and the claim, so an insurer's number is both.
+  const sourceNumber = pick(row.case_number, saved.claimNumber, claim.claimNumber, payload.caseNumber).slice(0, 80)
+  const claimNumber = [saved.claimNumber, claim.claimNumber, row.case_number].map(text).find(value => value && !OWN_CASE_NUMBER.test(value)) || null
+
+  const carrierName = cleanName(pick(saved.carrierName, claim.carrierName))
+  const place = pick(payload.locationText, intake.exactLocation, payload.site)
+  const priority = lowerKey(next.priority)
+  const label = lines(next.label)
+  const due = asDate(next.dueDate)
+  const days = (column: unknown, value: unknown) => {
+    const count = asInt(column) ?? asInt(value)
+
+    return count !== null && count >= 0 ? count : null
+  }
+
+  const oshaOutcome = lowerKey(payload.oshaCaseOutcome)
+
+  return {
+    wcCase: {
+      employee_name: workerName || 'Unknown employee',
+      injury_date: injury,
+      reported_date: reportedDate,
+      status: archived ? 'archived' : closed ? 'closed' : 'active',
+      stage,
+      severity,
+      claim_number: claimNumber,
+      adjuster_name: pick(saved.adjusterName, saved.adjuster, adjusters[0].name, claim.adjusterName, claim.adjuster, adjusters[1].name) || null,
+      adjuster_phone: pick(saved.adjusterPhone, adjusters[0].phone, claim.adjusterPhone, adjusters[1].phone) || null,
+      adjuster_email: pick(saved.adjusterEmail, adjusters[0].email, claim.adjusterEmail, adjusters[1].email) || null,
+      body_parts: pick(saved.bodyParts, saved.bodyPart, [text(intake.bodyPart), text(intake.bodySide)].filter(Boolean).join(' '), claim.bodyParts, claim.bodyPart) || null,
+      claim_notes: lines(
+        saved.notes,
+        pick(payload.notes, intake.injuryNarrative, claim.notes),
+        place && nameKey(place) !== nameKey(locationName) ? `Place in Forge 1.0: ${place}` : ''
+      ),
+      next_action_label: label ? (text(next.owner) ? `${label} (${text(next.owner)})` : label) : due ? 'Follow up' : null,
+      next_action_due: due,
+      next_action_priority: label || due ? (['high', 'medium', 'low'].includes(priority) ? priority : ['urgent', 'critical'].includes(priority) ? 'high' : 'medium') : null,
+      closed_at: closed ? isoOf(row.updated_at || row.created_at) : null,
+      created_at: isoOf(row.created_at)
+    },
+    archived,
+    sourceNumber,
+    workerName,
+    carrier: { id: pick(saved.carrierId, claim.carrierId), name: SELF_PAY.test(carrierName) ? '' : carrierName, selfPay: SELF_PAY.test(carrierName) && !/^(none|n\/?a)$/i.test(carrierName) },
+    osha: {
+      recordable: asBool(payload.oshaRecordable) === true,
+      privacy: asBool(payload.oshaPrivacyCase) === true || payload.privacyCase === true,
+      caseId: text(payload.oshaCaseId),
+      type: CASE_TYPES[Number(text(payload.oshaIllnessCategory) || 1) - 1] || 'injury',
+      outcome: ['death', 'days_away', 'job_transfer_restriction', 'other_recordable'].includes(oshaOutcome) ? oshaOutcome : null
+    },
+    lostTime: { start: firstDay(saved.lostTimeStart, claim.lostTimeStart), end: firstDay(saved.lostTimeEnd, claim.lostTimeEnd) },
+    typedDays: { away: days(row.days_away, payload.daysAway), restricted: days(row.restricted_days, payload.restrictedDays) },
+    notes
+  }
+}
+
+const WC_WORK_STATUS_FROM: Record<string, string> = {
+  full_duty: 'full_duty',
+  returned: 'full_duty',
+  returned_to_work: 'full_duty',
+  restricted: 'restricted',
+  restricted_duty: 'restricted',
+  light_duty: 'restricted',
+  modified_duty: 'restricted',
+  transitional_duty: 'restricted',
+  lost_time: 'off_work',
+  off_work: 'off_work'
+}
+
+export type WcPeriod = { sourceId: string; work_status: string; start_date: string; end_date: string | null; notes: string | null; created_at: string | null; author: string }
+
+/** A 1.0 work status entry. 1.0 also had "No Change" and "N/A", which say nothing about days: `{ error }`. */
+export const mapWcPeriod = (row: Row, injuryDate: string) => {
+  const notes: string[] = []
+  const status = WC_WORK_STATUS_FROM[lowerKey(row.status)]
+
+  if (!status) return { error: `its status "${text(row.status)}" isn't a work status in 2.0` }
+  let start = asDate(row.start_date)
+
+  if (!start) {
+    start = dayOf(row.created_at) || injuryDate
+    notes.push(`It had no start date; it starts the day it was added (${start}).`)
+  }
+
+  let end = asDate(row.end_date)
+
+  if (end && end < start) {
+    notes.push('Its end was before its start; it ends the day it starts.')
+    end = start
+  }
+
+  if (end && end < injuryDate) return { error: 'it ended before the injury date' }
+
+  if (start < injuryDate) {
+    notes.push('It started before the injury date; it starts on the injury date.')
+    start = injuryDate
+  }
+
+  return {
+    period: { sourceId: String(row.id), work_status: status, start_date: start, end_date: end, notes: text(row.notes) || null, created_at: isoOf(row.created_at), author: authorOf(row) } as WcPeriod,
+    notes
+  }
+}
+
+/** Who wrote a 1.0 work status, visit or weekly note: the column, else what an older one kept in its payload. */
+const authorOf = (row: Row) => text(row.created_by_user_id) || text(unwrapPayload(row.source_payload).createdByUserId)
+
+const laterEnd = (a: string | null, b: string | null) => a === null || (b !== null && a > b)
+
+/**
+ * 1.0 let work statuses overlap; 2.0 has one status a day. The one that starts later (entered later, on the same day)
+ * holds for its days: the earlier one stops the day before and, when it had an end past the later one's, carries on
+ * after it. One with no end is over once a later one starts. `replaced` lists the ones left with no days.
+ */
+export const settleWcPeriods = (periods: WcPeriod[]) => {
+  const ordered = [...periods].sort((a, b) => a.start_date.localeCompare(b.start_date) || String(a.created_at).localeCompare(String(b.created_at)) || a.sourceId.localeCompare(b.sourceId))
+  let settled: WcPeriod[] = []
+  const trimmed = new Set<string>()
+
+  for (const period of ordered) {
+    const kept: WcPeriod[] = []
+
+    for (const earlier of settled) {
+      const apart = (earlier.end_date !== null && earlier.end_date < period.start_date) || (period.end_date !== null && period.end_date < earlier.start_date)
+
+      if (apart) {
+        kept.push(earlier)
+        continue
+      }
+
+      trimmed.add(earlier.sourceId)
+      if (earlier.start_date < period.start_date) kept.push({ ...earlier, end_date: addDaysIso(period.start_date, -1) })
+      if (earlier.end_date !== null && period.end_date !== null && laterEnd(earlier.end_date, period.end_date)) kept.push({ ...earlier, start_date: addDaysIso(period.end_date, 1) })
+    }
+
+    settled = [...kept, period]
+  }
+
+  settled.sort((a, b) => a.start_date.localeCompare(b.start_date))
+  const present = new Set(settled.map(period => period.sourceId))
+  const replaced = periods.filter(period => !present.has(period.sourceId)).map(period => period.sourceId)
+
+  return { periods: settled, trimmed: [...trimmed].filter(id => present.has(id)), replaced }
+}
+
+const pickKnown = (value: unknown, known: readonly string[]) => (known.includes(text(value)) ? text(value) : null)
+const pickKnownList = (value: unknown, known: readonly string[]) => [...new Set(jsonList(value).map(text).filter(item => known.includes(item)))]
+
+/** The accommodations checklist 1.0 kept in a restriction's or visit's payload (older ones at its root), or null. */
+const wcAccommodations = (payload: Row) => record(payload.accommodations) || (['standWalk', 'sit', 'liftingLevel', 'upperExtremities'].some(key => payload[key] != null) ? payload : null)
+
+/** A 1.0 restriction. The parts of 1.0's checklist 2.0 has no field for are added to its description. */
+export const mapWcRestriction = (row: Row, injuryDate: string) => {
+  const notes: string[] = []
+  const list = wcAccommodations(unwrapPayload(row.source_payload)) || {}
+  const start = firstDay(row.start_date, list.transitionalEffectiveDate) || dayOf(row.created_at) || injuryDate
+  let end = asDate(row.end_date)
+
+  if (!asDate(row.start_date)) notes.push(`It had no start date; it starts ${asDate(list.transitionalEffectiveDate) ? 'on its transitional duty date' : 'the day it was added'} (${start}).`)
+
+  if (end && end < start) {
+    notes.push('Its end was before its start; it ends the day it starts.')
+    end = start
+  }
+
+  const rawLimit = text(list.pushPullLimitLbs)
+  const limit = /^\d+(\.\d+)?\s*(lbs?\.?|pounds)?$/i.test(rawLimit) ? Math.round(parseFloat(rawLimit)) : null
+  const keptLimit = limit !== null && limit <= 500 ? limit : null
+  const hours = asInt(list.transitionalHours)
+  const notApplicable = asBool(list.transitionalNotApplicable) === true
+  const injured = [...jsonList(list.injurySides).map(text), ...jsonList(list.injuryParts).map(text), text(list.injuryOther)].filter(Boolean)
+
+  return {
+    restriction: {
+      start_date: start,
+      end_date: end,
+      status: isLiveStatus(row.status) ? 'active' : 'lifted',
+      stand_walk_hours: pickKnown(list.standWalk, WC_STAND_WALK_OPTIONS),
+      sit_hours: pickKnown(list.sit, WC_SIT_OPTIONS),
+      lifting_level: pickKnown(list.liftingLevel, WC_LIFTING_OPTIONS),
+      upper_extremity: pickKnownList(list.upperExtremities, Object.keys(WC_UPPER_EXTREMITY_LABELS)),
+      push_pull_limit_lbs: keptLimit,
+      lower_extremity: pickKnownList(list.lowerExtremities, Object.keys(WC_LOWER_EXTREMITY_LABELS)),
+      transitional_hours_per_day: !notApplicable && hours !== null && [2, 4, 6, 8].includes(hours) ? hours : null,
+      description: lines(
+        row.description,
+        injured.length ? `Injury: ${injured.join(', ')}` : '',
+        rawLimit && keptLimit === null ? `Push/pull limit: ${rawLimit}` : '',
+        notApplicable ? 'Transitional duty: not applicable' : '',
+        text(list.transitionalWeeks) ? `Transitional duty for ${text(list.transitionalWeeks)} week(s)` : '',
+        text(list.transitionalAbleRemaining) ? `Able to work the remaining hours: ${text(list.transitionalAbleRemaining).toLowerCase()}` : '',
+        asDate(list.transitionalEffectiveDate) ? `Transitional duty from ${asDate(list.transitionalEffectiveDate)}` : '',
+        list.notes
+      ),
+      created_at: isoOf(row.created_at)
+    },
+    notes
+  }
+}
+
+/** A 1.0 medical visit. What it says about work, when that isn't kept as its own work status, goes in its notes. */
+export const mapWcEncounter = (row: Row, { hasPeriod }: { hasPeriod: boolean }) => {
+  const notes: string[] = []
+  const payload = unwrapPayload(row.source_payload)
+  const day = asDate(row.appointment_date) || dayOf(row.created_at)
+  const status = record(payload.workStatus) || {}
+  const said = text(status.status)
+
+  if (!asDate(row.appointment_date)) notes.push(`It had no date; copied with the day it was added (${day}).`)
+  const extra = Object.entries(unwrapPayload(row.restricted_payload)).filter(([, value]) => ['string', 'number'].includes(typeof value) && text(value))
+  const held = new Set([row.diagnosis, row.treatment, row.medication, row.exam_findings, row.assessment, row.symptoms, row.notes].map(text))
+
+  return {
+    encounter: {
+      encounter_date: day,
+      provider_name: text(row.provider) || null,
+      provider_specialty: text(row.provider_specialty) || null,
+      facility: text(payload.facility) || null,
+      symptoms: text(row.symptoms) || null,
+      exam_findings: text(row.exam_findings) || null,
+      diagnosis: text(row.diagnosis) || null,
+      assessment: text(row.assessment) || null,
+      treatment: text(row.treatment) || null,
+      medication: text(row.medication) || null,
+      notes: lines(
+        row.notes,
+        said && !hasPeriod ? ['Work status:', said.toLowerCase().replace(/_/g, ' '), asDate(status.startDate) ? `from ${asDate(status.startDate)}` : '', asDate(status.endDate) ? `to ${asDate(status.endDate)}` : '', text(status.notes) ? `(${text(status.notes)})` : ''].filter(Boolean).join(' ') : '',
+        ...extra.filter(([, value]) => !held.has(text(value))).map(([key, value]) => `${key}: ${text(value)}`)
+      ),
+      created_at: isoOf(row.created_at)
+    },
+    author: authorOf(row),
+    notes
+  }
+}
+
+/** A case's 1.0 weekly notes by the Thursday 2.0 keeps them under; two for one week become one note, oldest first. */
+export const wcWeeklyNotes = (rows: Row[]) => {
+  const weeks = new Map<string, { week_of: string; notes: string; created_at: string | null; author: string; rows: Row[] }>()
+
+  for (const row of rows) {
+    const day = asDate(row.week_of) || dayOf(row.created_at)
+
+    if (!day || !text(row.notes)) continue
+    const week = thursdayWeekOf(day)
+    const found = weeks.get(week)
+
+    if (found) {
+      found.notes = lines(...found.notes.split('\n'), row.notes) as string
+      found.rows.push(row)
+    } else weeks.set(week, { week_of: week, notes: text(row.notes), created_at: isoOf(row.created_at), author: authorOf(row), rows: [row] })
+  }
+
+  return [...weeks.values()]
+}
+
+const WC_FORM_KEY_FROM: Record<string, string> = { INJURY_GUIDELINES_ACK: 'injury_guidelines_ack', HIPAA_AUTHORIZATION: 'hipaa_authorization' }
+
+/**
+ * A 1.0 signed form. 2.0 prints the day of signed_at, in the company's time zone, as the date signed; when 1.0's form
+ * shows another day, it is signed at noon that day so the printed form still reads as it was signed.
+ */
+export const mapWcForm = (row: Row, timeZone: string) => {
+  const notes: string[] = []
+  const key = WC_FORM_KEY_FROM[text(row.form_key).toUpperCase()]
+
+  if (!key) return { error: `2.0 has no form "${text(row.form_key)}"` }
+  const data = unwrapPayload(row.form_data)
+  const initials = record(data.initials) || {}
+  const signature = decodePhotoDataUrl(row.signature_data_url)
+
+  if ('error' in signature) return { error: `its signature can't be read (${signature.error})` }
+  if (signature.contentType !== 'image/png' && signature.contentType !== 'image/jpeg') return { error: 'its signature is a kind of image 2.0 can\'t print' }
+  const signer = cleanName(row.signer_name) || cleanName(data.signerName) || cleanName(data.patientName) || cleanName(data.employeeName)
+
+  if (!signer) return { error: "it doesn't say who signed it" }
+  if (signer.length > 120) notes.push("Its signer's name was longer than 2.0's 120 characters; the rest is cut.")
+  let signedAt = new Date(String(row.signed_at || row.created_at))
+  const shown = asDate(data.signedDate)
+
+  if (shown && shown !== calendarDayOf(signedAt, timeZone)) {
+    notes.push(`It was submitted ${calendarDayOf(signedAt, timeZone)} with ${shown} as the date signed; it is copied as signed ${shown}.`)
+    signedAt = new Date(calendarStartOfDay(shown, timeZone).getTime() + 43_200_000)
+  }
+
+  const kept = (fields: Record<string, unknown>) => Object.fromEntries(Object.entries(fields).map(([name, value]) => [name, cleanName(value).slice(0, 120)]).filter(([, value]) => value))
+  const voided = Boolean(row.voided_at) || ['VOID', 'VOIDED'].includes(text(row.status).toUpperCase())
+  const reason = text(row.void_reason)
+
+  return {
+    form: {
+      form_key: key,
+      field_data:
+        key === 'injury_guidelines_ack'
+          ? kept({ employee_name: data.employeeName || signer })
+          : kept({
+              patient_name: data.patientName,
+              date_of_birth: asDate(data.dateOfBirth),
+              provider_name: data.providerName,
+              initial_release_records: initials.releaseRecords,
+              initial_sensitive_info: initials.sensitiveInformation,
+              initial_mail_fax: initials.postalOrFax,
+              initial_unencrypted_email: initials.unencryptedEmail
+            }),
+      signer_name: signer.slice(0, 120).trim(),
+      signer_relationship: key === 'hipaa_authorization' ? cleanName(row.signer_relationship || data.signerRelationship).slice(0, 60) || 'Self' : null,
+      signed_at: signedAt.toISOString(),
+      created_at: isoOf(row.created_at)
+    },
+    signature,
+    voided: voided ? { at: isoOf(row.voided_at || row.updated_at || row.signed_at || row.created_at), reason: reason.length >= 3 ? reason.slice(0, 500) : 'Voided in Forge 1.0.' } : null,
+    // Each time 1.0 emailed it, as 2.0's form history records one.
+    emails: jsonList(row.email_log)
+      .map(entry => record(entry) || {})
+      .filter(entry => asDate(entry.at))
+      .map(entry => ({
+        at: isoOf(entry.at),
+        by: text(entry.byUserId),
+        recipients: jsonList(entry.to).map(item => ({ to: text((record(item) || {}).email), ok: (record(item) || {}).accepted === true }))
+      })),
+    notes
+  }
+}
+
+/** 2.0's case numbers (WC-2026-0007) in use, so its counter for each year carries on after them. */
+export const wcCaseCounters = (numbers: string[]) => {
+  const high = new Map<number, number>()
+
+  for (const value of numbers) {
+    const match = /^WC-(\d{4})-(\d{1,9})$/.exec(text(value))
+
+    if (match) high.set(Number(match[1]), Math.max(high.get(Number(match[1])) || 0, Number(match[2])))
+  }
+
+  return high
+}
+
+// ---------------------------------------------------------------------------
+// Inspections (port slice 35a)
+// ---------------------------------------------------------------------------
+
+/** A Firestore value kept wrapped by the Firebase import ({ type: 'timestamp', value }), unwrapped. */
+export const firestoreValue = (value: unknown): unknown => {
+  const wrapped = record(value)
+
+  return wrapped && typeof wrapped.type === 'string' && 'value' in wrapped && Object.keys(wrapped).length <= 3 ? wrapped.value : value
+}
+
+/** 1.0 kept its own templates as industrial_inspections rows (inspectionTemplates, type or status TEMPLATE, isTemplate). */
+export const isInspectionTemplate = (row: Row, payload: Row = unwrapPayload(row.source_payload)) =>
+  text(row.source_collection) === 'inspectionTemplates' || word(row.inspection_type) === 'TEMPLATE' || word(row.status) === 'TEMPLATE' || asBool(payload.isTemplate) === true
+
+const ITEM_LISTS = ['items', 'questions', 'checks', 'checklist', 'fields', 'templateItems', 'inspectionItems'] as const
+const ITEM_LABELS = ['label', 'text', 'question', 'prompt', 'title', 'name', 'description'] as const
+const ITEM_IDS = ['id', 'key', 'code'] as const
+
+export type InspectionItem = {
+  item_key: string
+  section_key: string
+  section_label: string
+  prompt: string
+  is_required: boolean
+  sort_order: number
+  answer: Row | null
+}
+
+const slugOf = (value: unknown, fallback: string) =>
+  text(value)
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '_')
+    .replace(/^_+|_+$/g, '')
+    .slice(0, 60) || fallback
+
+/**
+ * A 1.0 checklist as 1.0's inspection-helpers read it: items under any of its list names (or in sections, or a
+ * schemaJson / templateJson), labels and ids from the first field that has one. Keys are made unique.
+ */
+export const inspectionChecklist = (source: Row): InspectionItem[] => {
+  const found: { item: Row; section: string }[] = []
+  const walk = (value: unknown, section: string, depth: number) => {
+    if (depth > 6) return
+    if (Array.isArray(value)) {
+      for (const entry of value) {
+        const item = record(entry)
+
+        if (typeof entry === 'string' && entry.trim()) found.push({ item: { label: entry }, section })
+        else if (item) {
+          const nested = ITEM_LISTS.find(key => Array.isArray(item[key]))
+
+          if (nested && !firstText(item, ['question', 'prompt'])) walk(item[nested], firstText(item, ['section', 'title', 'name', 'label']) || section, depth + 1)
+          else found.push({ item, section: text(item.section) || section })
+        }
+      }
+
+      return
+    }
+
+    const object = record(value)
+
+    if (!object) return
+    const list = ITEM_LISTS.find(key => Array.isArray(object[key]))
+
+    if (list) walk(object[list], section, depth + 1)
+    else if (Array.isArray(object.sections)) walk(object.sections, section, depth + 1)
+    else for (const key of ['schemaJson', 'templateJson', 'schema_json', 'template_json']) if (object[key]) walk(unwrapPayload(object[key]), section, depth + 1)
+  }
+
+  walk(source, '', 0)
+  const keys = new Set<string>()
+
+  return found
+    .map(({ item, section }, index) => {
+      const prompt = cleanName(firstText(item, ITEM_LABELS)).slice(0, 500)
+
+      if (!prompt) return null
+      let key = slugOf(firstText(item, ITEM_IDS) || item.id, `q_${slugOf(prompt, 'item')}_${index + 1}`).slice(0, 80)
+
+      for (let n = 2; keys.has(key); n += 1) key = `${key.slice(0, 74)}_${n}`
+      keys.add(key)
+      const sectionLabel = cleanName(section).slice(0, 120) || 'General'
+
+      return {
+        item_key: key,
+        section_key: section ? slugOf(section, 'general') : 'general',
+        section_label: sectionLabel,
+        prompt,
+        is_required: asBool(item.required) !== false,
+        sort_order: (index + 1) * 10,
+        answer: 'answer' in item || 'notes' in item || 'photos' in item ? item : null
+      }
+    })
+    .filter((item): item is InspectionItem => item !== null)
+}
+
+/** 2.0 asks every copied question as yes / no / N/A, as 1.0 did; a "no" is a finding. */
+export const INSPECTION_RESPONSE_TYPE = 'yes_no_na'
+
+const ANSWERS: Record<string, string> = { YES: 'yes', Y: 'yes', PASS: 'yes', OK: 'yes', TRUE: 'yes', NO: 'no', N: 'no', FAIL: 'no', FALSE: 'no', NA: 'na', N_A: 'na', NOT_APPLICABLE: 'na' }
+
+export const inspectionAnswer = (value: unknown) => {
+  const key = word(value).replace(/_+$/, '')
+
+  return key ? ANSWERS[key] || null : null
+}
+
+/** A 1.0 template (one of its own rows, or an EHS audit template) as a 2.0 template with its questions. */
+export const mapInspectionTemplate = (name: unknown, json: Row, active: boolean) => {
+  const title = cleanName(name).slice(0, 200)
+
+  if (!title) return { error: 'it has no name' }
+  const items = inspectionChecklist(json)
+
+  if (!items.length) return { error: 'it has no questions' }
+
+  return {
+    template: { name: title, description: clip(json.description, 2000), inspection_type: 'general', version: 1, is_active: active, settings: { source: 'forge_1x' } },
+    items: items.map(({ answer: _answer, ...item }) => ({ ...item, response_type: INSPECTION_RESPONSE_TYPE, finding_on: ['no'], guidance: null }))
+  }
+}
+
+const INSPECTION_STATUS: Record<string, string> = {
+  IN_PROGRESS: 'in_progress',
+  INPROGRESS: 'in_progress',
+  OPEN: 'in_progress',
+  ACTIVE: 'in_progress',
+  DUE: 'in_progress',
+  DRAFT: 'draft',
+  SUBMITTED: 'submitted',
+  APPROVED: 'approved',
+  COMPLETED: 'closed',
+  COMPLETE: 'closed',
+  CLOSED: 'closed',
+  ACKNOWLEDGED: 'closed'
+}
+
+/**
+ * A 1.0 inspection: its 2.0 record, its checklist with the answers, and a finding for each "no". 1.0 completed an
+ * inspection in one step, so a completed one is closed in 2.0; its result is worked out as 2.0's submit does.
+ */
+export const mapInspection = (row: Row, timeZone: string) => {
+  const payload = unwrapPayload(row.source_payload)
+  const status = word(row.status) || word(payload.status)
+
+  if (row.archived_at || ['DELETED', 'ARCHIVED'].includes(status)) return { skip: 'deleted in 1.0' }
+  if (text(payload.parentEntityType).toUpperCase() === 'FLEET_ASSET') return { skip: "it's a fleet vehicle inspection; it is copied to its vehicle's activity with fleet" }
+  const notes: string[] = []
+  const mapped = INSPECTION_STATUS[status]
+
+  if (!mapped) notes.push(`Its status "${text(row.status)}" isn't one 2.0 has; it is copied as in progress.`)
+  const done = ['submitted', 'approved', 'closed'].includes(mapped || '') || Boolean(row.completed_at)
+  const completedRaw = row.completed_at || firestoreValue(payload.completedAt)
+  const completedAt = done ? isoOf(completedRaw || row.updated_at || row.created_at) : null
+  const dated = asDate(firestoreValue(payload.inspectionDate)) || (completedAt ? calendarDayOf(new Date(completedAt), timeZone) : null) || calendarDayOf(new Date(String(row.created_at)), timeZone)
+  const items = inspectionChecklist(payload).map(({ answer: raw, ...item }) => {
+    const answer = raw || {}
+    const value = inspectionAnswer(answer.answer)
+
+    if (text(answer.answer) && !value) notes.push(`"${item.prompt}" was answered "${text(answer.answer)}", which isn't yes, no or N/A; it is copied unanswered, with the answer in its notes.`)
+
+    return {
+      ...item,
+      value,
+      notes: clip(lines(text(answer.answer) && !value ? `Answered in 1.0: ${text(answer.answer)}` : '', answer.notes), 4000),
+      photos: Array.isArray(answer.photos) ? answer.photos : [],
+      correctiveActionId: text(answer.correctiveActionId) || null
+    }
+  })
+
+  if (!items.length) notes.push('1.0 kept no checklist for it; it is copied without questions.')
+  const failed = items.filter(item => item.value === 'no')
+  const signature = text(payload.signature)
+  const typedSignature = signature.toLowerCase().startsWith('typed:') ? cleanName(signature.slice(6)) : ''
+  const frequency = text(payload.inspectionFrequency).toLowerCase()
+
+  return {
+    year: Number(dated.slice(0, 4)),
+    status: done ? mapped && mapped !== 'in_progress' && mapped !== 'draft' ? mapped : 'closed' : mapped || 'in_progress',
+    inspection: {
+      inspection_date: dated,
+      template_name_snapshot: clip(payload.templateName, 200),
+      result: done ? (failed.length ? 'fail' : 'pass') : null,
+      started_at: isoOf(row.created_at),
+      completed_at: completedAt,
+      submitted_at: completedAt,
+      closed_at: done && (mapped || 'closed') === 'closed' ? completedAt : null,
+      inspection_frequency: ['daily', 'weekly', 'monthly', 'quarterly', 'annual'].includes(frequency) ? frequency : null,
+      notes: clip(lines(text(payload.title) && text(payload.title) !== text(row.title) ? text(payload.title) : '', payload.assetOutOfService === true ? `Took the asset out of service in 1.0${text(payload.outOfServiceReason) ? `: ${text(payload.outOfServiceReason)}` : '.'}` : ''), 4000),
+      created_at: isoOf(row.created_at),
+      updated_at: isoOf(row.updated_at || row.created_at)
+    },
+    title: cleanName(row.title || payload.title).slice(0, 300) || null,
+    items,
+    findings: failed.map(item => ({
+      itemKey: item.item_key,
+      title: item.prompt.slice(0, 300),
+      description: item.notes,
+      correctiveActionId: item.correctiveActionId
+    })),
+    people: { performer: text(payload.performerPersonnelId) || null, responsible: text(payload.responsiblePersonnelId) || null, signer: cleanName(payload.signatureName) || typedSignature || cleanName(payload.performerName) || null },
+    signature: signature && !typedSignature ? signature : null,
+    templateId: text(row.template_id || payload.templateId) || null,
+    target: { type: text(payload.targetType).toUpperCase() || null, id: text(payload.targetId) || null, qrLinkId: text(payload.qrLinkId) || null },
+    custom: {
+      ...(typedSignature || text(payload.signatureName) ? { signed_by_name: cleanName(payload.signatureName) || typedSignature } : {}),
+      ...(text(payload.responsibleName) ? { responsible_name: cleanName(payload.responsibleName) } : {}),
+      ...(text(payload.performerName) ? { performed_by_name: cleanName(payload.performerName) } : {}),
+      ...(payload.assetOutOfService === true ? { asset_out_of_service: true } : {})
+    },
+    notes
+  }
+}
+
+/**
+ * The 1.0 inspection a link keeps: everything but its photos and signature (copied as evidence) and the close-out
+ * links on its items, which carry a token that signs anyone in to close the corrective action.
+ */
+export const inspectionSnapshot = (row: Row) => {
+  const payload = unwrapPayload(row.source_payload)
+  const strip = (item: unknown) => {
+    const object = record(item)
+
+    if (!object) return item
+    const { photos, closeoutToken: _token, closeoutUrl: _url, ...rest } = object
+
+    return { ...rest, ...(Array.isArray(photos) ? { photos: `${photos.length} photo(s), copied as evidence` } : {}) }
+  }
+  const { signature, items, closeoutToken: _token, ...rest } = payload
+
+  return {
+    ...row,
+    source_payload: { ...rest, ...(signature ? { signature: text(signature).startsWith('typed:') ? signature : 'drawn, copied as evidence' } : {}), ...(Array.isArray(items) ? { items: items.map(strip) } : {}) }
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Observations and the risk register (port slice 35b)
+// ---------------------------------------------------------------------------
+
+/**
+ * 1.0's risk register has no table of its own: "Add risk" saves an observation with a title, an owner and empty
+ * details, and no observation type. Those rows become 2.0 risks; every other row is an observation.
+ */
+export const isRiskRegisterRow = (row: Row, payload: Row) =>
+  !text(payload.observationType) && !text(row.observation_type) && ('details' in payload || 'ownerName' in payload) && !text(payload.description)
+
+const OBSERVATION_TYPE_ALIASES: Record<string, string> = { SAFE: 'SAFE_BEHAVIOR', UNSAFE: 'UNSAFE_BEHAVIOR', POSITIVE: 'GOOD_CATCH' }
+const OBSERVATION_TYPES_1X = ['SAFE_BEHAVIOR', 'UNSAFE_BEHAVIOR', 'UNSAFE_CONDITION', 'HAZARD', 'NEAR_MISS', 'GOOD_CATCH', 'ENVIRONMENTAL']
+
+/** 1.0's observation type as 1.0 reads it (its aliases, spaces and dashes), or ''. */
+export const observationType1x = (raw: unknown) => {
+  const key = text(raw).toUpperCase().replace(/[\s/-]+/g, '_')
+  const mapped = OBSERVATION_TYPE_ALIASES[key] || key
+
+  return OBSERVATION_TYPES_1X.includes(mapped) ? mapped : key === 'GOOD_CATCH_POSITIVE_OBSERVATION' ? 'GOOD_CATCH' : ''
+}
+
+/** 2.0's four types: safe behavior and good catches are safe, near misses stay near misses, the rest are unsafe. */
+export const OBSERVATION_TYPE_2X: Record<string, string> = {
+  SAFE_BEHAVIOR: 'SAFE',
+  GOOD_CATCH: 'SAFE',
+  NEAR_MISS: 'NEAR_MISS',
+  UNSAFE_BEHAVIOR: 'UNSAFE',
+  UNSAFE_CONDITION: 'UNSAFE',
+  HAZARD: 'UNSAFE',
+  ENVIRONMENTAL: 'UNSAFE'
+}
+
+/** 2.0's core observation categories, by the 1.0 words that mean them. */
+const OBSERVATION_CATEGORY_WORDS: Record<string, string> = {
+  ppe: 'ppe',
+  'personal protective equipment': 'ppe',
+  housekeeping: 'housekeeping',
+  environmental: 'environmental',
+  'environmental / housekeeping': 'housekeeping',
+  'process safety': 'process_safety',
+  'unsafe act': 'unsafe_act',
+  'unsafe behavior': 'unsafe_act',
+  'unsafe condition': 'unsafe_condition',
+  'near miss': 'near_miss',
+  'positive recognition': 'positive_recognition',
+  other: 'other'
+}
+const OBSERVATION_CATEGORY_BY_TYPE: Record<string, string> = {
+  UNSAFE_BEHAVIOR: 'unsafe_act',
+  UNSAFE_CONDITION: 'unsafe_condition',
+  HAZARD: 'unsafe_condition',
+  NEAR_MISS: 'near_miss',
+  SAFE_BEHAVIOR: 'positive_recognition',
+  GOOD_CATCH: 'positive_recognition',
+  ENVIRONMENTAL: 'environmental'
+}
+
+/**
+ * 2.0's category for a 1.0 observation: the one its 1.0 category names (PPE, Housekeeping, ...), else the one its type
+ * means. `kept`: 1.0's own word when 2.0 has no category of that name (Ergonomics, LOTO, ...), kept on the record.
+ */
+export const observationCategory = (category: unknown, type1x: string) => {
+  const word = cleanName(category)
+  const named = OBSERVATION_CATEGORY_WORDS[nameKey(word)]
+
+  return { key: named || OBSERVATION_CATEGORY_BY_TYPE[type1x] || 'other', kept: word && !named ? word : null }
+}
+
+/** 1.0's risk levels are 2.0's risk bands (2.0 says moderate for medium). */
+export const observationRiskBand = (raw: unknown) => {
+  const key = text(raw).toLowerCase()
+  const level = key === 'moderate' ? 'medium' : key === 'severe' || key === 'extreme' ? 'critical' : key
+
+  return ({ low: 'low', medium: 'moderate', high: 'high', critical: 'critical' } as Record<string, string>)[level] || null
+}
+
+const OBSERVATION_STATUS_1X: Record<string, string> = { ACTIVE: 'OPEN', AT_RISK: 'OPEN', NEW: 'OPEN', INPROGRESS: 'IN_PROGRESS', COMPLETED: 'CLOSED', RESOLVED: 'CLOSED' }
+
+/** 1.0's status as 1.0 reads it: OPEN, IN_PROGRESS, CLOSED or ARCHIVED (anything else is open). */
+export const observationStatus1x = (raw: unknown) => {
+  const key = text(raw).toUpperCase().replace(/[\s-]+/g, '_')
+  const mapped = OBSERVATION_STATUS_1X[key] || key
+
+  return ['OPEN', 'IN_PROGRESS', 'CLOSED', 'ARCHIVED'].includes(mapped) ? mapped : 'OPEN'
+}
+
+const COACHED: Record<string, string> = { yes: 'Yes', no: 'No', na: 'N/A' }
+
+/** 1.0's follow-up (the supervisor's close-out) as 2.0's closure summary, and what it keeps of it. */
+export const observationFollowUp = (raw: unknown) => {
+  const followUp = record(raw) || {}
+  const line = (label: string, value: unknown) => (text(value) ? `${label}: ${text(value)}` : null)
+  const rootCause = text(followUp.rootCause)
+  const lines = [
+    line('Root cause', rootCause),
+    line('Root cause detail', followUp.rootCauseDetail),
+    line('Corrective action', followUp.correctiveAction),
+    line('Preventive action', followUp.preventiveAction),
+    line('Employee coached', COACHED[text(followUp.employeeCoached).toLowerCase()]),
+    line('Notes', followUp.notes),
+    line('Completed by', followUp.completedByName),
+    line('Completed', followUp.completedDate)
+  ].filter(Boolean)
+  const signature = text(followUp.signatureDataUrl)
+
+  return {
+    summary: lines.length ? lines.join('\n').slice(0, 8000) : null,
+    completedAt: text(followUp.completedAt) || null,
+    completedByName: cleanName(followUp.completedByName) || null,
+    completedVia: text(followUp.completedVia) || null,
+    afterPhotos: Array.isArray(followUp.afterPhotos) ? followUp.afterPhotos : [],
+    signature: signature.startsWith('data:image/') ? signature : null
+  }
+}
+
+/** The people 1.0 named on an observation, and whether each was at fault (1.0: unsafe behavior means yes). */
+export const observedPeople = (raw: unknown, type1x: string) =>
+  (Array.isArray(raw) ? raw : [])
+    .map(item => {
+      const person = record(item) || { name: item }
+      const name = cleanName(person.name || person.displayName)
+
+      if (!name && !text(person.personnelId)) return null
+      const atFault = type1x === 'SAFE_BEHAVIOR' || type1x === 'GOOD_CATCH' ? false : typeof person.atFault === 'boolean' ? person.atFault : type1x === 'UNSAFE_BEHAVIOR'
+
+      return { name: name || null, personnelId: text(person.personnelId) || null, atFault }
+    })
+    .filter((person): person is { name: string | null; personnelId: string | null; atFault: boolean } => Boolean(person))
+
+/**
+ * A 1.0 observation as 2.0's. Deleted ones (archived in 1.0) aren't copied. 1.0's ARCHIVED status (closed and put
+ * away) is closed and archived. Open is submitted, in progress is action required.
+ */
+export const mapObservation = (row: Row, timeZone: string) => {
+  const payload = unwrapPayload(row.source_payload)
+
+  if (row.archived_at) return { skip: 'deleted in 1.0' }
+  const notes: string[] = []
+  const rawType = text(payload.observationType) || text(row.observation_type)
+  const type1x = observationType1x(rawType)
+
+  if (!type1x) notes.push(rawType ? `1.0's type "${rawType}" isn't one 2.0 has; it is copied as unsafe.` : '1.0 kept no type for it; it is copied as unsafe.')
+  const status1x = observationStatus1x(payload.status || row.status)
+  const followUp = observationFollowUp(payload.followUp)
+  const category = observationCategory(payload.category, type1x)
+  const band = observationRiskBand(payload.riskLevel)
+
+  if (text(payload.riskLevel) && !band) notes.push(`1.0's risk level "${text(payload.riskLevel)}" isn't one 2.0 has; it is copied without one.`)
+  const observedRaw = text(payload.observedAt) || text(row.observed_at)
+  const observed = observedRaw && /[zZ]|[+-]\d{2}:?\d{2}$/.test(observedRaw) ? isoOf(observedRaw) : observedRaw ? toInstant(parseDateTime(observedRaw), timeZone) : null
+  const closed = status1x === 'CLOSED' || status1x === 'ARCHIVED'
+  const closedAt = closed ? isoOf(followUp.completedAt || text(payload.closedAt) || row.updated_at) : null
+  const title = cleanName(row.title) || cleanName(payload.title) || [category.kept, cleanName(payload.description).split('\n')[0]].filter(Boolean).join(': ') || 'Observation'
+  const people = observedPeople(payload.peopleObserved, type1x)
+  const photos = Array.isArray(payload.photos) ? payload.photos : []
+
+  return {
+    year: Number((observed || isoOf(row.created_at) || '').slice(0, 4)),
+    observation: {
+      status: closed ? 'closed' : status1x === 'IN_PROGRESS' ? 'action_required' : 'submitted',
+      observation_type: OBSERVATION_TYPE_2X[type1x] || 'UNSAFE',
+      category_key: category.key,
+      work_area: cleanName(payload.area) || null,
+      title: title.slice(0, 500),
+      description: text(payload.description) || title,
+      occurred_at: observed || isoOf(row.created_at),
+      submitted_at: isoOf(row.created_at),
+      reporting_mode: payload.anonymous === true ? 'anonymous' : 'named',
+      immediate_action: text(payload.immediateActions) || null,
+      initial_risk_band_key: band,
+      closure_summary: closed ? followUp.summary || 'Closed in Forge 1.0.' : followUp.summary,
+      closed_at: closedAt,
+      archived_at: status1x === 'ARCHIVED' ? isoOf(row.updated_at) : null,
+      created_at: isoOf(row.created_at),
+      updated_at: isoOf(row.updated_at || row.created_at)
+    },
+    anonymous: payload.anonymous === true,
+    reporterUserId: text(payload.createdByUserId) || null,
+    reporterPersonnelId: text(row.observer_personnel_id) || text(payload.reportedByPersonnelId) || text(payload.observerPersonnelId) || null,
+    assigneePersonnelId: text(payload.assignedToPersonnelId) || null,
+    custom: {
+      source: 'forge_1x',
+      ...(type1x ? { type_in_1x: type1x } : {}),
+      ...(category.kept ? { category_in_1x: category.kept } : {}),
+      ...(payload.anonymous === true ? {} : cleanName(payload.reportedBy) ? { reported_by_name: cleanName(payload.reportedBy) } : {}),
+      ...(cleanName(payload.assignedToName) ? { assigned_to_name: cleanName(payload.assignedToName) } : {}),
+      ...(people.length ? { people_observed: people.map(person => ({ name: person.name, at_fault: person.atFault })) } : {}),
+      ...(cleanName(payload.siteName || payload.location) ? { place_in_1x: cleanName(payload.siteName || payload.location) } : {}),
+      ...(followUp.completedByName ? { follow_up_by: followUp.completedByName } : {}),
+      ...(followUp.completedVia ? { follow_up_via: followUp.completedVia } : {})
+    },
+    people,
+    photos,
+    afterPhotos: followUp.afterPhotos,
+    signature: followUp.signature,
+    signer: followUp.completedByName,
+    notes
+  }
+}
+
+/** A 1.0 risk register row as a 2.0 risk. Open is active; closed keeps its date; a draft stays a draft. */
+export const mapRisk = (row: Row) => {
+  const payload = unwrapPayload(row.source_payload)
+
+  if (row.archived_at) return { skip: 'deleted in 1.0' }
+  const status = text(payload.status || row.status).toUpperCase()
+  const closed = ['CLOSED', 'COMPLETED', 'RESOLVED', 'ARCHIVED'].includes(status)
+  const title = cleanName(row.title) || cleanName(payload.title) || 'Risk'
+  const details = record(payload.details)
+  const described = details ? Object.entries(details).filter(([, value]) => text(value)).map(([key, value]) => `${key}: ${text(value)}`) : []
+
+  return {
+    year: Number((isoOf(row.created_at) || '').slice(0, 4)),
+    risk: {
+      title: title.slice(0, 500),
+      description: described.length ? described.join('\n') : title,
+      status: closed ? 'closed' : status === 'DRAFT' ? 'draft' : 'active',
+      source_type: 'forge_1x',
+      source_reference: 'Risk register in Forge 1.0',
+      closed_at: closed ? isoOf(row.updated_at) : null,
+      closure_summary: closed ? 'Closed in Forge 1.0.' : null,
+      created_at: isoOf(row.created_at),
+      updated_at: isoOf(row.updated_at || row.created_at)
+    },
+    ownerName: cleanName(payload.ownerName) || null
+  }
+}
+
+/** The 1.0 observation a link keeps: without its photos and signature (copied as evidence) or follow-up link hashes. */
+export const observationSnapshot = (row: Row) => {
+  const payload = unwrapPayload(row.source_payload)
+  const { photos, followUp, followUpTokens: _tokens, ...rest } = payload
+  const follow = record(followUp)
+  const count = (list: unknown) => (Array.isArray(list) && list.length ? `${list.length} photo(s), copied as evidence` : undefined)
+  const { afterPhotos, signatureDataUrl, ...followRest } = follow || {}
+
+  return {
+    ...row,
+    source_payload: {
+      ...rest,
+      ...(count(photos) ? { photos: count(photos) } : {}),
+      ...(follow ? { followUp: { ...followRest, ...(count(afterPhotos) ? { afterPhotos: count(afterPhotos) } : {}), ...(text(signatureDataUrl) ? { signatureDataUrl: 'drawn, copied as evidence' } : {}) } } : {})
+    }
+  }
+}
+
+// ---------------------------------------------------------------------------
+// JSAs (port slice 35c)
+// ---------------------------------------------------------------------------
+
+/**
+ * One of 1.0's JSA lists (steps, hazards, controls, PPE): an array of strings or `{label|text|step|name}` objects, or a
+ * newline- or semicolon-separated string, as 1.0's Field app reads them.
+ */
+export const jsaList = (raw: unknown): string[] => {
+  const items = Array.isArray(raw) ? raw : typeof raw === 'string' ? raw.split(/\r?\n|;/) : []
+
+  return items
+    .map(item => {
+      const object = record(item)
+
+      return cleanName(object ? object.label || object.text || object.step || object.name || object.title || object.description : item)
+    })
+    .filter(Boolean)
+}
+
+/** 1.0's crew sign-offs: who, when, and how they signed (a drawn signature is copied as evidence, a typed one is a name). */
+export const jsaSignOffs = (raw: unknown) =>
+  (Array.isArray(raw) ? raw : [])
+    .map(item => {
+      const sign = record(item)
+
+      if (!sign) return null
+      const signature = text(sign.signature)
+      const name = cleanName(sign.name) || (signature.startsWith('typed:') ? cleanName(signature.slice(6)) : '')
+
+      if (!name && !text(sign.personnelId)) return null
+
+      return {
+        name: name || null,
+        personnelId: text(sign.personnelId) || null,
+        at: text(firestoreValue(sign.acknowledgedAt)) ? isoOf(firestoreValue(sign.acknowledgedAt)) : null,
+        signedBy: signature.startsWith('data:image/') ? 'drawn' : signature.startsWith('typed:') ? 'typed' : 'confirmed',
+        drawing: signature.startsWith('data:image/') ? signature : null
+      }
+    })
+    .filter((sign): sign is { name: string | null; personnelId: string | null; at: string | null; signedBy: string; drawing: string | null } => Boolean(sign))
+
+/** Where a hazard 1.0 didn't tie to a step goes: one step for the reviewer to share out. */
+export const JSA_UNASSIGNED_STEP = 'Hazards and controls from Forge 1.0 (move each to its step)'
+
+/**
+ * A 1.0 JSA as a 2.0 draft for review. 1.0 kept steps, hazards, controls and PPE as four separate lists, while 2.0 puts
+ * each hazard under a step and each control under a hazard. So 1.0's steps become steps; its hazards go under one more
+ * step for the reviewer to share out; and its controls go under the first hazard, each saying 1.0 didn't say which
+ * hazard it controls. Hazards come unscored (1.0 had no ratings). Whatever 1.0's status, the copy is a draft: it goes
+ * through 2.0's review and approval before anyone works to it. Crew sign-offs are kept as a record of who signed the
+ * 1.0 JSA; they aren't 2.0 acknowledgments, which are of the approved 2.0 revision.
+ */
+export const mapJsa = (row: Row) => {
+  const payload = unwrapPayload(row.source_payload)
+
+  if (row.archived_at) return { skip: 'deleted in 1.0' }
+  const status = text(payload.status || row.status).toUpperCase() || 'ACTIVE'
+  const title = cleanName(row.title) || cleanName(payload.title) || cleanName(payload.task) || 'Job safety analysis'
+  const steps = jsaList(payload.steps)
+  const hazards = jsaList(payload.hazards)
+  const controls = jsaList(payload.controls)
+  const ppe = jsaList(payload.ppe)
+  const signOffs = jsaSignOffs(payload.acknowledgments)
+  const task = cleanName(payload.task) || null
+  const place = cleanName(payload.location || payload.locationName) || null
+  const notes: string[] = []
+
+  if (!steps.length && !hazards.length) notes.push('1.0 kept no steps or hazards for it; it is copied as a draft to fill in.')
+  if (controls.length && hazards.length > 1) notes.push(`1.0 didn't say which hazard each of its ${controls.length} control(s) is for; they are under the first hazard for the reviewer to move.`)
+  const hazardRows = hazards.length ? hazards : controls.length ? ['Hazards not listed in Forge 1.0 (1.0 listed only controls)'] : []
+
+  return {
+    year: Number((isoOf(row.created_at) || '').slice(0, 4)),
+    jsa: {
+      title: title.slice(0, 500),
+      description: cleanName(payload.description) || task,
+      task_name: task,
+      job_title: cleanName(row.job_title || payload.jobTitle) || null,
+      work_area: place,
+      status: 'draft',
+      version: 1,
+      source_type: 'custom',
+      is_template: false,
+      archived_at: status === 'ARCHIVED' ? isoOf(row.updated_at) : null,
+      created_at: isoOf(row.created_at),
+      updated_at: isoOf(row.updated_at || row.created_at)
+    },
+    steps: [...steps, ...(hazardRows.length ? [JSA_UNASSIGNED_STEP] : [])].map((stepTitle, index) => ({ step_number: index + 1, title: stepTitle.slice(0, 500), sort_order: (index + 1) * 10 })),
+    hazards: hazardRows.map((hazard, index) => ({ hazard_description: hazard, sort_order: (index + 1) * 10 })),
+    controls: controls.map((control, index) => ({
+      title: control.slice(0, 500),
+      description: hazards.length <= 1 ? null : "Forge 1.0 didn't say which hazard this controls; move it to the right one.",
+      sort_order: (index + 1) * 10
+    })),
+    ppe: ppe.map((label, index) => ({ label: label.slice(0, 200), required: true, sort_order: (index + 1) * 10 })),
+    signOffs,
+    custom: {
+      source: 'forge_1x',
+      status_in_1x: status,
+      ...(place ? { location_in_1x: place } : {}),
+      ...(cleanName(payload.departmentName || payload.department) ? { department_in_1x: cleanName(payload.departmentName || payload.department) } : {}),
+      ...(signOffs.length ? { crew_sign_offs_1x: signOffs.map(sign => ({ name: sign.name, at: sign.at, signed: sign.signedBy })) } : {})
+    },
+    notes
+  }
+}
+
+/** The 1.0 JSA a link keeps: without drawn signatures (copied as evidence). */
+export const jsaSnapshot = (row: Row) => {
+  const payload = unwrapPayload(row.source_payload)
+  const strip = (item: unknown) => {
+    const sign = record(item)
+
+    return sign && text(sign.signature).startsWith('data:image/') ? { ...sign, signature: 'drawn, copied as evidence' } : item
+  }
+
+  return {
+    ...row,
+    source_payload: {
+      ...payload,
+      ...(Array.isArray(payload.acknowledgments) ? { acknowledgments: payload.acknowledgments.map(strip) } : {}),
+      ...(record(payload.acknowledgment) ? { acknowledgment: strip(payload.acknowledgment) } : {})
+    }
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Fleet: vehicles and their history (port slice 37a)
+// ---------------------------------------------------------------------------
+//
+// 1.0 (legacy/forge-platform/apps/platform-api/src/modules/industrial/industrial-fleet.service.ts): vehicles in
+// industrial_fleet_vehicles, insurance details only in the vehicle's payload, mileage and engine-hour readings, driver
+// assignments, a completed-work maintenance log and documents kept inline (payload.dataUrl). 1.0 has no status history:
+// only the latest out-of-service or return-to-service note survives, in the payload. Archive is its only delete.
+
+const FLEET_VEHICLE_TYPES = ['passenger_vehicle', 'fleet_vehicle', 'bob_truck', 'trash_truck', 'tractor_truck', 'dump_truck', 'construction_equipment', 'trailer', 'other']
+const FLEET_STATUSES: Row = { ACTIVE: 'active', INACTIVE: 'inactive', OUT_OF_SERVICE: 'out_of_service', REMOVED: 'removed', SOLD: 'sold', DISPOSED: 'disposed' }
+const FLEET_INSURANCE = ['unknown', 'insured', 'not_insured', 'pending', 'lapsed']
+const FLEET_ASSESSMENT = ['unknown', 'assessed', 'not_assessed', 'exempt', 'pending']
+const FLEET_COMMUTE = ['unknown', 'yes', 'no', 'occasional']
+const FLEET_FILING = ['unknown', 'required', 'filed', 'not_required', 'overdue']
+const FLEET_MAINTENANCE_TYPES = ['pm', 'repair', 'recall', 'tires', 'inspection_followup', 'annual_inspection', 'other']
+const FLEET_DOCUMENT_TYPES = ['title', 'registration', 'insurance_card', 'insurance_policy', 'inspection', 'maintenance', 'other']
+export const FLEET_DOCUMENT_MAX_BYTES = 12582912
+
+const fleetKey = (value: unknown) => text(value).toLowerCase().replace(/[\s-]+/g, '_')
+const fleetDate = (value: unknown) => {
+  const raw = text(firestoreValue(value))
+
+  return /^\d{4}-\d{2}-\d{2}/.test(raw) ? raw.slice(0, 10) : null
+}
+const fleetYesNo = (value: unknown) => (value === true || /^(true|yes|y)$/i.test(text(value)) ? true : value === false || /^(false|no|n)$/i.test(text(value)) ? false : null)
+
+/** One of 2.0's values for a 1.0 option, else `fallback` with a note naming 1.0's value. */
+const fleetOption = (value: unknown, allowed: string[], fallback: string, label: string, notes: string[]) => {
+  const key = fleetKey(value)
+
+  if (!key) return fallback
+  if (allowed.includes(key)) return key
+  notes.push(`1.0's ${label} "${text(value)}" isn't one 2.0 has; it is copied as ${fallback.replace(/_/g, ' ')}.`)
+
+  return fallback
+}
+
+/** A 1.0 vehicle's 2.0 status: 1.0's status, out of service when 1.0's flag says so. Null when it was deleted (archived). */
+export const vehicleStatus = (row: Row) => {
+  const status = text(row.status).toUpperCase()
+
+  if (row.archived_at || status === 'ARCHIVED') return null
+  if (row.out_of_service === true && (!status || status === 'ACTIVE')) return 'out_of_service'
+
+  return FLEET_STATUSES[status] || 'active'
+}
+
+/**
+ * A 1.0 vehicle as a 2.0 vehicle. The number is 2.0's (the copy gives it); 1.0's asset number is the unit number.
+ * Insurance comes from the payload, where 1.0 kept it. What 2.0 has no field for (1.0's location text, a driver known
+ * only by name, the fringe social security flag) goes into the vehicle's notes under "From Forge 1.0". Mileage and
+ * engine hours aren't set here: the copy replays 1.0's readings (vehicleMeterReadings), which set them.
+ */
+export const mapVehicle = (row: Row) => {
+  const status = vehicleStatus(row)
+
+  if (!status) return { skip: 'deleted (archived) in 1.0' }
+  const payload = unwrapPayload(row.source_payload)
+  const notes: string[] = []
+  const fromForge1x: string[] = []
+  const typeKey = fleetKey(row.asset_type) || 'fleet_vehicle'
+  const vehicleType = FLEET_VEHICLE_TYPES.includes(typeKey) ? typeKey : 'other'
+  const year = Number(row.year)
+  const state = text(row.license_state).toUpperCase()
+  const month = Number(row.registration_renewal_month)
+  const insured = fleetYesNo(row.insured)
+  const insuranceStatus = text(row.insurance_status) ? fleetOption(row.insurance_status, FLEET_INSURANCE, 'unknown', 'insurance status', notes) : insured === true ? 'insured' : insured === false ? 'not_insured' : 'unknown'
+  const driverName = cleanName(row.assigned_driver_name)
+  const outOfService = status === 'out_of_service'
+  const outReason = cleanName(row.out_of_service_reason || payload.outOfServiceReason || payload.out_of_service_reason) || null
+
+  if (text(row.year) && !(Number.isInteger(year) && year >= 1900 && year <= 2100)) notes.push(`Its year "${text(row.year)}" isn't a year 2.0 accepts; it is left blank.`)
+  if (state && !/^[A-Z]{2}$/.test(state)) notes.push(`Its plate state "${text(row.license_state)}" isn't a two-letter state; it is left blank.`)
+  if (text(row.location_name)) fromForge1x.push(`Location: ${cleanName(row.location_name)}`)
+  if (driverName && !text(row.assigned_driver_personnel_id)) fromForge1x.push(`Driver: ${driverName}`)
+  if (row.not_on_vehicle_fringe_ss === true) fromForge1x.push('Not on the vehicle fringe social security list')
+  if (vehicleType === 'other' && typeKey !== 'other' && !text(row.custom_asset_type_label)) notes.push(`1.0's type "${text(row.asset_type)}" isn't one 2.0 has; it is copied as other, named "${text(row.asset_type)}".`)
+
+  return {
+    vin: text(row.vin).replace(/\s/g, '').toUpperCase() || null,
+    unit: cleanName(row.asset_number) || null,
+    driverPersonnelId: text(row.assigned_driver_personnel_id) || null,
+    vehicle: {
+      unit_number: cleanName(row.asset_number) || null,
+      vehicle_type: vehicleType,
+      custom_type_label: vehicleType === 'other' ? cleanName(row.custom_asset_type_label) || (typeKey !== 'other' ? text(row.asset_type) : null) : null,
+      year: Number.isInteger(year) && year >= 1900 && year <= 2100 ? year : null,
+      make: cleanName(row.make) || null,
+      model: cleanName(row.model) || null,
+      trim: cleanName(row.trim) || null,
+      color: cleanName(row.color) || null,
+      vin: text(row.vin).replace(/\s/g, '').toUpperCase() || null,
+      serial_number: cleanName(row.serial_number) || null,
+      license_plate: cleanName(row.license_plate) || null,
+      license_state: /^[A-Z]{2}$/.test(state) ? state : null,
+      registration_renewal_date: fleetDate(row.renewal_date),
+      registration_renewal_month: Number.isInteger(month) && month >= 1 && month <= 12 ? month : null,
+      dot_regulated: row.dot_regulated === true,
+      status,
+      out_of_service_reason: outOfService ? outReason || 'Out of service in Forge 1.0' : null,
+      insurance_status: insuranceStatus,
+      insurance_company: cleanName(payload.insuranceCompany) || null,
+      insurance_policy_number: cleanName(payload.insurancePolicyNumber) || null,
+      insurance_phone: cleanName(payload.insurancePhone) || null,
+      insurance_agent_name: cleanName(payload.insuranceAgentName) || null,
+      insurance_agent_phone: cleanName(payload.insuranceAgentPhone) || null,
+      insurance_agent_email: cleanName(payload.insuranceAgentEmail) || null,
+      insurance_effective_on: fleetDate(payload.insuranceEffectiveDate),
+      insurance_expires_on: fleetDate(payload.insuranceExpirationDate),
+      county_assessment_status: fleetOption(row.county_assessment_status, FLEET_ASSESSMENT, 'unknown', 'county assessment status', notes),
+      county_assessment_notes: [text(row.county_assessed) ? `Assessed: ${text(row.county_assessed)}` : '', text(row.county_assessment_notes)].filter(Boolean).join('\n') || null,
+      commute_use_status: fleetOption(row.commute_use_status, FLEET_COMMUTE, 'unknown', 'commute use', notes),
+      commute_use_notes: text(row.commute_use_notes) || null,
+      vehicle_fringe: row.vehicle_fringe === true,
+      form_2290_status: fleetOption(row.form_2290_status, FLEET_FILING, 'unknown', 'Form 2290 status', notes),
+      form_2290_notes: text(row.form_2290_notes) || null,
+      irp_status: fleetOption(row.irp_status, FLEET_FILING, 'unknown', 'IRP status', notes),
+      irp_notes: text(row.irp_notes) || null,
+      disposition_date: fleetDate(row.disposition_date),
+      disposition_notes: text(row.disposition_notes) || null,
+      notes: [text(row.notes), fromForge1x.length ? `From Forge 1.0:\n${fromForge1x.join('\n')}` : ''].filter(Boolean).join('\n\n') || null,
+      source_system: 'forge_1x',
+      source_id: String(row.id),
+      created_at: isoOf(row.created_at)
+    },
+    // 1.0's last out-of-service or return-to-service, the only status history it kept.
+    statusEvents: [
+      ...(outOfService
+        ? [{ from_status: null, to_status: 'out_of_service', reason: outReason, actor_name: cleanName(payload.outOfServiceByName) || null, changed_at: isoOf(text(payload.outOfServiceAt) || null) || isoOf(row.updated_at) }]
+        : []),
+      ...(!outOfService && text(payload.returnedToServiceAt)
+        ? [{ from_status: 'out_of_service', to_status: 'active', reason: cleanName(payload.returnedToServiceNotes) || null, actor_name: cleanName(payload.returnedToServiceByName) || null, changed_at: isoOf(payload.returnedToServiceAt) }]
+        : [])
+    ],
+    mileage: row.mileage == null || text(row.mileage) === '' ? null : { value: Math.trunc(Number(row.mileage)), at: isoOf(row.mileage_updated_at) || isoOf(row.updated_at) || isoOf(row.created_at) },
+    engineHours: row.engine_hours == null || text(row.engine_hours) === '' ? null : { value: Number(row.engine_hours), at: isoOf(row.engine_hours_updated_at) || isoOf(row.updated_at) || isoOf(row.created_at) },
+    notes
+  }
+}
+
+/**
+ * 1.0's readings of one meter, oldest first, for 2.0's meter log: a reading lower than the one before is a correction
+ * (2.0 refuses a lower reading otherwise), and the vehicle's own figure in 1.0 ends the list when it isn't the last
+ * reading (1.0 changed it without a reading when it was typed on the vehicle or imported).
+ */
+export const vehicleMeterReadings = (history: Row[], current: { value: number; at: string | null } | null, column: 'mileage' | 'engine_hours') => {
+  const readings = history
+    .map(row => ({ sourceId: text(row.id) || null, value: Number(row[column]), at: isoOf(row.recorded_at), notes: text(row.notes) || null }))
+    .filter(reading => Number.isFinite(reading.value) && reading.value >= 0 && reading.at)
+    .sort((a, b) => String(a.at).localeCompare(String(b.at)))
+  const out: { sourceId: string | null; value: number; at: string; is_correction: boolean; notes: string | null }[] = []
+  let last: number | null = null
+
+  for (const reading of readings) {
+    out.push({ sourceId: reading.sourceId, value: reading.value, at: reading.at as string, is_correction: last != null && reading.value < last, notes: reading.notes })
+    last = reading.value
+  }
+  if (current && Number.isFinite(current.value) && current.value >= 0 && current.value !== last) {
+    const currentAt = isoOf(current.at)
+    const at = currentAt && (!out.length || currentAt >= out[out.length - 1].at) ? currentAt : out.length ? out[out.length - 1].at : currentAt
+
+    out.push({ sourceId: null, value: current.value, at: at as string, is_correction: last != null && current.value < last, notes: "The vehicle's figure in Forge 1.0" })
+  }
+
+  return out
+}
+
+/** 1.0's driver assignment log, oldest first. */
+export const vehicleAssignments = (rows: Row[]) =>
+  rows
+    .map(row => ({
+      sourceId: text(row.id) || null,
+      action: text(row.action).toUpperCase() === 'UNASSIGN' ? 'unassign' : 'assign',
+      personnelId: text(row.personnel_id) || null,
+      name: cleanName(row.driver_name) || null,
+      at: isoOf(row.effective_at || row.created_at),
+      notes: text(row.notes) || null
+    }))
+    .filter(row => row.at)
+    .sort((a, b) => String(a.at).localeCompare(String(b.at)))
+
+/** A 1.0 maintenance entry as a 2.0 one (1.0's web form logged completed work). */
+export const mapFleetMaintenance = (row: Row, timeZone: string) => {
+  if (row.archived_at) return { skip: 'deleted in 1.0' }
+  const notes: string[] = []
+  const status = /^CANCEL/i.test(text(row.status)) ? 'canceled' : /^COMPLETE/i.test(text(row.status)) || (!text(row.status) && row.completed_at) ? 'completed' : 'open'
+  const completedOn = status === 'completed' ? localDate(row.completed_at || row.updated_at || row.created_at, timeZone) : null
+  const cost = row.cost_cents == null || row.cost_cents === '' ? NaN : Number(row.cost_cents)
+
+  return {
+    year: Number(String(completedOn || localDate(row.created_at, timeZone) || '').slice(0, 4)),
+    maintenance: {
+      title: (cleanName(row.title) || 'Maintenance').slice(0, 200),
+      maintenance_type: fleetOption(row.maintenance_type || 'REPAIR', FLEET_MAINTENANCE_TYPES, 'other', 'maintenance type', notes),
+      status,
+      due_on: fleetDate(row.due_date),
+      completed_on: completedOn,
+      cost_cents: Number.isInteger(cost) && cost >= 0 ? cost : null,
+      notes: text(row.notes) || null,
+      source_system: 'forge_1x',
+      source_id: String(row.id),
+      created_at: isoOf(row.created_at)
+    },
+    notes
+  }
+}
+
+/** What a file's bytes are, as 2.0's own vehicle document upload checks: a PDF or a JPG, PNG or WebP photo. */
+export const sniffFleetDocument = (bytes: Uint8Array) => {
+  const head = String.fromCharCode(...bytes.slice(0, 12))
+
+  if (head.startsWith('%PDF')) return 'application/pdf'
+  if (bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff) return 'image/jpeg'
+  if (bytes[0] === 0x89 && head.slice(1, 4) === 'PNG') return 'image/png'
+  if (head.startsWith('RIFF') && head.slice(8, 12) === 'WEBP') return 'image/webp'
+
+  return null
+}
+
+/**
+ * A 1.0 vehicle document as a 2.0 one, with its file from the payload's data URL, or why it can't be copied: 1.0 had no
+ * file for it (only a storage key nothing stored), or the file isn't one 2.0 keeps.
+ */
+export const mapFleetDocument = (row: Row) => {
+  if (row.archived_at) return { skip: 'deleted in 1.0' }
+  const payload = unwrapPayload(row.source_payload)
+  const notes: string[] = []
+  const documentType = fleetOption(row.document_type || payload.documentType || 'OTHER', FLEET_DOCUMENT_TYPES, 'other', 'document type', notes)
+  const fileName = (text(payload.fileName).replace(/[^a-zA-Z0-9._ -]/g, '_').slice(0, 200) || cleanName(row.title).replace(/[^a-zA-Z0-9._ -]/g, '_').slice(0, 200) || 'document')
+  const match = /^data:[^,]*;base64,(.*)$/is.exec(text(payload.dataUrl))
+  let file: { contentType: string; bytes: Uint8Array } | null = null
+  let why: string | null = null
+
+  if (!match) why = text(row.storage_key) && !text(row.storage_key).startsWith('inline:') ? `1.0 kept only a reference to it ("${text(row.storage_key)}"), not the file` : '1.0 kept no file for it'
+  else {
+    const bytes = new Uint8Array(Buffer.from(match[1].replace(/\s+/g, ''), 'base64'))
+    const contentType = bytes.length ? sniffFleetDocument(bytes) : null
+
+    if (!bytes.length) why = 'its file is empty'
+    else if (bytes.length > FLEET_DOCUMENT_MAX_BYTES) why = `its file is ${bytes.length} bytes, over 2.0's 12 MB`
+    else if (!contentType) why = "its file isn't a PDF or a JPG, PNG or WebP photo"
+    else file = { contentType, bytes }
+  }
+
+  return {
+    document: { document_type: documentType, title: (cleanName(row.title) || null)?.slice(0, 200) || null, file_name: fileName, uploaded_at: isoOf(row.created_at) },
+    file,
+    why,
+    notes
+  }
+}
+
+/** A 1.0 vehicle inspection (an inspection on a fleet asset: a title and notes) as an entry in the vehicle's activity. */
+export const fleetInspectionActivity = (row: Row) => {
+  const payload = unwrapPayload(row.source_payload)
+
+  if (text(payload.parentEntityType).toUpperCase() !== 'FLEET_ASSET') return null
+  const defect = cleanName(payload.defect)
+  const lines = [
+    `Inspection in Forge 1.0: ${cleanName(row.title || payload.title) || 'Vehicle inspection'}${text(row.status) ? ` (${text(row.status).toLowerCase().replace(/_/g, ' ')})` : ''}`,
+    text(payload.notes),
+    defect ? `Defect reported: ${defect}` : ''
+  ].filter(Boolean)
+
+  return { vehicleId: text(payload.parentEntityId || payload.vehicleId) || null, message: lines.join('\n'), at: isoOf(row.created_at), deleted: Boolean(row.archived_at) }
+}
+
+/** The 1.0 vehicle a link keeps: without the DVIR sticker's token (a credential) or its hash. */
+export const vehicleSnapshot = (row: Row) => {
+  const { dvirPublicToken, ...payload } = unwrapPayload(row.source_payload)
+  const { dvir_public_token_hash, ...rest } = row
+
+  void dvirPublicToken
+  void dvir_public_token_hash
+
+  return { ...rest, source_payload: payload }
+}
+
+/** The 1.0 document a link keeps: without its file (copied to 2.0's storage). */
+export const fleetDocumentSnapshot = (row: Row) => {
+  const { dataUrl, ...payload } = unwrapPayload(row.source_payload)
+
+  return { ...row, source_payload: { ...payload, ...(dataUrl ? { dataUrl: 'copied to 2.0 storage' } : {}) } }
+}
+
+// ---------------------------------------------------------------------------
+// Fleet: company drivers and DVIRs (port slice 37b)
+// ---------------------------------------------------------------------------
+
+const DRIVER_STATUSES = ['on_insurance', 'pending_mvr', 'suspended', 'removed']
+export const DOT_FILE_TYPES = ['application/pdf', 'image/jpeg', 'image/png', 'image/webp', 'image/heic', 'image/heif']
+export const DOT_FILE_MAX_BYTES = 12582912
+const safeIso = (value: unknown) => {
+  const raw = text(firestoreValue(value))
+  const date = raw ? new Date(raw) : null
+
+  return date && !Number.isNaN(date.getTime()) ? date.toISOString() : null
+}
+
+/** The last part of a web address's path, decoded when it can be. */
+const lastPathPart = (ref: string) => {
+  const part = ref.split(/[?#]/)[0].split('/').pop() || ''
+
+  try {
+    return decodeURIComponent(part)
+  } catch {
+    return part
+  }
+}
+
+export type DriverFile = { slot: 'mvr_report' | 'mvr_consent' | 'license'; label: string; documentId: string | null; dataUrl: string | null; url: string | null; fileName: string; contentType: string; uploadedAt: string | null }
+
+/** The files 1.0 kept on a company driver: MVR reports, MVR consents, and the license's two sides. */
+export const companyDriverFiles = (payload: Row): DriverFile[] => {
+  const files: DriverFile[] = []
+  const add = (slot: DriverFile['slot'], label: string, value: unknown) => {
+    if (!value) return
+    const entry: Row = typeof value === 'string' ? { url: value } : (value as Row)
+    const ref = text(entry.documentId) || text(entry.url) || text(entry.dataUrl) || text(entry.downloadURL) || text(entry.downloadUrl) || text(entry.src) || text(entry.href)
+
+    if (!ref) return
+    files.push({
+      slot,
+      label,
+      documentId: UUID_PATTERN.test(ref) ? ref : null,
+      dataUrl: ref.startsWith('data:') ? ref : null,
+      url: !UUID_PATTERN.test(ref) && !ref.startsWith('data:') ? ref : null,
+      fileName:
+        text(entry.fileName || entry.name || entry.originalFilename) ||
+        (!ref.startsWith('data:') ? lastPathPart(ref) : '') ||
+        label.toLowerCase().replace(/[^a-z0-9]+/g, '-'),
+      contentType: text(entry.contentType || entry.mimeType).toLowerCase().replace('image/jpg', 'image/jpeg'),
+      uploadedAt: safeIso(entry.uploadedAt)
+    })
+  }
+
+  for (const entry of Array.isArray(payload.mvrUploads) ? payload.mvrUploads : []) add('mvr_report', 'MVR report', entry)
+  for (const entry of Array.isArray(payload.mvrReleaseUploads) ? payload.mvrReleaseUploads : []) add('mvr_consent', 'MVR consent', entry)
+  add('license', 'License front', payload.licenseFrontUpload || payload.licenseFrontUrl)
+  add('license', 'License back', payload.licenseBackUpload || payload.licenseBackUrl)
+
+  return files
+}
+
+/**
+ * A 1.0 company driver (the insurance MVR roster) as a 2.0 roster entry. 1.0's roster shows the payload's status, dates
+ * and notes over the columns, and the columns' name, employee number and license; this reads them the same way. A
+ * driver 1.0 removed (archived) stays removed. Notes never repeat the license number or date of birth.
+ */
+export const mapCompanyDriver = (row: Row) => {
+  const payload = unwrapPayload(row.source_payload)
+  const notes: string[] = []
+  const name = cleanName(row.personnel_name || payload.personnelName || payload.driverName || payload.name)
+
+  if (!name) return { skip: 'it has no driver name' }
+  const date = (key: string, column?: string) => fleetDate(payload[key]) || (column ? fleetDate(row[column]) : null)
+  const insuranceEffective = date('insuranceEffectiveDate', 'insurance_effective_date')
+  const insuranceRemoved = date('insuranceRemovedDate', 'insurance_removed_date')
+  const rawStatus = text(payload.status || row.status)
+  const key = fleetKey(rawStatus)
+  let status = DRIVER_STATUSES.includes(key) ? key : insuranceEffective && !insuranceRemoved ? 'on_insurance' : 'pending_mvr'
+
+  if (row.archived_at) status = 'removed'
+  else if (!DRIVER_STATUSES.includes(key)) notes.push(`1.0's status "${rawStatus || 'none'}" isn't one 2.0 has; it is copied as ${status.replace(/_/g, ' ')}.`)
+  const rawState = text(row.license_state || payload.licenseState).toUpperCase()
+  const state = /^[A-Z]{2}$/.test(rawState) ? rawState : null
+
+  if (rawState && !state) notes.push(`1.0's license state "${rawState}" isn't a two-letter state; it is left off.`)
+  const sampleYear = Number(payload.sampleYear)
+  const audits = (Array.isArray(payload.mvrAuditHistory) ? payload.mvrAuditHistory : []).flatMap((entry: Row) => {
+    const on = fleetDate(entry?.auditedAt)
+
+    if (!on) return []
+    const by = cleanName(entry.auditedByName)
+
+    return [{ occurred_on: on, note: [`MVR sample${entry.year ? ` ${text(entry.year)}` : ''} completed in Forge 1.0${by ? ` by ${by}` : ''}.`, text(entry.notes)].filter(Boolean).join(' ') }]
+  })
+
+  return {
+    personnelId: text(row.personnel_id) || null,
+    driver: {
+      driver_name: name.slice(0, 200),
+      employee_number: text(row.employee_number || payload.employeeNumber) || null,
+      license_number: text(row.license_number || payload.licenseNumber) || null,
+      license_state: state,
+      license_expires_on: date('licenseExpiryDate') || date('licenseExpiry') || date('license_expiry_date', 'license_expiry_date'),
+      date_of_birth: date('dateOfBirth', 'date_of_birth'),
+      status,
+      mvr_consent_on: date('mvrReleaseDate'),
+      initial_mvr_on: date('initialMvrDate', 'initial_mvr_date'),
+      last_mvr_on: date('lastMvrDate', 'last_mvr_date'),
+      next_mvr_due_on: date('nextMvrDueDate', 'next_mvr_due_date'),
+      insurance_effective_on: insuranceEffective,
+      insurance_removed_on: insuranceRemoved,
+      sample_year: Number.isInteger(sampleYear) && sampleYear > 1990 ? sampleYear : null,
+      sample_selected_at: safeIso(payload.sampleSelectedAt),
+      sample_completed_at: safeIso(payload.sampleCompletedAt),
+      notes: text(payload.notes || row.notes) || null,
+      created_at: isoOf(row.created_at)
+    },
+    events: audits,
+    files: companyDriverFiles(payload),
+    notes
+  }
+}
+
+/** The 1.0 company driver a link keeps: no license number, date of birth, license images, MVR files or medical details. */
+export const companyDriverSnapshot = (row: Row) => {
+  const payload = unwrapPayload(row.source_payload)
+  const kept = Object.fromEntries(
+    Object.entries(payload).filter(([key]) => !/license(number|front|back)|dateofbirth|^dob$|mvr(release)?uploads|medical|ssn|social/i.test(key))
+  )
+  const { license_number, date_of_birth, ...rest } = row
+
+  void license_number
+  void date_of_birth
+
+  return { ...rest, source_payload: kept }
+}
+
+const DVIR_ITEM_BY_ID = new Map(DVIR_ITEMS.map(entry => [entry.id, entry]))
+
+/** A 1.0 DOT record that is a DVIR (1.0's own test: its collection, or the record type it saves). */
+export const isDvirRecord = (row: Row) => text(row.source_collection) === 'dvirs' || text(unwrapPayload(row.source_payload).recordType).toUpperCase() === 'DVIR'
+
+/** A DVIR seeded by 1.0's import from an inspection: the inspection itself is what's copied. */
+export const isDvirFromInspection = (row: Row) => text(row.source_collection) === 'dotDvirsFromInspections'
+
+const dvirSignature = (image: unknown, at: unknown, name: string) => {
+  const value = text(image)
+
+  return /^data:image\/(png|jpeg);base64,[A-Za-z0-9+/=]+$/.test(value)
+    ? { image: value, signedAt: safeIso(at), signedByName: name, signedByUserId: null, signedByPersonnelId: null, method: 'drawn' }
+    : null
+}
+
+/**
+ * A 1.0 DVIR as a 2.0 one: the same 54-item checklist (answers lowercased), each "no" a defect, the driver's, mechanic's
+ * and next driver's signatures as 1.0 drew them, and its follow-up status from what was signed. An older 1.0 DVIR with
+ * only defect lists gets its items from them, as 1.0 shows it. The vehicle is 1.0's id, or its truck number.
+ */
+export const mapDvir = (row: Row) => {
+  const payload = unwrapPayload(row.source_payload)
+  const notes: string[] = []
+  const tripRaw = text(payload.tripType).toUpperCase()
+  const tripType = tripRaw === 'POST_TRIP' || (!tripRaw && /post/i.test(text(row.title))) ? 'post_trip' : 'pre_trip'
+
+  if (tripRaw && tripRaw !== 'PRE_TRIP' && tripRaw !== 'POST_TRIP') notes.push(`1.0's trip type "${tripRaw}" isn't pre- or post-trip; it is copied as pre-trip.`)
+  const inspectionDate = fleetDate(payload.inspectionDate) || fleetDate(row.record_date) || fleetDate(isoOf(row.created_at))
+  const given = new Map<string, Row>()
+
+  for (const entry of Array.isArray(payload.items) ? payload.items : []) {
+    if (entry && DVIR_ITEM_BY_ID.has(text(entry.id))) given.set(text(entry.id), entry)
+  }
+  const remarks = text(payload.remarks) || null
+
+  if (!given.size) {
+    for (const id of [...(Array.isArray(payload.truckDefects) ? payload.truckDefects : []), ...(Array.isArray(payload.trailerDefects) ? payload.trailerDefects : [])]) {
+      if (DVIR_ITEM_BY_ID.has(text(id))) given.set(text(id), { id: text(id), answer: 'NO', notes: remarks || 'Defect reported in Forge 1.0' })
+    }
+  }
+  const items = DVIR_ITEMS.flatMap(entry => {
+    const answer = text(given.get(entry.id)?.answer).toLowerCase()
+
+    return answer === 'yes' || answer === 'no' || answer === 'na' ? [{ id: entry.id, answer, notes: text(given.get(entry.id)?.notes).slice(0, 1000) || null }] : []
+  })
+  const defects = items.filter(entry => entry.answer === 'no').map(entry => {
+    const item = DVIR_ITEM_BY_ID.get(entry.id)!
+
+    return { item_id: entry.id, item_label: item.label, section: item.section, notes: entry.notes || 'Defect reported in Forge 1.0' }
+  })
+
+  if (items.length < DVIR_ITEMS.length) notes.push(`${DVIR_ITEMS.length - items.length} of the ${DVIR_ITEMS.length} checklist items weren't answered in 1.0.`)
+  const driverName = (cleanName(payload.driverName || payload.workerName) || 'Driver not named in Forge 1.0').slice(0, 200)
+  const driverSignature = dvirSignature(payload.driverSignatureDataUrl, payload.driverSignedAt || row.created_at, driverName)
+
+  if (!driverSignature) notes.push("1.0 kept no driver's signature for it.")
+  const mechanicName = cleanName(payload.mechanicName) || null
+  const mechanicSignature = dvirSignature(payload.mechanicSignatureDataUrl, payload.mechanicSignedAt, mechanicName || 'Mechanic')
+  const mechanicAction = !mechanicSignature ? null : payload.defectsCorrected === true ? 'corrected' : payload.defectsNeedNotBeCorrected === true ? 'not_needed' : null
+  const reviewSignature = mechanicSignature ? dvirSignature(payload.driverReviewSignatureDataUrl, payload.driverReviewSignedAt, driverName) : null
+  const status = !defects.length ? 'closed' : !mechanicSignature ? 'open' : reviewSignature ? 'closed' : 'needs_review'
+
+  return {
+    vehicleId: text(payload.vehicleId) || null,
+    truckNumber: text(payload.truckNumber || payload.locationText) || null,
+    year: Number((inspectionDate || '').slice(0, 4)) || new Date().getUTCFullYear(),
+    dvir: {
+      trip_type: tripType,
+      inspection_date: inspectionDate,
+      trailer_numbers: text(payload.trailerNumbers) || null,
+      items,
+      remarks,
+      condition_satisfactory: !defects.length && payload.conditionSatisfactory !== false,
+      status,
+      driver_name: driverName,
+      driver_signature: driverSignature || { image: null, signedAt: safeIso(payload.driverSignedAt || row.created_at), signedByName: driverName, signedByUserId: null, signedByPersonnelId: null, method: 'none' },
+      mechanic_action: mechanicAction,
+      mechanic_name: mechanicSignature ? mechanicName : null,
+      mechanic_signature: mechanicSignature,
+      mechanic_signed_at: mechanicSignature ? mechanicSignature.signedAt : null,
+      review_signature: reviewSignature,
+      reviewed_at: reviewSignature ? reviewSignature.signedAt : null,
+      submitted_via: 'import',
+      source_system: 'forge_1x',
+      source_id: text(row.id),
+      archived_at: isoOf(row.archived_at),
+      created_at: isoOf(row.created_at)
+    },
+    defects: defects.map(defect => ({
+      ...defect,
+      status: mechanicAction === 'corrected' ? 'corrected' : mechanicAction === 'not_needed' ? 'not_needed' : 'open',
+      resolved_at: mechanicAction ? mechanicSignature!.signedAt : null
+    })),
+    notes
+  }
+}
+
+/** The 1.0 DVIR a link keeps: without its drawn signatures (they are on the 2.0 DVIR). */
+export const dvirSnapshot = (row: Row) => {
+  const payload = unwrapPayload(row.source_payload)
+  const kept = Object.fromEntries(Object.entries(payload).filter(([key]) => !/SignatureDataUrl$/.test(key)))
+
+  return { ...row, source_payload: kept }
+}
+

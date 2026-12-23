@@ -75,7 +75,7 @@ const FormSubmissionPrintPage = async ({ params }: { params: Promise<{ id: strin
 
   const submittedBy =
     (submission.submitted_by && names[submission.submitted_by]) ||
-    (submission.source_system === 'forge_1x' ? 'Imported from Forge 1.0' : submission.source_system === 'employee_kiosk' ? `${subjectName || 'Employee'} at the employee kiosk` : '')
+    (submission.source_system === 'forge_1x' ? 'Imported from Forge 1.0' : submission.source_system === 'employee_kiosk' ? `${subjectName || 'Employee'} at the employee kiosk` : submission.source_system === 'qr_employee' ? `${subjectName || 'Employee'} from the form's QR code` : '')
 
   return (
     <FormPrintSheet

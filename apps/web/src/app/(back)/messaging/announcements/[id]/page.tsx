@@ -9,6 +9,7 @@ import { AnnouncementControls, AnnouncementSeen } from '@/components/messaging/A
 import { count, formatWhen } from '@/components/messaging/format'
 import MsgTabs from '@/components/messaging/MsgTabs'
 import { LinkedText } from '@/components/messaging/ThreadMessages'
+import { appPath } from '@/lib/appPath'
 import { msgPage } from '@/lib/forgeMessagingAccess'
 import type { Announcement } from '@/lib/forgeMessagingAnnounce'
 import { announcementRecipients, isSenderOf, loadAnnouncement, myRecipient } from '@/lib/forgeMessagingAnnounce'
@@ -89,7 +90,7 @@ const SenderDetails = async ({ row, timeZone, page }: { row: Announcement; timeZ
           <CardHeader className='flex flex-row flex-wrap items-center justify-between gap-3'>
             <CardTitle className='text-lg'>Recipients</CardTitle>
             <Button asChild size='sm' variant='outline'>
-              <a href={`/messaging/announcements/${row.id}/export`} data-announcement-export>
+              <a href={appPath(`/messaging/announcements/${row.id}/export`)} data-announcement-export>
                 Export CSV
               </a>
             </Button>

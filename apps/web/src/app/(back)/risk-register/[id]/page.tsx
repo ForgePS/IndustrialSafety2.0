@@ -5,6 +5,7 @@ import { Badge } from '@repo/ui/components/ui/badge'
 import { Button } from '@repo/ui/components/ui/button'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@repo/ui/components/ui/card'
 import { createServiceRoleClient } from '@repo/supabase/server'
+
 import RiskControls from '../RiskControls'
 import RiskCrossModuleActions from '../RiskCrossModuleActions'
 import RiskRecordForm from '../RiskRecordForm'
@@ -16,6 +17,7 @@ import {
 import type { RiskFormValues } from '../actions'
 import RecordActivityTimeline from '@/components/workflow/RecordActivityTimeline'
 import RecordCommentsPanel from '@/components/workflow/RecordCommentsPanel'
+import FromForge1xCard from '@/components/workflow/FromForge1xCard'
 import RecordEvidencePanel from '@/components/workflow/RecordEvidencePanel'
 import RecordLinksPanel from '@/components/workflow/RecordLinksPanel'
 import WorkflowActionMenu from '@/components/workflow/WorkflowActionMenu'
@@ -47,9 +49,12 @@ export const metadata: Metadata = { title: 'Risk' }
 const toDatetimeLocal = (value: string | null | undefined) => {
   if (!value) return ''
   const date = new Date(value)
+
   if (Number.isNaN(date.getTime())) return ''
   const pad = (n: number) => String(n).padStart(2, '0')
-  return (
+
+  
+return (
     date.getFullYear() +
     '-' +
     pad(date.getMonth() + 1) +
@@ -101,6 +106,10 @@ const RiskDetailPage = async ({
   if (!detail || !form) notFound()
 
   const record = detail.risk
+
+  // What Forge 1.0 recorded that 2.0 has no field for, on a record the 1.0 copy brought across (port slice 35b).
+  const legacy1x = (record.custom_data || {}) as Record<string, any>
+
   const permissions = new Map(
     context.access.effective
       .filter(item => item.allowed)
@@ -114,6 +123,7 @@ const RiskDetailPage = async ({
   const acceptPermission = permissions.get('risk_register.accept')
   const reviewPermission = permissions.get('risk_register.review')
   const canCreateCapa = Boolean(permissions.get('corrective_actions.create'))
+
   // Closed risks are record-locked until the Reopen workflow transition (server enforces too).
   const isLocked = record.status === 'closed'
 
@@ -199,10 +209,12 @@ const RiskDetailPage = async ({
     ])
 
   const scope = (assignPermission || editPermission || context.permission).scope
+
   const locations =
     scope === 'organization'
       ? allLocations || []
       : (allLocations || []).filter((item: any) => assignments.locationIds.includes(item.id))
+
   const divisions =
     scope === 'organization'
       ? allDivisions || []
@@ -211,6 +223,7 @@ const RiskDetailPage = async ({
   const statusLabels = Object.fromEntries(
     statusLookup.options.map(option => [option.key, option.label])
   )
+
   const categoryLabels = Object.fromEntries(
     categoryLookup.options.map(option => [option.key, option.label])
   )
@@ -250,6 +263,7 @@ const RiskDetailPage = async ({
     resourceType,
     resourceId: record.id
   })
+
   if (!workflowInstance) {
     workflowInstance = await ensureWorkflowInstance({
       organizationId,
@@ -314,9 +328,11 @@ const RiskDetailPage = async ({
   const canManageLinks = context.access.effective.some(
     item => item.permissionKey === 'records.links.manage' && item.allowed
   )
+
   const canComment = context.access.effective.some(
     item => item.permissionKey === 'records.comments.create' && item.allowed
   )
+
   const canUploadEvidence = context.access.effective.some(
     item => item.permissionKey === 'records.evidence.upload' && item.allowed
   )
@@ -529,6 +545,12 @@ const RiskDetailPage = async ({
           outbound={recordLinks.outbound}
           inbound={recordLinks.inbound}
           canManage={canManageLinks}
+        />
+
+        <FromForge1xCard
+          testId='risk-forge-1x'
+          customData={record.custom_data}
+          fields={[['Owner in Forge 1.0', record.owner_personnel_id ? null : legacy1x.owner_name]]}
         />
 
         <RecordEvidencePanel

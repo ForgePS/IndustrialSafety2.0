@@ -23,6 +23,8 @@ import PersonnelCraneCard from '@/components/cranes/PersonnelCraneCard'
 import PersonnelSupplyCard from '@/components/supplies/PersonnelSupplyCard'
 import PersonnelDisciplineCard from '@/components/personnel/PersonnelDisciplineCard'
 import PersonnelFormsCard from '@/components/forms/PersonnelFormsCard'
+import RecordLabelButton, { pageLink } from '@/components/printing/RecordLabelButton'
+import { PERSONNEL_DEFAULTS, personnelLabel } from '@/lib/forgeModuleLabels'
 
 export const metadata: Metadata = { title: 'Personnel Profile' }
 
@@ -118,7 +120,9 @@ const PersonnelDetailPage = async ({ params }: { params: Promise<{ id: string }>
     employment_type: record.employment_type || '',
     job_title: record.job_title || '',
     email: record.email || '',
+    secondary_email: record.secondary_email || '',
     phone: record.phone || '',
+    work_phone: record.work_phone || '',
     hire_date: record.hire_date || '',
     termination_date: record.termination_date || '',
     location_id: record.location_id || '',
@@ -246,6 +250,18 @@ const PersonnelDetailPage = async ({ params }: { params: Promise<{ id: string }>
               </Link>
             </Button>
           ) : null}
+          <RecordLabelButton
+            module='personnel'
+            recordType='personnel'
+            items={[
+              personnelLabel(record, {
+                department: structure.departments.find(item => item.id === record.department_id)?.label,
+                location: (locations || []).find((item: any) => item.id === record.location_id)?.name,
+                url: pageLink('/personnel/' + record.id)
+              })
+            ]}
+            defaultIncluded={PERSONNEL_DEFAULTS}
+          />
           {canRestore ? <RestorePersonnelButton personnelId={record.id} /> : null}
           {canUseAi ? (
             <ForgeAiContextButton
@@ -325,7 +341,9 @@ const PersonnelDetailPage = async ({ params }: { params: Promise<{ id: string }>
             <ol className='flex flex-col gap-3'>
               {events.map(event => {
                 const showValues = !['hired', 'archived', 'restored'].includes(event.event_type)
-                return (
+
+
+return (
                   <li key={event.id} className='border-b pb-3 last:border-b-0'>
                     <div className='text-textPrimary font-semibold'>{eventLabel[event.event_type] || event.event_type}</div>
                     <div className='text-textSecondary text-sm'>

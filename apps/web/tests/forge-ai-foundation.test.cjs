@@ -109,6 +109,49 @@ test('retries 429 and 5xx, then succeeds', async () => {
   assert.equal(calls.length, 3)
 })
 
+test('an exhausted provider quota is not retried and is not reported as a busy provider', async () => {
+  for (const error of [
+    { message: 'You exceeded your current quota', type: 'insufficient_quota', code: 'insufficient_quota' },
+    { message: 'You exceeded your current quota', type: 'insufficient_quota', code: null },
+    { message: 'Your account is not active', type: 'billing_not_active', code: 'billing_not_active' }
+  ]) {
+    const { fetchImpl, calls } = scriptedFetch([response(429, { error })])
+
+    await assert.rejects(
+      reliability.postJsonWithRetry(
+        'u',
+        { headers: {}, body: '{}' },
+        { timeoutMs: 1000, maxAttempts: 3, fetchImpl, sleep: noSleep }
+      ),
+      caught => {
+        assert.equal(caught.kind, 'quota_exhausted')
+        assert.equal(caught.status, 429)
+        assert.equal(caught.attempts, 1)
+        assert.match(reliability.userFacingAiError(caught), /usage limit.*administrator/)
+
+        return true
+      }
+    )
+    assert.equal(calls.length, 1)
+  }
+})
+
+test('a 429 with a rate limit code still retries and reports a busy provider', async () => {
+  const { fetchImpl, calls } = scriptedFetch([
+    response(429, { error: { message: 'Rate limit reached', type: 'tokens', code: 'rate_limit_exceeded' } })
+  ])
+
+  await assert.rejects(
+    reliability.postJsonWithRetry(
+      'u',
+      { headers: {}, body: '{}' },
+      { timeoutMs: 1000, maxAttempts: 3, fetchImpl, sleep: noSleep }
+    ),
+    caught => caught.kind === 'rate_limited' && /busy/.test(reliability.userFacingAiError(caught))
+  )
+  assert.equal(calls.length, 3)
+})
+
 test('does not retry a 400 and surfaces it as rejected', async () => {
   const { fetchImpl, calls } = scriptedFetch([response(400, { error: { message: 'bad model' } })])
 
@@ -261,7 +304,8 @@ test('prompt versions are pinned: editing text without a version bump fails here
       'agent.risk@1': 'ae18912a555edd3e',
       'agent.reporting@1': 'c1010f3d656faef5',
       'agent.monitoring@1': 'd8306e934b1d769a',
-      'agent.workflow@1': '87f3ef980123dd6f'
+      'agent.workflow@1': '87f3ef980123dd6f',
+      'jsa.hazard_suggest@1': '06c95be93e000f35'
     }
   )
 })
