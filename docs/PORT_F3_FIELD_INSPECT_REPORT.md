@@ -38,7 +38,7 @@ Every screen writes through the module's own desktop actions. Permissions, scope
   | Security | Incident | Type `security` |
   | Hazard | Observation | Type `UNSAFE` |
   | Safety observation | Observation | |
-  | Equipment problem | Scan issue (F2) | Opens the scanner |
+  | Equipment problem | Scan issue (F2) | Its own Field screen since F7b (`/field/report/equipment`) |
   | Corrective action | Desktop form | |
 
 - **The form:**

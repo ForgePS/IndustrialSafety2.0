@@ -8,6 +8,14 @@
  * Importable with `node --experimental-strip-types` (no path aliases, no runtime imports).
  */
 
+/** "OSHA 29 CFR 1910.147", or just "NFPA 660" when the standard number already starts with its authority. */
+export const regulatoryReferenceLabel = (authority: unknown, standardNumber: unknown) => {
+  const name = String(authority ?? '').trim()
+  const number = String(standardNumber ?? '').trim()
+
+  return !name || (number.toLowerCase() + ' ').startsWith(name.toLowerCase() + ' ') ? number : (name + ' ' + number).trim()
+}
+
 export type JsaStatus =
   | 'draft'
   | 'site_validation'

@@ -52,6 +52,16 @@ test('other targets keep their record link; a location gets its overview', () =>
   )
 })
 
+test('reporting a problem on scanned equipment opens the Field form (F7b), unless the person must identify first', () => {
+  const problem = { id: 'report_issue', label: 'Report an issue', description: '' }
+  const href = (action, target) => rules.fieldScanActions([action], target, view([], [])).find(item => item.id === 'report_issue').href
+
+  assert.equal(href(problem, { ...ASSET, token: 'abc123' }), '/field/report/equipment?code=abc123')
+  assert.equal(href(problem, { type: 'vehicle', id: 'v1', token: 'abc123' }), '/field/report/equipment?code=abc123')
+  assert.equal(href(problem, { type: 'area', id: 'r1', token: 'abc123' }), undefined, 'a place keeps the scan page')
+  assert.equal(href({ ...problem, locked: 'identify' }, { ...ASSET, token: 'abc123' }), undefined)
+})
+
 test('the service change offered follows the status', () => {
   assert.equal(rules.serviceChangeFor('active'), 'out_of_service')
   assert.equal(rules.serviceChangeFor('maintenance'), 'out_of_service')

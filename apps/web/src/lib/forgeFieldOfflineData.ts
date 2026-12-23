@@ -1,7 +1,7 @@
 import { createServiceRoleClient } from '@repo/supabase/server'
 
 import { boundItems, type OfflineDomain } from '@/lib/fieldOffline/rules'
-import type { OfflineBundle, OfflineDomainData, OfflineEmergency, OfflineForms, OfflineInspections, OfflineLoto, OfflineReports, OfflineSds } from '@/lib/fieldOffline/types'
+import type { OfflineBundle, OfflineDomainData, OfflineEmergency, OfflineEquipment, OfflineFleet, OfflineForklifts, OfflineForms, OfflineInspections, OfflineLoto, OfflineReports, OfflineSds, OfflineSupplies } from '@/lib/fieldOffline/types'
 import { chemicalRights, listChemicals, viewGrant } from '@/lib/forgeChemicalAccess'
 import { labelContent } from '@/lib/forgeChemicalRules'
 import { listPlans, personName } from '@/lib/forgeEmergency'
@@ -11,13 +11,20 @@ import type { FieldSession } from '@/lib/forgeField'
 import { fieldFormsAvailable, loadFieldForms } from '@/lib/forgeFieldForms'
 import { listFieldInspections, loadFieldInspection } from '@/lib/forgeFieldInspections'
 import { FIELD_SDS_STATUSES, fieldPlace, firstAidLines, groupProcedures } from '@/lib/forgeFieldOpsRules'
+import { listReportableEquipment } from '@/lib/forgeFieldProblems'
 import { loadFieldReportForm } from '@/lib/forgeFieldReports'
 import { fieldReportKind, matchesFieldLocation } from '@/lib/forgeFieldRules'
 import { fieldGrant } from '@/lib/forgeFieldSafety'
+import { ownPersonnelIds } from '@/lib/forgeFleetAccess'
+import { dvirVehicleOptions, memberIdentity } from '@/lib/forgeFleetDvirs'
+import { vehicleDisplayName } from '@/lib/forgeFleetRules'
+import { forkliftRights, listTrucks, loadCheckItems, loadForkliftSettings, operatorProblem, personnelForUser, rightsAt, viewGrant as forkliftGrant } from '@/lib/forgeForkliftAccess'
+import { truckSummary } from '@/lib/forgeForkliftRules'
 import { normalizeFormSchema } from '@/lib/forgeFormRules'
 import { formPlacementOptions } from '@/lib/forgeFormSubmissions'
 import { getScopedLotoProcedures, getUserNames } from '@/lib/forgeLoto'
 import { effectiveLotoContent, normalizePrecautions } from '@/lib/forgeLotoRules'
+import { itemsByRoom, requesterSession, requestRooms } from '@/lib/forgeSupplyRequests'
 
 /**
  * Field slice F7a: what a phone keeps for reading without a connection. Each part is read the way its Field screen
@@ -264,13 +271,147 @@ const loadLoto = async (session: FieldSession): Promise<OfflineLoto | null> => {
   return { procedures: bounded.items, omitted: bounded.omitted + Math.max(0, all.length - local.length) }
 }
 
+// Field slice F7b: what the vehicle inspection, forklift check, supply request and equipment problem screens need.
+
+const loadFleet = async (session: FieldSession): Promise<OfflineFleet | null> => {
+  const grant = session.view.moduleRoutes.has('/fleet') ? fieldGrant(session, 'fleet.dvir') : null
+
+  if (!grant) return null
+
+  const { organizationId, userId } = session
+
+  const [options, personnelIds, identity] = await Promise.all([
+    dvirVehicleOptions({ organizationId, userId, scope: grant.scope ?? null }),
+    ownPersonnelIds(organizationId, userId),
+    memberIdentity(organizationId, userId)
+  ])
+
+  const details = new Map<string, any>(
+    (
+      await fetchInChunks<any>(
+        options.map(vehicle => vehicle.id),
+        slice => db().from('forge_fleet_vehicles').select('id, mileage, out_of_service_reason, assigned_driver_personnel_id, location_id').eq('organization_id', organizationId).in('id', slice).order('id'),
+        'Unable to read vehicles'
+      )
+    ).map(row => [row.id, row])
+  )
+
+  const mine = (id: string) => personnelIds.includes(details.get(id)?.assigned_driver_personnel_id)
+  const ordered = here(options, vehicle => details.get(vehicle.id)?.location_id, session.locationId).sort((a, b) => Number(mine(b.id)) - Number(mine(a.id)))
+
+  const bounded = boundItems(
+    'fleet',
+    ordered.map(vehicle => ({
+      id: vehicle.id,
+      name: vehicleDisplayName(vehicle),
+      number: vehicle.vehicle_number,
+      mileage: (details.get(vehicle.id)?.mileage as number) ?? null,
+      status: vehicle.status,
+      outOfServiceReason: (details.get(vehicle.id)?.out_of_service_reason as string) || null,
+      dotRegulated: vehicle.dot_regulated,
+      mine: mine(vehicle.id)
+    }))
+  )
+
+  return { vehicles: bounded.items, omitted: bounded.omitted, driverName: identity.name }
+}
+
+const loadForklifts = async (session: FieldSession): Promise<OfflineForklifts | null> => {
+  const { organizationId, userId } = session
+  const rights = session.view.moduleRoutes.has('/forklifts') ? await forkliftRights(organizationId, userId, session.access) : null
+
+  if (!rights || !forkliftGrant(rights)) return null
+
+  const [all, items, settings, own] = await Promise.all([listTrucks({ organizationId, rights }), loadCheckItems(organizationId), loadForkliftSettings(organizationId), personnelForUser(organizationId, userId)])
+  const trucks = here(all, truck => truck.asset.location_id, session.locationId).filter(truck => truck.asset.status !== 'retired')
+  const problems = new Map<string, string | null>()
+
+  // Authorization is by truck class, so it is asked once for each.
+  if (own && settings.require_authorized_operator) await Promise.all([...new Set(trucks.map(truck => truck.truck_class))].map(async truckClass => problems.set(truckClass, await operatorProblem(organizationId, own.id, truckClass))))
+
+  const readings = await fetchInChunks<any>(
+    trucks.slice(0, 200).map(truck => truck.asset_id),
+    slice =>
+      db()
+        .from('forge_asset_meter_readings')
+        .select('id, asset_id, reading, recorded_at')
+        .eq('organization_id', organizationId)
+        .eq('meter_type', 'hours')
+        .gte('recorded_at', new Date(Date.now() - 30 * 86_400_000).toISOString())
+        .in('asset_id', slice)
+        .order('recorded_at', { ascending: false })
+        .order('id'),
+    'Unable to read hour meters'
+  )
+
+  const latest = new Map<string, any>()
+
+  for (const row of readings) if (!latest.has(row.asset_id) || latest.get(row.asset_id).recorded_at < row.recorded_at) latest.set(row.asset_id, row)
+
+  const bounded = boundItems(
+    'forklifts',
+    trucks.map(truck => ({
+      id: truck.id,
+      name: truck.asset.name,
+      number: truck.asset.asset_number,
+      summary: truckSummary(truck),
+      powerSource: truck.power_source,
+      outOfService: truck.asset.status === 'out_of_service',
+      locationId: truck.asset.location_id,
+      canCheck: rightsAt(rights, truck.asset.location_id).check,
+      problem: problems.get(truck.truck_class) || null,
+      lastHours: latest.has(truck.asset_id) ? Number(latest.get(truck.asset_id).reading) : null
+    }))
+  )
+
+  return { trucks: bounded.items, omitted: bounded.omitted, items, own: own ? { id: own.id, name: own.name } : null, criticalOutOfService: settings.critical_defect_out_of_service }
+}
+
+const loadSupplies = async (session: FieldSession): Promise<OfflineSupplies | null> => {
+  const who = await requesterSession()
+
+  if (!who || who.organizationId !== session.organizationId) return null
+
+  const home = fieldPlace(session.locationId, session.locations) || who.personnel?.locationId || null
+  const rooms = who.personnel ? here(await requestRooms(who.organizationId), room => room.location_id, home) : []
+  const kept = rooms.slice(0, 30)
+
+  const offered = await itemsByRoom(
+    who.organizationId,
+    kept.map(room => room.id)
+  )
+
+  const bounded = boundItems(
+    'supplies',
+    kept.map(room => ({ id: room.id, name: room.name, location_name: room.location_name, items: offered[room.id].map(item => ({ ...item, description: null, available: 0 })) }))
+  )
+
+  const homeRooms = rooms.filter(room => room.location_id === home)
+
+  return { rooms: bounded.items, omitted: rooms.length - bounded.items.length, forName: who.personnel?.name || null, homeRoomId: homeRooms.length === 1 ? homeRooms[0].id : null }
+}
+
+const loadEquipment = async (session: FieldSession): Promise<OfflineEquipment | null> => {
+  const equipment = await listReportableEquipment(session)
+
+  if (!equipment) return null
+
+  const bounded = boundItems('equipment', here(equipment, item => item.locationId, session.locationId))
+
+  return { equipment: bounded.items, omitted: bounded.omitted }
+}
+
 const LOADERS: { [D in OfflineDomain]: (session: FieldSession) => Promise<OfflineDomainData[D]> } = {
   forms: loadForms,
   inspections: loadInspections,
   reports: loadReports,
   emergency: loadEmergency,
   sds: loadSds,
-  loto: loadLoto
+  loto: loadLoto,
+  fleet: loadFleet,
+  forklifts: loadForklifts,
+  supplies: loadSupplies,
+  equipment: loadEquipment
 }
 
 export const loadOfflineData = async (session: FieldSession): Promise<OfflineBundle> => {

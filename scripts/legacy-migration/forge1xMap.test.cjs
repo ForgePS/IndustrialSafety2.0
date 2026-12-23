@@ -2254,3 +2254,26 @@ test("Producers' DOT rules are found by 1.0's tenant key", () => {
   assert.ok(map.isProducersTenant({ tenant_key: 'producers-rice-mill' }))
   assert.ok(!map.isProducersTenant({ tenant_key: 'other', display_name: 'Producers Rice Mill' }))
 })
+
+test('a course passed in 1.0 is paired with the training record of the same attempt', () => {
+  const online = { id: 'c1', attempt_id: 'a1', assignment_id: 'as1', employee_number: 'EMP-0042', attempt_number: 2, result: 'PASSED' }
+  const record = (id, payload = {}, more = {}) => ({ id, status: 'ACTIVE', source_collection: 'industrial_training_assignments', source_document_id: 'a1', source_payload: { attemptId: 'a1', assignmentId: 'as1', attemptNumber: 2, employeeNumber: '42', ...payload }, ...more })
+  const paired = [{ completionId: 'c1', recordId: 'r1', keep: 'completion' }]
+
+  assert.deepEqual(map.pairTrainingRows([online], [record('r1')]), paired)
+  assert.deepEqual(map.pairTrainingRows([online], [record('r1', {}, { source_payload: JSON.stringify({}) })]), paired, 'by the document id alone')
+  assert.deepEqual(map.pairTrainingRows([{ ...online, attempt_id: null }], [record('r1')]), paired, 'the attempt is gone: by assignment, number and attempt')
+  assert.deepEqual(map.pairTrainingRows([online], [record('r1'), record('r2')]), paired, 'one record a completion')
+
+  // Different training, however alike: a retake, a manual entry, a failed attempt, a deleted record.
+  assert.deepEqual(map.pairTrainingRows([online], [record('r1', { attemptId: 'a2' }, { source_document_id: 'a2' })]), [])
+  assert.deepEqual(map.pairTrainingRows([online], [record('r1', {}, { source_collection: 'manual_entry' })]), [])
+  assert.deepEqual(map.pairTrainingRows([{ ...online, result: 'FAILED' }], [record('r1')]), [])
+  assert.deepEqual(map.pairTrainingRows([online], [record('r1', {}, { archived_at: '2025-01-01' })]), [])
+
+  const paper = { id: 'c2', attempt_id: null, assignment_id: 'as1', employee_number: '7', attempt_number: 1, result: 'PASSED' }
+  const paperRecord = { id: 'r3', source_collection: 'industrial_training_paper_quiz', source_document_id: 'as1:7', source_payload: { assignmentId: 'as1', attemptNumber: 1, employeeNumber: 'EMP-7' } }
+
+  assert.deepEqual(map.pairTrainingRows([paper], [paperRecord]), [{ completionId: 'c2', recordId: 'r3', keep: 'record' }], 'the paper record has the day it was taken')
+  assert.deepEqual(map.pairTrainingRows([{ ...paper, employee_number: '8' }], [paperRecord]), [])
+})

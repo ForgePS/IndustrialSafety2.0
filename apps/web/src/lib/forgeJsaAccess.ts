@@ -93,8 +93,12 @@ export const loadJsaForActor = async (actor: JsaActor, jsaId: string, permission
  * The filter that restricts a forge_jsas query to the rows the actor may see for permissionKey:
  * `query = (await jsaScopeFilter(actor, key))(query)`. It resolves to a function, never to the query itself: Supabase
  * query builders are thenable, so an async function that returned one would run it and hand back the response.
+ *
+ * With `embedded`, the query is on a table that embeds its JSA, and must select it as `forge_jsas!inner(...)`: the
+ * filter then drops rows whose JSA is out of scope. That keeps the scope check in the database, where a list of JSA
+ * ids in the URL would pass the gateway's limit at a few hundred JSAs.
  */
-export const jsaScopeFilter = async (actor: JsaActor, permissionKey: string): Promise<(query: any) => any> => {
+export const jsaScopeFilter = async (actor: JsaActor, permissionKey: string, { embedded = false } = {}): Promise<(query: any) => any> => {
   const scope = scopeOf(actor, permissionKey)
 
   if (scope === 'organization') return query => query
@@ -107,10 +111,10 @@ export const jsaScopeFilter = async (actor: JsaActor, permissionKey: string): Pr
 
     if (ids.length) clauses.push(column + '.in.(' + ids.join(',') + ')')
 
-    return query => query.or(clauses.join(','))
+    return query => query.or(clauses.join(','), embedded ? { referencedTable: 'forge_jsas' } : undefined)
   }
 
-  return query => query.eq('created_by', actor.userId)
+  return query => query.eq((embedded ? 'forge_jsas.' : '') + 'created_by', actor.userId)
 }
 
 export const isUuid = (value: unknown): value is string =>

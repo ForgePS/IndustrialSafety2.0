@@ -33,7 +33,7 @@ The first slice of the Field app ([PORT_FIELD_APP_PLAN.md](PORT_FIELD_APP_PLAN.m
   - Choosing one shows work at that location plus work tied to no location. "All my locations" shows everything.
   - The choice is kept in a cookie and dropped if the location is no longer offered.
 - **Scan:** slice 10's camera scanner and manual entry. A code still opens the scan menu; F2 moves that menu into the Field app.
-- **Report:** Incident or injury, Safety observation and Corrective action, each shown only with its create permission. **Equipment problem** goes to Scan, because the issue belongs on the equipment's QR code. F3 replaces these links with guided Field forms.
+- **Report:** Incident or injury, Safety observation and Corrective action, each shown only with its create permission. **Equipment problem** goes to Scan, because the issue belongs on the equipment's QR code. F3 replaces these links with guided Field forms, and F7b gives Equipment problem its own screen.
 - **Alerts:** emergency alerts waiting for a response, then the notification inbox (mark read, mark all read).
 - **Me:**
   - Name, employee number and company.

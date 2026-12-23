@@ -1,13 +1,13 @@
 'use client'
 
-import { useState, useTransition } from 'react'
+import { useState, useTransition, type ReactNode } from 'react'
 
 import { useRouter } from 'next/navigation'
 import { Button } from '@repo/ui/components/ui/button'
 import { Card, CardContent, CardHeader, CardTitle } from '@repo/ui/components/ui/card'
 import { toast } from '@repo/ui/utils/toast'
 
-import { operatorProblemForCheck, recordCheck } from '@/app/(back)/forklifts/actions'
+import { operatorProblemForCheck, recordCheck, type CheckSubmission } from '@/app/(back)/forklifts/actions'
 import type { CheckAnswerValue, CheckItem } from '@/lib/forgeForkliftRules'
 import { checkAnswersProblem, checkOutcome, SECTION_LABELS } from '@/lib/forgeForkliftRules'
 
@@ -34,7 +34,10 @@ const CheckForm = ({
   initialProblem,
   criticalOutOfService,
   lastHours,
-  resultHref = '/forklifts/checks/'
+  resultHref = '/forklifts/checks/',
+  submit = recordCheck,
+  initial,
+  defectNotice
 }: {
   forkliftId: string
   items: CheckItem[]
@@ -47,15 +50,30 @@ const CheckForm = ({
 
   /** Where to go after recording, with the check's id appended. */
   resultHref?: string
+
+  /** How it is sent. Null when it wasn't answered yet and the caller shows what happens next (the Field app's queue). */
+  submit?: (forkliftId: string, input: CheckSubmission) => Promise<Awaited<ReturnType<typeof recordCheck>> | null>
+
+  /** Answers to start from: a check the server refused. */
+  initial?: CheckSubmission
+
+  /** Shown above Submit once a defect is marked. */
+  defectNotice?: ReactNode
 }) => {
   const router = useRouter()
   const [pending, startTransition] = useTransition()
-  const [operatorId, setOperatorId] = useState(own?.id || '')
+  const [operatorId, setOperatorId] = useState((canPick && initial?.operatorPersonnelId) || own?.id || '')
   const [problem, setProblem] = useState<string | null>(initialProblem)
   const [checking, setChecking] = useState(false)
-  const [answers, setAnswers] = useState<Record<string, Answer>>(() => Object.fromEntries(items.map(item => [item.id, { answer: '', note: '' }])))
-  const [hourMeter, setHourMeter] = useState('')
-  const [notes, setNotes] = useState('')
+
+  const [answers, setAnswers] = useState<Record<string, Answer>>(() => {
+    const before = new Map((initial?.answers || []).map(answer => [answer.item_id, answer]))
+
+    return Object.fromEntries(items.map(item => [item.id, { answer: before.get(item.id)?.answer || '', note: before.get(item.id)?.note || '' }]))
+  })
+
+  const [hourMeter, setHourMeter] = useState(initial?.hourMeter == null ? '' : String(initial.hourMeter))
+  const [notes, setNotes] = useState(initial?.notes || '')
   const [error, setError] = useState<string | null>(null)
 
   const list = items.map(item => ({ item_id: item.id, answer: answers[item.id]?.answer || null, note: answers[item.id]?.note || '' }))
@@ -71,6 +89,7 @@ const CheckForm = ({
     setChecking(true)
     operatorProblemForCheck(forkliftId, id)
       .then(result => setProblem(result.error || result.problem || null))
+      .catch(() => setProblem('Whether they may use this truck could not be checked. Try again when you’re connected.'))
       .finally(() => setChecking(false))
   }
 
@@ -87,7 +106,9 @@ const CheckForm = ({
         setError(found)
         if (found) return void toast('error', found)
         startTransition(async () => {
-          const result = await recordCheck(forkliftId, { operatorPersonnelId: operatorId, hourMeter, answers: list, notes })
+          const result = await submit(forkliftId, { operatorPersonnelId: operatorId, hourMeter, answers: list, notes })
+
+          if (!result) return
 
           if (result.error) {
             setError(result.error)
@@ -217,6 +238,7 @@ const CheckForm = ({
                 {error}
               </p>
             ) : null}
+            {outcome.defects ? defectNotice : null}
             <div>
               <Button type='submit'>{pending ? 'Saving...' : 'Submit check'}</Button>
             </div>

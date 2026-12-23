@@ -135,7 +135,7 @@ const nextSubPath = (next: string | null) =>
                   : ''
 
 const actionHref = (token: string, action: ScanAction) => {
-  if (action.id === 'report_issue') return `/scan/${token}/report`
+  if (action.id === 'report_issue') return action.href || `/scan/${token}/report`
   if (action.frequency) return `/scan/${token}/inspect/${action.frequency}`
   if (action.id === 'history') return `/scan/${token}/history`
 

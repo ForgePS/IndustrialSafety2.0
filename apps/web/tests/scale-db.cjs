@@ -10,11 +10,15 @@
  * - pickers that used to stop at a fixed number: sdsDocumentChoices (SDS from a document) and the cranes
  *   recentIncidents (incidents to link);
  * - getDashboardData: its panels swallow errors and come back null, so each one is checked for a value and a count.
+ * - the JSA briefing and corrective action lists (listBriefings, listJsaCorrectiveActions), which used to put every JSA
+ *   id in the URL, at each record scope.
  * Synthetic data only. The organization is deleted at the end (its rows cascade).
  *
  * Run: node --experimental-strip-types apps/web/tests/scale-db.cjs
- * Needs NEXT_PUBLIC_SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY (read from apps/web/.env.local or .env if not set).
+ * Needs NEXT_PUBLIC_SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY (read from apps/web/.env.local or .env if not set),
+ * and the database container (SUPABASE_DB_CONTAINER) for seeding JSA briefings.
  */
+const { execFileSync } = require('child_process')
 const fs = require('fs')
 const path = require('path')
 const { register } = require('node:module')
@@ -47,6 +51,13 @@ const COURSES = 7
 const DOCUMENTS = 1100
 const COMPLETIONS_EACH = 2
 const RACKS = 1100
+const JSAS = 1200
+const JSA_ACTIONS = 700
+
+const DB_CONTAINER = process.env.SUPABASE_DB_CONTAINER || 'supabase_db_forge-industrial-safety-2-0'
+const SCHEMA = process.env.FORGE_STACK === 'aurora' ? 'forge2' : 'public'
+
+const psql = sql => execFileSync('docker', ['exec', '-i', DB_CONTAINER, 'psql', '-X', '-U', 'postgres', '-d', 'postgres', '-qAt', '-v', 'ON_ERROR_STOP=1'], { input: sql, encoding: 'utf8' })
 
 register(pathToFileURL(path.join(__dirname, 'support/ts-alias-hooks.mjs')).href)
 
@@ -96,6 +107,56 @@ const grants = keys =>
     assignedRoles: [],
     overrideState: 'inherit'
   }))
+
+/**
+ * The JSA lists with more JSAs than fit in a URL. The briefings and the open corrective actions belong to a few JSAs
+ * spread through the list, and newer closed actions fill the list's limit, so a cut-off anywhere loses some.
+ */
+async function checkJsaLists(ORG, locationId) {
+  const { listBriefings, listJsaCorrectiveActions } = await lib('forgeJsaBriefings')
+  const [other] = await request('/rest/v1/locations', { method: 'POST', body: { organization_id: ORG, name: 'Second plant', code: 'SECOND' } })
+
+  // Every fourth JSA is at the main plant and made by someone else; the rest are at the second plant. The first is ADMIN's.
+  const jsas = await insertMany(
+    'forge_jsas',
+    Array.from({ length: JSAS }, (_, i) => ({ organization_id: ORG, jsa_number: `SC-JSA-${pad(i)}`, title: 'Scale JSA ' + i, location_id: i % 4 ? other.id : locationId, created_by: i ? null : ADMIN }))
+  )
+  const picked = [0, 1, 400, 401, 1100, JSAS - 1].map(i => jsas[i].id)
+  const atMain = [0, 400, 1100].length
+
+  // A briefing needs an approved, active JSA, so these are seeded with the lifecycle rules off.
+  psql(`begin; set local forge.jsa_lifecycle_bypass = 'on';
+    insert into ${SCHEMA}.forge_jsa_executions (organization_id, jsa_id, execution_number, status) values
+    ${picked.map((id, i) => `('${ORG}', '${id}', 'SC-EX-${i}', 'planned')`).join(',')}; commit;`)
+
+  const actions = await insertMany(
+    'forge_corrective_actions',
+    Array.from({ length: JSA_ACTIONS }, (_, i) => ({ organization_id: ORG, action_number: `SC-CA-${pad(i)}`, title: 'Scale action ' + i, status: i < picked.length ? 'open' : 'closed' }))
+  )
+
+  await insertMany(
+    'forge_jsa_corrective_action_links',
+    actions.map((action, i) => ({
+      organization_id: ORG,
+      jsa_id: i < picked.length ? picked[i] : jsas[i].id,
+      corrective_action_id: action.id,
+      created_at: i < picked.length ? '2025-01-01T00:00:00Z' : '2026-01-01T00:00:00Z'
+    }))
+  )
+
+  await request('/rest/v1/forge_tenant_user_location_access', { method: 'POST', body: { organization_id: ORG, user_id: ADMIN, location_id: locationId } })
+
+  for (const [scope, expected] of [['organization', picked.length], ['location', atMain], ['own', 1]]) {
+    const actor = { organizationId: ORG, userId: ADMIN, email: null, permissions: new Map([['jsa_jha.view', scope]]) }
+    const wanted = scope === 'organization' ? picked : scope === 'location' ? [picked[0], picked[2], picked[4]] : [picked[0]]
+    const jsaIds = result => (result.rows || []).map(row => row.jsa_id).sort().join()
+    const briefings = await listBriefings(actor, { status: 'open' })
+    const open = await listJsaCorrectiveActions(actor, { open: true })
+
+    assert(briefings.ok && jsaIds(briefings) === [...wanted].sort().join(), `JSA briefings with ${JSAS} JSAs, ${scope} scope: exactly the ${expected} in scope${briefings.ok ? '' : ' (' + briefings.error + ')'}`)
+    assert(open.ok && jsaIds(open) === [...wanted].sort().join(), `open JSA corrective actions, ${scope} scope: exactly the ${expected} in scope, though older than ${JSA_ACTIONS - picked.length} closed ones`)
+  }
+}
 
 async function main() {
   if (!API_URL || !SERVICE_ROLE_KEY) throw new Error('Set NEXT_PUBLIC_SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY (or apps/web/.env.local).')
@@ -335,10 +396,12 @@ async function main() {
     assert(dashboard.incidentTrend && dashboard.incidentYears && dashboard.injuryHistory, 'dashboard incident panels load')
     assert(dashboard.taskScheduler && dashboard.safetyIndex, 'dashboard task and safety index panels load')
 
+    await checkJsaLists(ORG, location.id)
+
     console.log('All scale checks passed.')
   } finally {
     // One cascading delete of the organization passes the statement timeout at this size: empty the big tables first.
-    for (const table of ['forge_training_completions', 'forge_training_assignments', 'forge_training_courses', 'forge_documents', 'forge_incidents', 'forge_personnel']) {
+    for (const table of ['forge_jsa_corrective_action_links', 'forge_corrective_actions', 'forge_jsas', 'forge_training_completions', 'forge_training_assignments', 'forge_training_courses', 'forge_documents', 'forge_incidents', 'forge_personnel']) {
       await request(`/rest/v1/${table}?organization_id=eq.${ORG}`, { method: 'DELETE', prefer: 'return=minimal' }).catch(error => console.error('cleanup: ' + error.message))
     }
     await request(`/rest/v1/organizations?id=eq.${ORG}`, { method: 'DELETE', prefer: 'return=minimal' }).catch(error => console.error('cleanup: ' + error.message))
