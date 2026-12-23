@@ -2,7 +2,7 @@
 
 import { useEffect, useState, useTransition } from 'react'
 
-import { useRouter } from 'next/navigation'
+import { unstable_rethrow, useRouter } from 'next/navigation'
 import { TbBuilding } from 'react-icons/tb'
 import { cn } from '@repo/ui/lib/utils'
 import { toast } from '@repo/ui/utils/toast'
@@ -51,15 +51,17 @@ const TenantSwitcher = ({
           const organizationId = event.target.value
 
           startTransition(async () => {
-            const result = await setActiveOrganization(organizationId)
+            try {
+              const result = await setActiveOrganization(organizationId)
 
-            if ('error' in result) {
-              toast('error', result.error || 'Unable to change company.')
-
-              return
+              // No result: the answer was a page, such as sign-in, and refreshing goes there.
+              if (result && 'error' in result) toast('error', result.error || 'Unable to change company.')
+              else router.refresh()
+            } catch (error) {
+              // A redirect is thrown too, and has to go on.
+              unstable_rethrow(error)
+              toast('error', 'The company didn’t change. Check your connection and try again.')
             }
-
-            router.refresh()
           })
         }}
         className={cn('border-input bg-card text-textSecondary h-[38px] rounded-md border px-3 max-lg:h-10 min-w-0 truncate max-lg:w-full max-lg:px-2 max-lg:text-base lg:max-w-64', { 'opacity-100': !ready })}
