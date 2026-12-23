@@ -1,12 +1,13 @@
 'use client'
 
-import { useState, useTransition } from 'react'
+import { useEffect, useState, useTransition } from 'react'
 
 import Link from 'next/link'
 import { useRouter } from 'next/navigation'
 import { TbLogout } from 'react-icons/tb'
 
 import { deleteImpersonationCookies, deletePaymentCookies } from '@repo/auth/action'
+import { cn } from '@repo/ui/lib/utils'
 
 import { setActiveOrganization } from '@/app/(back)/actions/tenantContext'
 import { useUnsent } from '@/components/field/offline/hooks'
@@ -19,6 +20,10 @@ export const FieldCompanySwitch = ({ organizations, activeId }: { organizations:
   const router = useRouter()
   const [pending, start] = useTransition()
   const [error, setError] = useState('')
+  const [ready, setReady] = useState(false)
+
+  // Until the page is interactive a pick would be lost, and the box would name a company that isn't the open one.
+  useEffect(() => setReady(true), [])
 
   if (organizations.length < 2) return null
 
@@ -26,9 +31,9 @@ export const FieldCompanySwitch = ({ organizations, activeId }: { organizations:
     <label className='flex flex-col gap-1'>
       <span className='text-textSecondary text-sm font-semibold'>Company</span>
       <select
-        className='border-divider bg-backgroundPaper text-textPrimary min-h-12 rounded-lg border px-3'
+        className={cn('border-divider bg-backgroundPaper text-textPrimary min-h-12 rounded-lg border px-3', { 'opacity-100': !ready })}
         value={activeId}
-        disabled={pending}
+        disabled={!ready || pending}
         onChange={event => {
           const organizationId = event.target.value
 
