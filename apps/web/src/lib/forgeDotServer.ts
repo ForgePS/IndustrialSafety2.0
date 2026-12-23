@@ -67,6 +67,27 @@ export const loadDotRecordInScope = async (context: Context | null, recordId: st
   return { ok: true, context, organizationId, supabase, row }
 }
 
+/**
+ * Whether the user may see and change a company driver's date of birth. It is private like the one in personnel: seeing it
+ * needs personnel.view_sensitive within scope of the driver, changing it personnel.edit_sensitive as well. A driver who
+ * is not in personnel needs organization scope.
+ */
+export const companyDriverBirthDateAccess = async (context: Context, personnelId: string | null) => {
+  const person = await loadPersonForScope(personnelId)
+
+  const reaches = async (permissionKey: string) => {
+    const permission = context.access.effective.find(item => item.permissionKey === permissionKey && item.allowed)
+
+    if (!permission || (personnelId && !person)) return false
+
+    return personWithinScope({ organizationId: context.activeOrganization.id, userId: context.user.id, scope: permission.scope, person })
+  }
+
+  const canView = await reaches('personnel.view_sensitive')
+
+  return { canView, canEdit: canView && (await reaches('personnel.edit_sensitive')) }
+}
+
 /** A person picked in a form: must exist in the organization and be inside the user's scope. */
 export const personInScope = async (context: Context, personnelId: string | null) => {
   if (!personnelId) return context.permission.scope === 'organization'
