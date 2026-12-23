@@ -80,6 +80,7 @@ test('each notice gets its kind', () => {
   assert.equal(kind('messaging', 'message_received'), 'message')
   assert.equal(kind('messaging', 'announcement_sent'), 'announcement')
   for (const type of ['overdue', 'unassigned_items', 'fleet_dvir_defects']) assert.equal(kind('fleet', type), 'alert', type)
+  assert.equal(kind('sanitation', 'task_assigned'), 'alert', 'My Work has no cleaning tasks')
 })
 
 test('a push names nobody and nothing, and opens only Field pages', () => {

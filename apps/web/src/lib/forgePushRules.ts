@@ -51,6 +51,9 @@ export const pushKind = ({ source_module, event_type }: Pick<PushEvent, 'source_
   if (event_type === 'message_received') return 'message'
   if (event_type.startsWith('announcement_')) return 'announcement'
 
+  // My Work doesn't list cleaning tasks, so a push about one opens the alerts, which link to it.
+  if (source_module === 'sanitation') return 'alert'
+
   return /(^|_)(re)?assign(ed|ment)(_|$)/.test(event_type) ? 'work' : 'alert'
 }
 
