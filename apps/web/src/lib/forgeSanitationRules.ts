@@ -610,3 +610,27 @@ export const SAMPLE_STATUS_LABELS: Record<SampleStatus, string> = { pending: 'Aw
 
 /** The default finding severity for a failed sample: critical in a food-contact zone, major otherwise. */
 export const sampleFailSeverity = (foodContactZone: boolean): Severity => (foodContactZone ? 'critical' : 'major')
+
+// ---------------------------------------------------------------------------
+// Notices
+// ---------------------------------------------------------------------------
+
+/**
+ * forge_notification_events.event_type for each Sanitation notice (source_module says "sanitation"). The database
+ * takes only small letters and underscores there and refuses the notice otherwise (tests/notification-event-names.test.cjs).
+ */
+export const SANITATION_NOTICES = [
+  'dust_alert',
+  'critical_finding',
+  'sample_failed',
+  'spill_reported',
+  'concern_reported',
+  'concern_closed',
+  'task_assigned',
+  'reclean_required',
+  'air_requested',
+  'air_approved',
+  'air_denied'
+] as const
+
+export type SanitationNotice = (typeof SANITATION_NOTICES)[number]

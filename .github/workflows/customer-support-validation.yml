@@ -87,6 +87,9 @@ jobs:
       - run: node scripts/portability/translate-migrations.cjs --check
       - run: node --test scripts/portability/sql.test.cjs scripts/aurora/connection.test.cjs scripts/aurora/migrate-aurora.test.cjs scripts/aurora/tools-image.test.cjs
       - run: node --experimental-strip-types --test apps/web/tests/forge-ai-foundation.test.cjs apps/web/tests/forge-ai-agents.test.cjs apps/web/tests/forge-ai-risk-monitoring.test.cjs apps/web/tests/forge-ai-recommendations.test.cjs apps/web/tests/forge-ai-command-center.test.cjs apps/web/tests/platform-cognito.test.cjs apps/web/tests/platform-storage-s3.test.cjs apps/web/tests/navigation-groups.test.cjs apps/web/tests/waypoint-rules.test.cjs apps/web/tests/forms-person-assignment-rules.test.cjs scripts/legacy-migration/forge1xMap.test.cjs apps/web/tests/forge-in-chunks.test.cjs apps/web/tests/forge-fetch-all.test.cjs apps/web/tests/option-filter.test.cjs apps/web/tests/app-path.test.cjs apps/web/tests/jsa-management-rules.test.cjs
+      # The database refuses a notice whose event_type or source_module has a dot, a digit or a capital, and nobody is told.
+      - name: Notification names the database accepts
+        run: node --experimental-strip-types --test apps/web/tests/notification-event-names.test.cjs
       # Company drivers: who may see a date of birth, and what counts as an MVR consent.
       - run: node --experimental-strip-types --test apps/web/tests/dot-birth-date.test.cjs apps/web/tests/dot-mvr-consent.test.cjs
       - run: pnpm --filter forge-industrial-safety-2.0-web type-check
@@ -186,6 +189,10 @@ jobs:
       # real personnel, incident, training, document library and dashboard server code.
       - name: Run real company size database regression
         run: node --experimental-strip-types apps/web/tests/scale-db.cjs
+
+      # Each Sanitation notice through the real server actions: its recipients, deliveries and link, and what a failure leaves.
+      - name: Run Sanitation notices database regression
+        run: node --experimental-transform-types apps/web/tests/sanitation-notices-db.cjs
 
       # NX-02: JSA management, observations, the risk matrix and register, workflows, AI capabilities and lifecycle
       # locks, through Supabase REST with the service role key. All use 2.0's Supabase layout (none needs the Aurora

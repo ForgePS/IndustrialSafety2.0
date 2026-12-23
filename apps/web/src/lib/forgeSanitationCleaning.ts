@@ -3,7 +3,7 @@ import { createServiceRoleClient } from '@repo/supabase/server'
 import { inChunks } from '@/lib/forgeFetchAll'
 import type { Grant } from '@/lib/forgeSanitation'
 import { inScope } from '@/lib/forgeSanitation'
-import { queueSanitationNotice } from '@/lib/forgeSanitationNotify'
+import { queueSanitationNotice, recordNoticeFailure } from '@/lib/forgeSanitationNotify'
 import { taskOverdue } from '@/lib/forgeSanitationRules'
 
 /**
@@ -385,32 +385,47 @@ export const cleaningOverview = async (organizationId: string, grant: Grant | nu
 
 type Generated = { id: string; task_number: string; organization_id: string; location_id: string; assigned_personnel_id: string | null; title: string; due_at: string }
 
-/** Tells each assigned person (with a sign-in) about their new cleaning tasks. */
+/** Tells each assigned person (with a sign-in) about their new cleaning tasks. Never throws; returns how many failed. */
 export const noticeNewTasks = async (tasks: Generated[], actorUserId: string | null) => {
   const people = [...new Set(tasks.map(task => task.assigned_personnel_id).filter(Boolean) as string[])]
+  let failures = 0
 
-  if (!people.length) return
+  if (!people.length) return failures
+  const unread = new Map<string, string>()
   const users = new Map<string, string>()
 
   for (const chunk of inChunks(people)) {
-    const { data } = await db().from('forge_personnel').select('id, auth_user_id').in('id', chunk).not('auth_user_id', 'is', null)
+    const { data, error } = await db().from('forge_personnel').select('id, auth_user_id').in('id', chunk).not('auth_user_id', 'is', null)
 
+    if (error) for (const id of chunk) unread.set(id, 'Unable to load the assigned person: ' + error.message)
     for (const row of (data || []) as any[]) users.set(row.id, row.auth_user_id)
   }
 
   for (const task of tasks) {
     const userId = task.assigned_personnel_id ? users.get(task.assigned_personnel_id) : null
+    const resource = { type: 'sanitation_task', id: task.id }
+    const problem = task.assigned_personnel_id ? unread.get(task.assigned_personnel_id) : undefined
+
+    if (problem) {
+      failures += 1
+      await recordNoticeFailure({ organizationId: task.organization_id, eventType: 'task_assigned', resource, actorUserId, reason: problem })
+    }
 
     if (!userId || userId === actorUserId) continue
-    await queueSanitationNotice({
+
+    const sent = await queueSanitationNotice({
       organizationId: task.organization_id,
-      eventType: 'sanitation.task_assigned',
-      resource: { type: 'sanitation_task', id: task.id },
+      eventType: 'task_assigned',
+      resource,
       notice: { title: `Cleaning task ${task.task_number}`, body: `${task.title} is due. Open the task to start it.`, link: `/sanitation/tasks/${task.id}` },
       recipients: [userId],
       actorUserId
     })
+
+    if (!sent.ok) failures += 1
   }
+
+  return failures
 }
 
 /** The hourly run: due cleaning tasks for every company. */
@@ -425,7 +440,7 @@ export const runSanitationCron = async (now = new Date()) => {
   if (error) return { generated: 0, error: error.message }
   const tasks = (data || []) as Generated[]
 
-  await noticeNewTasks(tasks, null)
+  const failures = await noticeNewTasks(tasks, null)
 
-  return { generated: tasks.length }
+  return { generated: tasks.length, ...(failures ? { failures } : {}) }
 }
