@@ -5,9 +5,10 @@ import { useEffect, useState } from 'react'
 import Link from 'next/link'
 
 import { useConnected, useUnsent, useSavedVersion } from '@/components/field/offline/hooks'
+import { NotOutYet } from '@/components/field/offline/SafetyNotice'
 import { appPath } from '@/lib/appPath'
 import { discard, flush, readSaved, refreshSaved, retry } from '@/lib/fieldOffline/client'
-import { isBlocked, OFFLINE_DOMAIN_KEYS, OFFLINE_DOMAINS, overrideConflicts, scopeKey, type OfflineDomain, type OfflineScope, type QueueItem } from '@/lib/fieldOffline/rules'
+import { enteredLines, fixHref, isBlocked, OFFLINE_DOMAIN_KEYS, OFFLINE_DOMAINS, overrideConflicts, scopeKey, unsafeThing, type OfflineDomain, type OfflineScope, type QueueItem } from '@/lib/fieldOffline/rules'
 import { localDraftKey } from '@/lib/forgeFieldFormsRules'
 import { fieldReportDraftKey, fieldReportFixKey, localDateTime } from '@/lib/forgeFieldRules'
 
@@ -16,7 +17,11 @@ const KIND: Record<QueueItem['kind'], string> = {
   'inspection.answers': 'Inspection answers',
   'inspection.complete': 'Completed inspection',
   'observation.report': 'Report',
-  photo: 'Photo'
+  photo: 'Photo',
+  'dvir.submit': 'Vehicle inspection',
+  'forklift.check': 'Forklift check',
+  'supply.request': 'Supply request',
+  'equipment.problem': 'Equipment problem'
 }
 
 const when = (time: number) => new Date(time).toLocaleString('en-US', { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })
@@ -55,7 +60,11 @@ const Item = ({ item, all, current }: { item: QueueItem; all: QueueItem[]; curre
   const [busy, setBusy] = useState(false)
   const rejected = item.state === 'rejected'
   const conflicts = item.detail?.conflicts?.length ? item.detail.conflicts : null
-  const problems = [...(item.detail?.fieldErrors || []).map((entry: { message: string }) => entry.message), ...Object.values(item.detail?.itemErrors || {})].filter((text, index, list) => text !== item.error && list.indexOf(text) === index) as string[]
+  const problems = [...(item.detail?.fieldErrors || []).map((entry: { message: string }) => entry.message), ...Object.values(item.detail?.itemErrors || {}), ...Object.values(item.detail?.errors || {})].filter((text, index, list) => text !== item.error && list.indexOf(text) === index) as string[]
+
+  const unsafe = unsafeThing(item)
+  const entered = enteredLines(item)
+  const opens = fixHref(item)
 
   const act = async (run: () => Promise<unknown>) => {
     setBusy(true)
@@ -69,6 +78,8 @@ const Item = ({ item, all, current }: { item: QueueItem; all: QueueItem[]; curre
 
   const fix = () => {
     try {
+      if (opens) return window.location.assign(appPath(opens))
+
       const screen = item.href || '/field'
 
       if (backToDraft(item)) window.location.assign(appPath(screen))
@@ -86,6 +97,17 @@ const Item = ({ item, all, current }: { item: QueueItem; all: QueueItem[]; curre
           {!current && item.organizationName ? ` · ${item.organizationName}` : ''}
         </p>
       </div>
+
+      {unsafe ? <NotOutYet state={rejected ? 'rejected' : 'waiting'} what={unsafe} /> : null}
+      {entered.length ? (
+        <ul className='text-textPrimary list-disc ps-5 text-sm' data-testid='field-unsent-entered'>
+          {entered.map((line, index) => (
+            <li key={index} className='break-words'>
+              {line}
+            </li>
+          ))}
+        </ul>
+      ) : null}
 
       {rejected ? (
         <div role='alert' className='text-sm font-semibold text-red-700'>
@@ -106,7 +128,7 @@ const Item = ({ item, all, current }: { item: QueueItem; all: QueueItem[]; curre
 
       {rejected && current ? (
         <div className='flex flex-wrap gap-2'>
-          {item.kind === 'form.submit' || item.kind === 'observation.report' ? (
+          {opens || item.kind === 'form.submit' || item.kind === 'observation.report' ? (
             <button type='button' className={button + ' bg-primary border-transparent text-white'} disabled={busy} onClick={fix} data-testid='field-unsent-fix'>
               Open and fix
             </button>
@@ -137,7 +159,7 @@ const Item = ({ item, all, current }: { item: QueueItem; all: QueueItem[]; curre
             className={button + ' border-red-600 text-red-700'}
             disabled={busy}
             onClick={() => {
-              if (window.confirm(`Delete “${item.label}” from this phone? It has not been sent, and it can’t be brought back.`)) void act(() => discard(item.scope, entry => entry.id === item.id))
+              if (window.confirm(`Delete “${item.label}” from this phone? It has not been sent, and it can’t be brought back.${unsafe ? ` The ${unsafe} is not out of service because of this. Tell your supervisor what you found first.` : ''}`)) void act(() => discard(item.scope, entry => entry.id === item.id))
             }}
             data-testid='field-unsent-discard'
           >
@@ -149,7 +171,7 @@ const Item = ({ item, all, current }: { item: QueueItem; all: QueueItem[]; curre
   )
 }
 
-const count = (domain: OfflineDomain, data: any): number | null => (domain === 'reports' ? null : (data.forms || data.inspections || data.procedures || data.chemicals || []).length)
+const count = (domain: OfflineDomain, data: any): number | null => (domain === 'reports' ? null : (data.forms || data.inspections || data.procedures || data.chemicals || data.vehicles || data.trucks || data.rooms || data.equipment || []).length)
 
 const SavedCopies = ({ person }: { person: OfflineScope }) => {
   const connected = useConnected()

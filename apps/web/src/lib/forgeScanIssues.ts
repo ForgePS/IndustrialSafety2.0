@@ -180,6 +180,7 @@ export const issueCapaDescription = ({
   reporter,
   outOfService,
   photoCount,
+  photosToCome = 0,
   noun = 'equipment'
 }: {
   description: string
@@ -191,6 +192,9 @@ export const issueCapaDescription = ({
   reporter: string
   outOfService: boolean
   photoCount: number
+
+  /** Photos still on the reporter's phone; they are added to the report when they arrive (field slice F7b). */
+  photosToCome?: number
   noun?: 'equipment' | 'vehicle'
 }) =>
   [
@@ -201,6 +205,7 @@ export const issueCapaDescription = ({
     immediateHazard ? 'The reporter flagged this as an immediate hazard.' : null,
     outOfService ? `The ${noun} was marked out of service with this report.` : null,
     photoCount ? `${photoCount} photo${photoCount === 1 ? '' : 's'} attached to the scan issue report.` : null,
+    photosToCome ? `The reporter also took ${photosToCome} photo${photosToCome === 1 ? '' : 's'}, added to the scan issue report as ${photosToCome === 1 ? 'it arrives' : 'they arrive'}.` : null,
     `Scan issue report: ${reportId}`
   ]
     .filter(line => line !== null)

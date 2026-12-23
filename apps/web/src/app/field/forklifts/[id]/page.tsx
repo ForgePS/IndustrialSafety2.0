@@ -2,9 +2,8 @@ import type { Metadata } from 'next'
 import { notFound } from 'next/navigation'
 import { createServiceRoleClient } from '@repo/supabase/server'
 
-import OnlineOnly from '@/components/field/offline/OnlineOnly'
+import FieldForkliftRunner from '@/components/field/FieldForkliftRunner'
 import { FieldNotAllowed, FieldScreenHeader } from '@/components/field/ops/FieldBits'
-import CheckForm from '@/components/forklifts/CheckForm'
 import { fieldPage } from '@/lib/forgeField'
 import { isFieldId } from '@/lib/forgeFieldOpsRules'
 import { companyPersonnel, forkliftRights, loadCheckItems, loadForkliftSettings, loadTruck, operatorProblem, personnelForUser, rightsAt } from '@/lib/forgeForkliftAccess'
@@ -14,7 +13,8 @@ export const metadata: Metadata = { title: 'Pre-shift check' }
 
 /**
  * Field slice F6: the pre-shift check for one forklift (1910.178(q)(7)), with slice 19's form and its recordCheck
- * action: operator authorization is checked first, and a failed critical item takes the truck out of service.
+ * action: operator authorization is checked first, and a failed critical item takes the truck out of service. Field slice F7b: it can be
+ * done without a connection and is sent later; the truck is taken out of service when it arrives.
  */
 const FieldForkliftCheck = async ({ params }: { params: Promise<{ id: string }> }) => {
   const session = await fieldPage()
@@ -67,19 +67,19 @@ const FieldForkliftCheck = async ({ params }: { params: Promise<{ id: string }> 
   return (
     <div className='flex flex-col gap-4'>
       <FieldScreenHeader title={`Pre-shift check: ${truck.asset.name}`} back={back} description={`${truck.asset.asset_number} · ${truckSummary(truck)}`} />
-      <OnlineOnly reason='forklift'>
-        <CheckForm
-          forkliftId={truck.id}
-          items={applicableItems(items, truck.power_source)}
-          canPick={here.manage}
-          own={own ? { id: own.id, name: own.name } : null}
-          operators={people.map(person => ({ id: person.id, name: person.name + (person.employeeNumber ? ` (${person.employeeNumber})` : '') }))}
-          initialProblem={problem}
-          criticalOutOfService={settings.critical_defect_out_of_service}
-          lastHours={meter.data ? Number(meter.data.reading) : null}
-          resultHref='/field/forklifts?done='
-        />
-      </OnlineOnly>
+      <FieldForkliftRunner
+        organizationId={organizationId}
+        userId={userId}
+        truckName={truck.asset.name}
+        forkliftId={truck.id}
+        items={applicableItems(items, truck.power_source)}
+        canPick={here.manage}
+        own={own ? { id: own.id, name: own.name } : null}
+        operators={people.map(person => ({ id: person.id, name: person.name + (person.employeeNumber ? ` (${person.employeeNumber})` : '') }))}
+        initialProblem={problem}
+        criticalOutOfService={settings.critical_defect_out_of_service}
+        lastHours={meter.data ? Number(meter.data.reading) : null}
+      />
     </div>
   )
 }

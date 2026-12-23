@@ -57,7 +57,7 @@ const ScanMenuPage = async ({ params, searchParams }: { params: Promise<{ token:
 
   // Field slice F2: in the Field app, equipment and locations open their Field pages.
   const field = await fieldSessionForScan(qr.organizationId, viewer.kind)
-  const menu = field ? fieldScanActions(allowed, target, field.view) : allowed
+  const menu = field ? fieldScanActions(allowed, { ...target, token: qr.token }, field.view) : allowed
 
   // A sticker that opens its form directly: the employee number goes straight to the form, as in 1.0.
   const formDirect = target.type === 'form' && qr.config.formOnly && menu.some(action => action.id === 'fill_form' && action.locked === 'identify')

@@ -1,4 +1,4 @@
-import { isId, isQueueKind } from '@/lib/fieldOffline/rules'
+import { doneAtOf, isId, isQueueKind } from '@/lib/fieldOffline/rules'
 import { answer, queueSender, sameOrigin } from '@/lib/forgeFieldRequest'
 import { sendQueued } from '@/lib/forgeFieldSync'
 import { readBodyCapped } from '@/lib/forgeUploadBody'
@@ -36,5 +36,13 @@ export async function POST(request: Request) {
 
   const writtenAt = Number(item.createdAt)
 
-  return answer(await sendQueued(sender.session, { id: item.id, kind: item.kind, payload: item.payload, writtenAt: Number.isFinite(writtenAt) && writtenAt > 0 && writtenAt <= Date.now() ? writtenAt : null }))
+  return answer(
+    await sendQueued(sender.session, {
+      id: item.id,
+      kind: item.kind,
+      payload: item.payload,
+      writtenAt: Number.isFinite(writtenAt) && writtenAt > 0 && writtenAt <= Date.now() ? writtenAt : null,
+      doneAt: doneAtOf(item, Date.now())
+    })
+  )
 }

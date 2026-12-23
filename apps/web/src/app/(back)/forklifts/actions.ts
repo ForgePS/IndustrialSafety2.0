@@ -9,6 +9,7 @@ import {
   covers,
   forkliftRights,
   forkliftRpc,
+  loadCheck,
   loadCheckItems,
   loadDefect,
   loadForkliftSettings,
@@ -393,13 +394,41 @@ export const operatorProblemForCheck = async (forkliftId: string, personnelId: s
   return { problem: await operatorProblem(loaded.organizationId, operator.id as string, loaded.truck.truck_class) }
 }
 
-export type CheckSubmission = { operatorPersonnelId?: string | null; hourMeter?: string | number | null; answers: CheckAnswer[]; notes?: string }
+export type CheckSubmission = {
+  operatorPersonnelId?: string | null
+  hourMeter?: string | number | null
+  answers: CheckAnswer[]
+  notes?: string
+
+  /** Chosen by a phone in the Field app, so a check it sends again is recorded once (field slice F7b). */
+  id?: string
+
+  /** When a check that waited on a phone was done. */
+  performedAt?: string | null
+}
+
+const checkMessage = (result: string, outOfService: boolean) => (result === 'pass' ? 'Check passed.' : outOfService ? 'Check failed. The forklift is out of service.' : 'Check recorded with defects.')
 
 export const recordCheck = async (forkliftId: string, input: CheckSubmission): Promise<Result & { result?: string; outOfService?: boolean; defects?: number }> => {
   const loaded = await withTruck(forkliftId)
 
   if ('error' in loaded) return { error: loaded.error }
   if (!loaded.at.check) return { error: NO_RIGHT }
+  if (input.id !== undefined && !isUuid(input.id)) return { error: 'This check could not be read.' }
+
+  // Recorded by an earlier request: answered as it was, whatever has changed on the truck or the checklist since.
+  const prior = input.id ? await loadCheck(loaded.organizationId, input.id) : null
+
+  if (prior && prior.forklift_id === loaded.truck.id && prior.performed_by_user_id === loaded.userId) {
+    return {
+      id: prior.id,
+      result: prior.result,
+      outOfService: prior.took_out_of_service,
+      defects: ((prior.answers || []) as { answer: string }[]).filter(answer => answer.answer === 'defect').length,
+      message: checkMessage(prior.result, prior.took_out_of_service)
+    }
+  }
+
   const operator = await checkOperator(loaded, input.operatorPersonnelId)
 
   if ('error' in operator) return { error: operator.error }
@@ -430,7 +459,9 @@ export const recordCheck = async (forkliftId: string, input: CheckSubmission): P
     p_answers: answers,
     p_notes: text(input.notes, 4000),
     p_source: 'app',
-    p_qr_code_id: null
+    p_qr_code_id: null,
+    p_check_id: input.id ?? null,
+    p_performed_at: input.performedAt ?? null
   })
 
   if (result.error || !result.data) return { error: result.error || 'Unable to record the check.' }
@@ -450,7 +481,7 @@ export const recordCheck = async (forkliftId: string, input: CheckSubmission): P
     result: outcome.result,
     outOfService: outcome.out_of_service,
     defects: outcome.defects,
-    message: outcome.result === 'pass' ? 'Check passed.' : outcome.out_of_service ? 'Check failed. The forklift is out of service.' : 'Check recorded with defects.'
+    message: checkMessage(outcome.result, outcome.out_of_service)
   }
 }
 

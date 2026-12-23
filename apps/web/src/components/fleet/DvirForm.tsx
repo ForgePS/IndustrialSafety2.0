@@ -50,27 +50,37 @@ const DvirForm = ({
   defaultDriverName,
   lockedTrip,
   menuHref,
-  menuLabel
+  menuLabel,
+  initial,
+  defectNotice
 }: {
   mode: 'office' | 'scan'
-  submit: (input: DvirFormInput) => Promise<SubmitDvirResult>
+
+  /** Null when it wasn't answered yet and the caller shows what happens next (the Field app's queue). */
+  submit: (input: DvirFormInput) => Promise<SubmitDvirResult | null>
   vehicle: { name: string; number: string; mileage: number | null }
   today: string
   defaultDriverName: string
   lockedTrip?: DvirTripType
   menuHref?: string
   menuLabel?: string
+
+  /** Answers to start from: a DVIR the server refused. It is signed again. */
+  initial?: Partial<DvirFormInput>
+
+  /** Shown above Submit once a defect is marked. */
+  defectNotice?: React.ReactNode
 }) => {
   const router = useRouter()
   const [pending, startTransition] = useTransition()
-  const [tripType, setTripType] = useState<DvirTripType>(lockedTrip || 'pre_trip')
-  const [inspectionDate, setInspectionDate] = useState(today)
-  const [odometer, setOdometer] = useState('')
-  const [trailerNumbers, setTrailerNumbers] = useState('')
-  const [answers, setAnswers] = useState<DvirDraftAnswers>({})
-  const [remarks, setRemarks] = useState('')
-  const [satisfactory, setSatisfactory] = useState(false)
-  const [driverName, setDriverName] = useState(defaultDriverName)
+  const [tripType, setTripType] = useState<DvirTripType>(lockedTrip || (initial?.tripType as DvirTripType) || 'pre_trip')
+  const [inspectionDate, setInspectionDate] = useState(initial?.inspectionDate || today)
+  const [odometer, setOdometer] = useState(initial?.odometer == null ? '' : String(initial.odometer))
+  const [trailerNumbers, setTrailerNumbers] = useState(initial?.trailerNumbers || '')
+  const [answers, setAnswers] = useState<DvirDraftAnswers>(() => Object.fromEntries((initial?.items || []).map(item => [item.id, { answer: item.answer, notes: item.notes || '' }])))
+  const [remarks, setRemarks] = useState(initial?.remarks || '')
+  const [satisfactory, setSatisfactory] = useState(Boolean(initial?.conditionSatisfactory))
+  const [driverName, setDriverName] = useState(initial?.driverName || defaultDriverName)
   const [signature, setSignature] = useState<string | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({})
@@ -85,8 +95,8 @@ const DvirForm = ({
     const local = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`
 
     setMaxDate(local > today ? local : today)
-    setInspectionDate(current => (current === today ? local : current))
-  }, [today])
+    if (!initial) setInspectionDate(current => (current === today ? local : current))
+  }, [today, initial])
 
   const defectCount = useMemo(() => Object.values(answers).filter(entry => entry.answer === 'no').length, [answers])
 
@@ -129,6 +139,8 @@ const DvirForm = ({
         driverName,
         driverSignatureImage: signature
       }).catch(() => ({ ok: false as const, error: 'Something went wrong. Try again.' }))
+
+      if (!response) return
 
       if (!response.ok) {
         setError(response.error)
@@ -315,6 +327,7 @@ const DvirForm = ({
               {defectCount} defect{defectCount === 1 ? '' : 's'} will be reported to the mechanics. The vehicle may be taken out of service until the repairs are certified.
             </p>
           ) : null}
+          {defectCount ? defectNotice : null}
           <Button type='submit' size='lg' className='w-full' disabled={pending} data-testid='dvir-submit'>
             {pending ? 'Submitting…' : 'Submit DVIR'}
           </Button>
