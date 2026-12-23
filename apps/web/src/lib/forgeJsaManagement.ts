@@ -4,7 +4,7 @@ import { writeForgeAudit } from '@/lib/forgeAudit'
 import { selectAllPages, selectInChunks } from '@/lib/forgeInChunks'
 import {
   actorPersonnel,
-  applyJsaScope,
+  jsaScopeFilter,
   can,
   cleanList,
   cleanText,
@@ -1404,7 +1404,7 @@ export const listAcknowledgmentStatus = async (actor: JsaActor, filters: { rootJ
   let roots = supabase.from('forge_jsas').select('id, jsa_number, title, active_version_id, location_id, division_id, created_by').eq('organization_id', org).is('parent_jsa_id', null).is('archived_at', null)
 
   if (filters.rootJsaId && isUuid(filters.rootJsaId)) roots = roots.eq('id', filters.rootJsaId)
-  roots = await applyJsaScope(roots, actor, permission)
+  roots = (await jsaScopeFilter(actor, permission))(roots)
   const { data: rootRows, error } = await selectAllPages<any>((from, to) => roots.order('jsa_number').range(from, to))
 
   if (error) return fail(error.message, 500)
@@ -1527,7 +1527,7 @@ export const listApprovalQueue = async (actor: JsaActor) => {
       .eq('status', stage)
       .is('archived_at', null)
 
-    query = await applyJsaScope(query, actor, permission)
+    query = (await jsaScopeFilter(actor, permission))(query)
     const { data, error } = await query.order('submitted_at', { ascending: true }).limit(500)
 
     if (error) return fail(error.message, 500)
@@ -1595,7 +1595,7 @@ export const getJsaDashboard = async (actor: JsaActor, filters: JsaDashboardFilt
   if (filters.status) query = query.eq('status', filters.status)
   if (filters.from && /^\d{4}-\d{2}-\d{2}$/.test(filters.from)) query = query.gte('updated_at', filters.from)
   if (filters.to && /^\d{4}-\d{2}-\d{2}$/.test(filters.to)) query = query.lte('updated_at', filters.to + 'T23:59:59.999Z')
-  query = await applyJsaScope(query, actor, permission)
+  query = (await jsaScopeFilter(actor, permission))(query)
   const { data: jsaRows, error } = await selectAllPages<any>((from, to) => query.order('id').range(from, to))
 
   if (error) return fail(error.message, 500)
@@ -1711,7 +1711,7 @@ export const listJsasForActor = async (
   const search = cleanText(filters.search, 100)?.replace(/[%,()*]/g, ' ')
 
   if (search) query = query.or('jsa_number.ilike.%' + search + '%,title.ilike.%' + search + '%,task_name.ilike.%' + search + '%')
-  query = await applyJsaScope(query, actor, 'jsa_jha.view')
+  query = (await jsaScopeFilter(actor, 'jsa_jha.view'))(query)
   const { data, error, count } = await query.order('updated_at', { ascending: false }).range(filters.from, filters.to)
 
   if (error) return fail(error.message, 500)
