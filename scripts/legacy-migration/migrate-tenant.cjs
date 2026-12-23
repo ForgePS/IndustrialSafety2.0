@@ -137,10 +137,16 @@ const openConnections = async ({ tenantId, sourceDatabase, env = process.env }) 
   // with nothing said.
   const sourceSettings = { 'app.current_tenant_id': tenantId, 'app.tenant_id': tenantId, 'app.industrial_wc_medical_access': 'on' }
   const targetSettings = { search_path: layout.searchPath, role: env.FORGE_2X_DATABASE_ROLE }
-  // A local container is read through one session instead of a `docker exec` for each query.
-  const localReader = (settings, database) => openDockerPsql({ container: DB_CONTAINER, database, pgOptions: pgOptions(settings, process.env.PGOPTIONS) })
-  const sourceDb = connect(psqlRunner({ connection: source, database: sourceDatabase, settings: sourceSettings }), undefined, source ? null : localReader(sourceSettings, sourceDatabase))
-  const targetDb = connect(psqlRunner({ connection: target, settings: targetSettings }), layout, target ? null : localReader(targetSettings))
+  // psql in a container (local Supabase, or FORGE_PSQL_DOCKER in tests) is read through one session instead of a
+  // `docker exec` for each query. psql on this machine, as in production, runs once per query.
+  const reader = (connection, settings, database) => {
+    if (connection && !env.FORGE_PSQL_DOCKER) return null
+    const url = connection && { url: connection.url, password: connection.password }
+
+    return openDockerPsql({ container: connection ? env.FORGE_PSQL_DOCKER : DB_CONTAINER, database, connection: url, pgOptions: pgOptions(settings, process.env.PGOPTIONS) })
+  }
+  const sourceDb = connect(psqlRunner({ connection: source, database: sourceDatabase, settings: sourceSettings }), undefined, reader(source, sourceSettings, sourceDatabase))
+  const targetDb = connect(psqlRunner({ connection: target, settings: targetSettings }), layout, reader(target, targetSettings))
   const [shape] = targetDb.rows(`select to_regclass('${layout.schema}.organizations') is not null as ok, to_regclass('${layout.authSchema}.users') is not null as users`)
 
   if (!shape.ok || !shape.users) {
