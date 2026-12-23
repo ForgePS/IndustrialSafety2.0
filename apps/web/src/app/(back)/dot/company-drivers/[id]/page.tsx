@@ -44,7 +44,7 @@ const CompanyDriverPage = async ({ params }: { params: Promise<{ id: string }> }
   const today = new Date().toISOString().slice(0, 10)
   const consentUploads = uploads.filter((item: any) => item.slot === 'mvr_consent')
 
-  // A signed consent form in Forms counts like an uploaded copy.
+  // A fully signed consent form dates mvr_consent_on (forgeDotConsent.ts), so only uploads are counted here.
   const issues = companyDriverIssues(driver, { consentUploads: consentUploads.length, todayIso: today, year: Number(today.slice(0, 4)) })
   const slotFiles = (slot: string) => uploads.filter((item: any) => item.slot === slot)
 
