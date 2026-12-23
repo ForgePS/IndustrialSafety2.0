@@ -1146,6 +1146,15 @@ const DRV = Object.fromEntries(['PAT', 'GONE', 'DEMO', 'SAM_OLD', 'SAM', 'KIM'].
 const DVIR = Object.fromEntries(['OPEN', 'DONE', 'OLD', 'FROM_INSPECTION', 'NO_TRUCK', 'NOT_DVIR'].map(key => [key, id()]))
 const D_MVR = id()
 const D_LICENSE = id()
+// Files 1.0 only links to in Firebase: 1.0's import stored them under the company's 1.0 id. The mapping file lists them.
+const FB_BUSINESS = 'business-1782'
+const firebaseUrl = (file, token = 'a') => `https://firebasestorage.googleapis.com/v0/b/old.firebasestorage.app/o/${encodeURIComponent(`dot-compliance/${FB_BUSINESS}/drivers/${file}`)}?alt=media&token=${token}`
+const firebaseKey = file => `tenants/${T}/dot-compliance/${T}/drivers/${file}`
+const D_FB_DELETED = id()
+const FIREBASE_FILES = {
+  business: FB_BUSINESS,
+  files: Object.fromEntries([['consent 1.pdf', 'application/pdf'], ['mec.jpg', 'image/jpg'], ['deleted.pdf', 'application/pdf'], ['notes.gif', 'image/gif']].map(([file, contentType]) => [firebaseKey(file), { size: 2048, contentType }]))
+}
 const SIG_JPG = `data:image/jpeg;base64,${Buffer.from('jpeg-signature-'.repeat(20)).toString('base64')}`
 const dvirItems = defect => [
   { id: 'brakes', label: 'Brakes', section: 'truck', answer: 'YES', notes: '' },
@@ -1157,6 +1166,8 @@ const seedDrivers = () =>
   source(`
     insert into forge_documents (id, tenant_id, original_filename, stored_filename, object_key, bucket_name, mime_type, file_size_bytes, malware_scan_status, upload_status, uploaded_at, uploaded_by_user_id, source) values
       (${q(D_MVR)}, ${q(T)}, 'mvr-2025.pdf', 'mvr-2025.pdf', ${q(`tenants/${T}/fleet/mvr-report/${P_PAT}/mvr-2025.pdf`)}, 'forge-docs-test', 'application/pdf', 30720, 'CLEAN', 'COMPLETE', '2025-02-01 16:00+00', ${q(U_ADMIN)}, 'INDUSTRIAL_MVR_REPORT');
+    insert into forge_documents (id, tenant_id, original_filename, stored_filename, object_key, bucket_name, mime_type, file_size_bytes, malware_scan_status, upload_status, uploaded_at, uploaded_by_user_id, source, archived_at) values
+      (${q(D_FB_DELETED)}, ${q(T)}, 'deleted.pdf', 'deleted.pdf', ${q(firebaseKey('deleted.pdf'))}, 'forge-docs-test', 'application/pdf', 2048, 'PENDING', 'COMPLETE', '2025-02-01 16:00+00', null, 'INDUSTRIAL_DOT_DQF', '2025-03-01 16:00+00');
     insert into industrial_fleet_drivers (id, tenant_id, personnel_id, personnel_name, employee_number, license_number, license_state, date_of_birth, status, last_mvr_date, source_system, source_payload, created_at, updated_at, archived_at) values
       (${q(DRV.PAT)}, ${q(T)}, ${q(P_PAT)}, 'Pat Lee', 'E-7', 'DL-SECRET-1', 'tx', '1980-02-03', 'ACTIVE', '2024-01-01', 'FORGE',
        ${json({ status: 'on_insurance', lastMvrDate: '2025-02-01', mvrReleaseDate: '2025-01-15', insuranceEffectiveDate: '2024-02-01', notes: 'Day shift', sampleYear: 2025, sampleSelectedAt: '2025-03-01T12:00:00Z',
@@ -1164,7 +1175,11 @@ const seedDrivers = () =>
          licenseFrontUpload: { dataUrl: PNG_URL, fileName: 'drivers-license-front.png', contentType: 'image/png' }, licenseBackUrl: 'https://example.invalid/back.jpg',
          mvrAuditHistory: [{ year: 2024, auditedAt: '2024-03-05T00:00:00Z', auditedByName: 'Sam Ortiz', notes: 'Clean' }], dateOfBirth: '1980-02-03' })},
        '2024-01-05 12:00+00', '2025-03-01 12:00+00', null),
-      (${q(DRV.GONE)}, ${q(T)}, null, 'Lee Gone', null, null, null, null, 'on_insurance', null, 'FORGE', '{}'::jsonb, '2023-01-05 12:00+00', '2024-06-01 12:00+00', '2024-06-01 12:00+00'),
+      (${q(DRV.GONE)}, ${q(T)}, null, 'Lee Gone', null, null, null, null, 'on_insurance', null, 'FORGE',
+       ${json({
+         mvrReleaseUploads: [{ url: firebaseUrl('consent 1.pdf') }, { url: firebaseUrl('consent 1.pdf', 'b') }, { url: firebaseUrl('unlisted.pdf') }, { url: firebaseUrl('deleted.pdf') }, { url: firebaseUrl('notes.gif') }],
+         licenseFrontUrl: `https://mill.example.invalid/linked-dqf-license/front/${DOT.PAT}`
+       })}, '2023-01-05 12:00+00', '2024-06-01 12:00+00', '2024-06-01 12:00+00'),
       (${q(DRV.DEMO)}, ${q(T)}, null, 'Demo Driver', null, null, null, null, 'on_insurance', null, 'FORGE_DEMO', '{}'::jsonb, '2023-01-05 12:00+00', '2023-01-05 12:00+00', null);
     insert into industrial_fleet_driver_settings (id, tenant_id, insurer_name, insurer_email, email_on_removal, settings, created_at, updated_at) values
       (${q(id())}, ${q(T)}, 'Acme Mutual', 'mvr@acme.invalid', true, ${json({ notificationRecipients: ['ops@mill.invalid'] })}, '2024-01-01 12:00+00', '2024-01-01 12:00+00');
@@ -1212,7 +1227,7 @@ const seedDot = () => {
       (${q(DOT.PAT)}, ${q(T)}, ${q(SITE_MILL)}, ${q(P_PAT)}, 'Pat Lee DQF', 'Compliant', null, 'FORGE', null, null, null, ${q(JSON.stringify(JSON.stringify({ category: 'drivers', dqf: true, driverName: 'Pat Lee', ...sheet, details: sheet, notes: 'Night driver' })))}::jsonb, '2024-02-01 12:00+00', '2025-04-10 12:00+00', null),
       (${q(DOT.PAT_SHEET)}, ${q(T)}, null, null, 'Lee, Pat', 'OPEN', null, 'DQF_XLSX', 'dqfWorkbookImport', 'cdl:DL-SECRET-1', 'dqf/cdl:DL-SECRET-1', ${json({ category: 'drivers', dqf: true, employeeNumber: '42x', personnelId: P_PAT, recordNumber: 'DRV-2024-0012', driverRestrictions: 'Diabetic', cdlNumber: 'OLD-NUMBER', lastMvrDate: '2024-02-01', nextMvrDueDate: '2024-02-01', certificationOfRoadTest: '2019-04-03', certificationOfRoadTestDriverSignature: 'Pat Lee' })}, '2024-01-01 12:00+00', '2024-01-01 12:00+00', null),
       (${q(DOT.KIM)}, ${q(T)}, null, ${q(P_CLASH)}, 'Kim Diaz DQF', 'ARCHIVED', null, 'FORGE', null, null, null, ${json({ category: 'drivers', dqf: true, driverName: 'Kim Diaz', driverLicenseClass: 'Non-CDL DRIVER', archivedReason: 'personnel_terminated_or_archived' })}, '2024-02-01 12:00+00', '2025-01-10 12:00+00', '2025-01-10 12:00+00'),
-      (${q(DOT.SAM)}, ${q(T)}, null, null, 'Sam Ortiz DQF', 'DRAFT', null, 'FORGE', null, null, null, ${json({ category: 'drivers', driverName: 'Sam Ortiz', employeeNumber: 'EMP-7' })}, '2024-02-01 12:00+00', '2025-01-10 12:00+00', null),
+      (${q(DOT.SAM)}, ${q(T)}, null, null, 'Sam Ortiz DQF', 'DRAFT', null, 'FORGE', null, null, null, ${json({ category: 'drivers', driverName: 'Sam Ortiz', employeeNumber: 'EMP-7', medicalCertCopy: [{ url: firebaseUrl('mec.jpg') }, { url: firebaseUrl('mec.jpg', 'b') }] })}, '2024-02-01 12:00+00', '2025-01-10 12:00+00', null),
       (${q(DOT.NOBODY)}, ${q(T)}, null, null, 'Lee Gone DQF', 'OPEN', null, 'FORGE', null, null, null, ${json({ category: 'drivers', dqf: true, driverName: 'Lee Gone', cdlNumber: 'DL-SECRET-1' })}, '2024-02-01 12:00+00', '2024-02-01 12:00+00', null),
       (${q(DOT.ACCIDENT)}, ${q(T)}, null, null, 'Backed into dock', 'OPEN', '2025-03-03', 'FORGE', 'dotAccidentsFromIncidents', 'incident:1', null, ${json({ incidentId: I_APP, seededFrom: 'industrial_incidents', description: 'Broken wrist', injuredBodyPart: 'wrist' })}, '2025-03-03 13:00+00', '2025-03-03 13:00+00', null),
       (${q(DOT.DRUG)}, ${q(T)}, ${q(SITE_MILL)}, null, 'Consortium report', 'COMPLETED', null, 'FORGE', null, null, null, ${json({ category: 'drug-alcohol', recordDate: '2025-02-02', dueDate: '2025-01-01', workerName: 'Outside Driver', notes: 'Annual summary', unitNumber: 'T-4', dateOfBirth: '1980-02-03', licenseNumber: 'DL-SECRET-1' })}, '2025-02-02 13:00+00', '2025-02-05 13:00+00', null),
@@ -1362,7 +1377,7 @@ const main = () => {
 
   // The reviewer puts Milling's log on the Main Mill site and keeps Shipping as a new location. The press isn't a
   // machine 2.0's Machines program inspects: plain equipment.
-  fs.writeFileSync(mapPath, JSON.stringify({ ...draft, oshaDivisions: { Milling: `site:${SITE_MILL}`, Shipping: 'new' }, equipmentTypes: { ...draft.equipmentTypes, Press: 'equipment' }, scanForms: { [QR_CHOSEN]: F_CHECK } }, null, 2))
+  fs.writeFileSync(mapPath, JSON.stringify({ ...draft, oshaDivisions: { Milling: `site:${SITE_MILL}`, Shipping: 'new' }, equipmentTypes: { ...draft.equipmentTypes, Press: 'equipment' }, scanForms: { [QR_CHOSEN]: F_CHECK }, firebaseFiles: FIREBASE_FILES }, null, 2))
 
   // A mapping with a mistake is refused before anything is read into SQL.
   const badPath = path.join(OUT, 'bad-map.json')
@@ -1833,6 +1848,11 @@ const main = () => {
 
   assert.deepEqual(dqfFiles.map(row => row.split('|').slice(0, 4).join('|')), ['license|forge-1x-documents|license.pdf|application/pdf', 'medical_certificate|forge-1x-documents|mec.pdf|application/pdf', 'mvr|forge-1x-documents|mvr-2025.pdf|application/pdf', 'road_test|forge-dot|road.png|image/png'])
   assert.equal(one(`select count(*) from forge_dot_files where organization_id = ${q(ORG)} and storage_path = ${q(`tenants/${T}/fleet/mvr-report/${P_PAT}/mvr-2025.pdf`)}`), '2', 'one stored MVR on the roster and on the DQF')
+  assert.deepEqual(
+    rows(`select concat_ws('|', slot, storage_bucket, file_name, content_type, byte_size, storage_path) from forge_dot_files where driver_file_id = ${q(linkOf('industrial_dot_compliance_records', DOT.SAM, 'forge_dot_driver_files'))}`),
+    [`medical_certificate|forge-1x-documents|mec.jpg|image/jpeg|2048|${firebaseKey('mec.jpg')}`],
+    'a Firebase link opens the file 1.0 imported, once though two links name it'
+  )
   assert.ok(fs.existsSync(path.join(EVIDENCE, 'forge-dot', ...dqfFiles[3].split('|')[4].split('/'))), 'the road test is uploaded')
   // Kim's stays archived for 1.0's reason; Sam is found by employee number, with or without EMP-, and is a DOT driver now.
   assert.equal(one(`select concat_ws('|', license_class, archived_reason, archived_at at time zone 'UTC') from forge_dot_driver_files where id = ${q(linkOf('industrial_dot_compliance_records', DOT.KIM, 'forge_dot_driver_files'))}`), 'non_cdl|personnel_inactive|2025-01-10 12:00:00')
@@ -1934,6 +1954,12 @@ const main = () => {
   assert.equal(driverFiles[1].split('|')[4], `tenants/${T}/fleet/mvr-report/${P_PAT}/mvr-2025.pdf`)
   assert.ok(fs.existsSync(path.join(EVIDENCE, 'forge-dot', ...driverFiles[0].split('|')[4].split('/'))), 'the license front is uploaded')
   assert.equal(one(`select concat_ws('|', driver_name, personnel_id is null, status) from forge_dot_company_drivers where id = ${q(linkOf('industrial_fleet_drivers', DRV.GONE))}`), 'Lee Gone|t|removed')
+  // Links to 1.0's old Firebase storage: the file its import stored, when the mapping file lists it; the others noted.
+  assert.deepEqual(
+    rows(`select concat_ws('|', slot, storage_bucket, file_name, content_type, byte_size, storage_path) from forge_dot_files where company_driver_id = ${q(linkOf('industrial_fleet_drivers', DRV.GONE))}`),
+    [`mvr_consent|forge-1x-documents|consent 1.pdf|application/pdf|2048|${firebaseKey('consent 1.pdf')}`]
+  )
+  for (const expected of [/unlisted\.pdf" of company driver Lee Gone not copied: 1\.0 kept only a web address/, /deleted\.pdf" of company driver Lee Gone not copied: deleted in 1\.0/, /notes\.gif" of company driver Lee Gone not copied: 2\.0 doesn't keep "image\/gif"/, /License front .* of company driver Lee Gone is the license copy on the driver's qualification file/]) assert.match(fleetNotes, expected)
   assert.equal(one(`select concat_ws('|', insurer_name, insurer_email) from forge_dot_settings where organization_id = ${q(ORG)}`), 'Acme Mutual|mvr@acme.invalid')
   assert.equal(one(`select count(*) from forge_legacy_links where organization_id = ${q(ORG)} and (source_table = 'industrial_fleet_drivers' or source_table = 'inline_driver_files') and snapshot::text ~ 'DL-SECRET|1980-02-03|base64|example\\.invalid'`), '0', 'the links keep no license number, birth date or license image')
 
