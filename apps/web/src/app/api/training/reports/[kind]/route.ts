@@ -18,13 +18,14 @@ export async function GET(request: Request, { params }: { params: Promise<{ kind
 
   if (!context || !(KINDS as readonly string[]).includes(kind)) return NextResponse.json({ error: 'Not found.' }, { status: 404 })
 
-  const query = Object.fromEntries(new URL(request.url).searchParams)
+  const { searchParams } = new URL(request.url)
+  const query = Object.fromEntries(searchParams)
   const scope = { organizationId: context.activeOrganization.id, userId: context.user.id, permission: context.permission }
   let csv = ''
   let rowCount = 0
 
   if (kind === 'records') {
-    const { rows } = await searchTrainingRecords(scope, recordFiltersFrom(query))
+    const { rows } = await searchTrainingRecords(scope, recordFiltersFrom({ ...query, course: searchParams.getAll('course') }))
 
     rowCount = rows.length
     csv = toCsv(
