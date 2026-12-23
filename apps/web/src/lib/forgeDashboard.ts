@@ -16,8 +16,7 @@ import { covers as forkliftCovers, forkliftRights, listOperators } from '@/lib/f
 import { matchesStanding, operatorStandings } from '@/lib/forgeForkliftOperators'
 import { getScopedIncidents } from '@/lib/forgeIncidents'
 import { getScopedInspections } from '@/lib/forgeInspections'
-import { getScopedLockouts, getScopedLotoProcedures } from '@/lib/forgeLoto'
-import { lotoReviewOverdue } from '@/lib/forgeLotoRules'
+import { getLotoDashboardCounts } from '@/lib/forgeLoto'
 import { listObservations } from '@/lib/forgeObservations'
 import { getScopedOshaCases } from '@/lib/forgeOsha'
 import { covers, listPermits, permitRights } from '@/lib/forgePermitAccess'
@@ -268,15 +267,14 @@ export const getDashboardData = async ({
       })
     : null
 
-  const [incidents, tasks, actions, inspections, observations, training, procedures, lockouts, wcCases, dot, oshaCases, bodyMap, calendar] = await Promise.all([
+  const [incidents, tasks, actions, inspections, observations, training, loto, wcCases, dot, oshaCases, bodyMap, calendar] = await Promise.all([
     incidentsScope ? quietly('incidents', () => getScopedIncidents(incidentsScope)) : null,
     tasksScope ? quietly('tasks', () => getScopedTasks(tasksScope)) : null,
     actionsScope ? quietly('corrective actions', () => getScopedCorrectiveActions(actionsScope)) : null,
     inspectionsScope ? quietly('inspections', () => getScopedInspections(inspectionsScope)) : null,
     observationsScope ? quietly('observations', () => listObservations(observationsScope)) : null,
     trainingScope ? quietly('training', () => getTrainingDashboardCounts({ ...trainingScope, today: todayIso, renewBy: addDaysIso(todayIso, 30), since: periodStarts })) : null,
-    lotoScope ? quietly('loto procedures', () => getScopedLotoProcedures(lotoScope)) : null,
-    lotoScope ? quietly('lockouts', () => getScopedLockouts({ ...lotoScope, view: 'open' })) : null,
+    lotoScope ? quietly('loto', () => getLotoDashboardCounts({ ...lotoScope, today: todayIso })) : null,
     wcScope ? quietly('workers comp', () => getScopedWcCases(wcScope)) : null,
     dotScope
       ? quietly('dot', async () => {
@@ -348,12 +346,11 @@ export const getDashboardData = async ({
     attention.push({ key: 'training-renewals', label: 'Certifications expiring in 30 days', count: expiring, detail: expired ? `${expired} expired` : undefined, href: '/training/reports', tone: 'warning' })
   }
 
-  if (procedures) {
-    attention.push({ key: 'loto-review', label: 'LOTO procedures past review', count: procedures.filter((item: any) => lotoReviewOverdue(item, todayIso)).length, href: '/loto?status=approved', tone: 'warning' })
-    attention.push({ key: 'loto-review-queue', label: 'LOTO procedures in review', count: procedures.filter((item: any) => item.status === 'review').length, href: '/loto?status=review', tone: 'info' })
+  if (loto) {
+    attention.push({ key: 'loto-review', label: 'LOTO procedures past review', count: loto.pastReview, href: '/loto?status=approved', tone: 'warning' })
+    attention.push({ key: 'loto-review-queue', label: 'LOTO procedures in review', count: loto.inReview, href: '/loto?status=review', tone: 'info' })
+    attention.push({ key: 'loto-open', label: 'Open lockouts', count: loto.openLockouts, href: '/loto/lockouts', tone: 'info' })
   }
-
-  if (lockouts) attention.push({ key: 'loto-open', label: 'Open lockouts', count: lockouts.length, href: '/loto/lockouts', tone: 'info' })
 
   if (wcCases) {
     const active = wcCases.filter((item: any) => item.status === 'active')

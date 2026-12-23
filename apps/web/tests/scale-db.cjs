@@ -11,6 +11,7 @@
  * - pickers that used to stop at a fixed number: sdsDocumentChoices (SDS from a document) and the cranes
  *   recentIncidents (incidents to link);
  * - getDashboardData: its panels swallow errors and come back null, so each one is checked for a value and a count.
+ * - getLotoDashboardCounts (the dashboard, which counts LOTO procedures and open lockouts in the database);
  * - the JSA briefing and corrective action lists (listBriefings, listJsaCorrectiveActions), which used to put every JSA
  *   id in the URL, at each record scope.
  * Synthetic data only. The organization is deleted at the end (its rows cascade).
@@ -54,6 +55,7 @@ const COMPLETIONS_EACH = 2
 const RACKS = 1100
 const JSAS = 1200
 const JSA_ACTIONS = 700
+const LOTO_ASSETS = 1200
 
 const DB_CONTAINER = process.env.SUPABASE_DB_CONTAINER || 'supabase_db_forge-industrial-safety-2-0'
 const SCHEMA = process.env.FORGE_STACK === 'aurora' ? 'forge2' : 'public'
@@ -145,8 +147,6 @@ async function checkJsaLists(ORG, locationId, personId) {
     }))
   )
 
-  await request('/rest/v1/forge_tenant_user_location_access', { method: 'POST', body: { organization_id: ORG, user_id: ADMIN, location_id: locationId } })
-
   for (const [scope, expected] of [['organization', picked.length], ['location', atMain], ['own', 1]]) {
     const actor = { organizationId: ORG, userId: ADMIN, email: null, permissions: new Map([['jsa_jha.view', scope]]) }
     const wanted = scope === 'organization' ? picked : scope === 'location' ? [picked[0], picked[2], picked[4]] : [picked[0]]
@@ -184,6 +184,74 @@ async function checkJsaLists(ORG, locationId, personId) {
   await request(`/rest/v1/forge_personnel?id=eq.${me.id}`, { method: 'PATCH', body: { auth_user_id: ADMIN } })
   assert((await mineFor('organization')) === 'SC-MINE-CREATED,SC-MINE-CREW', `my briefings: the one I created and the one I am on, though older than ${BRIEFING_LIST_LIMIT + 10} others`)
   assert((await mineFor('location')) === 'SC-MINE-CREW', 'my briefings still leave out JSAs outside my locations')
+}
+
+/**
+ * The dashboard counts LOTO procedures and open lockouts in the database: the same numbers as the lists give, at each
+ * record scope.
+ */
+async function checkLotoCounts(ORG, mainPlant, today) {
+  const { getLotoDashboardCounts, getScopedLockouts, getScopedLotoProcedures } = await lib('forgeLoto')
+  const { lotoReviewOverdue } = await lib('forgeLotoRules')
+  const [division] = await request('/rest/v1/divisions', { method: 'POST', body: { organization_id: ORG, name: 'LOTO division', code: 'LOTO' } })
+
+  await request('/rest/v1/forge_tenant_user_division_access', { method: 'POST', body: { organization_id: ORG, user_id: ADMIN, division_id: division.id } })
+
+  const day = days => new Date(Date.parse(today) + days * 86400000).toISOString().slice(0, 10)
+
+  // Every third machine is at the main plant, every fifth in the division, every seventh ADMIN's, every tenth retired.
+  const assets = await insertMany(
+    'forge_assets',
+    Array.from({ length: LOTO_ASSETS }, (_, i) => ({
+      organization_id: ORG,
+      asset_number: `SC-LA-${pad(i)}`,
+      name: 'Scale machine ' + i,
+      location_id: i % 3 ? null : mainPlant,
+      division_id: i % 5 ? null : division.id,
+      custodian_user_id: i % 7 ? null : ADMIN,
+      status: i % 10 ? 'active' : 'retired',
+      retired_at: i % 10 ? null : today + 'T00:00:00Z'
+    }))
+  )
+
+  // Review dates either side of today, and none; statuses in steps that fall across every group above.
+  const statuses = ['approved', 'approved', 'review', 'draft', 'approved', 'review', 'retired', 'approved']
+  const dates = [day(-1), today, day(1), null, day(-400)]
+  const procedures = await insertMany(
+    'forge_loto_procedures',
+    assets.map((asset, i) => ({ organization_id: ORG, asset_id: asset.id, procedure_number: `SC-LP-${pad(i)}`, title: 'Scale procedure ' + i, status: statuses[i % 8], next_review_date: dates[Math.floor(i / 8) % 5] }))
+  )
+
+  await insertMany(
+    'forge_loto_applications',
+    procedures.map((procedure, i) => ({ organization_id: ORG, procedure_id: procedure.id, asset_id: assets[i].id, status: ['in_progress', 'verified', 'completed', 'canceled'][Math.floor(i / 4) % 4] }))
+  )
+
+  const at = async (scope, userId = ADMIN) => {
+    const input = { organizationId: ORG, userId, permission: { ...grants(['loto.view'])[0], scope } }
+    const [counts, list, open] = await Promise.all([getLotoDashboardCounts({ ...input, today }), getScopedLotoProcedures(input), getScopedLockouts({ ...input, view: 'open' })])
+    const expected = { pastReview: list.filter(row => lotoReviewOverdue(row, today)).length, inReview: list.filter(row => row.status === 'review').length, openLockouts: open.length }
+
+    assert(JSON.stringify(counts) === JSON.stringify(expected), `dashboard LOTO counts match the lists, ${scope} scope (${Object.values(counts).join(', ')})`)
+
+    return counts
+  }
+
+  const all = await at('organization')
+
+  assert(all.pastReview > 0 && all.inReview > 0 && all.openLockouts > 0, 'there are LOTO procedures and lockouts to count')
+
+  for (const scope of ['location', 'division', 'own']) {
+    const part = await at(scope)
+
+    assert(['pastReview', 'inReview', 'openLockouts'].every(key => part[key] > 0 && part[key] < all[key]), `${scope} scope counts only part of the company`)
+  }
+
+  const nobody = '00000000-0000-4000-8000-000000000001'
+
+  for (const scope of ['location', 'division', 'own']) assert(Object.values(await at(scope, nobody)).every(value => value === 0), `a viewer with nothing in ${scope} scope counts nothing`)
+
+  return all
 }
 
 async function main() {
@@ -473,10 +541,14 @@ async function main() {
 
     assert(incidentChoices.length === INCIDENTS && new Set(incidentChoices.map(row => row.id)).size === INCIDENTS, `the incident link picker offers all ${INCIDENTS} incidents (was cut at 200)`)
 
+    // ADMIN's own locations, for the checks at location scope.
+    await request('/rest/v1/forge_tenant_user_location_access', { method: 'POST', body: { organization_id: ORG, user_id: ADMIN, location_id: location.id } })
+    const loto = await checkLotoCounts(ORG, location.id, today)
+
     const dashboard = await getDashboardData({
       organizationId: ORG,
       userId: ADMIN,
-      access: { effective: grants(['incidents.view', 'training.view', 'osha.view', 'tasks.view', 'corrective_actions.view', 'inspections.view', 'observations.view']) },
+      access: { effective: grants(['incidents.view', 'training.view', 'osha.view', 'tasks.view', 'corrective_actions.view', 'inspections.view', 'observations.view', 'loto.view']) },
       modules: []
     })
     const attention = Object.fromEntries((dashboard.attention || []).map(item => [item.key, item.count]))
@@ -484,6 +556,7 @@ async function main() {
     assert(attention['incidents-review'] === INCIDENTS, `dashboard counts all ${INCIDENTS} incidents awaiting review`)
     assert(attention['training-overdue'] === PEOPLE * COURSES, `dashboard counts all ${PEOPLE * COURSES} overdue assignments`)
     assert(attention['osha-awaiting'] === INCIDENTS, `dashboard checks all ${INCIDENTS} injuries for an OSHA decision (a long id list, in slices)`)
+    assert(attention['loto-review'] === loto.pastReview && attention['loto-review-queue'] === loto.inReview && attention['loto-open'] === loto.openLockouts, 'dashboard LOTO cards show those counts')
     assert(dashboard.incidentTrend && dashboard.incidentYears && dashboard.injuryHistory, 'dashboard incident panels load')
     assert(dashboard.taskScheduler && dashboard.safetyIndex, 'dashboard task and safety index panels load')
 
@@ -492,7 +565,7 @@ async function main() {
     console.log('All scale checks passed.')
   } finally {
     // One cascading delete of the organization passes the statement timeout at this size: empty the big tables first.
-    for (const table of ['forge_jsa_corrective_action_links', 'forge_corrective_actions', 'forge_jsas', 'forge_training_completions', 'forge_training_assignments', 'forge_training_courses', 'forge_documents', 'forge_incidents', 'forge_personnel']) {
+    for (const table of ['forge_loto_applications', 'forge_loto_procedures', 'forge_assets', 'forge_jsa_corrective_action_links', 'forge_corrective_actions', 'forge_jsas', 'forge_training_completions', 'forge_training_assignments', 'forge_training_courses', 'forge_documents', 'forge_incidents', 'forge_personnel']) {
       await request(`/rest/v1/${table}?organization_id=eq.${ORG}`, { method: 'DELETE', prefer: 'return=minimal' }).catch(error => console.error('cleanup: ' + error.message))
     }
     await request(`/rest/v1/organizations?id=eq.${ORG}`, { method: 'DELETE', prefer: 'return=minimal' }).catch(error => console.error('cleanup: ' + error.message))

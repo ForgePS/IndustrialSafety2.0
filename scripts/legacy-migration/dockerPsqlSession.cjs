@@ -1,21 +1,23 @@
 /**
  * One long-lived psql in the local database container, read from synchronously. Starting `docker exec` for every query
  * takes about 0.3 seconds, and the copy tool makes over a hundred, so its end-to-end test spent most of its time there.
- * Only for reading a local database: scripts, and every real (FORGE_*_DATABASE_URL) connection, don't use it.
+ * Only for reading a database whose psql runs in a container: scripts, and every real connection (psql on this machine),
+ * don't use it.
  *
- *   const read = openDockerPsql({ container, database, pgOptions })
+ *   const read = openDockerPsql({ container, database, pgOptions })     // as postgres
+ *   const read = openDockerPsql({ container, connection, pgOptions })   // a resolved { url, password } (connection.cjs)
  *   read('select 1') // '1'
  */
 const { Worker, isMainThread, parentPort, workerData, receiveMessageOnPort, MessageChannel } = require('worker_threads')
 
 if (!isMainThread && workerData?.dockerPsql) {
   const { spawn } = require('child_process')
-  const { container, database, pgOptions, signal, port } = workerData
+  const { container, database, connection, pgOptions, signal, port } = workerData
   const flag = new Int32Array(signal)
   const child = spawn(
     'docker',
-    ['exec', '-i', '-e', 'PGOPTIONS', container, 'psql', '-X', '-q', '-At', '-v', 'ON_ERROR_STOP=1', '-U', 'postgres', ...(database ? ['-d', database] : [])],
-    { env: { ...process.env, PGOPTIONS: pgOptions }, stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true }
+    ['exec', '-i', '-e', 'PGOPTIONS', '-e', 'PGPASSWORD', container, 'psql', ...(connection ? [connection.url] : ['-U', 'postgres', ...(database ? ['-d', database] : [])]), '-X', '-q', '-At', '-v', 'ON_ERROR_STOP=1'],
+    { env: { ...process.env, PGOPTIONS: pgOptions, PGPASSWORD: connection?.password || process.env.PGPASSWORD || '' }, stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true }
   )
   let chunks = []
   let tail = ''
@@ -56,11 +58,11 @@ if (!isMainThread && workerData?.dockerPsql) {
   parentPort.on('message', () => child.stdin.end())
 }
 
-const openSession = ({ container, database, pgOptions }) => {
+const openSession = ({ container, database, connection, pgOptions }) => {
   const signal = new SharedArrayBuffer(4)
   const flag = new Int32Array(signal)
   const { port1, port2 } = new MessageChannel()
-  const worker = new Worker(__filename, { workerData: { dockerPsql: true, container, database, pgOptions, signal, port: port2 }, transferList: [port2] })
+  const worker = new Worker(__filename, { workerData: { dockerPsql: true, container, database, connection, pgOptions, signal, port: port2 }, transferList: [port2] })
   let count = 0
 
   // Neither keeps the program running once its work is done; psql ends when its input closes.
@@ -78,11 +80,11 @@ const openSession = ({ container, database, pgOptions }) => {
 }
 
 /** The reader. psql ends at an error, so the query after one starts a new session. */
-const openDockerPsql = ({ container, database, pgOptions = '' }) => {
+const openDockerPsql = ({ container, database, connection, pgOptions = '' }) => {
   let ask = null
 
   return sql => {
-    ask = ask || openSession({ container, database, pgOptions })
+    ask = ask || openSession({ container, database, connection, pgOptions })
     const message = ask(sql)
 
     if (message.error === undefined) return message.output
