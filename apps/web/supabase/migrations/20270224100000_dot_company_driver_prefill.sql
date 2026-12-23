@@ -2,7 +2,7 @@
 --
 -- A roster row used to start with only the name and employee number, even when the person already had a
 -- driver qualification file (license number, state, expiry, MVR dates, MVR consent) and a date of birth in
--- personnel. Now blank roster fields are filled from those sources:
+-- personnel (forge_personnel_sensitive). Now blank roster fields are filled from those sources:
 --   * when the roster row is created or linked to a person,
 --   * when the person's open DQF (or its MVR consent document) is saved,
 --   * once, below, for every roster row that exists today.
@@ -19,6 +19,7 @@ as $$
 declare
   v_file public.forge_dot_driver_files%rowtype;
   v_person public.forge_personnel%rowtype;
+  v_birth date;
   v_consent date;
 begin
   if p_row.personnel_id is null then
@@ -26,6 +27,7 @@ begin
   end if;
 
   select * into v_person from public.forge_personnel where id = p_row.personnel_id;
+  select date_of_birth into v_birth from public.forge_personnel_sensitive where personnel_id = p_row.personnel_id;
 
   select * into v_file
   from public.forge_dot_driver_files
@@ -41,7 +43,7 @@ begin
   end if;
 
   p_row.employee_number := coalesce(nullif(btrim(p_row.employee_number), ''), v_person.employee_number);
-  p_row.date_of_birth := coalesce(p_row.date_of_birth, v_person.date_of_birth);
+  p_row.date_of_birth := coalesce(p_row.date_of_birth, v_birth);
   p_row.license_number := coalesce(nullif(btrim(p_row.license_number), ''), v_file.license_number);
   p_row.license_state := coalesce(nullif(btrim(p_row.license_state), ''), v_file.license_state);
   p_row.license_expires_on := coalesce(p_row.license_expires_on, v_file.license_expires_on);
