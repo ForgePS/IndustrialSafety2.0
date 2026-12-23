@@ -120,4 +120,20 @@ test('open lockout statuses and overdue reviews', () => {
   assert.equal(rules.lotoReviewOverdue({ status: 'approved', next_review_date: '2026-01-01' }, '2026-11-15'), true)
   assert.equal(rules.lotoReviewOverdue({ status: 'draft', next_review_date: '2026-01-01' }, '2026-11-15'), false)
   assert.equal(rules.lotoReviewOverdue({ status: 'approved', next_review_date: null }, '2026-11-15'), false)
+  assert.equal(rules.lotoReviewUnscheduled({ status: 'approved', next_review_date: null }), true)
+  assert.equal(rules.lotoReviewUnscheduled({ status: 'approved', next_review_date: '2026-01-01' }), false)
+  assert.equal(rules.lotoReviewUnscheduled({ status: 'draft', next_review_date: null }), false)
+})
+
+test('a satisfactory review with no date entered is next due in a year', () => {
+  assert.equal(rules.oneYearAfter('2026-12-23'), '2027-12-23')
+  assert.equal(rules.oneYearAfter('2028-02-29'), '2029-02-28')
+
+  const next = patch => rules.nextLotoReviewDate({ entered: null, result: 'satisfactory', current: null, todayIso: '2026-12-23', ...patch })
+
+  assert.equal(next({}), '2027-12-23')
+  assert.equal(next({ current: '2026-01-01' }), '2027-12-23', 'an overdue date moves on')
+  assert.equal(next({ entered: '2027-06-01' }), '2027-06-01')
+  assert.equal(next({ result: 'needs_revision', current: '2026-01-01' }), '2026-01-01', 'sent back to Draft: keeps its date')
+  assert.equal(next({ result: 'needs_revision' }), null)
 })

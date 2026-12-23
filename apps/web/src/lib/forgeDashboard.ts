@@ -348,6 +348,7 @@ export const getDashboardData = async ({
 
   if (loto) {
     attention.push({ key: 'loto-review', label: 'LOTO procedures past review', count: loto.pastReview, href: '/loto?status=approved', tone: 'warning' })
+    attention.push({ key: 'loto-no-review-date', label: 'LOTO procedures with no review date', count: loto.noReviewDate, href: '/loto?status=no-review-date', tone: 'warning' })
     attention.push({ key: 'loto-review-queue', label: 'LOTO procedures in review', count: loto.inReview, href: '/loto?status=review', tone: 'info' })
     attention.push({ key: 'loto-open', label: 'Open lockouts', count: loto.openLockouts, href: '/loto/lockouts', tone: 'info' })
   }

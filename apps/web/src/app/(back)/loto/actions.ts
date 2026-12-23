@@ -5,6 +5,7 @@ import { createServiceRoleClient } from '@repo/supabase/server'
 
 import { getEffectiveForm } from '@/lib/forgeForms'
 import { getScopedLotoAssets } from '@/lib/forgeLoto'
+import { nextLotoReviewDate, oneYearAfter } from '@/lib/forgeLotoRules'
 import { audit, requireProcedureInScope, storeRevisionSnapshot } from '@/lib/forgeLotoServer'
 import { requireTenantPermission } from '@/lib/forgeTenantAuth'
 
@@ -620,14 +621,6 @@ export const approveLotoProcedure = async (procedureId: string) => {
     return { error: 'Approval requires at least one energy source, procedure steps, and a Verify Isolation step.' }
   }
 
-  const today = new Date()
-
-  const defaultNextReview = new Date(Date.UTC(
-    today.getUTCFullYear() + 1,
-    today.getUTCMonth(),
-    today.getUTCDate()
-  )).toISOString().slice(0, 10)
-
   const now = new Date().toISOString()
 
   const { data: after, error } = await supabase
@@ -635,7 +628,7 @@ export const approveLotoProcedure = async (procedureId: string) => {
     .update({
       status: 'approved',
       effective_date: before.effective_date || now.slice(0, 10),
-      next_review_date: before.next_review_date || defaultNextReview,
+      next_review_date: before.next_review_date || oneYearAfter(now.slice(0, 10)),
       approved_at: now,
       approved_by: context.user.id,
       updated_by: context.user.id,
@@ -763,7 +756,14 @@ export const recordLotoReview = async ({
 
   if (!reviewResult) return { error: 'Review Result is required.' }
 
-  const nextReviewDate = cleanText(values.next_review_date)
+  const enteredReviewDate = cleanText(values.next_review_date)
+
+  const nextReviewDate = nextLotoReviewDate({
+    entered: enteredReviewDate,
+    result: reviewResult,
+    current: before.next_review_date,
+    todayIso: new Date().toISOString().slice(0, 10)
+  })
 
   const { data: review, error } = await supabase
     .from('forge_loto_reviews')
@@ -776,7 +776,7 @@ export const recordLotoReview = async ({
       deviations_found: cleanText(values.deviations_found),
       corrective_actions: cleanText(values.corrective_actions),
       notes: cleanText(values.notes),
-      next_review_date: nextReviewDate
+      next_review_date: reviewResult === 'satisfactory' ? nextReviewDate : enteredReviewDate
     })
     .select('*')
     .single()
@@ -784,7 +784,7 @@ export const recordLotoReview = async ({
   if (error || !review) return { error: error?.message || 'Unable to record LOTO review.' }
 
   let procedureUpdate: Record<string, unknown> = {
-    next_review_date: nextReviewDate || before.next_review_date,
+    next_review_date: nextReviewDate,
     updated_by: context.user.id,
     updated_at: new Date().toISOString()
   }
@@ -833,7 +833,7 @@ export const recordLotoReview = async ({
 
   return {
     message: reviewResult === 'satisfactory'
-      ? 'Periodic LOTO review recorded.'
+      ? `Periodic LOTO review recorded. Next review: ${nextReviewDate}.`
       : 'Review recorded and procedure opened as a new Draft revision for correction.'
   }
 }

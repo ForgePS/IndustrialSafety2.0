@@ -106,7 +106,7 @@ export const getLotoDashboardCounts = async ({
 }) => {
   const inScope = await assetScopeFilter({ organizationId, userId, permission, prefix: 'forge_assets.' })
 
-  if (!inScope) return { pastReview: 0, inReview: 0, openLockouts: 0 }
+  if (!inScope) return { pastReview: 0, noReviewDate: 0, inReview: 0, openLockouts: 0 }
 
   const supabase = createServiceRoleClient() as any
 
@@ -127,13 +127,14 @@ export const getLotoDashboardCounts = async ({
     return total
   }
 
-  const [pastReview, inReview, openLockouts] = await Promise.all([
+  const [pastReview, noReviewDate, inReview, openLockouts] = await Promise.all([
     count('forge_loto_procedures', query => query.eq('status', 'approved').lt('next_review_date', today)),
+    count('forge_loto_procedures', query => query.eq('status', 'approved').is('next_review_date', null)),
     count('forge_loto_procedures', query => query.eq('status', 'review')),
     count('forge_loto_applications', query => query.in('status', OPEN_LOCKOUT_STATUSES))
   ])
 
-  return { pastReview, inReview, openLockouts }
+  return { pastReview, noReviewDate, inReview, openLockouts }
 }
 
 export const getLotoProcedureDetail = async ({

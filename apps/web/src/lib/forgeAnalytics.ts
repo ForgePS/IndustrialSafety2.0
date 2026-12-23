@@ -59,7 +59,7 @@ import { formSubmissionScopeFilter } from '@/lib/forgeFormAccess'
 import { getScopedIncidents } from '@/lib/forgeIncidents'
 import { getScopedInspections } from '@/lib/forgeInspections'
 import { getScopedLotoProcedures } from '@/lib/forgeLoto'
-import { lotoReviewOverdue } from '@/lib/forgeLotoRules'
+import { lotoReviewOverdue, lotoReviewUnscheduled } from '@/lib/forgeLotoRules'
 import { listObservations } from '@/lib/forgeObservations'
 import { getScopedOshaCases } from '@/lib/forgeOsha'
 import { getScopedPersonnel } from '@/lib/forgePersonnel'
@@ -119,7 +119,7 @@ export type Sources = {
   claims: ClaimRow[] | null
   forms: DatedRow[] | null
   jsas: DatedRow[] | null
-  loto: { approved: number; reviewOverdue: number } | null
+  loto: { approved: number; reviewOverdue: number; noReviewDate: number } | null
   dot: { compliance: number | null; files: number; drivers: number; openRecords: number; overdueRecords: number } | null
   personnel: PersonRow[] | null
 
@@ -384,7 +384,8 @@ export const loadSources = async ({ organizationId, userId, access, from, to, to
 
           return {
             approved: procedures.filter((row: any) => row.status === 'approved').length,
-            reviewOverdue: procedures.filter((row: any) => lotoReviewOverdue(row, todayIso)).length
+            reviewOverdue: procedures.filter((row: any) => lotoReviewOverdue(row, todayIso)).length,
+            noReviewDate: procedures.filter((row: any) => lotoReviewUnscheduled(row)).length
           }
         })
       : null,
