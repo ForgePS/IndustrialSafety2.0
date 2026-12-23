@@ -9,6 +9,7 @@ import {
   TbArrowDown,
   TbArrowUp,
   TbArrowsSort,
+  TbCalendarOff,
   TbCheck,
   TbClock,
   TbEdit,
@@ -27,6 +28,7 @@ import { toast } from '@repo/ui/utils/toast'
 
 import { retireLotoProcedure } from './actions'
 import {
+  LOTO_NO_REVIEW_DATE,
   LOTO_PAGE_SIZES,
   lotoListQuery,
   nextSort,
@@ -129,6 +131,7 @@ const LotoList = ({
     { label: 'Drafts', value: stats.drafts, icon: <TbEdit />, status: 'draft' },
     { label: 'In review', value: stats.reviews, icon: <TbClock />, status: 'review' },
     { label: 'Active', value: stats.active, icon: <TbCheck />, status: 'approved' },
+    { label: 'No review date', value: stats.noReviewDate, icon: <TbCalendarOff />, status: LOTO_NO_REVIEW_DATE },
     { label: 'Open lockouts', value: stats.openLockouts, icon: <TbLock />, href: '/loto/lockouts' }
   ]
 
@@ -168,7 +171,7 @@ const LotoList = ({
         </div>
       </div>
 
-      <div className='grid grid-cols-2 gap-3 md:grid-cols-5' data-testid='loto-stats'>
+      <div className='grid grid-cols-2 gap-3 md:grid-cols-3 xl:grid-cols-6' data-testid='loto-stats'>
         {statCards.map(card => {
           const body = (
             <CardContent className='flex items-center gap-3 p-4'>
@@ -214,6 +217,7 @@ const LotoList = ({
             <option value='active'>Current (not retired)</option>
             <option value='all'>All statuses</option>
             {['draft', 'review', 'approved', 'retired'].map(item => <option key={item} value={item}>{statusLabels[item] || item}</option>)}
+            <option value={LOTO_NO_REVIEW_DATE}>{statusLabels.approved || 'Approved'}, no review date</option>
           </select>
           <select aria-label='Location' value={params.location} onChange={event => go({ location: event.target.value })} className={selectClass}>
             <option value=''>All locations</option>

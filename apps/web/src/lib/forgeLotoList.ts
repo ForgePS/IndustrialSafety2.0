@@ -10,6 +10,9 @@ export const LOTO_SORT_KEYS = ['title', 'number', 'status', 'review', 'updated']
 export type LotoSortKey = (typeof LOTO_SORT_KEYS)[number]
 export type SortDir = 'asc' | 'desc'
 
+/** The status filter for approved procedures with no next review date. */
+export const LOTO_NO_REVIEW_DATE = 'no-review-date'
+
 /** `active` hides retired procedures (the default view); `all` shows every status. */
 export type LotoListParams = {
   q: string
@@ -107,11 +110,17 @@ export type LotoListRow = {
 
 export const LOTO_NO_LOCATION = 'none'
 
+// The same rule as lotoReviewUnscheduled in forgeLotoRules (this file imports nothing).
+const noReviewDate = (row: { status: string; next_review_date: string | null }) => row.status === 'approved' && !row.next_review_date
+
 export const filterLotoRows = <T extends LotoListRow>(rows: T[], params: Pick<LotoListParams, 'q' | 'status' | 'location' | 'division'>) => {
   const q = params.q.trim().toLowerCase()
 
   return rows.filter(row => {
-    if (params.status === 'active' ? row.status === 'retired' : params.status !== 'all' && row.status !== params.status) return false
+    if (params.status === LOTO_NO_REVIEW_DATE) {
+      if (!noReviewDate(row)) return false
+    } else if (params.status === 'active' ? row.status === 'retired' : params.status !== 'all' && row.status !== params.status) return false
+
     if (params.location && (params.location === LOTO_NO_LOCATION ? row.locationId : row.locationId !== params.location)) return false
     if (params.division && (params.division === LOTO_NO_LOCATION ? row.divisionId : row.divisionId !== params.division)) return false
     if (!q) return true
@@ -162,10 +171,10 @@ export const paginate = <T>(rows: T[], page: number, size: number) => {
   }
 }
 
-export type LotoListStats = { procedures: number; drafts: number; reviews: number; active: number; openLockouts: number }
+export type LotoListStats = { procedures: number; drafts: number; reviews: number; active: number; noReviewDate: number; openLockouts: number }
 
 /** 1.0's summary cards. Retired procedures are not counted; open lockouts are passed in. */
-export const lotoListStats = (procedures: Array<{ status: string }>, openLockouts: number): LotoListStats => {
+export const lotoListStats = (procedures: Array<{ status: string; next_review_date: string | null }>, openLockouts: number): LotoListStats => {
   const current = procedures.filter(item => item.status !== 'retired')
 
   return {
@@ -173,6 +182,7 @@ export const lotoListStats = (procedures: Array<{ status: string }>, openLockout
     drafts: current.filter(item => item.status === 'draft').length,
     reviews: current.filter(item => item.status === 'review').length,
     active: current.filter(item => item.status === 'approved').length,
+    noReviewDate: current.filter(noReviewDate).length,
     openLockouts
   }
 }

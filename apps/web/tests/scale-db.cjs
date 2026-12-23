@@ -192,7 +192,7 @@ async function checkJsaLists(ORG, locationId, personId) {
  */
 async function checkLotoCounts(ORG, mainPlant, today) {
   const { getLotoDashboardCounts, getScopedLockouts, getScopedLotoProcedures } = await lib('forgeLoto')
-  const { lotoReviewOverdue } = await lib('forgeLotoRules')
+  const { lotoReviewOverdue, lotoReviewUnscheduled } = await lib('forgeLotoRules')
   const [division] = await request('/rest/v1/divisions', { method: 'POST', body: { organization_id: ORG, name: 'LOTO division', code: 'LOTO' } })
 
   await request('/rest/v1/forge_tenant_user_division_access', { method: 'POST', body: { organization_id: ORG, user_id: ADMIN, division_id: division.id } })
@@ -230,7 +230,7 @@ async function checkLotoCounts(ORG, mainPlant, today) {
   const at = async (scope, userId = ADMIN) => {
     const input = { organizationId: ORG, userId, permission: { ...grants(['loto.view'])[0], scope } }
     const [counts, list, open] = await Promise.all([getLotoDashboardCounts({ ...input, today }), getScopedLotoProcedures(input), getScopedLockouts({ ...input, view: 'open' })])
-    const expected = { pastReview: list.filter(row => lotoReviewOverdue(row, today)).length, inReview: list.filter(row => row.status === 'review').length, openLockouts: open.length }
+    const expected = { pastReview: list.filter(row => lotoReviewOverdue(row, today)).length, noReviewDate: list.filter(lotoReviewUnscheduled).length, inReview: list.filter(row => row.status === 'review').length, openLockouts: open.length }
 
     assert(JSON.stringify(counts) === JSON.stringify(expected), `dashboard LOTO counts match the lists, ${scope} scope (${Object.values(counts).join(', ')})`)
 
@@ -556,7 +556,7 @@ async function main() {
     assert(attention['incidents-review'] === INCIDENTS, `dashboard counts all ${INCIDENTS} incidents awaiting review`)
     assert(attention['training-overdue'] === PEOPLE * COURSES, `dashboard counts all ${PEOPLE * COURSES} overdue assignments`)
     assert(attention['osha-awaiting'] === INCIDENTS, `dashboard checks all ${INCIDENTS} injuries for an OSHA decision (a long id list, in slices)`)
-    assert(attention['loto-review'] === loto.pastReview && attention['loto-review-queue'] === loto.inReview && attention['loto-open'] === loto.openLockouts, 'dashboard LOTO cards show those counts')
+    assert(attention['loto-review'] === loto.pastReview && attention['loto-no-review-date'] === loto.noReviewDate && attention['loto-review-queue'] === loto.inReview && attention['loto-open'] === loto.openLockouts, 'dashboard LOTO cards show those counts')
     assert(dashboard.incidentTrend && dashboard.incidentYears && dashboard.injuryHistory, 'dashboard incident panels load')
     assert(dashboard.taskScheduler && dashboard.safetyIndex, 'dashboard task and safety index panels load')
 
