@@ -6,6 +6,7 @@ import JsaSettingsForm from '@/components/jsa/JsaSettingsForm'
 import { db } from '@/lib/forgeJsaAccess'
 import { getJsaSettings } from '@/lib/forgeJsaManagement'
 import { requireJsaPageActor } from '@/lib/forgeJsaPageData'
+import { regulatoryReferenceLabel } from '@/lib/forgeJsaWorkflowRules'
 
 export const metadata: Metadata = { title: 'JSA administration' }
 
@@ -59,10 +60,10 @@ return (
                   <td className='whitespace-nowrap'>
                     {r.source_url ? (
                       <a className='text-primary underline' href={r.source_url} target='_blank' rel='noreferrer'>
-                        {r.regulatory_authority} {r.standard_number}
+                        {regulatoryReferenceLabel(r.regulatory_authority, r.standard_number)}
                       </a>
                     ) : (
-                      r.regulatory_authority + ' ' + r.standard_number
+                      regulatoryReferenceLabel(r.regulatory_authority, r.standard_number)
                     )}
                   </td>
                   <td>

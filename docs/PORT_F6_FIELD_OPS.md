@@ -98,7 +98,7 @@ The desktop components the Field screens reuse take a return path. Their default
 
 ## Not yet
 
-- **Offline:** the read cache of procedures, numbers and SDS critical fields, and queued DVIRs, forklift checks and supply requests, come in F7. DVIRs and forklift checks are online only until then.
+- **Offline:** built in F7 ([PORT_F7_FIELD_OFFLINE.md](PORT_F7_FIELD_OFFLINE.md)): saved procedures, numbers and SDS critical fields, and queued DVIRs, forklift checks and supply requests.
 - **Sanitation in the Field frame:** cleaning-task completion and sanitation inspections open their slice 30 pages rather than Field screens.
 - **Announcements in the Field frame:** they open slice 26's page.
 - **DOT driver qualification files:** these stay on the full site.

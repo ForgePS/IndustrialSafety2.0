@@ -46,7 +46,7 @@ export const activePersonValid = (person: ActivePerson | null | undefined, now: 
 // The read cache
 // ---------------------------------------------------------------------------------------------------------------------
 
-export type OfflineDomain = 'forms' | 'inspections' | 'reports' | 'emergency' | 'sds' | 'loto'
+export type OfflineDomain = 'forms' | 'inspections' | 'reports' | 'emergency' | 'sds' | 'loto' | 'fleet' | 'forklifts' | 'supplies' | 'equipment'
 
 /**
  * What is kept to read, how long it may be shown, and its limits. LOTO procedures expire sooner than the rest: an
@@ -58,7 +58,11 @@ export const OFFLINE_DOMAINS: Record<OfflineDomain, { label: string; maxAgeMs: n
   reports: { label: 'Hazard and observation forms', maxAgeMs: 7 * DAY, maxItems: 1, maxBytes: 1_000_000 },
   emergency: { label: 'Emergency numbers and procedures', maxAgeMs: 7 * DAY, maxItems: 100, maxBytes: 1_000_000 },
   sds: { label: 'SDS', maxAgeMs: 7 * DAY, maxItems: 300, maxBytes: 1_500_000 },
-  loto: { label: 'LOTO procedures', maxAgeMs: DAY, maxItems: 60, maxBytes: 2_000_000 }
+  loto: { label: 'LOTO procedures', maxAgeMs: DAY, maxItems: 60, maxBytes: 2_000_000 },
+  fleet: { label: 'Vehicles', maxAgeMs: 7 * DAY, maxItems: 200, maxBytes: 300_000 },
+  forklifts: { label: 'Forklifts', maxAgeMs: 7 * DAY, maxItems: 200, maxBytes: 300_000 },
+  supplies: { label: 'Supply rooms', maxAgeMs: 7 * DAY, maxItems: 30, maxBytes: 1_000_000 },
+  equipment: { label: 'Equipment to report on', maxAgeMs: 7 * DAY, maxItems: 500, maxBytes: 300_000 }
 }
 
 export const OFFLINE_DOMAIN_KEYS = Object.keys(OFFLINE_DOMAINS) as OfflineDomain[]
@@ -89,7 +93,7 @@ export const boundItems = <T>(domain: OfflineDomain, items: T[]) => {
 // What can be sent later, and what can't
 // ---------------------------------------------------------------------------------------------------------------------
 
-export const QUEUE_KINDS = ['form.submit', 'inspection.answers', 'inspection.complete', 'observation.report', 'photo'] as const
+export const QUEUE_KINDS = ['form.submit', 'inspection.answers', 'inspection.complete', 'observation.report', 'photo', 'dvir.submit', 'forklift.check', 'supply.request', 'equipment.problem'] as const
 export type QueueKind = (typeof QUEUE_KINDS)[number]
 
 export const isQueueKind = (value: unknown): value is QueueKind => (QUEUE_KINDS as readonly unknown[]).includes(value)
@@ -109,14 +113,53 @@ export const ONLINE_ONLY = {
   sign: 'Signing needs a connection, so your signature goes on the current version.',
   stop_work: 'Recording a stop work needs a connection. Stop the work and tell everyone now; record it when you’re back online.',
   alert: 'Answering an alert needs a connection. If you need help, call for it now.',
-  dvir: 'Vehicle inspections need a connection for now.',
-  forklift: 'Forklift checks need a connection for now.',
-  supplies: 'Supply requests need a connection for now.',
+  dvir: 'This part of Fleet needs a connection.',
+  forklift: 'This part of Forklifts needs a connection.',
+  supplies: 'Issuing supplies needs a connection, because the stock count changes as you hand them out.',
   module_check: 'Crane, rigging, machine, warehouse and production line checks and reports need a connection. If something is unsafe, stop using it, tag it by hand and tell your supervisor now.',
   other: 'This needs a connection.'
 } as const
 
 export type OnlineOnlyKey = keyof typeof ONLINE_ONLY
+
+/**
+ * A vehicle inspection, forklift check or equipment problem that found something unsafe (F7b). The server takes the
+ * equipment out of service when it arrives, by the same rules as online; until then nobody else knows. The screens say
+ * so before it is sent, while it waits and if it is refused.
+ */
+export const stopUsing = (what: string) => `Stop using this ${what} now. Tag it out by hand and tell your supervisor.`
+
+export const NOT_OUT_YET = {
+  before: (what: string) => `There is no connection, so this can’t take the ${what} out of service until it is sent. ${stopUsing(what)}`,
+  waiting: (what: string) => `The ${what} is NOT marked out of service yet. Nobody else can see this until it is sent. ${stopUsing(what)}`,
+  rejected: (what: string) => `This did not take the ${what} out of service. ${stopUsing(what)}`,
+  sent: (what: string) => `Leave your tag on the ${what} until it is repaired and returned to service.`
+}
+
+/** What a queued item says about safety: what not to use, when it found something wrong. */
+export const unsafeThing = (item: { payload?: any }): string | null => (typeof item.payload?.unsafe === 'string' && item.payload.unsafe ? item.payload.unsafe.slice(0, 40) : null)
+
+/** What the person entered, kept as text so it can still be read if the server refuses it. */
+export const enteredLines = (item: { payload?: any }): string[] => (Array.isArray(item.payload?.entered) ? item.payload.entered.filter((line: unknown) => typeof line === 'string').slice(0, 60) : [])
+
+const FIXED_ON_SCREEN: readonly QueueKind[] = ['dvir.submit', 'forklift.check', 'supply.request', 'equipment.problem']
+
+/** Where a refused item of these kinds is opened again: its own screen, which reads it from the queue. */
+export const fixHref = (item: { id: string; kind: QueueKind; href: string | null }) => (FIXED_ON_SCREEN.includes(item.kind) && item.href ? `${item.href}${item.href.includes('?') ? '&' : '?'}fix=${item.id}` : null)
+
+/**
+ * When an item was done, by the server's clock: now, less how long it waited by the phone's own clock. A phone whose
+ * clock is wrong still knows how long it waited. Null when the phone doesn't say.
+ */
+export const doneAtOf = (item: { createdAt?: unknown; sentAt?: unknown }, now: number): number | null => {
+  const written = Number(item.createdAt)
+  const sent = Number(item.sentAt)
+
+  if (!Number.isFinite(written) || written <= 0) return null
+  if (!Number.isFinite(sent) || sent <= 0) return written <= now ? written : null
+
+  return sent >= written ? now - (sent - written) : now
+}
 
 // ---------------------------------------------------------------------------------------------------------------------
 // The queue
@@ -293,8 +336,8 @@ export const overlayAnswers = (saved: Record<string, AnswerValue>, items: QueueI
 // ---------------------------------------------------------------------------------------------------------------------
 
 export type OfflineView =
-  | { view: 'home' | 'forms' | 'inspections' | 'report' | 'emergency' | 'sds' | 'loto' | 'unsent' }
-  | { view: 'form' | 'inspection' | 'procedure' | 'chemical' | 'loto_procedure'; id: string }
+  | { view: 'home' | 'forms' | 'inspections' | 'report' | 'emergency' | 'sds' | 'loto' | 'unsent' | 'fleet' | 'forklifts' | 'supplies' | 'supply_request' | 'problem' | 'scan' }
+  | { view: 'form' | 'inspection' | 'procedure' | 'chemical' | 'loto_procedure' | 'dvir' | 'forklift'; id: string }
   | { view: 'report_kind'; slug: string }
   | { view: 'online_only'; reason: OnlineOnlyKey }
 
@@ -312,6 +355,8 @@ export const offlineView = (path: string): OfflineView => {
   if (area === 'inspections' && !id) return { view: 'inspections' }
   if (area === 'inspections' && isId(id) && !more) return { view: 'inspection', id }
   if (area === 'report' && !id) return { view: 'report' }
+  if (area === 'report' && id === 'equipment' && !more) return { view: 'problem' }
+  if (area === 'scan' && !id) return { view: 'scan' }
   if (area === 'report' && !more) return reportQueueable(id) ? { view: 'report_kind', slug: id } : { view: 'online_only', reason: 'incident' }
   if (area === 'emergency' && !id) return { view: 'emergency' }
   if (area === 'emergency' && isId(id) && !more) return { view: 'procedure', id }
@@ -322,8 +367,14 @@ export const offlineView = (path: string): OfflineView => {
   if (area === 'loto') return { view: 'online_only', reason: 'loto' }
   if (area === 'permits') return { view: 'online_only', reason: 'permit' }
   if (area === 'equipment') return { view: 'online_only', reason: 'service_status' }
+  if (area === 'fleet' && !id) return { view: 'fleet' }
+  if (area === 'dvir' && isId(id) && !more) return { view: 'dvir', id }
   if (area === 'dvir' || area === 'fleet') return { view: 'online_only', reason: 'dvir' }
+  if (area === 'forklifts' && !id) return { view: 'forklifts' }
+  if (area === 'forklifts' && isId(id) && !more) return { view: 'forklift', id }
   if (area === 'forklifts') return { view: 'online_only', reason: 'forklift' }
+  if (area === 'supplies' && !id) return { view: 'supplies' }
+  if (area === 'supplies' && id === 'request' && !more) return { view: 'supply_request' }
   if (area === 'supplies') return { view: 'online_only', reason: 'supplies' }
   if (['cranes', 'machines', 'warehouse', 'manufacturing'].includes(area)) return { view: 'online_only', reason: 'module_check' }
 

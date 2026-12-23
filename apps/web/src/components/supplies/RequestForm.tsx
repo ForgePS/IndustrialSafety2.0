@@ -76,7 +76,8 @@ export const RequestForm = ({
   identifyHref = null,
   initialRoomId,
   submit,
-  doneHref
+  doneHref,
+  initial
 }: {
 
   /** staff: the supplies team records a request for someone; self: asking for yourself; scan: at a request station. */
@@ -94,23 +95,33 @@ export const RequestForm = ({
   guest?: boolean
   identifyHref?: string | null
   initialRoomId?: string
-  submit: (values: RequestFormValues) => Promise<Result>
+
+  /** Null when it wasn't answered yet and the caller shows what happens next (the Field app's queue). */
+  submit: (values: RequestFormValues) => Promise<Result | null>
   doneHref: string
+
+  /** Values to start from: a request the server refused. */
+  initial?: Partial<RequestFormValues>
 }) => {
   const router = useRouter()
   const [pending, startTransition] = useTransition()
-  const [roomId, setRoomId] = useState(initialRoomId || (rooms.length === 1 ? rooms[0].id : ''))
+  const [roomId, setRoomId] = useState((initial?.supply_location_id && rooms.some(room => room.id === initial.supply_location_id) && initial.supply_location_id) || initialRoomId || (rooms.length === 1 ? rooms[0].id : ''))
   const [kind, setKind] = useState<RequesterKind>(guest ? 'contractor' : 'employee')
   const [personId, setPersonId] = useState('')
   const [search, setSearch] = useState('')
   const [name, setName] = useState('')
   const [company, setCompany] = useState('')
   const [phone, setPhone] = useState('')
-  const [workArea, setWorkArea] = useState('')
-  const [priority, setPriority] = useState('routine')
-  const [neededBy, setNeededBy] = useState('')
-  const [notes, setNotes] = useState('')
-  const [lines, setLines] = useState([emptyLine()])
+  const [workArea, setWorkArea] = useState(initial?.work_area || '')
+  const [priority, setPriority] = useState(initial?.priority || 'routine')
+  const [neededBy, setNeededBy] = useState(initial?.needed_by || '')
+  const [notes, setNotes] = useState(initial?.notes || '')
+
+  const [lines, setLines] = useState(() =>
+    initial?.lines?.length
+      ? initial.lines.map(line => ({ ...emptyLine(), item_id: line.item_id || null, variant_id: line.variant_id || null, custom_name: line.custom_name || '', quantity: String(line.quantity ?? '1'), custom: Boolean(line.custom_name) }))
+      : [emptyLine()]
+  )
 
   const offered = useMemo(() => itemsByRoom[roomId] || [], [itemsByRoom, roomId])
   const items = useMemo(() => new Map(offered.map(item => [item.item_id, item])), [offered])
@@ -170,6 +181,7 @@ export const RequestForm = ({
             lines: requestLinesPayload(lines)
           })
 
+          if (!result) return
           if (result.error) return void toast('error', result.error)
           toast('success', result.message || 'Request sent.')
           router.push(result.href || doneHref + (result.id || ''))

@@ -25,7 +25,7 @@ import { planKindLabel } from '@/lib/forgeEmergencyRules'
 export type Saved = { [D in OfflineDomain]?: { savedAt: number; data: NonNullable<OfflineDomainData[D]> } }
 export type ViewProps = { person: ActivePerson; saved: Saved; refreshed: Refreshed | null }
 
-const today = () => {
+export const today = () => {
   const now = new Date()
 
   return new Date(now.getTime() - now.getTimezoneOffset() * 60_000).toISOString().slice(0, 10)
@@ -34,13 +34,13 @@ const today = () => {
 const when = (time: number) => new Date(time).toLocaleString('en-US', { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })
 
 /** Every saved copy says how old it is. */
-const SavedAt = ({ at, omitted = 0 }: { at: number; omitted?: number }) => (
+export const SavedAt = ({ at, omitted = 0 }: { at: number; omitted?: number }) => (
   <p className='text-textSecondary text-sm' data-testid='field-saved-at'>
     Saved copy from {when(at)}.{omitted ? ` ${omitted} more are not on this phone and need a connection.` : ''}
   </p>
 )
 
-const NotSaved = ({ title, domain, children }: { title: string; domain: OfflineDomain; children?: ReactNode }) => (
+export const NotSaved = ({ title, domain, children }: { title: string; domain: OfflineDomain; children?: ReactNode }) => (
   <div className='flex flex-col gap-4' data-testid='field-not-saved'>
     <FieldScreenHeader title={title} back={{ href: '/field', label: 'Home' }} />
     <FieldEmpty>
@@ -57,7 +57,7 @@ const Lines = ({ lines }: { lines: string[] }) => (
   </ul>
 )
 
-const List = ({ children }: { children: ReactNode }) => <ul className='flex flex-col gap-2'>{children}</ul>
+export const List = ({ children }: { children: ReactNode }) => <ul className='flex flex-col gap-2'>{children}</ul>
 
 export const OfflineHome = ({ person, saved }: ViewProps) => {
   const first = person.personName.trim().split(/\s+/)[0]
@@ -69,6 +69,10 @@ export const OfflineHome = ({ person, saved }: ViewProps) => {
         {saved.forms ? <FieldAction href='/field/forms' label='Forms' description='Fill out; sent later' primary data-offline-action='forms' /> : null}
         {saved.inspections ? <FieldAction href='/field/inspections' label='Inspections' description='Continue yours' data-offline-action='inspections' /> : null}
         {saved.reports ? <FieldAction href='/field/report' label='Report' description='Hazard or observation' data-offline-action='report' /> : null}
+        {saved.fleet ? <FieldAction href='/field/fleet' label='Fleet / DVIR' description='Inspect; sent later' data-offline-action='fleet' /> : null}
+        {saved.forklifts ? <FieldAction href='/field/forklifts' label='Forklifts' description='Check; sent later' data-offline-action='forklifts' /> : null}
+        <FieldAction href='/field/report/equipment' label='Equipment problem' description='Report; sent later' data-offline-action='problem' />
+        {saved.supplies ? <FieldAction href='/field/supplies/request' label='Request supplies' description='Sent later' data-offline-action='supplies' /> : null}
         <FieldAction href='/field/emergency' label='Emergency' description='Numbers and procedures' data-offline-action='emergency' />
         {saved.sds ? <FieldAction href='/field/sds' label='SDS / chemicals' data-offline-action='sds' /> : null}
         {saved.loto ? <FieldAction href='/field/loto' label='LOTO procedures' description='To read' data-offline-action='loto' /> : null}
@@ -76,7 +80,7 @@ export const OfflineHome = ({ person, saved }: ViewProps) => {
       </div>
       <FieldSection title='Needs a connection'>
         <p className='text-textSecondary text-sm'>
-          Lockouts, permits, gas tests, taking equipment out of service, incident reports, vehicle and forklift checks, and supply requests. They are checked live, so they can’t be sent later.
+          Lockouts, permits, gas tests, incident reports, and taking equipment out of service or returning it. They are checked live, so they can’t be sent later. If something is unsafe, stop using it, tag it out by hand and tell your supervisor.
         </p>
       </FieldSection>
     </div>
@@ -220,22 +224,22 @@ export const OfflineInspection = ({ person, saved, id }: ViewProps & { id: strin
   )
 }
 
-export const OfflineReports = ({ saved }: ViewProps) =>
-  saved.reports ? (
-    <div className='flex flex-col gap-4'>
-      <FieldScreenHeader title='Report' back={{ href: '/field', label: 'Home' }} description='These are kept on this phone and sent when you’re back online.' />
-      <List>
-        {['hazard', 'observation'].map(slug => (
-          <li key={slug}>
-            <FieldListLink href={`/field/report/${slug}`} title={fieldReportKind(slug)!.label} detail={fieldReportKind(slug)!.intro} />
-          </li>
-        ))}
-      </List>
-      <FieldEmpty>{ONLINE_ONLY.incident}</FieldEmpty>
-    </div>
-  ) : (
-    <NotSaved title='Report' domain='reports' />
-  )
+export const OfflineReports = ({ saved }: ViewProps) => (
+  <div className='flex flex-col gap-4'>
+    <FieldScreenHeader title='Report' back={{ href: '/field', label: 'Home' }} description='These are kept on this phone and sent when you’re back online.' />
+    <List>
+      {(saved.reports ? ['hazard', 'observation'] : []).map(slug => (
+        <li key={slug}>
+          <FieldListLink href={`/field/report/${slug}`} title={fieldReportKind(slug)!.label} detail={fieldReportKind(slug)!.intro} />
+        </li>
+      ))}
+      <li>
+        <FieldListLink href='/field/report/equipment' title='Equipment problem' detail='Something is broken or unsafe. Scan its QR code or pick it from the list.' data-offline-report='equipment' />
+      </li>
+    </List>
+    <FieldEmpty>{ONLINE_ONLY.incident}</FieldEmpty>
+  </div>
+)
 
 export const OfflineReport = ({ person, saved, refreshed, slug }: ViewProps & { slug: string }) => {
   const kind = useMemo(() => fieldReportKind(slug), [slug])

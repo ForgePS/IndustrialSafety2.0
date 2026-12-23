@@ -96,7 +96,7 @@ const post = async (item: QueueItem, photo?: { file: Blob; name: string }): Prom
         {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ v: item.v, id: item.id, organizationId: item.organizationId, userId: item.userId, kind: item.kind, payload: item.payload, createdAt: item.createdAt })
+          body: JSON.stringify({ v: item.v, id: item.id, organizationId: item.organizationId, userId: item.userId, kind: item.kind, payload: item.payload, createdAt: item.createdAt, sentAt: Date.now() })
         },
         SEND_MS
       )

@@ -1,7 +1,9 @@
 import type { AnswerValue } from '@/lib/fieldOffline/rules'
 import type { FieldFormCard } from '@/lib/forgeFieldFormsRules'
 import type { EmergencyNumber, ProcedureRow } from '@/lib/forgeFieldOpsRules'
+import type { CheckItem } from '@/lib/forgeForkliftRules'
 import type { FormSchema } from '@/lib/forgeFormRules'
+import type { OfferedItem } from '@/lib/forgeSupplyRequests'
 
 /** Field slice F7a: the shape of what a phone keeps to read offline (lib/forgeFieldOfflineData builds it). */
 
@@ -95,6 +97,32 @@ export type OfflineLotoProcedure = {
 
 export type OfflineLoto = { procedures: OfflineLotoProcedure[]; omitted: number }
 
+export type OfflineVehicle = { id: string; name: string; number: string; mileage: number | null; status: string; outOfServiceReason: string | null; dotRegulated: boolean; mine: boolean }
+
+export type OfflineFleet = { vehicles: OfflineVehicle[]; driverName: string; omitted: number }
+
+export type OfflineForklift = {
+  id: string
+  name: string
+  number: string
+  summary: string
+  powerSource: string
+  outOfService: boolean
+  locationId: string | null
+  canCheck: boolean
+
+  /** Why this person may not operate it, as of the saved copy. */
+  problem: string | null
+  lastHours: number | null
+}
+
+export type OfflineForklifts = { trucks: OfflineForklift[]; items: CheckItem[]; own: { id: string; name: string } | null; criticalOutOfService: boolean; omitted: number }
+
+/** Stock counts are left out: they would be wrong by the time anyone reads them. */
+export type OfflineSupplies = { rooms: Array<{ id: string; name: string; location_name: string | null; items: OfferedItem[] }>; forName: string | null; homeRoomId: string | null; omitted: number }
+
+export type OfflineEquipment = { equipment: Array<{ id: string; name: string; number: string; type: string | null; status: string; locationId: string | null; locationName: string | null }>; omitted: number }
+
 /** Null: the person may not see it, so the phone drops any older copy. Left out: it couldn't be loaded, so an older copy stays. */
 export type OfflineDomainData = {
   forms?: OfflineForms | null
@@ -103,6 +131,10 @@ export type OfflineDomainData = {
   emergency?: OfflineEmergency | null
   sds?: OfflineSds | null
   loto?: OfflineLoto | null
+  fleet?: OfflineFleet | null
+  forklifts?: OfflineForklifts | null
+  supplies?: OfflineSupplies | null
+  equipment?: OfflineEquipment | null
 }
 
 export type OfflineBundle = {

@@ -11,6 +11,7 @@ import { getLotoProceduresForAsset, getScopedLockouts } from '@/lib/forgeLoto'
 import { listObservations } from '@/lib/forgeObservations'
 import { listPermits, permitRights } from '@/lib/forgePermitAccess'
 import { OPEN_STATUSES as OPEN_PERMIT_STATUSES } from '@/lib/forgePermitRules'
+import { parseQrActionConfig } from '@/lib/forgeScanRules'
 
 /**
  * Field slice F2: what the Field app's equipment and location pages read. Every list goes through its module's scoped
@@ -88,7 +89,7 @@ export const loadFieldEquipment = async (session: FieldSession, assetId: string)
     quietly('QR codes', async () => {
       const { data } = await db()
         .from('forge_qr_codes')
-        .select('id, qr_number, token, name, default_action')
+        .select('id, qr_number, token, name, default_action, action_config, expires_at')
         .eq('organization_id', session.organizationId)
         .eq('target_type', 'asset')
         .eq('target_id', assetId)
@@ -155,6 +156,7 @@ export const loadFieldEquipment = async (session: FieldSession, assetId: string)
     outOfServiceReason: asset.status === 'out_of_service' ? reason : null,
     history: history || [],
     qrCodes: qrCodes || [],
+    canReportProblem: (qrCodes || []).some(qr => (!qr.expires_at || Date.parse(qr.expires_at) > Date.now()) && parseQrActionConfig(qr.action_config).reportIssue),
     inspections,
     issues: issues || [],
     procedures: procedures ? (procedures as any[]).filter(procedure => procedure.status === 'approved') : null,

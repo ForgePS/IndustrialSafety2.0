@@ -8,6 +8,7 @@ import FieldTabs from '@/components/field/FieldTabs'
 import FieldSyncBanner from '@/components/field/offline/FieldSyncBanner'
 import { useConnected } from '@/components/field/offline/hooks'
 import { OnlineOnlyNote } from '@/components/field/offline/OnlineOnly'
+import { OfflineDvir, OfflineFleet, OfflineForklift, OfflineForklifts, OfflineProblem, OfflineScan, OfflineSupplies, OfflineSupplyRequest } from '@/components/field/offline/OfflineCheckViews'
 import {
   OfflineChemical,
   OfflineEmergency,
@@ -26,9 +27,9 @@ import {
   type ViewProps
 } from '@/components/field/offline/OfflineViews'
 import UnsentList from '@/components/field/offline/UnsentList'
-import { FieldScreenHeader } from '@/components/field/ops/FieldBits'
+import { FieldAction, FieldScreenHeader } from '@/components/field/ops/FieldBits'
 import { appPath } from '@/lib/appPath'
-import { lastRefresh, readSaved } from '@/lib/fieldOffline/client'
+import { lastRefresh, readSaved, setConnected } from '@/lib/fieldOffline/client'
 import { getActivePerson } from '@/lib/fieldOffline/db'
 import { activePersonValid, OFFLINE_DOMAIN_KEYS, offlineView, type OfflineView } from '@/lib/fieldOffline/rules'
 
@@ -81,6 +82,22 @@ const Screen = ({ view, props }: { view: OfflineView; props: ViewProps }) => {
       return <OfflineLoto {...props} />
     case 'loto_procedure':
       return <OfflineLotoProcedure {...props} id={view.id} />
+    case 'fleet':
+      return <OfflineFleet {...props} />
+    case 'dvir':
+      return <OfflineDvir {...props} id={view.id} />
+    case 'forklifts':
+      return <OfflineForklifts {...props} />
+    case 'forklift':
+      return <OfflineForklift {...props} id={view.id} />
+    case 'supplies':
+      return <OfflineSupplies {...props} />
+    case 'supply_request':
+      return <OfflineSupplyRequest {...props} />
+    case 'problem':
+      return <OfflineProblem {...props} />
+    case 'scan':
+      return <OfflineScan />
     case 'unsent':
       return (
         <div className='flex flex-col gap-4'>
@@ -93,6 +110,7 @@ const Screen = ({ view, props }: { view: OfflineView; props: ViewProps }) => {
         <div className='flex flex-col gap-4'>
           <FieldScreenHeader title='No connection' back={{ href: '/field', label: 'Home' }} />
           <OnlineOnlyNote reason={view.reason} />
+          {view.reason === 'service_status' ? <FieldAction href='/field/report/equipment' label='Report an equipment problem' description='Kept on this phone and sent later' primary /> : null}
         </div>
       )
   }
@@ -120,6 +138,8 @@ const OfflineApp = () => {
   const [loaded, setLoaded] = useState<Loaded | null>(null)
 
   useEffect(() => {
+    // This page is shown because the server could not be reached, whatever the phone says. The first answer corrects it.
+    setConnected(false)
     void load().then(setLoaded)
   }, [])
 

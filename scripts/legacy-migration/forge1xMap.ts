@@ -2170,6 +2170,50 @@ export const mapTrainingCompletion = (row: Row) => {
   }
 }
 
+/**
+ * 1.0 wrote a passed course twice: a graded completion, and a training record of the same attempt
+ * (industrial-training-assignments.service.ts). Pairs them by what 1.0 stored on both, never by name or date: the quiz
+ * attempt, else (a paper quiz, or an attempt 1.0 has deleted) the assignment, employee number and attempt number.
+ * `keep` is the row 2.0 shows: the graded completion, except for a paper quiz, whose completion is dated when its
+ * scores were typed in; its record has the day it was taken.
+ */
+export const pairTrainingRows = (completions: Row[], records: Row[]) => {
+  const byAttempt = new Map<string, Row>()
+  const byAssignment = new Map<string, Row>()
+  const paired = new Set<string>()
+  const pairs: { completionId: string; recordId: string; keep: 'completion' | 'record' }[] = []
+  const place = (assignmentId: unknown, employeeNumber: unknown, attempt: unknown) => {
+    const number = employeeNumberKey(employeeNumber)
+
+    return text(assignmentId) && number ? `${text(assignmentId)}|${number}|${asInt(attempt) || 1}` : ''
+  }
+
+  for (const row of completions) {
+    if (trainingResult(row.result) !== 'passed') continue
+    const key = place(row.assignment_id, row.employee_number, row.attempt_number)
+
+    if (row.attempt_id) byAttempt.set(String(row.attempt_id), row)
+    else if (key && !byAssignment.has(key)) byAssignment.set(key, row)
+  }
+
+  for (const row of records) {
+    const collection = text(row.source_collection)
+    const paper = collection === 'industrial_training_paper_quiz'
+
+    if (row.archived_at || text(row.status).toUpperCase() === 'ARCHIVED') continue
+    if (!paper && collection !== 'industrial_training_assignments') continue
+    const payload = unwrapPayload(row.source_payload)
+    const completion =
+      (!paper && byAttempt.get(text(payload.attemptId) || text(row.source_document_id))) || byAssignment.get(place(payload.assignmentId, payload.employeeNumber, payload.attemptNumber))
+
+    if (!completion || paired.has(String(completion.id))) continue
+    paired.add(String(completion.id))
+    pairs.push({ completionId: String(completion.id), recordId: String(row.id), keep: paper ? 'record' : 'completion' })
+  }
+
+  return pairs
+}
+
 // ---------------------------------------------------------------------------
 // Scan (1.0's QR links: qr_links, their scan log and audit events)
 // ---------------------------------------------------------------------------

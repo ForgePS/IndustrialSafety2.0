@@ -7,7 +7,7 @@ import FieldServiceStatusForm from '@/components/field/FieldServiceStatusForm'
 import { fieldPage } from '@/lib/forgeField'
 import { equipmentModuleLinks } from '@/lib/forgeFieldModules'
 import { loadFieldEquipment } from '@/lib/forgeFieldPlaces'
-import { EQUIPMENT_STATUS_LABELS, serviceChangeFor } from '@/lib/forgeFieldRules'
+import { EQUIPMENT_STATUS_LABELS, fieldProblemPath, serviceChangeFor } from '@/lib/forgeFieldRules'
 import { ASSET_STATUS_SOURCE_LABELS } from '@/lib/forgeQrDestination'
 import { isUuid, scanPath } from '@/lib/forgeScanRules'
 
@@ -61,6 +61,12 @@ const FieldEquipmentPage = async ({ params }: { params: Promise<{ id: string }> 
       </header>
 
       {equipment.canChangeService && change ? <FieldServiceStatusForm assetId={asset.id} to={change} /> : null}
+
+      {asset.status !== 'retired' && equipment.canReportProblem ? (
+        <Link href={fieldProblemPath({ assetId: asset.id })} className='border-primary text-primary flex min-h-12 items-center justify-center rounded-lg border-2 px-4 font-bold' data-testid='field-equipment-problem'>
+          Report a problem
+        </Link>
+      ) : null}
 
       {checks.length ? (
         <Section title='Checks' testId='field-equipment-checks'>

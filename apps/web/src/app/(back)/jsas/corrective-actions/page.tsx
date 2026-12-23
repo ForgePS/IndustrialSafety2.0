@@ -3,7 +3,8 @@ import Link from 'next/link'
 import { Button } from '@repo/ui/components/ui/button'
 import { Card, CardContent } from '@repo/ui/components/ui/card'
 
-import { listJsaCorrectiveActions } from '@/lib/forgeJsaBriefings'
+import ListCapNote from '@/components/common/ListCapNote'
+import { JSA_CORRECTIVE_ACTION_LIST_LIMIT, listJsaCorrectiveActions } from '@/lib/forgeJsaBriefings'
 import { requireJsaPageActor } from '@/lib/forgeJsaPageData'
 
 export const metadata: Metadata = { title: 'JSA corrective actions' }
@@ -58,6 +59,7 @@ return (
               </tbody>
             </table>
           )}
+          <ListCapNote count={result.rows.length} limit={JSA_CORRECTIVE_ACTION_LIST_LIMIT} what='corrective actions' hint='Older ones are in the Corrective Actions register.' />
         </CardContent>
       </Card>
     </div>
