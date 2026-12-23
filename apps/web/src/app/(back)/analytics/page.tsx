@@ -262,7 +262,7 @@ const AnalyticsPage = async ({ searchParams }: { searchParams: Promise<Record<st
               .map(kpi => (
                 <StatTile key={kpi.key} label={kpi.label} value={kpi.value} detail={kpi.detail} href={kpi.href} tone={kpi.tone} testId={kpi.key} />
               ))}
-            {overview.loto ? <StatTile label='LOTO procedures past review' value={String(overview.loto.reviewOverdue)} detail={`${overview.loto.approved} approved`} href='/loto?status=approved' tone={overview.loto.reviewOverdue ? 'warning' : undefined} testId='loto' /> : null}
+            {overview.loto ? <StatTile label='LOTO procedures past review' value={String(overview.loto.reviewOverdue)} detail={`${overview.loto.approved} approved${overview.loto.noReviewDate ? `, ${overview.loto.noReviewDate} with no review date` : ''}`} href='/loto?status=approved' tone={overview.loto.reviewOverdue || overview.loto.noReviewDate ? 'warning' : undefined} testId='loto' /> : null}
           </div>
           <div className='grid gap-4 lg:grid-cols-2'>
             <BarList title='Activity by module' description='Records in the period, in the modules you can see.' items={overview.activity} testId='activity-by-module' />

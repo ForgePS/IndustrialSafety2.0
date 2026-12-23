@@ -1,6 +1,6 @@
 /**
  * Batch 1 parity browser smoke for Lockout / Tagout: list summary counts, search / filters / sorting /
- * paging in the URL, duplicating a draft step, retiring from a list row, and the lockout history search.
+ * paging in the URL, duplicating a draft step, the "no review date" count and the review that clears it, retiring from a list row, and the lockout history search.
  * Seeds its own asset, procedure and closed lockout and removes them afterwards.
  *
  * Run: pnpm exec playwright test apps/web/tests/port-b1-loto.spec.cjs --reporter=line --workers=1
@@ -106,6 +106,7 @@ test('summary counts, search, sorting and paging live in the URL', async ({ page
 
   await expect(page.getByTestId('loto-stat-procedures')).toBeVisible()
   await expect(page.getByTestId('loto-stat-drafts')).toHaveText(/^\d+$/)
+  await expect(page.getByTestId('loto-stat-no-review-date')).toHaveText(/^\d+$/)
   await expect(page.getByTestId('loto-stat-open-lockouts')).toHaveText(/^\d+$/)
 
   await page.getByPlaceholder('Search LOTO procedures...').fill(TITLE)
@@ -169,6 +170,51 @@ test('lockout history search by holder, equipment, procedure and text', async ({
   // The open view applies the same search; this lockout is closed.
   await open(page, '/loto/lockouts?q=' + encodeURIComponent(`B1-${RUN}`))
   await expect(page.getByText('No lockouts match the search.')).toBeVisible()
+})
+
+test('an approved procedure with no review date is counted, and a satisfactory review schedules the next one', async ({ page }) => {
+  const title = `B1 Undated ${RUN}`
+  const number = await rest('/rest/v1/rpc/next_forge_loto_number', { method: 'POST', body: { p_organization_id: ORG } })
+  const [undated] = await rest('/rest/v1/forge_loto_procedures', {
+    method: 'POST',
+    body: { organization_id: ORG, procedure_number: number, asset_id: seeded.asset.id, title, status: 'approved', created_by: ADMIN, updated_by: ADMIN }
+  })
+  const listed = () => page.getByRole('cell', { name: new RegExp(title) })
+
+  try {
+    await login(page, 'admin@forge2.local')
+    await open(page, '/loto')
+    expect(Number(await page.getByTestId('loto-stat-no-review-date').textContent())).toBeGreaterThan(0)
+    await page.getByTestId('loto-stat-no-review-date').click()
+    await page.waitForURL(url => url.searchParams.get('status') === 'no-review-date')
+    await open(page, '/loto?status=no-review-date&q=' + encodeURIComponent(title))
+    await expect(listed()).toBeVisible()
+
+    await open(page, '/dashboard')
+    await expect(page.getByRole('link', { name: /LOTO procedures with no review date/ })).toHaveAttribute('href', /\/loto\?status=no-review-date$/)
+
+    // No next review date entered: a year from the review.
+    await open(page, '/loto/' + undated.id)
+    await expect(page.getByText('Not scheduled')).toBeVisible()
+    await page.locator('select').filter({ has: page.locator('option[value="satisfactory"]') }).selectOption('satisfactory')
+    await page.getByRole('button', { name: 'Record Review' }).click()
+    await expect(page.getByText('Not scheduled')).toHaveCount(0, { timeout: 20000 })
+
+    const [after] = await rest(`/rest/v1/forge_loto_procedures?select=status,next_review_date&id=eq.${undated.id}`)
+    const [review] = await rest(`/rest/v1/forge_loto_reviews?select=next_review_date&procedure_id=eq.${undated.id}`)
+    const days = (Date.parse(after.next_review_date) - Date.now()) / 86400000
+
+    expect(after.status).toBe('approved')
+    expect(days).toBeGreaterThan(363)
+    expect(days).toBeLessThan(367)
+    expect(review.next_review_date).toBe(after.next_review_date)
+
+    await open(page, '/loto?status=no-review-date&q=' + encodeURIComponent(title))
+    await expect(listed()).toHaveCount(0)
+  } finally {
+    await rest(`/rest/v1/forge_loto_reviews?procedure_id=eq.${undated.id}`, { method: 'DELETE' })
+    await rest(`/rest/v1/forge_loto_procedures?id=eq.${undated.id}`, { method: 'DELETE' })
+  }
 })
 
 test('retire a procedure from its list row', async ({ page }) => {

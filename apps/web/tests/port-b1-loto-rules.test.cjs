@@ -67,6 +67,7 @@ test('filters: retired hidden by default, status, location, division, "not set" 
   assert.deepEqual(ids({}), ['a', 'c', 'd'])
   assert.deepEqual(ids({ status: 'all' }), ['a', 'b', 'c', 'd'])
   assert.deepEqual(ids({ status: 'retired' }), ['b'])
+  assert.deepEqual(ids({ status: 'no-review-date' }), ['a'], 'approved only')
   assert.deepEqual(ids({ location: 'L1' }), ['a'])
   assert.deepEqual(ids({ location: 'none' }), ['c'])
   assert.deepEqual(ids({ division: 'D2' }), ['d'])
@@ -109,10 +110,10 @@ test('paging clamps the page and reports the shown range', () => {
 
 test('summary counts leave out retired procedures', () => {
   const stats = list.lotoListStats(
-    [{ status: 'draft' }, { status: 'draft' }, { status: 'review' }, { status: 'approved' }, { status: 'retired' }],
+    [{ status: 'draft' }, { status: 'draft' }, { status: 'review' }, { status: 'approved' }, { status: 'approved', next_review_date: '2027-01-01' }, { status: 'retired' }],
     2
   )
-  assert.deepEqual(stats, { procedures: 4, drafts: 2, reviews: 1, active: 1, openLockouts: 2 })
+  assert.deepEqual(stats, { procedures: 5, drafts: 2, reviews: 1, active: 2, noReviewDate: 1, openLockouts: 2 })
 })
 
 test('filter options are distinct, sorted, with "Not set" when needed', () => {

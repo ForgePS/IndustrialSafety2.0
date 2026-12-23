@@ -332,6 +332,27 @@ export const lockoutBlockers = (lockout: LockoutState, locks: LockRow[]) => {
   }
 }
 
+/** The same day a year on (YYYY-MM-DD), 28 February for a leap day: when an annual review next falls due. */
+export const oneYearAfter = (dateIso: string) => {
+  const [year, month, day] = dateIso.split('-').map(Number)
+  const next = new Date(Date.UTC(year + 1, month - 1, day))
+
+  if (next.getUTCMonth() !== month - 1) next.setUTCDate(0)
+
+  return next.toISOString().slice(0, 10)
+}
+
+/**
+ * The next review date to keep when a periodic review is recorded: the date entered, else a year after a satisfactory
+ * review. Any other result sends the procedure back to Draft, and it keeps the date it had.
+ */
+export const nextLotoReviewDate = ({ entered, result, current, todayIso }: { entered: string | null; result: string; current: string | null; todayIso: string }) =>
+  entered || (result === 'satisfactory' ? oneYearAfter(todayIso) : current)
+
+/** Whether an approved procedure has no next review date, so it can never show as overdue. */
+export const lotoReviewUnscheduled = (procedure: { status: string; next_review_date: string | null }) =>
+  procedure.status === 'approved' && !procedure.next_review_date
+
 /** Whether the procedure's periodic review is past due on the given day (YYYY-MM-DD). */
 export const lotoReviewOverdue = (procedure: { status: string; next_review_date: string | null }, todayIso: string) =>
   procedure.status === 'approved' && Boolean(procedure.next_review_date) && String(procedure.next_review_date) < todayIso
