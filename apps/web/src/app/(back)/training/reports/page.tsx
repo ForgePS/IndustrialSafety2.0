@@ -5,10 +5,11 @@ import { Button } from '@repo/ui/components/ui/button'
 import { Card } from '@repo/ui/components/ui/card'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@repo/ui/components/ui/table'
 
+import CoursePicker from '@/components/training/CoursePicker'
 import TrainingRecordManage from '@/components/training/TrainingRecordManage'
 import TrainingReportShell from '@/components/training/TrainingReportShell'
 import { appPath } from '@/lib/appPath'
-import { recordFiltersFrom, queryString } from '@/lib/forgeTrainingReportParams'
+import { MAX_COURSES, recordFiltersFrom, queryString } from '@/lib/forgeTrainingReportParams'
 import { TRAINING_SOURCE_LABELS, getActiveCourses, searchTrainingRecords } from '@/lib/forgeTrainingReports'
 import { requireTenantPermission } from '@/lib/forgeTenantAuth'
 
@@ -42,17 +43,9 @@ const TrainingRecordsPage = async ({ searchParams }: { searchParams: Promise<Rec
       description='Search every training record: online, kiosk, paper and recorded completions.'
       csvHref={searched ? '/api/training/reports/records' + queryString(params, KEYS) : undefined}
     >
-      <form className='flex flex-wrap items-end gap-3' action={appPath('/training/reports')}>
+      <form key={queryString(params, KEYS)} className='flex flex-wrap items-end gap-3' action={appPath('/training/reports')}>
         <input name='q' aria-label='Search' defaultValue={filters.q || ''} placeholder='Name, employee #, course or certificate' className={field + ' w-72'} />
-        <select name='course' aria-label='Course' defaultValue={filters.courseId || ''} className={field}>
-          <option value=''>Any course</option>
-          {courses.map(course => (
-            <option key={course.id} value={course.id}>
-              {course.title}
-              {course.is_active ? '' : ' (inactive)'}
-            </option>
-          ))}
-        </select>
+        <CoursePicker courses={courses} chosen={filters.courseIds || []} max={MAX_COURSES} />
         <select name='source' aria-label='How' defaultValue={filters.source || ''} className={field}>
           <option value=''>Any way</option>
           {Object.entries(TRAINING_SOURCE_LABELS).map(([key, label]) => (

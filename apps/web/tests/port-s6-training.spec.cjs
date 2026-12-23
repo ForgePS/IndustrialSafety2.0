@@ -191,6 +191,50 @@ test('records search, overdue, activity and QC reports show the training', async
   await expect(page.locator('[data-qc-question]').filter({ hasText: `Seeded hard question ${RUN}` })).toContainText('0%')
 })
 
+test('the records search takes several courses, and its CSV matches', async ({ page }) => {
+  const extra = []
+  try {
+    for (const name of ['Ladders', 'Forklifts']) {
+      const course = await post('forge_training_courses', { organization_id: ORG, title: `S6 ${name} ${RUN}`, created_by: ADMIN, updated_by: ADMIN })
+      extra.push(course.id)
+      await post('forge_training_completions', {
+        organization_id: ORG, course_id: course.id, personnel_id: seeded.person.id, completed_at: new Date().toISOString(), result: 'passed', approval_status: 'approved', source: 'manual', created_by: ADMIN
+      })
+    }
+    const row = name => page.locator(`[data-training-record="S6 ${name} ${RUN}"]`)
+    const picker = page.locator('[data-course-picker]')
+
+    await login(page, 'admin@forge2.local')
+    await open(page, '/training/reports')
+    await expect(picker).toContainText('Any course')
+    await picker.click()
+    await page.getByLabel('Find a course').fill(RUN)
+    await page.getByRole('checkbox', { name: `S6 Hearing ${RUN}` }).check()
+    await page.getByRole('checkbox', { name: `S6 Ladders ${RUN}` }).check()
+    await page.keyboard.press('Escape')
+    await expect(picker).toContainText('2 courses')
+    await page.getByRole('button', { name: 'Search', exact: true }).click()
+    await page.waitForURL(url => url.searchParams.getAll('course').length === 2)
+
+    await expect(row('Hearing')).toHaveCount(1)
+    await expect(row('Ladders')).toHaveCount(1)
+    await expect(row('Forklifts')).toHaveCount(0)
+    await expect(page.locator('[data-records-count]')).toHaveText('2 records.')
+    await expect(picker, 'the choice is kept').toContainText('2 courses')
+
+    const csvLink = page.locator('a[href*="/api/training/reports/records"]')
+    const text = await (await page.request.get(new URL(await csvLink.getAttribute('href'), page.url()).href)).text()
+    expect(text).toContain(`S6 Hearing ${RUN}`)
+    expect(text).toContain(`S6 Ladders ${RUN}`)
+    expect(text).not.toContain(`S6 Forklifts ${RUN}`)
+
+    await page.getByRole('link', { name: 'Clear', exact: true }).click()
+    await expect(picker, 'Clear forgets the courses').toContainText('Any course')
+  } finally {
+    for (const id of extra) await rest('/rest/v1/forge_training_courses?id=eq.' + id, { method: 'DELETE' }).catch(() => {})
+  }
+})
+
 test('a learner without report access is turned away from the reports', async ({ page }) => {
   await login(page, 'user@forge2.local')
   const response = await page.goto(baseURL + '/training/reports')
