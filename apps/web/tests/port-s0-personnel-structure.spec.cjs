@@ -118,6 +118,34 @@ test('admin manages departments and positions and records personnel parity data'
   await expect(page.getByText(/already uses this employee number/)).toBeVisible({ timeout: 30000 })
 })
 
+test('admin adds, edits and deactivates a division', async ({ page }) => {
+  const division = `Port QA Division ${RUN}`
+
+  await login(page, 'admin@forge2.local')
+  await page.goto(baseURL + '/personnel/structure')
+  await page.locator('#division-name').fill(division)
+  await page.getByRole('button', { name: 'Add Division' }).click()
+  const row = page.getByTestId(`division-row-${division}`)
+
+  await expect(row).toBeVisible({ timeout: 30000 })
+  await expect(page.locator('#department-division')).toContainText(division)
+
+  // The same name in another case is refused.
+  await page.locator('#division-name').fill(division.toUpperCase())
+  await page.getByRole('button', { name: 'Add Division' }).click()
+  await expect(page.getByText('A division with this name already exists.')).toBeVisible({ timeout: 30000 })
+
+  await row.getByRole('button', { name: 'Edit' }).click()
+  await page.locator('#division-code').fill(`QA${RUN}`)
+  await page.getByRole('button', { name: 'Save Division' }).click()
+  await expect(row).toContainText(`(QA${RUN})`, { timeout: 30000 })
+
+  // An inactive division is no longer offered to departments.
+  await row.getByRole('button', { name: 'Deactivate' }).click()
+  await expect(row).toContainText('Inactive', { timeout: 30000 })
+  await expect(page.locator('#department-division')).not.toContainText(division)
+})
+
 test('employee sees their record without sensitive data or structure admin', async ({ page }) => {
   await login(page, 'user@forge2.local')
 

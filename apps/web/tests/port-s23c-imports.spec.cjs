@@ -128,12 +128,12 @@ const runIt = async page => {
   await expect(page.locator('[data-import-status="completed"]')).toBeVisible({ timeout: 300000 })
 }
 
-const rollBack = async (page, reason = 'Test import') => {
+const rollBack = async (page, { reason = 'Test import', status = 'rolled_back' } = {}) => {
   const rollback = page.locator('[data-import-rollback]')
 
   await rollback.locator('textarea[name="rollback_reason"]').fill(reason)
   await rollback.locator('[data-import-rollback-start]').click()
-  await expect(page.locator('[data-import-status="rolled_back"]')).toBeVisible({ timeout: 300000 })
+  await expect(page.locator(`[data-import-status="${status}"]`)).toBeVisible({ timeout: 300000 })
 }
 
 const jobRow = async id => (await rest(`forge_import_jobs?id=eq.${id}&select=*`))[0]
@@ -285,6 +285,7 @@ test.afterAll(async () => {
     delete from public.forge_training_courses where id = '${fixture.courseId}';
     delete from public.forge_departments where organization_id = '${ORG}' and name like '${NAME}%';
     delete from public.locations where organization_id = '${ORG}' and name like '${NAME}%';
+    delete from public.divisions where organization_id = '${ORG}' and name like '${NAME}%';
     delete from public.forge_personnel_employment_events where personnel_id in (select id from public.forge_personnel where organization_id = '${ORG}' and last_name = '${LAST}');
     delete from public.forge_personnel where organization_id = '${ORG}' and last_name = '${LAST}';
     delete from public.forge_import_settings where organization_id = '${ORG}';
@@ -313,6 +314,39 @@ test('locations: preview, run and roll back', async ({ page }) => {
   await rollBack(page)
   expect(await rest(`locations?id=eq.${location.id}&select=id`)).toEqual([])
   expect((await jobRow(jobId)).rolled_back_count).toBe(1)
+})
+
+test('divisions: preview, run, update and roll back; one that is in use is kept', async ({ page }) => {
+  await login(page)
+  const [mill, bran] = [`${NAME} Mill`, `${NAME} Bran`]
+  const divisions = () => rest(`divisions?organization_id=eq.${ORG}&name=like.${encodeURIComponent(NAME + '*')}&select=id,name,code,is_active&order=name`)
+
+  await uploadCsv(page, 'divisions', 'divisions', [['Division', 'Division Code'], [mill, `M${RUN}`], [bran, ''], [mill.toUpperCase(), '']])
+  await expect(page.locator('select[name="map:Division"]')).toHaveValue('name')
+  await expect(page.locator('select[name="map:Division Code"]')).toHaveValue('code')
+  await checkFile(page)
+  await expect(page.locator('[data-import-count="to_create"]')).toContainText('2')
+  await expect(page.locator('[data-import-count="invalid"]')).toContainText('1')
+  await runIt(page)
+  const created = await divisions()
+
+  expect(created.map(item => [item.name, item.code, item.is_active])).toEqual([[bran, null, true], [mill, `M${RUN}`, true]])
+
+  // Something uses one of them: rolling back keeps it and removes the other.
+  psql(`insert into public.forge_departments (organization_id, division_id, name) values ('${ORG}', '${created[1].id}', '${NAME} Dept');`)
+  await rollBack(page, { status: 'partially_rolled_back' })
+  expect((await divisions()).map(item => item.name)).toEqual([mill])
+  await expect(page.locator('main')).toContainText('Kept: other records depend on it (1 departments).')
+
+  // Updating changes the code of the one that is left, and rolling that back restores it.
+  await uploadCsv(page, 'divisions', 'divisions-update', [['Name', 'Code'], [mill, `N${RUN}`]])
+  await page.locator('input[name="duplicate_mode"][value="update"]').check()
+  await checkFile(page)
+  await expect(page.locator('[data-import-count="to_update"]')).toContainText('1')
+  await runIt(page)
+  expect((await divisions()).map(item => item.code)).toEqual([`N${RUN}`])
+  await rollBack(page)
+  expect((await divisions()).map(item => item.code)).toEqual([`M${RUN}`])
 })
 
 test('training records: preview, run and roll back', async ({ page }) => {

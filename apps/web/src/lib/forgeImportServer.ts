@@ -113,9 +113,9 @@ export const importRpc = async <T = unknown>(name: string, params: Record<string
 // ---------------------------------------------------------------------------
 
 export const loadImportSettings = async (organizationId: string): Promise<ImportSettings> => {
-  const { data } = await db().from('forge_import_settings').select('approval_row_threshold, rollback_days, max_rows').eq('organization_id', organizationId).maybeSingle()
+  const { data } = await db().from('forge_import_settings').select('approval_row_threshold, rollback_days, max_rows, default_personnel_email').eq('organization_id', organizationId).maybeSingle()
 
-  return data ? { approval_row_threshold: data.approval_row_threshold, rollback_days: data.rollback_days, max_rows: data.max_rows } : { ...DEFAULT_IMPORT_SETTINGS }
+  return data ? { approval_row_threshold: data.approval_row_threshold, rollback_days: data.rollback_days, max_rows: data.max_rows, default_personnel_email: data.default_personnel_email } : { ...DEFAULT_IMPORT_SETTINGS }
 }
 
 export const saveImportSettings = async (organizationId: string, userId: string, settings: ImportSettings) => {

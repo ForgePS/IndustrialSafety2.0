@@ -142,7 +142,7 @@ const PersonnelList = ({
           )}
           {canConfigure ? (
             <Button variant='outline' asChild>
-              <Link href='/personnel/structure'><TbSitemap />Departments &amp; Positions</Link>
+              <Link href='/personnel/structure'><TbSitemap />Divisions, Departments &amp; Positions</Link>
             </Button>
           ) : null}
           {canCreate && !archived ? (
