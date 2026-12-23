@@ -852,6 +852,8 @@ export const JSA_PERMIT_TYPES = [
   { key: 'excavation', label: 'Excavation' },
   { key: 'line_break', label: 'Line break' },
   { key: 'bin_entry', label: 'Bin / silo entry' },
+  { key: 'fumigation', label: 'Fumigation permit / plan' },
+  { key: 'critical_lift', label: 'Lift plan' },
   { key: 'other', label: 'Other site permit' }
 ] as const
 

@@ -1,0 +1,222 @@
+{
+  "code": "JSA-025",
+  "title": "Rice Whitening Equipment",
+  "category": "milling-processing",
+  "description": "Primary hazards: Rotor entanglement, bran dust.",
+  "source_reference": "Forge_Rice_JSA_Manual.docx (FIS-RICE-JSA-MAN-001, Rev 00, prepared 17 December 2026), JSA-025; Forge_Rice_JSA_Master_Register.xlsx",
+  "authorized_personnel": "Trained whitener operator",
+  "training_requirements": [
+    "Trained whitener operator",
+    "New assignment and annual grain handling training per 1910.272(e), plus task-specific qualifications and retraining when conditions change. Communicate hazards to contractors. Assess OSHA/state/federal applicability, pesticide label and licensing, boiler/rail requirements, and local fire code."
+  ],
+  "emergency_procedures": "Stop equipment safely; isolate hazardous energy without creating additional exposure, call supervisor/EMS and provide trained first aid only when safe. For fire or dust alarm evacuate; no unauthorized rescue.",
+  "stop_work_criteria": [
+    "Missing guard or dust extraction, abnormal heat/vibration/noise, blockage, pressure/level alarm, smoke or dust release; no bypass."
+  ],
+  "site_validation_requirements": [
+    "Rotor speed, aspiration, temperature/load limits",
+    "Verify actual SOP, equipment and risk scores",
+    "Record equipment/location",
+    "Maximum draft risk: initial 20 (Critical) / residual 5 (Moderate). Verify all controls and ratings before approval."
+  ],
+  "ppe": [
+    {
+      "type": "safety_glasses",
+      "requirement": "Safety glasses",
+      "mandatory": true
+    },
+    {
+      "type": "safety_footwear",
+      "requirement": "Safety-toe footwear",
+      "mandatory": true
+    },
+    {
+      "type": "hearing_protection",
+      "requirement": "Hearing protection",
+      "mandatory": false,
+      "conditional": "As determined by exposure assessment/program"
+    },
+    {
+      "type": "dust_respirator",
+      "requirement": "Respiratory protection",
+      "mandatory": false,
+      "conditional": "As determined by exposure assessment/program"
+    }
+  ],
+  "permits": [
+    {
+      "type": "lockout_tagout",
+      "required": false,
+      "conditional": "LOTO for chamber access",
+      "verification": "Permit / authorization per source manual: \"LOTO for chamber access\""
+    }
+  ],
+  "permits_note": "Source manual: LOTO for chamber access",
+  "regulatory_references": [
+    {
+      "authority": "OSHA",
+      "standard_number": "29 CFR 1910.272",
+      "facility_scope": "grain_handling",
+      "applicability": "1910.272(a)–(n) applies to rice mills; (o)–(q) apply only to grain elevators. Determine whether receiving/storage operations separately qualify as an elevator.",
+      "source_url": "https://www.osha.gov/laws-regs/regulations/standardnumber/1910/1910.272"
+    },
+    {
+      "authority": "OSHA",
+      "standard_number": "29 CFR 1910.212",
+      "facility_scope": "all",
+      "applicability": "Verify exact paragraphs and current applicability during site validation."
+    },
+    {
+      "authority": "OSHA",
+      "standard_number": "29 CFR 1910.147",
+      "facility_scope": "all",
+      "applicability": "Verify exact paragraphs and current applicability during site validation.",
+      "source_url": "https://www.osha.gov/laws-regs/regulations/standardnumber/1910/1910.147"
+    },
+    {
+      "authority": "OSHA",
+      "standard_number": "29 CFR 1910.95",
+      "facility_scope": "verify",
+      "applicability": "Verify exact paragraphs and current applicability during site validation."
+    },
+    {
+      "authority": "OSHA",
+      "standard_number": "29 CFR 1910.132",
+      "facility_scope": "all",
+      "applicability": "Verify exact paragraphs and current applicability during site validation."
+    },
+    {
+      "authority": "NFPA",
+      "standard_number": "NFPA 660",
+      "edition": "2025",
+      "applicability": "Consensus standard; adoption by jurisdiction, insurer or contract must be verified.",
+      "facility_scope": "verify"
+    }
+  ],
+  "steps": [
+    {
+      "number": 1,
+      "title": "Check feed and aspiration",
+      "hazards": [
+        {
+          "description": "Dust leak, foreign object",
+          "initial": {
+            "likelihood": 4,
+            "severity": 5
+          },
+          "residual": {
+            "likelihood": 1,
+            "severity": 5
+          },
+          "controls": [
+            {
+              "type": "engineering",
+              "description": "Confirm intact seals, aspiration and guards",
+              "mandatory": true,
+              "verification_required": true
+            },
+            {
+              "type": "administrative",
+              "description": "Verify feed stream protections",
+              "mandatory": true,
+              "verification_required": true
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "number": 2,
+      "title": "Start whitener",
+      "hazards": [
+        {
+          "description": "Rotor and pressure buildup",
+          "initial": {
+            "likelihood": 4,
+            "severity": 5
+          },
+          "residual": {
+            "likelihood": 1,
+            "severity": 5
+          },
+          "controls": [
+            {
+              "type": "administrative",
+              "description": "Use prescribed startup, feed rate and external controls",
+              "mandatory": true,
+              "verification_required": true
+            },
+            {
+              "type": "administrative",
+              "description": "Keep access panels shut",
+              "mandatory": true,
+              "verification_required": true
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "number": 3,
+      "title": "Monitor output",
+      "hazards": [
+        {
+          "description": "Heat, abrasion, bran dust",
+          "initial": {
+            "likelihood": 4,
+            "severity": 5
+          },
+          "residual": {
+            "likelihood": 1,
+            "severity": 5
+          },
+          "controls": [
+            {
+              "type": "administrative",
+              "description": "Monitor current, temperature and suction",
+              "mandatory": true,
+              "verification_required": true
+            },
+            {
+              "type": "administrative",
+              "description": "Stop for burning odor, unusual vibration or poor airflow",
+              "mandatory": true,
+              "verification_required": true
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "number": 4,
+      "title": "Service whitening chamber",
+      "hazards": [
+        {
+          "description": "Rotor coast and sharp surfaces",
+          "initial": {
+            "likelihood": 4,
+            "severity": 5
+          },
+          "residual": {
+            "likelihood": 1,
+            "severity": 5
+          },
+          "controls": [
+            {
+              "type": "administrative",
+              "description": "Isolate all sources, verify zero motion and cool before access",
+              "mandatory": true,
+              "verification_required": true
+            },
+            {
+              "type": "administrative",
+              "description": "Use suitable tools",
+              "mandatory": true,
+              "verification_required": true
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

@@ -10,12 +10,12 @@
     {
       "file": "Forge_Rice_JSA_Manual.docx",
       "role": "Authored template content (steps, hazards, controls, PPE, permits, emergency procedures, stop-work criteria, references)",
-      "status": "not_provided"
+      "status": "transcribed"
     },
     {
       "file": "Forge_Rice_JSA_Master_Register.xlsx",
       "role": "Master register: template identifiers, step counts and risk ratings",
-      "status": "not_provided"
+      "status": "transcribed"
     }
   ],
   "import_defaults": {
