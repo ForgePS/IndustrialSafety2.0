@@ -128,7 +128,7 @@ export const TemplateImportCard = ({ industries, allowPlatform }: { industries: 
         </CardDescription>
       </CardHeader>
       <CardContent className='flex flex-col gap-3'>
-        <div className='flex flex-col gap-2 sm:flex-row'>
+        <div className='flex flex-col gap-2 sm:flex-row sm:flex-wrap'>
           <select className='h-9 rounded-md border px-2 text-sm' value={industryKey} onChange={e => setIndustryKey(e.target.value)}>
             {industries.map(i => (
               <option key={i.industry_key} value={i.industry_key}>
@@ -142,7 +142,7 @@ export const TemplateImportCard = ({ industries, allowPlatform }: { industries: 
               <option value='platform'>Global templates (all tenants)</option>
             </select>
           ) : null}
-          <input type='file' accept='application/json,.json' onChange={e => readFile(e.target.files?.[0])} />
+          <input type='file' className='max-w-full' accept='application/json,.json' onChange={e => readFile(e.target.files?.[0])} />
         </div>
         <div className='flex gap-2'>
           <Button variant='outline' disabled={pending || !templates} onClick={() => send('validate')}>

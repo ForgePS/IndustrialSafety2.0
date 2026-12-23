@@ -3,6 +3,7 @@ import { redirect } from 'next/navigation'
 
 import ScanPageShell from '@/components/scan/ScanPageShell'
 import RackInspectionForm from '@/components/warehouse/RackInspectionForm'
+import { appPath } from '@/lib/appPath'
 import { scanPath } from '@/lib/forgeScanRules'
 import { companyTimeZone } from '@/lib/forgeWarehouseAccess'
 import { todayIn } from '@/lib/forgeWarehouseRules'
@@ -36,7 +37,7 @@ const ScanRackInspectPage = async ({ params }: { params: Promise<{ token: string
       rackId={loaded.rack.id}
       scanToken={qr.token}
       today={todayIn(await companyTimeZone(qr.organizationId))}
-      uploadUrl={`${scanPath(qr.token)}/warehouse/photos`}
+      uploadUrl={appPath(`${scanPath(qr.token)}/warehouse/photos`)}
       doneHref={scanPath(qr.token)}
     />
   )

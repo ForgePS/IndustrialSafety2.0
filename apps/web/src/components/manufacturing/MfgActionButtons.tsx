@@ -444,7 +444,7 @@ export const SeedTemplateButton = ({ seeded }: { seeded: boolean }) => {
   const { pending, run } = useRun()
 
   return (
-    <Button type='button' size='sm' variant='outline' disabled={pending || seeded} data-seed-template onClick={() => run(() => seedMfgTemplate())}>
+    <Button type='button' size='sm' variant='outline' className='h-auto whitespace-normal' disabled={pending || seeded} data-seed-template onClick={() => run(() => seedMfgTemplate())}>
       {seeded ? 'Walkthrough template added' : pending ? 'Adding...' : 'Add the production line walkthrough to Inspections'}
     </Button>
   )

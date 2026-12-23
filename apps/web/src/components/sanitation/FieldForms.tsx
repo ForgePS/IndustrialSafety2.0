@@ -8,6 +8,7 @@ import { toast } from '@repo/ui/utils/toast'
 
 import { moveFinding, openFindingCapa, recordDust, startInspection } from '@/app/(back)/sanitation/actions'
 import type { DustValues, StartValues } from '@/app/(back)/sanitation/actions'
+import { appPath } from '@/lib/appPath'
 import { dustExceeds, findingMoves, moveNeedsNote, TEMPLATE_CATEGORIES, thresholdLabel, toInches } from '@/lib/forgeSanitationRules'
 import type { TemplateCategory } from '@/lib/forgeSanitationRules'
 
@@ -18,12 +19,12 @@ import { field } from './SanitationBits'
 type Choice = { id: string; name: string }
 type AreaChoice = Choice & { location_id: string; is_priority: boolean }
 
-/** Uploads one photo to a Sanitation photo route; returns the stored path. */
+/** Uploads one photo to a Sanitation photo route, given without the base path; returns the stored path. */
 export const uploadPhoto = async (url: string, file: File) => {
   const body = new FormData()
 
   body.append('file', file)
-  const response = await fetch(url, { method: 'POST', body })
+  const response = await fetch(appPath(url), { method: 'POST', body })
   const data = await response.json().catch(() => ({}))
 
   if (!response.ok || !data.path) throw new Error(data.error || 'Unable to upload the photo.')

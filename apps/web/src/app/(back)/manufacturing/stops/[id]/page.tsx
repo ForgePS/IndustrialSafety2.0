@@ -208,7 +208,7 @@ const StopPage = async ({ params }: { params: Promise<{ id: string }> }) => {
           ) : (
             <p className='text-textSecondary text-sm'>No photos.</p>
           )}
-          {here.report && stop.photo_paths.length < 10 ? <AddStopPhotos stopId={stop.id} uploadUrl={`/manufacturing/lines/${line.id}/photos`} count={stop.photo_paths.length} /> : null}
+          {here.report && stop.photo_paths.length < 10 ? <AddStopPhotos stopId={stop.id} uploadUrl={appPath(`/manufacturing/lines/${line.id}/photos`)} count={stop.photo_paths.length} /> : null}
         </CardContent>
       </Card>
     </div>

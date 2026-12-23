@@ -143,8 +143,8 @@ test('the patient fills in the statement and it saves with the acknowledgment', 
   await expect(section.getByRole('img', { name: 'Employee signature' })).toBeVisible()
 })
 
-test('the statement shows on the submitted incident and on the printed acknowledgment', async ({ page }) => {
-  await rest(`/rest/v1/forge_incidents?id=eq.${fixture.incident.id}`, { method: 'PATCH', body: { status: 'submitted' }, prefer: 'return=minimal' })
+test('the statement shows on the approved incident and on the printed acknowledgment', async ({ page }) => {
+  await rest(`/rest/v1/forge_incidents?id=eq.${fixture.incident.id}`, { method: 'PATCH', body: { status: 'approved' }, prefer: 'return=minimal' })
   await login(page, 'admin@forge2.local')
   await open(page, '/incidents/' + fixture.incident.id)
 

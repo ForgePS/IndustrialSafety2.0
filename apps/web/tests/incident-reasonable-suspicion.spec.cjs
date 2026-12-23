@@ -60,7 +60,7 @@ const open = async (page, url) => {
 }
 
 const sign = async (page, pad) => {
-  await pad.scrollIntoViewIfNeeded()
+  await pad.evaluate(element => element.scrollIntoView({ block: 'center', behavior: 'instant' }))
   const box = await pad.boundingBox()
 
   await page.mouse.move(box.x + 20, box.y + 40)
@@ -169,8 +169,8 @@ test('the observation is refused until signed and a consent form is added, then 
   await expect(section.getByRole('img', { name: 'Supervisor signature' })).toBeVisible({ timeout: 60000 })
 })
 
-test('the observation shows on the submitted incident and prints with the logo and every sign', async ({ page }) => {
-  await rest(`/rest/v1/forge_incidents?id=eq.${fixture.incident.id}`, { method: 'PATCH', body: { status: 'submitted' }, prefer: 'return=minimal' })
+test('the observation shows on the approved incident and prints with the logo and every sign', async ({ page }) => {
+  await rest(`/rest/v1/forge_incidents?id=eq.${fixture.incident.id}`, { method: 'PATCH', body: { status: 'approved' }, prefer: 'return=minimal' })
   await login(page, 'admin@forge2.local')
 
   const uploaded = await page.request.post(baseURL + '/company/settings/logo', {

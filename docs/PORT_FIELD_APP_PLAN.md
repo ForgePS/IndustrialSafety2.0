@@ -214,11 +214,11 @@ Built in two parts ([PORT_F7_FIELD_OFFLINE.md](PORT_F7_FIELD_OFFLINE.md)). **F7a
 
 ### F8: Remaining modules and push
 
-F8 is built in two parts: F8a (the module screens, built) and F8b (web push and the validation pass, after F7).
+F8 is built in two parts: F8a (the module screens, built) and F8b (web push and the validation pass, both built).
 
 - **Field screens (F8a)** for the 2.0 modules 1.0 never had in the field: crane shift inspections (S20), machine safety checks (S21), warehouse (S24) and manufacturing (S25) checks.
 - **Web push**, a new feature: subscriptions per device, a toggle on Me, and sends for alerts, assignments and emergency. It needs VAPID keys in the deploy environment.
-- **Validation:** a field/mobile pass over every module, recorded in the parity matrix so modules can move to VALIDATED.
+- **Validation (F8b):** a field/mobile pass over every module, done in a desktop browser at phone and tablet sizes. Results, and what each module still needs for VALIDATED, are in the [parity matrix](INDUSTRIAL_1X_2X_PARITY_MATRIX.md) under "Field/mobile validation (F8b)". A check on real phones and tablets is still to do.
 
 ## Gaps outside this plan
 

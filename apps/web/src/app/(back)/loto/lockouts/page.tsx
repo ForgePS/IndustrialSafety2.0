@@ -51,7 +51,7 @@ const LockoutsPage = async ({ searchParams }: { searchParams: Promise<Record<str
 
       <Card>
         <CardContent className='p-5'>
-          <form method='get' action={appPath('/loto/lockouts')} className='grid gap-3 md:grid-cols-[1fr_200px_200px_200px_auto]' role='search' aria-label='Search lockouts'>
+          <form method='get' action={appPath('/loto/lockouts')} className='grid gap-3 sm:grid-cols-2 xl:grid-cols-[1fr_200px_200px_200px_auto]' role='search' aria-label='Search lockouts'>
             {view === 'history' ? <input type='hidden' name='view' value='history' /> : null}
             <div className='relative'>
               <TbSearch className='text-textSecondary absolute left-3 top-1/2 -translate-y-1/2' />
