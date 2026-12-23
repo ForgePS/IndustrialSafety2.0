@@ -412,26 +412,24 @@ export const advanceBriefing = async (actor: JsaActor, executionId: string, toSt
 return { ok: true as const, status: result.status }
 }
 
+/** The lists show the newest rows up to these limits, and say so when they reach them. */
+export const BRIEFING_LIST_LIMIT = 300
+export const JSA_CORRECTIVE_ACTION_LIST_LIMIT = 500
+
 export const listBriefings = async (actor: JsaActor, filters: { status?: string | null; mine?: boolean } = {}) => {
   if (!can(actor, 'jsa_jha.view')) return fail('You do not have permission to view briefings.', 403)
   const supabase = db()
-  let jsaQuery = supabase.from('forge_jsas').select('id').eq('organization_id', actor.organizationId)
-
-  jsaQuery = (await jsaScopeFilter(actor, 'jsa_jha.view'))(jsaQuery)
-  const { data: jsas } = await jsaQuery.limit(5000)
-  const ids = (jsas || []).map((j: any) => j.id)
-
-  if (!ids.length) return { ok: true as const, rows: [] }
+  const inScope = await jsaScopeFilter(actor, 'jsa_jha.view', { embedded: true })
 
   let query = supabase
     .from('forge_jsa_executions')
-    .select('id, execution_number, status, authorization_status, reassessment_required, scheduled_at, started_at, completed_at, work_location, jsa_id, created_by, forge_jsas(jsa_number, title, revision_label)')
+    .select('id, execution_number, status, authorization_status, reassessment_required, scheduled_at, started_at, completed_at, work_location, jsa_id, created_by, forge_jsas!inner(jsa_number, title, revision_label)')
     .eq('organization_id', actor.organizationId)
-    .in('jsa_id', ids.slice(0, 1000))
 
+  query = inScope(query)
   if (filters.status === 'open') query = query.in('status', ['planned', 'briefing', 'active', 'stopped'])
   else if (filters.status) query = query.eq('status', filters.status)
-  const { data, error } = await query.order('created_at', { ascending: false }).limit(300)
+  const { data, error } = await query.order('created_at', { ascending: false }).limit(BRIEFING_LIST_LIMIT)
 
   if (error) return fail(error.message, 500)
 
@@ -685,27 +683,24 @@ return { ok: true as const, correctiveActionId: created.id, actionNumber: create
 
 export const listJsaCorrectiveActions = async (actor: JsaActor, filters: { open?: boolean } = {}) => {
   if (!can(actor, 'jsa_jha.view')) return fail('You do not have permission to view JSA corrective actions.', 403)
-  let jsaQuery = db().from('forge_jsas').select('id').eq('organization_id', actor.organizationId)
+  const inScope = await jsaScopeFilter(actor, 'jsa_jha.view', { embedded: true })
 
-  jsaQuery = (await jsaScopeFilter(actor, 'jsa_jha.view'))(jsaQuery)
-  const { data: jsas } = await jsaQuery.limit(5000)
-  const ids = (jsas || []).map((j: any) => j.id)
-
-  if (!ids.length) return { ok: true as const, rows: [] }
-
-  const { data, error } = await db()
+  let query = db()
     .from('forge_jsa_corrective_action_links')
-    .select('id, jsa_id, hazard_id, stop_work_report_id, created_at, forge_jsas(jsa_number, title), forge_corrective_actions(id, action_number, title, status, severity, due_at)')
+    .select(
+      'id, jsa_id, hazard_id, stop_work_report_id, created_at, forge_jsas!inner(jsa_number, title), forge_corrective_actions!inner(id, action_number, title, status, severity, due_at)'
+    )
     .eq('organization_id', actor.organizationId)
-    .in('jsa_id', ids.slice(0, 1000))
-    .order('created_at', { ascending: false })
-    .limit(500)
+
+  query = inScope(query)
+
+  // Filtered here rather than after the limit, which would drop open actions older than the newest ones.
+  if (filters.open) query = query.not('forge_corrective_actions.status', 'in', '(closed,canceled,verified)')
+  const { data, error } = await query.order('created_at', { ascending: false }).limit(JSA_CORRECTIVE_ACTION_LIST_LIMIT)
 
   if (error) return fail(error.message, 500)
-  const rows = (data || []).filter((r: any) => !filters.open || !['closed', 'canceled', 'verified'].includes(r.forge_corrective_actions?.status))
 
-  
-return { ok: true as const, rows }
+  return { ok: true as const, rows: data || [] }
 }
 
 export const completeBriefing = async (actor: JsaActor, executionId: string, input: { notes?: unknown } = {}) => {
