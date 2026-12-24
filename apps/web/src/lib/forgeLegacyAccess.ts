@@ -36,6 +36,14 @@ const READERS: Record<LegacyModule, Reader> = {
     const view = grantOf(access, 'emergency_management.view')
 
     return view ? { locations: await scopeLocations(organizationId, userId, view) } : null
+  },
+  loto: async (organizationId, userId, access) => {
+    const view = grantOf(access, 'loto.view')
+
+    // Someone who sees only the equipment in their own care sees no 1.0 lockouts: those aren't linked to equipment.
+    if (!view || !['organization', 'location', 'division'].includes(view.scope || '')) return null
+
+    return { locations: await scopeLocations(organizationId, userId, view) }
   }
 }
 
@@ -54,7 +62,8 @@ const VIEW_KEYS: Record<LegacyModule, string> = {
   contractors: 'contractor_safety.view',
   process_safety: 'process_safety.view',
   environmental: 'environmental.view',
-  emergency_response: 'emergency_management.view'
+  emergency_response: 'emergency_management.view',
+  loto: 'loto.view'
 }
 
 export const legacyGrant = async (module: LegacyModule, organizationId: string, userId: string, access: Access): Promise<LegacyGrant> =>

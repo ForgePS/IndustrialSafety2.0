@@ -1,5 +1,5 @@
 /**
- * Port slices 44 and 45 (1.0's records kept to read): database contract checks. A record belongs to its
+ * Port slices 44 to 46 (1.0's records kept to read): database contract checks. A record belongs to its
  * company, never changes, and only the server reaches it. The copy itself is checked end to end by
  * scripts/legacy-migration/legacy-migration-db.cjs.
  * Run: node apps/web/tests/port-s44-legacy-records-db.cjs   (needs Docker for the local database)
@@ -22,7 +22,7 @@ const sql = text => {
   }
 }
 
-const MODULES = ['forklifts', 'cranes', 'machines', 'hot_work', 'confined_space', 'heights', 'electrical', 'chemicals', 'warehouse', 'manufacturing', 'contractors', 'process_safety', 'environmental', 'emergency_response']
+const MODULES = ['forklifts', 'cranes', 'machines', 'hot_work', 'confined_space', 'heights', 'electrical', 'chemicals', 'warehouse', 'manufacturing', 'contractors', 'process_safety', 'environmental', 'emergency_response', 'loto']
 
 const add = ({ id = RECORD, module = 'forklifts', title = "'Truck 9'", location = `'${LOCATION}'` } = {}) =>
   `insert into public.forge_legacy_records (id, organization_id, module, title, location_id, created_at, updated_at) values ('${id}', '${ORG}', '${module}', ${title}, ${location}, now(), now());`

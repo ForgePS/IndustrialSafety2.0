@@ -107,6 +107,8 @@ test('the person it is about shows it', async ({ page }) => {
   await login(page, t.owner)
   await go(page, '/personnel/' + t.person)
   await expect(page.getByTestId('personnel-legacy-records')).toContainText('Operator evaluation')
+  // `next dev` can lose a click made just after a page loads; a production build does not.
+  await page.waitForLoadState('networkidle')
   await page.getByTestId('personnel-legacy-records').getByRole('link', { name: 'Operator evaluation' }).click()
   await page.waitForURL('**/forklifts/records/' + t.north, { timeout: 240000 })
 })
