@@ -87,4 +87,4 @@ The 2.0 menu: Compliance Programs → **Process Safety** (`/process-safety`), wi
 - The other PSM elements: process safety information register, mechanical integrity, compliance audits, employee participation, hot work, incident investigation links.
 - Linking a change to incidents and JSAs, and starting a change from an incident or a CAPA.
 - Change templates per type, and required approver roles per type or risk.
-- 1.0 data migration: 1.0's generic `moc` records.
+- 1.0's generic `moc` records are copied to read, not into this module's registers: `PORT_S44_RECORDS_FROM_1X.md`.

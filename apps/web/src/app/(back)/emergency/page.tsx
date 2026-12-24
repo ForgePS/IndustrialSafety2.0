@@ -6,7 +6,9 @@ import { Card, CardContent } from '@repo/ui/components/ui/card'
 
 import EmergencyTabs from '@/components/emergency/EmergencyTabs'
 import { PLAN_TABS } from '@/components/emergency/tabs'
+import LegacyRecordsLink from '@/components/legacy/LegacyRecordsLink'
 import { grantOf, listPlans } from '@/lib/forgeEmergency'
+import { legacyGrant } from '@/lib/forgeLegacyAccess'
 import { DRILL_STATUSES, PLAN_KINDS, PLAN_STATUSES, isPlanKind, reviewState } from '@/lib/forgeEmergencyRules'
 import { requireTenantPermission } from '@/lib/forgeTenantAuth'
 
@@ -17,6 +19,7 @@ const statusLabel = (kind: string, status: string) => ((kind === 'drill' ? DRILL
 /** Port slice 14: emergency action plans, scenario procedures, drills and response teams. */
 const EmergencyPlansPage = async ({ searchParams }: { searchParams: Promise<Record<string, string | string[] | undefined>> }) => {
   const context = await requireTenantPermission('emergency_management.view')
+  const organizationId = context.activeOrganization.id
   const query = await searchParams
   const archived = query.archived === '1'
   const kind = isPlanKind(query.kind) ? query.kind : 'plan'
@@ -27,6 +30,7 @@ const EmergencyPlansPage = async ({ searchParams }: { searchParams: Promise<Reco
     (plan: any) => archived || plan.kind === kind
   )
 
+  const recordsGrant = await legacyGrant('emergency_response', organizationId, context.user.id, context.access)
   const kindInfo = PLAN_KINDS.find(item => item.key === kind)!
 
   return (
@@ -46,6 +50,7 @@ const EmergencyPlansPage = async ({ searchParams }: { searchParams: Promise<Reco
         ) : null}
       </div>
       <EmergencyTabs tabs={PLAN_TABS} current={archived ? 'archived' : kind} label='Emergency plans' />
+      <LegacyRecordsLink module='emergency_response' organizationId={organizationId} grant={recordsGrant} />
       {plans.length ? (
         <Card>
           <CardContent className='overflow-x-auto p-0'>

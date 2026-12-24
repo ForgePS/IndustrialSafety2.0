@@ -233,7 +233,7 @@ All four can be scoped to locations. `manage` implies `operate` and `report`. Th
 
 ## Remaining
 
-- 1.0 data migration. 1.0's manufacturing records are generic titled rows with no line, machine or hazard data, so there is nothing to map beyond notes.
+- 1.0's generic manufacturing records are copied to read, not into this module's registers: `PORT_S44_RECORDS_FROM_1X.md`.
 - No Import Center type for lines or hazards yet.
 - An anonymous reporter on a public QR can't attach photos. Photos need a login or an employee number.
 - The startup reminder at 10:00 company time is unit-tested, not run end to end.

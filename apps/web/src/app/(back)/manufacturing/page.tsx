@@ -3,6 +3,7 @@ import Link from 'next/link'
 import { TbBuildingFactory2 } from 'react-icons/tb'
 import { Card, CardContent, CardHeader, CardTitle } from '@repo/ui/components/ui/card'
 
+import LegacyRecordsLink from '@/components/legacy/LegacyRecordsLink'
 import { DueBadge, LineStatusBadge, MfgTabs, RiskBadge, StopStatusBadge } from '@/components/manufacturing/MfgBadges'
 import {
   countBy,
@@ -140,6 +141,7 @@ const MfgOverviewPage = async () => {
         </p>
       </div>
       <MfgTabs active='overview' canManage={page.canSettings} />
+      <LegacyRecordsLink module='manufacturing' organizationId={organizationId} grant={page.grant} />
 
       <div className='grid gap-4 sm:grid-cols-2 lg:grid-cols-5' data-overview-counts>
         {counts.map(item => (

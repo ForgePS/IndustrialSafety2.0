@@ -6,7 +6,7 @@ import { Card, CardContent, CardHeader, CardTitle } from '@repo/ui/components/ui
 
 import { formatDate } from '@/components/permits/format'
 import type { LegacyGrant, LegacyModule } from '@/lib/forgeLegacyRecords'
-import { getLegacyRecord, legacyPerson, legacyPlace } from '@/lib/forgeLegacyRecords'
+import { getLegacyRecord, legacyPerson, legacyPlace, legacyRecordsPath } from '@/lib/forgeLegacyRecords'
 
 /** Port slice 44: one 1.0 record with every field that was copied. */
 const LegacyRecordView = async ({ module, organizationId, grant, id, tabs }: { module: LegacyModule; organizationId: string; grant: LegacyGrant; id: string; tabs: ReactNode }) => {
@@ -27,7 +27,7 @@ const LegacyRecordView = async ({ module, organizationId, grant, id, tabs }: { m
   return (
     <div className='flex flex-col gap-6'>
       <div>
-        <Link href={`/${module}/records`} className='text-primary text-sm hover:underline'>
+        <Link href={legacyRecordsPath(module)} className='text-primary text-sm hover:underline'>
           Records from 1.0
         </Link>
         <h1 className='text-textPrimary mt-1 text-3xl font-bold break-words'>{record.title}</h1>

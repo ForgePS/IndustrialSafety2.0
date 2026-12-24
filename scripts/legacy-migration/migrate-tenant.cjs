@@ -55,7 +55,7 @@ const formSchema = require('../../apps/web/src/lib/forgeFormRules.ts')
 // 2.0's own count of days away and restricted, to compare with the days 1.0 had typed in.
 const wcRules = require('../../apps/web/src/lib/forgeWorkersCompRules.ts')
 
-const MODULES = ['structure', 'users', 'personnel', 'incidents', 'osha', 'corrective_actions', 'forms', 'supplies', 'training', 'equipment', 'loto', 'scan', 'discipline', 'sanitation', 'printing', 'calendar', 'workers_comp', 'inspections', 'observations', 'jsas', 'fleet', 'dot', 'documents', 'emergency_alerts', 'messaging', 'tasks', 'forklifts', 'cranes', 'machines']
+const MODULES = ['structure', 'users', 'personnel', 'incidents', 'osha', 'corrective_actions', 'forms', 'supplies', 'training', 'equipment', 'loto', 'scan', 'discipline', 'sanitation', 'printing', 'calendar', 'workers_comp', 'inspections', 'observations', 'jsas', 'fleet', 'dot', 'documents', 'emergency_alerts', 'messaging', 'tasks', 'forklifts', 'cranes', 'machines', 'hot_work', 'confined_space', 'heights', 'electrical', 'chemicals', 'warehouse', 'manufacturing', 'contractors', 'process_safety', 'environmental', 'emergency_response']
 
 /**
  * Counted apart in reports. Files belong to the incidents module when it's switched, photos (kept inside 1.0's
@@ -499,7 +499,22 @@ const loadCalendarSource = (db, t) => {
 const TASK_SOURCE = { tasks: 'industrial_tasks', taskSubtasks: 'industrial_task_subtasks', taskChecklist: 'industrial_task_checklist_items', taskActivity: 'industrial_task_activity' }
 
 /** Forklift, crane and machine safety records (port slice 44), by the 2.0 module that shows them. */
-const RECORD_SOURCE = { forklifts: 'industrial_forklift_records', cranes: 'industrial_cranes_rigging_records', machines: 'industrial_machine_safety_records' }
+const RECORD_SOURCE = {
+  forklifts: 'industrial_forklift_records',
+  cranes: 'industrial_cranes_rigging_records',
+  machines: 'industrial_machine_safety_records',
+  hot_work: 'industrial_hot_work_records',
+  confined_space: 'industrial_confined_space_records',
+  heights: 'industrial_working_at_heights_records',
+  electrical: 'industrial_electrical_safety_records',
+  chemicals: 'industrial_chemical_safety_records',
+  warehouse: 'industrial_warehouse_safety_records',
+  manufacturing: 'industrial_manufacturing_safety_records',
+  contractors: 'industrial_contractor_safety_records',
+  process_safety: 'industrial_process_safety_records',
+  environmental: 'industrial_environmental_safety_records',
+  emergency_response: 'industrial_emergency_response_records'
+}
 
 const loadRecordSource = (db, t) => {
   const tables = Object.values(RECORD_SOURCE)
@@ -8324,8 +8339,8 @@ const buildPlan = ({ source, target, mapping, runId, operator, today }) => {
     }
   }
 
-  // ---- forklifts, cranes, machines (port slice 44): 1.0's records, kept to read --------------------------------------
-  // They lack what 2.0's trucks, cranes and machines need, so none becomes one. Only a location or person 1.0 linked is
+  // ---- 1.0's titled records (port slices 44 and 45), kept to read ---------------------------------------------------
+  // They lack what 2.0's trucks, permits, chemicals and the rest need, so none becomes one. Only a location or person 1.0 linked is
   // linked in 2.0; one that was only typed stays as it was typed.
   for (const [module, table] of Object.entries(RECORD_SOURCE)) {
     for (const row of source[`${module}Records`]) {
@@ -8336,7 +8351,7 @@ const buildPlan = ({ source, target, mapping, runId, operator, today }) => {
         count.copied += 1
         continue
       }
-      const mapped = map.mapSafetyRecord(row)
+      const mapped = map.mapSafetyRecord(row, timeZone)
       const note = message => problem(module, table, row.id, `"${mapped.fields.title.slice(0, 80)}": ${message}`)
 
       if (mapped.deleted) {

@@ -7201,7 +7201,7 @@ const RECORD_OWN_KEYS = new Set(
   ['id', 'uid', 'docId', 'documentId', 'tenantId', 'organizationId', 'businessId', 'companyId', 'siteId', 'facilityId', 'locationId', 'departmentId', 'personnelId', 'employeeId', 'title', 'displayName', 'category', 'status', 'locationText', 'workerName', 'createdAt', 'updatedAt'].map(key => key.toLowerCase())
 )
 const RECORD_SECRET = /password|passcode|secret|token|api_?key|credential|(^|_)pin(_|$|code|hash)/i
-const RECORD_PRIVATE = /ssn|social_?security|birth|(^|_)dob(_|$)|licen[cs]e_?(number|no|num)(_|$)|medical|medication|diagnos|drug|alcohol|(^|_)sensitive(_|$)/i
+const RECORD_PRIVATE = /ssn|social_?security|birth|(^|_)dob(_|$)|licen[cs]e_?(number|no|num)(_|$)|medical|medication|diagnos|patient|injured|casualt|hospitali[sz]|drug|alcohol|tax_?id|(^|_)ein(_|$)|(^|_)bank|routing_?(number|no)|(^|_)sensitive(_|$)/i
 const RECORD_FILE = /^data:|^gs:\/\/|firebasestorage\.|storage\.googleapis\.com|[?&](token|x-amz-signature|signature)=/i
 const RECORD_MAX_DETAILS = 300
 const RECORD_MAX_VALUE = 4000
@@ -7292,16 +7292,23 @@ export const recordDetails = (payload: Row) => {
   return { details, left }
 }
 
-/** A 1.0 forklift, crane or machine safety record as 2.0 shows it. Deleted ones aren't copied. */
-export const mapSafetyRecord = (row: Row) => {
+/**
+ * A 1.0 module's titled record as 2.0 shows it. Deleted ones aren't copied. Emergency response records have a type and
+ * the time it was activated where the others have a date.
+ */
+export const mapSafetyRecord = (row: Row, timeZone: string) => {
   const payload = unwrapPayload(row.source_payload)
   const { details, left } = recordDetails(payload)
+  const type = codeWords(row.response_type, 200)
+  const category = codeWords(payload.category, 200) || type
+
+  if (type && type !== category && !details.some(item => item.label === 'Response type')) details.unshift({ label: 'Response type', value: type })
   const title = (cleanName(row.title) || firstText(payload, ['title', 'name', 'displayName', 'equipmentNumber', 'unitNumber']) || 'Record from Forge 1.0').slice(0, 500)
   const fields = {
     title,
-    category: codeWords(payload.category, 200),
+    category,
     status: codeWords(row.status, 100),
-    record_date: text(row.record_date).slice(0, 10) || null,
+    record_date: text(row.record_date).slice(0, 10) || localDate(row.activated_at, timeZone),
     location_text: cleanName(payload.locationText).slice(0, 500) || null,
     person_name: cleanName(payload.workerName).slice(0, 300) || null,
     created_at: isoOf(row.created_at),
@@ -7309,7 +7316,7 @@ export const mapSafetyRecord = (row: Row) => {
   }
   const notes = [
     left.files ? `${left.files} file(s) or photo(s) on it aren't copied.` : '',
-    left.private ? `${left.private} private field(s) aren't copied (such as medical details, birth dates, licence numbers and passwords).` : '',
+    left.private ? `${left.private} private field(s) aren't copied (such as medical details, birth dates, licence, tax and bank numbers, and passwords).` : '',
     left.cut ? `${left.cut} detail(s) were too long or too many to copy whole.` : ''
   ].filter(Boolean)
 
