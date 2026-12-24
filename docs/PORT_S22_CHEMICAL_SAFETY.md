@@ -262,7 +262,7 @@ The page-side mirror of the rules is `apps/web/src/lib/forgeChemicalRules.ts`. F
 
 ## Remaining
 
-- 1.0 data migration. This moves to the Import Center slice, which saves through `forge_chemical_save`. 1.0's chemical records are generic (titles and statuses). The sanitation chemical list maps onto the catalog, with approved areas becoming restrictions.
+- 1.0 data migration. This moves to the Import Center slice, which saves through `forge_chemical_save`. 1.0's generic chemical records are copied to read, not into the catalog: `PORT_S44_RECORDS_FROM_1X.md`. The sanitation chemical list maps onto the catalog, with approved areas becoming restrictions.
 
 Known limits of the Tier II rebuild:
 - The container history doesn't record size or storage-type changes, so each day uses the container's current size, unit and storage type.

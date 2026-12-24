@@ -5,6 +5,7 @@ import { Button } from '@repo/ui/components/ui/button'
 import { Card, CardContent } from '@repo/ui/components/ui/card'
 
 import EmergencyTabs from '@/components/emergency/EmergencyTabs'
+import LegacyRecordsLink from '@/components/legacy/LegacyRecordsLink'
 import { processSafetyTabs } from '@/components/process-safety/tabs'
 import { companyLocations, listMocs, myPendingApprovals, psmRights, todayIso } from '@/lib/forgeProcessSafety'
 import { changeTypeLabel, MOC_STATUSES, mocStatusLabel, riskLabel, temporaryOverdue } from '@/lib/forgeProcessSafetyRules'
@@ -47,6 +48,7 @@ const ProcessSafetyPage = async ({ searchParams }: { searchParams: Promise<Recor
         ) : null}
       </div>
       <EmergencyTabs tabs={processSafetyTabs} current='changes' label='Process Safety' />
+      <LegacyRecordsLink module='process_safety' organizationId={organizationId} grant={rights.view} />
       {waiting.length ? (
         <Card>
           <CardContent className='flex flex-col gap-2 p-4' data-waiting-approvals>

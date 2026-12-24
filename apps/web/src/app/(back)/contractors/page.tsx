@@ -7,6 +7,7 @@ import { Card, CardContent } from '@repo/ui/components/ui/card'
 import StandingBadge from '@/components/contractors/StandingBadge'
 import { contractorTabs } from '@/components/contractors/tabs'
 import EmergencyTabs from '@/components/emergency/EmergencyTabs'
+import LegacyRecordsLink from '@/components/legacy/LegacyRecordsLink'
 import { COMPANY_STATUSES, companyStatusLabel } from '@/lib/forgeContractorRules'
 import { companyLocations, contractorRights, listCompanies, onSiteNow } from '@/lib/forgeContractors'
 import { requireTenantPermission } from '@/lib/forgeTenantAuth'
@@ -49,6 +50,7 @@ const ContractorsPage = async ({ searchParams }: { searchParams: Promise<Record<
         ) : null}
       </div>
       <EmergencyTabs tabs={contractorTabs({ canSignIn: Boolean(rights.signIn), canSettings: rights.settings })} current='companies' label='Contractor Safety' />
+      <LegacyRecordsLink module='contractors' organizationId={organizationId} grant={rights.view} />
       {rights.signIn ? (
         <p className='text-sm' data-on-site-count>
           <Link href='/contractors/on-site' className='text-primary font-medium hover:underline'>

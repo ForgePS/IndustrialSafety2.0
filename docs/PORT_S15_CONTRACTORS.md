@@ -90,4 +90,4 @@ The 2.0 menu: Compliance Programs → **Contractor Safety** (`/contractors`).
 - Contractor self-service: a portal or link for uploading certificates and taking orientation.
 - Feeding who is on site into the emergency roll call (slice 14).
 - Kiosk or QR sign-in at the gate.
-- 1.0 data migration: 1.0's generic contractor records.
+- 1.0's generic contractor records are copied to read, not into this module's registers: `PORT_S44_RECORDS_FROM_1X.md`.

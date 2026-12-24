@@ -257,7 +257,7 @@ All four can be scoped to locations. Default grants by role:
 
 ## Remaining
 
-- 1.0 data migration. 1.0's warehouse records are generic titled rows with no rack, dock or zone data, so there is nothing to map beyond notes. Racks and dock doors from other systems can now be imported (24c).
+- 1.0's generic warehouse records are copied to read, not into this module's registers: `PORT_S44_RECORDS_FROM_1X.md`. Racks and dock doors from other systems can be imported (24c).
 - Zones aren't imported; a rack or door row names a zone that is already set up.
 - Not covered: rack load plaque photos.
 - Collision analytics count every damage record as one impact. They don't link to the forklift's own incident or near-miss records, and the forklift is not asked for on the QR form.
