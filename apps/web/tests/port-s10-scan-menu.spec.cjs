@@ -7,6 +7,8 @@
  *   row is written; return to service is not offered to employees (employeeReturnToService is off)
  * - admin@forge2.local, signed in, returns it to service; the history page lists both changes
  * - a signed-in-only QR asks an anonymous visitor to sign in
+ * - a 1.0 sticker on a draft LOTO procedure opens it without a sign-in, with a "not approved" warning; once the
+ *   procedure is approved the warning goes
  * - rate limit: after 8 wrong numbers even the right one is refused (separate QR, cleaned up after)
  *
  * Run from apps/web: SMOKE_BASE_URL=http://localhost:3001 npx playwright test tests/port-s10-scan-menu.spec.cjs --reporter=line --workers=1
@@ -61,7 +63,7 @@ const open = async (page, url) => {
 
 const newToken = () => crypto.randomBytes(24).toString('hex')
 
-const fixture = { assetId: null, personnelId: null, employeeNumber: 'S10-' + RUN, qrs: {} }
+const fixture = { assetId: null, lotoId: null, personnelId: null, employeeNumber: 'S10-' + RUN, qrs: {} }
 
 const makeQr = async (key, accessMode, extra = {}) => {
   const token = newToken()
@@ -120,6 +122,8 @@ test.afterAll(async () => {
       await rest(`/rest/v1/forge_qr_scan_rate_limits?qr_code_id=in.(${qrIds.join(',')})`, { method: 'DELETE' })
       await rest(`/rest/v1/forge_qr_codes?id=in.(${qrIds.join(',')})`, { method: 'DELETE' })
     }
+
+    if (fixture.lotoId) await rest(`/rest/v1/forge_loto_procedures?id=eq.${fixture.lotoId}`, { method: 'DELETE' })
 
     if (fixture.assetId) {
       await rest(`/rest/v1/forge_asset_activity?asset_id=eq.${fixture.assetId}`, { method: 'DELETE' })
@@ -293,4 +297,35 @@ test('after 8 wrong employee numbers even the right one is refused', async ({ br
     await rest(`/rest/v1/forge_qr_scan_rate_limits?qr_code_id=eq.${id}`, { method: 'DELETE' })
     await context.close()
   }
+})
+
+test('a 1.0 sticker on a draft LOTO procedure opens it with a warning', async ({ page }) => {
+  const procedure = await insert('forge_loto_procedures', { organization_id: ORG, procedure_number: 'S10-L-' + RUN, asset_id: fixture.assetId, title: `S10 draft lockout ${RUN}`, status: 'draft' })
+
+  fixture.lotoId = procedure.id
+  const { token } = await makeQr('loto', 'public_report', { target_type: 'loto_procedure', target_id: procedure.id })
+
+  // Straight to the procedure, signed out, with the warning above it.
+  await open(page, `/scan/${token}`)
+  await expect(page).toHaveURL(new RegExp(`/q/${token}/loto$`))
+  const article = page.locator(`[data-public-loto="${procedure.procedure_number}"]`)
+
+  await expect(article).toContainText(procedure.title)
+  await expect(article.getByRole('alert')).toContainText('Draft – not approved')
+  await expect(article.getByRole('alert')).toContainText('Contact your supervisor first.')
+  if (process.env.SHOT_DIR) await page.screenshot({ path: path.join(process.env.SHOT_DIR, 'draft-loto-sticker.png'), fullPage: true })
+
+  // Back to actions: the header says so too, and anyone may report a problem.
+  await page.getByRole('link', { name: 'Back to actions' }).click()
+  await expect(page.getByTestId('scan-header')).toContainText('Draft – not approved')
+
+  // The equipment's own sticker still offers only approved procedures.
+  await open(page, `/scan/${fixture.qrs.main.token}`)
+  await expect(page.locator(`a[href$="/q/${fixture.qrs.main.token}/loto"]`)).toHaveCount(0)
+
+  // Approved: the same sticker opens it without the warning.
+  await rest(`/rest/v1/forge_loto_procedures?id=eq.${procedure.id}`, { method: 'PATCH', body: { status: 'approved' } })
+  await open(page, `/scan/${token}`)
+  await expect(article).toContainText(procedure.title)
+  await expect(page.locator('[data-loto-not-approved]')).toHaveCount(0)
 })
