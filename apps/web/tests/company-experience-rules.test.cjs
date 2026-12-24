@@ -8,6 +8,7 @@ const path = require('path')
 
 const {
   canReset,
+  companyPermissions,
   isCustomized,
   isUnsaved,
   moveRow,
@@ -97,6 +98,17 @@ test('a locked field goes back as it is stored', () => {
   assert.deepEqual(saveInput({ ...locked, override: null }, typed), {
     elementId: 'one', label: undefined, description: undefined, hidden: null, sortOrder: null
   })
+})
+
+test('what Creator set for the company wins over the item, either way', () => {
+  const open = { tenant_edit_mode: 'full', can_hide: true, can_rename: true, can_reorder: true }
+  const shut = { tenant_edit_mode: 'none', can_hide: false, can_rename: false, can_reorder: false }
+  const asOverride = value => Object.fromEntries(Object.entries(value).map(([key, entry]) => [`${key}_override`, entry]))
+
+  assert.deepEqual(companyPermissions(open, asOverride(shut)), shut)
+  assert.deepEqual(companyPermissions(shut, asOverride(open)), open)
+  assert.deepEqual(companyPermissions(open, null), open)
+  assert.deepEqual(companyPermissions(shut, { can_rename_override: null, can_hide_override: true }), { ...shut, can_hide: true })
 })
 
 test('a move changes only the moved item when there is a free number', () => {
