@@ -20,9 +20,13 @@ A save can take several requests, such as a ticket and then its files. After a r
 
 1. If something was typed or chosen, or is still being saved, the person is warned. Nothing has changed yet, and staying leaves everything as it was.
 2. The company is changed with a plain request, and the page is covered until the new one is there.
-3. `leaveForOpenCompany` loads the same address again. It opens the start page instead when the address names a record, or when the address has no page in the new company. It fetches the new page first, so a lost connection leaves the old page in place.
+3. `leaveForOpenCompany` loads the same address again. It opens the start page instead when the address names a record of the company before, or has no page in the new company. It fetches the new page first, so a lost connection leaves the old page in place.
 
-A page redrawn for another company, for example after a change in another tab, is also replaced, or asked about when something was typed.
+A page redrawn for another company, for example after a change in another tab, is also replaced, or asked about when something was typed. Here the address may well name a record of the open company, so it is tried first, and the start page opens only when it isn't there. That is what happens after **Start** on a QR code of another company: the inspection opens that company, and the person stays on the inspection.
+
+Only two places set the open company: `setActiveOrganization` and the QR code's Start (`beginScanInspection`). Signing in always loads a new page.
+
+If the new page can't be reached, this page stays, and a save that was refused in the meantime is put to the person.
 
 **When it warns.** The browser can't tell whether what was typed has been saved, so the warning errs towards one too many. It counts typing, choosing, dropping and pasting on the current address, clicks on custom checkboxes, lists and signatures, and clicks on any button in the page that isn't a form's submit button. It warns although nothing would be lost after typing that was saved without leaving the page, after filtering a list, and after a click on a button that only shows something. The header, the menus, the tabs and the search boxes don't count. The Field app's queue and push don't count as saving: that work stays on the phone.
 

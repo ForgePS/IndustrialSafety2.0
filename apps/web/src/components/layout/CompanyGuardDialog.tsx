@@ -2,13 +2,15 @@
 
 import { useCallback, useEffect, useState } from 'react'
 
-import { useRouter } from 'next/navigation'
+import { usePathname, useRouter } from 'next/navigation'
 
 import CompanyChangedDialog from '@/components/layout/CompanyChangedDialog'
+import CompanyOpeningDialog from '@/components/layout/CompanyOpeningDialog'
 import {
   COMPANY_CHANNEL,
   announceCompany,
   changeCompany,
+  forgetTyped,
   leaveForOpenCompany,
   onOtherCompanyDrawn,
   onRefusedWrite,
@@ -28,8 +30,10 @@ import {
  */
 const CompanyGuardDialog = () => {
   const router = useRouter()
+  const pathname = usePathname()
   const [held, setHeld] = useState<HeldWrite[]>([])
   const [elsewhere, setElsewhere] = useState<Company | null>(null)
+  const [opening, setOpening] = useState(false)
   const [busy, setBusy] = useState(false)
   const [problem, setProblem] = useState('')
 
@@ -37,9 +41,14 @@ const CompanyGuardDialog = () => {
   const outOfDate = useCallback(async (open: Company) => {
     const { typed, saving } = unfinished()
 
-    if (typed || saving || !(await leaveForOpenCompany())) setElsewhere(open)
+    if (typed || saving) return setElsewhere(open)
+    setOpening(true)
+    if (await leaveForOpenCompany()) return
+    setOpening(false)
+    setElsewhere(open)
   }, [])
 
+  useEffect(forgetTyped, [pathname])
   useEffect(() => onRefusedWrite(write => setHeld(writes => [...writes, write])), [])
   useEffect(() => onOtherCompanyDrawn(open => void outOfDate(open)), [outOfDate])
 
@@ -115,6 +124,8 @@ const CompanyGuardDialog = () => {
   const refused = savedBefore()
     ? `This was entered for ${pageName}, and this part has not been saved. Anything this page saved before it, such as the first of several files, is in ${pageName}. If you go to ${openName}, this part and what you typed here will be lost.`
     : `What you just saved was entered for ${pageName}, so it has not been saved anywhere yet. If you go to ${openName}, what you typed here will be lost.`
+
+  if (opening && !write) return <CompanyOpeningDialog />
 
   return (
     <CompanyChangedDialog

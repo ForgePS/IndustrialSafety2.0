@@ -8,6 +8,7 @@
  * For a build with BASEPATH=/v2, end the URL with /v2.
  */
 const { execSync } = require('node:child_process')
+const { randomBytes } = require('node:crypto')
 
 const { test, expect } = require('@playwright/test')
 
@@ -17,6 +18,7 @@ const HOME_ORG = '20000000-0000-4000-8000-000000000100'
 const OUTSIDE_ORG = '30000000-0000-4000-8000-000000000100'
 const OUTSIDE_NAME = 'Outside Tenant Smoke Test'
 const ADMIN = '20000000-0000-4000-8000-000000000001'
+const EMPLOYEE = '20000000-0000-4000-8000-000000000002'
 const COOKIE = 'forge-active-organization'
 const TAG = `PW-RELOAD ${Date.now().toString(36)}${Math.floor(Math.random() * 1000)}`
 const PNG = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==', 'base64')
@@ -162,6 +164,46 @@ test.describe('a save made of several requests', () => {
     expect(photosIn()).toBe(HOME_ORG)
     await opened(page)
     expect(new URL(page.url()).pathname.endsWith('/dashboard'), 'the address named a form of the first company').toBe(true)
+  })
+
+  test('form photos: when the new page can’t be reached, the refused ones are asked about and can still be saved', async ({ page }) => {
+    psql(`delete from public.forge_record_evidence where file_name like '${TAG.replace(/\W/g, '-')}-%';`)
+    await signIn(page)
+    await visit(page, `/forms/fill/${formId}`)
+
+    const held = await holdFirst(page, '**/forms/submissions/photos')
+    let drop
+    const dropped = new Promise(resolve => (drop = resolve))
+
+    await page.locator('[data-form-field="pics"] input[type="file"]').setInputFiles(files(3))
+    await held.arrived
+    await page.route('**/dashboard', async route => {
+      if (route.request().method() !== 'GET') return route.continue()
+      await dropped
+      await route.abort()
+    })
+    const asked = page.waitForRequest(request => request.method() === 'GET' && request.url().endsWith('/dashboard'))
+
+    await pickOutside(page)
+    await carryOn(page)
+    await asked
+    held.letGo()
+    await expect.poll(() => held.answers.length).toBeGreaterThan(1)
+    expect(held.answers[1], 'refused while the page was being left').toBe(409)
+    await page.waitForTimeout(500)
+    drop()
+
+    await expect(dialogOf(page).filter({ hasText: 'this part has not been saved' })).toBeVisible({ timeout: 20000 })
+    await expect(dialogOf(page)).toHaveCount(1)
+    await dialogOf(page).getByRole('button', { name: /^Go back to .* and save$/ }).click()
+    await expect.poll(photosIn, { timeout: 45000 }).toBe([HOME_ORG, HOME_ORG, HOME_ORG].join(','))
+
+    // Nothing is left hanging: the next change doesn't say that something is still being saved.
+    await expect(box(page)).toBeEnabled({ timeout: 45000 })
+    await page.waitForTimeout(1000)
+    await pickOutside(page)
+    await expect(dialogOf(page)).toContainText('haven’t saved will be lost', { timeout: 15000 })
+    await expect(dialogOf(page)).not.toContainText('still being saved')
   })
 
   test('a ticket with three files: staying finishes it', async ({ page }) => {
@@ -314,6 +356,105 @@ test.describe('changing company', () => {
   })
 })
 
+test.describe('an address that names a record', () => {
+  const TOKEN = randomBytes(24).toString('hex')
+  const one = sql => psql(sql).split(/\s+/)[0]
+  const block = state =>
+    psql(`delete from public.forge_user_permission_overrides where organization_id = '${OUTSIDE_ORG}' and user_id = '${EMPLOYEE}' and permission_id = (select id from public.forge_permission_registry where permission_key = 'field.access');
+      ${state ? `insert into public.forge_user_permission_overrides (organization_id, user_id, permission_id, override_state, scope) select '${OUTSIDE_ORG}', '${EMPLOYEE}', id, 'deny', null from public.forge_permission_registry where permission_key = 'field.access';` : ''}`)
+
+  // One after the other: whether the person may use the Field app differs.
+  test.describe.configure({ mode: 'serial' })
+
+  test.beforeAll(() => {
+    allow(['field.access', 'inspections.view', 'inspections.create', 'inspections.edit', 'inspections.submit'])
+
+    const location = one(`insert into public.locations (organization_id, name, code, country_code) values ('${OUTSIDE_ORG}', '${TAG} yard', '${TAG.slice(-8)}', 'US') returning id;`)
+    const template = one(`insert into public.forge_inspection_templates (organization_id, name, inspection_type, is_active, created_by) values ('${OUTSIDE_ORG}', '${TAG} daily', 'general', true, '${EMPLOYEE}') returning id;`)
+
+    psql(`insert into public.forge_inspection_template_items (organization_id, template_id, item_key, section_key, section_label, prompt, response_type, sort_order, is_required, finding_on)
+      values ('${OUTSIDE_ORG}', '${template}', 'horn', 'general', 'General', 'Horn works', 'yes_no_na', 10, true, '{}');`)
+
+    const asset = one(`insert into public.forge_assets (organization_id, asset_number, name, asset_type, status, location_id, created_by) values ('${OUTSIDE_ORG}', '${TAG.slice(-10)}', '${TAG} truck', 'equipment', 'active', '${location}', '${EMPLOYEE}') returning id;`)
+
+    psql(`insert into public.forge_qr_codes (organization_id, qr_number, name, token, status, target_type, target_id, default_action, access_mode, action_config, created_by)
+      values ('${OUTSIDE_ORG}', '${TAG.slice(-10)}', '${TAG} code', '${TOKEN}', 'active', 'asset', '${asset}', 'scan_menu', 'signed_in', '{"inspectionTemplates":{"daily":"${template}"}}', '${EMPLOYEE}');`)
+  })
+
+  test.afterAll(() => block(false))
+
+  for (const [where, from, scanner, field] of [
+    ['the Field app', '/field', '/field/scan', true],
+    ['the full site', '/dashboard', '/scan', false]
+  ]) {
+    test(`${where}: an inspection started from the other company’s QR code stays open, and is saved there`, async ({ page }) => {
+      psql(`delete from public.forge_inspections where organization_id = '${OUTSIDE_ORG}';`)
+      block(!field)
+      await signIn(page)
+      await page.goto(ROOT + from, { waitUntil: 'networkidle' })
+      await expect(page.locator(`[data-page-company="${HOME_ORG}"]`)).toBeAttached()
+      await mark(page)
+
+      // As the links and the camera do: without loading a new page.
+      await page.evaluate(path => window.next.router.push(path), scanner)
+      await page.locator('#qr-manual').fill(TOKEN)
+      await page.getByTestId('qr-manual-entry').getByRole('button', { name: 'Open' }).click()
+      await page.locator('a[href*="/inspect/daily"]').click()
+      await page.getByTestId('scan-inspection-start').click()
+
+      // It ends on a page of its own for that company.
+      await expect.poll(() => samePage(page).catch(() => true), { timeout: 60000 }).toBe(false)
+      await expect(page.locator(`[data-page-company="${OUTSIDE_ORG}"]`)).toBeAttached({ timeout: 45000 })
+      await page.waitForLoadState('networkidle')
+
+      const id = one(`select id from public.forge_inspections where organization_id = '${OUTSIDE_ORG}';`)
+
+      expect(new URL(page.url()).pathname.endsWith(`${field ? '/field' : ''}/inspections/${id}`), page.url()).toBe(true)
+      await expect(dialogOf(page)).toHaveCount(0)
+
+      if (field) await page.getByRole('radio', { name: 'Yes', exact: true }).click()
+      else {
+        await page.getByRole('button', { name: 'Yes', exact: true }).click()
+        await page.getByRole('button', { name: 'Save', exact: true }).click()
+      }
+
+      await expect
+        .poll(() => psql(`select organization_id || ' ' || coalesce(response_value, '') from public.forge_inspection_items where inspection_id = '${id}';`), { timeout: 45000 })
+        .toBe(`${OUTSIDE_ORG} yes`)
+      await expect(dialogOf(page)).toHaveCount(0)
+    })
+  }
+
+  for (const streamed of [false, true]) {
+    test(`changed in another tab: a record that isn’t there gives the start page${streamed ? ', also when “not found” is answered with 200' : ''}`, async ({ page }) => {
+      const form = one(`insert into public.forge_form_templates (organization_id, title, status, schema, current_version, created_by) values ('${HOME_ORG}', '${TAG} other', 'active', '{"fields":[{"id":"note","label":"Note","type":"text"}]}', 1, '${ADMIN}') returning id;`)
+
+      psql(`insert into public.forge_form_template_versions (organization_id, template_id, version, title, schema, published_by) select organization_id, id, 1, title, schema, created_by from public.forge_form_templates where id = '${form}';`)
+      await signIn(page)
+      await visit(page, `/forms/fill/${form}`)
+      await mark(page)
+
+      const other = await page.context().newPage()
+
+      await visit(other, '/dashboard')
+      if (streamed) {
+        await page.route(`**/forms/fill/${form}`, async route => {
+          const response = await route.fetch()
+
+          expect(response.status()).toBe(404)
+          await route.fulfill({ status: 200, contentType: 'text/html', body: '<template data-dgst="NEXT_HTTP_ERROR_FALLBACK;404"></template>' })
+        })
+      }
+
+      await pickOutside(other)
+      await dialogOf(page).getByRole('button', { name: `Go to ${OUTSIDE_NAME}` }).click({ timeout: 45000 })
+      await opened(page)
+      expect(new URL(page.url()).pathname.endsWith('/dashboard'), page.url()).toBe(true)
+      expect(await samePage(page)).toBe(false)
+    })
+  }
+})
+
 test.describe('photos that name no saved record', () => {
   test.beforeAll(() => allow(['sanitation.view', 'sanitation.inspect', 'sanitation.clean']))
 
@@ -370,11 +511,16 @@ test.describe('the Field app', () => {
 
     await page.goto(`${ROOT}/field/me`, { waitUntil: 'networkidle' })
     await page.getByRole('combobox', { name: /^Company/ }).selectOption(OUTSIDE_ORG, { timeout: 45000 })
-    await opened(page)
+
+    // Stays on Me, or goes to the dashboard when that company doesn't give this person the Field app.
+    await expect(page.locator(`[data-page-company="${OUTSIDE_ORG}"]`)).toBeAttached({ timeout: 45000 })
+    await expect(page.getByText('Page Not Found')).toHaveCount(0)
+    await expect(dialogOf(page)).toHaveCount(0)
     await page.unroute(sending)
     await page.waitForTimeout(3000)
     expect(written(), 'not sent as the other company').toBe('none')
 
+    await visit(page, '/dashboard')
     await box(page).selectOption(HOME_ORG)
     await expect(box(page)).toHaveValue(HOME_ORG, { timeout: 45000 })
     await expect.poll(() => openNow(page)).toBe(HOME_ORG)

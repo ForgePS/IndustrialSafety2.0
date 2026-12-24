@@ -16,6 +16,7 @@ import {
 } from '@repo/ui/components/ui/alert-dialog'
 
 import CompanyChangedDialog from '@/components/layout/CompanyChangedDialog'
+import CompanyOpeningDialog from '@/components/layout/CompanyOpeningDialog'
 import { announceCompany, changeCompany, hasHeldWrites, leaveForOpenCompany, openCompany, pageCompany, unfinished, type Company } from '@/lib/companyWriteClient'
 
 const DID_NOT_CHANGE = 'The company didn’t change. Check your connection and try again.'
@@ -82,6 +83,8 @@ export const useCompanySwitch = ({
       if (mine !== attempt.current) return
 
       const unknown = () => {
+        // CompanyGuardDialog is asking about a refused save.
+        if (hasHeldWrites()) return setAsking(null)
         setAsking({ wanted, missed: true })
         if (!holdPage) latest.current.say(NOT_CONFIRMED)
       }
@@ -101,11 +104,10 @@ export const useCompanySwitch = ({
         return router.refresh()
       }
 
+      // A save was refused, and the person doesn't know about it yet. CompanyGuardDialog is asking.
+      if (hasHeldWrites() && !(answered && cut)) return
       if (!answered) return setChanged(open)
-
-      // Refused after the warning, so the person doesn't know about it. CompanyGuardDialog is asking.
-      if (hasHeldWrites() && !cut) return
-      if (!(await leaveForOpenCompany())) return unknown()
+      if (!(await leaveForOpenCompany({ picked: true }))) return unknown()
 
       // Covers the page until the new one is there.
       await new Promise(() => {})
@@ -217,14 +219,7 @@ export const useCompanySwitch = ({
       </AlertDialogContent>
     </AlertDialog>
   ) : pending && !asking ? (
-    <AlertDialog open>
-      <AlertDialogContent data-company-changing>
-        <AlertDialogHeader>
-          <AlertDialogTitle>Changing company…</AlertDialogTitle>
-          <AlertDialogDescription>This page can’t be used until the other company has opened.</AlertDialogDescription>
-        </AlertDialogHeader>
-      </AlertDialogContent>
-    </AlertDialog>
+    <CompanyOpeningDialog />
   ) : null
 
   return { ready, pending, change, dialog }

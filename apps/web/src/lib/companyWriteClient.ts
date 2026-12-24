@@ -40,6 +40,7 @@ let held = 0
 let saved = false
 let typedOn: string | null = null
 let leaving = false
+let cutOff: Array<() => void> = []
 
 export const onRefusedWrite = (handler: (write: HeldWrite) => void) => {
   hold = handler
@@ -72,6 +73,11 @@ export const onOtherCompanyDrawn = (handler: (open: Company) => void) => {
   return () => {
     if (redrawn === handler) redrawn = null
   }
+}
+
+/** The address changed: what was typed on the one before is gone. */
+export const forgetTyped = () => {
+  if (typedOn !== window.location.pathname) typedOn = null
 }
 
 /** What would be cut off or lost if this page went away now. */
@@ -168,8 +174,11 @@ export const installCompanyHeader = () => {
 
         held++
         await new Promise<void>(resolve => {
-          // The person has chosen to leave, and was told that the rest won't be saved.
-          if (!leaving) hold?.({ page, open, sendAgain: resolve })
+          const ask = () => hold?.({ page, open, sendAgain: resolve })
+
+          // While the page is being left there is nothing to ask. If it stays after all, there is.
+          if (leaving) cutOff.push(ask)
+          else ask()
         })
         held--
       }
@@ -220,33 +229,52 @@ export const changeCompany = async (organizationId: string): Promise<'open' | 'r
     CHANGE_TIMEOUT_MS
   )) || 'unreachable'
 
+/** This page stays after all, so what was refused in the meantime is put to the person. */
+const stay = () => {
+  const waiting = cutOff
+
+  leaving = false
+  cutOff = []
+  waiting.forEach(ask => ask())
+}
+
+// "Page not found" is answered with 200 when the page had already begun to arrive.
+const NOT_FOUND = 'NEXT_HTTP_ERROR_FALLBACK;404'
+
 const RECORD_ID = /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/i
 
 /**
  * Loads a new page for the company that is open now, in place of this one: the same address, or the start page when the
- * address names a record, which belongs to the company before. The new page is fetched first, so that a missing page or
- * a lost connection doesn't end on an error. False when it couldn't be reached; then this page stays.
+ * address isn't there in that company. The new page is fetched first, so that a missing page or a lost connection
+ * doesn't end on an error. False when it couldn't be reached; then this page stays.
+ *
+ * `picked`: the person picked the company on this page, so a record in the address belongs to the company before.
+ * Otherwise it may well be the open one's, such as an inspection that was just started from a QR code.
  */
-export const leaveForOpenCompany = async () => {
+export const leaveForOpenCompany = async ({ picked = false } = {}) => {
   leaving = true
 
   const { pathname, search } = window.location
   const path = pathname.slice(appPath('').length)
   const start = appPath(path === '/field' || path.startsWith('/field/') ? '/field' : '/dashboard')
 
-  for (const address of RECORD_ID.test(pathname) ? [start] : [pathname + (RECORD_ID.test(search) ? '' : search), start]) {
-    const response = await fetch(address, { cache: 'no-store', signal: AbortSignal.timeout(CHANGE_TIMEOUT_MS) }).catch(() => null)
+  const same = pathname + (picked && RECORD_ID.test(search) ? '' : search)
 
-    if (!response) break
+  for (const address of picked && RECORD_ID.test(pathname) ? [start] : [same, start]) {
+    const found = await fetch(address, { cache: 'no-store', signal: AbortSignal.timeout(CHANGE_TIMEOUT_MS) })
+      .then(async response => ({ ok: response.ok, text: await response.text() }))
+      .catch(() => null)
 
-    if (response.ok || address === start) {
+    if (!found) break
+
+    if ((found.ok && !found.text.includes(NOT_FOUND)) || address === start) {
       window.location.replace(address)
 
       return true
     }
   }
 
-  leaving = false
+  stay()
 
   return false
 }
