@@ -203,6 +203,98 @@ test('an open description can be edited, and locked fields can not', async ({ pa
   }
 })
 
+const locks = { tenant_edit_mode_override: null, can_hide_override: null, can_rename_override: null, can_reorder_override: null }
+const creatorSets = (element, body) => rest('forge_tenant_experience_overrides', { method: 'POST', body: { organization_id: ORG, element_id: element.id, ...locks, ...body } })
+const setElement = (element, body) => rest(`forge_experience_elements?id=eq.${element.id}`, { method: 'PATCH', body })
+
+const putBack = element => {
+  const { tenant_edit_mode, can_rename, can_reorder, can_hide } = element
+
+  return setElement(element, { tenant_edit_mode, can_rename, can_reorder, can_hide })
+}
+
+test('fields Creator locked for this company are not saved, even from a page opened before the lock', async ({ page }) => {
+  const [first, second, third] = elements
+
+  await clear()
+
+  try {
+    // Forge's own rule leaves everything open; only this company is locked.
+    await setElement(first, { tenant_edit_mode: 'full' })
+    await openSettings(page)
+    await row(page, first).getByRole('button', { name: first.name }).first().click()
+    await label(page, first).fill('PW locked label')
+    await order(page, first).fill('-7')
+    await row(page, first).getByLabel('Description / Help Text').fill('PW locked text')
+    await page.getByRole('switch', { name: `Show ${first.name}`, exact: true }).click()
+    await label(page, second).fill('PW locked item')
+    await label(page, third).fill('PW open item')
+
+    const creators = { tenant_edit_mode_override: 'presentation', can_hide_override: false, can_rename_override: false, can_reorder_override: false }
+
+    await creatorSets(first, { ...creators, label: 'Set by Creator' })
+    await creatorSets(second, { tenant_edit_mode_override: 'none' })
+    await saveButton(page).click()
+    await expect.poll(async () => (await overrideOf(third))?.label, { timeout: 60000 }).toBe('PW open item')
+
+    expect(await overrideOf(first)).toMatchObject({ ...creators, label: 'Set by Creator', description: null, hidden: null, sort_order: null })
+    expect(await overrideOf(second)).toMatchObject({ tenant_edit_mode_override: 'none', label: null })
+    await expect(page.getByText(`${second.name}: Forge Creator has locked this element.`)).toBeVisible()
+  } finally {
+    await putBack(first)
+  }
+})
+
+test('fields Creator opened for this company are saved', async ({ page }) => {
+  const [first] = elements
+
+  await clear()
+
+  try {
+    // Forge's own rule locks everything; only this company is open.
+    await setElement(first, { tenant_edit_mode: 'presentation', can_rename: false, can_reorder: false, can_hide: false })
+    const creators = { tenant_edit_mode_override: 'full', can_hide_override: true, can_rename_override: true, can_reorder_override: true }
+
+    await creatorSets(first, creators)
+    await openSettings(page)
+    await row(page, first).getByRole('button', { name: first.name }).first().click()
+    await label(page, first).fill('PW opened label')
+    await order(page, first).fill('-7')
+    await row(page, first).getByLabel('Description / Help Text').fill('PW opened text')
+    await page.getByRole('switch', { name: `Show ${first.name}`, exact: true }).click()
+    await saveButton(page).click()
+    await expect(page.getByText('1 change saved.')).toBeVisible({ timeout: 60000 })
+    expect(await overrideOf(first)).toMatchObject({ ...creators, label: 'PW opened label', description: 'PW opened text', hidden: true, sort_order: -7 })
+  } finally {
+    await putBack(first)
+  }
+})
+
+test('a company reset clears its own values and keeps what Creator set', async ({ page }) => {
+  const [first] = elements
+  const creators = { can_hide_override: false, user_edit_mode_override: 'none' }
+  const since = new Date().toISOString()
+
+  await clear()
+  await creatorSets(first, { ...creators, label: 'PW mine', description: 'PW text', hidden: true, sort_order: -7 })
+  await openSettings(page)
+  await expect(label(page, first)).toHaveValue('PW mine')
+  await row(page, first).getByRole('button', { name: first.name }).first().click()
+  await page.getByRole('button', { name: 'Reset to default' }).click()
+  await expect(page.getByText('Reset to Forge default.')).toBeVisible({ timeout: 60000 })
+  await expect(label(page, first)).toHaveValue(first.default_label || first.name)
+
+  const cleared = { ...creators, label: null, description: null, hidden: null, sort_order: null }
+
+  expect(await overrideOf(first)).toMatchObject(cleared)
+  await expect(page.getByRole('switch', { name: `Show ${first.name}`, exact: true })).toBeDisabled()
+  const log = await rest(`forge_creator_audit_log?organization_id=eq.${ORG}&action=eq.tenant.experience_reset&entity_id=eq.${first.id}&created_at=gte.${since}&select=before_value,after_value`)
+
+  expect(log).toHaveLength(1)
+  expect(log[0].before_value).toMatchObject({ ...creators, label: 'PW mine' })
+  expect(log[0].after_value).toMatchObject(cleared)
+})
+
 test('it fits a phone', async ({ page }) => {
   const [first] = elements
 

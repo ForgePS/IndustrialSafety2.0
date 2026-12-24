@@ -26,6 +26,28 @@ export type ExperienceItem = {
   override: ExperienceOverride | null
 }
 
+/** What the company may change. */
+export type CompanyPermissions = Pick<ExperienceItem, 'tenant_edit_mode' | 'can_hide' | 'can_rename' | 'can_reorder'>
+
+/** What Creator set for one company, on its override row. Null leaves Forge's own rule in place. */
+export type CreatorPermissions = {
+  tenant_edit_mode_override: CompanyPermissions['tenant_edit_mode'] | null
+  can_hide_override: boolean | null
+  can_rename_override: boolean | null
+  can_reorder_override: boolean | null
+}
+
+/** What one company may change: Creator's setting for that company, or else the item's own. */
+export const companyPermissions = (
+  element: CompanyPermissions,
+  override: Partial<CreatorPermissions> | null | undefined
+): CompanyPermissions => ({
+  tenant_edit_mode: override?.tenant_edit_mode_override ?? element.tenant_edit_mode,
+  can_hide: override?.can_hide_override ?? element.can_hide,
+  can_rename: override?.can_rename_override ?? element.can_rename,
+  can_reorder: override?.can_reorder_override ?? element.can_reorder
+})
+
 /** What the fields hold. The order stays as typed until it is saved. */
 export type ExperienceDraft = { label: string; description: string; hidden: boolean; order: string }
 
@@ -59,7 +81,7 @@ export const savedDraft = (item: ExperienceItem): ExperienceDraft => {
   }
 }
 
-export const canEditDescription = (item: ExperienceItem) => ['content', 'full'].includes(item.tenant_edit_mode)
+export const canEditDescription = (item: Pick<ExperienceItem, 'tenant_edit_mode'>) => ['content', 'full'].includes(item.tenant_edit_mode)
 
 /** The typed order as a number; blank means Forge's default; null when it can't be used. */
 export const parseOrder = (item: ExperienceItem, order: string): number | null => {
