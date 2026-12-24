@@ -7334,13 +7334,15 @@ const recordSearchText = (fields: Row, details: { value: string }[]) =>
 
 /**
  * Whether a titled record is one of 1.0's starter job safety analyses, loaded in bulk ("JSA Library Seed", "Seed v1")
- * and marked compliant though nobody did the work. One the company has since given a place or a person is its own.
+ * and marked compliant though nobody did the work. One the company has since changed, or that has a place or a person,
+ * is its own.
  */
 export const isStarterRecord = (row: Row) => {
   const payload = unwrapPayload(row.source_payload)
   const used = [row.site_id, row.personnel_id, payload.siteId, payload.locationText, payload.personnelId, payload.workerName].some(value => text(value))
+  const changed = Date.parse(text(row.updated_at)) > Date.parse(text(row.created_at))
 
-  return !used && text(payload.reportedBy) === 'JSA Library Seed' && text(payload.notes) === 'Seed v1'
+  return !used && !changed && text(payload.reportedBy) === 'JSA Library Seed' && text(payload.notes) === 'Seed v1'
 }
 
 /**

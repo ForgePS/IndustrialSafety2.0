@@ -8550,7 +8550,7 @@ const buildPlan = ({ source, target, mapping, runId, operator, today }) => {
       filesOf(id)
       count.toCopy += 1
     }
-    if (starters) problem(module, table, null, `${starters} starter record(s) not copied: 1.0's job safety analysis library ("JSA Library Seed"), with no place or person on them, not the company's own records.`)
+    if (starters) problem(module, table, null, `${starters} starter record(s) not copied: 1.0's job safety analysis library ("JSA Library Seed"), unchanged since and with no place or person on them, not the company's own records.`)
   }
 
   // ---- tasks (port slice 43): with their subtasks, checklist and history ---------------------------------------------

@@ -2523,6 +2523,8 @@ test("1.0's starter library is told by both its marks, and only while nobody has
   assert.equal(starter(seed, { site_id: 's1' }), false, 'given a site')
   assert.equal(starter(seed, { personnel_id: 'p1' }), false, 'given a person')
   assert.equal(starter({ ...seed, locationText: 'Bay 2' }), false, 'given a typed location')
+  assert.equal(starter(seed, { created_at: '2026-08-13T10:00:00Z', updated_at: '2026-08-13T10:00:00Z' }), true)
+  assert.equal(starter(seed, { created_at: '2026-08-13T10:00:00Z', updated_at: '2026-08-14T10:00:00Z' }), false, 'changed since')
 })
 
 test("an emergency response record's type is its category, and its date the company's day it was activated", () => {

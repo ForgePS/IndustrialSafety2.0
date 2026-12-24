@@ -1738,11 +1738,13 @@ const seedRecords = () =>
       (${q(REC.PLAN)}, ${q(T)}, 'Lift the boiler', 'APPROVED', 'FIREBASE', ${json({ category: 'liftPlans', loadWeight: "4,000 lb (Smith's scale)" })}, '2026-05-08 10:00+00', '2026-05-08 10:00+00');
     ${Object.entries(OTHER_RECORDS).map(([module, table]) => `insert into ${table} (id, tenant_id, site_id, title, status, record_date, source_payload) values (${q(id())}, ${q(T)}, ${q(SITE_MILL)}, ${q('1.0 ' + module)}, 'OPEN', '2026-05-09', ${json({ note: module, taxId: 'private-tax' })});`).join('\n')}
     insert into industrial_emergency_response_records (id, tenant_id, site_id, title, status, response_type, activated_at) values (${q(REC.RESPONSE)}, ${q(T)}, ${q(SITE_MILL)}, 'Ammonia leak', 'CLOSED', 'SPILL', '2026-05-10 03:00+00');
-    -- 1.0's starter library: two untouched, and one the company put at the mill.
+    -- 1.0's starter library: two untouched, one the company put at the mill, and one it changed.
     insert into industrial_confined_space_records (id, tenant_id, site_id, title, status, source_payload) values
       (${q(id())}, ${q(T)}, null, 'Starter tank entry', 'COMPLIANT', ${json(STARTER)}),
       (${q(id())}, ${q(T)}, null, 'Starter pit entry', 'COMPLIANT', ${json(STARTER)}),
       (${q(REC.USED)}, ${q(T)}, ${q(SITE_MILL)}, 'Starter bin entry', 'COMPLIANT', ${json(STARTER)});
+    insert into industrial_confined_space_records (id, tenant_id, title, status, source_payload, created_at, updated_at) values
+      (${q(id())}, ${q(T)}, 'Starter silo entry', 'OPEN', ${json(STARTER)}, '2026-05-08 10:00+00', '2026-05-09 10:00+00');
   `)
 
 const checkRecords = report => {
@@ -1757,8 +1759,8 @@ const checkRecords = report => {
   assert.equal(one(`select concat_ws('|', module, category, status, details->0->>'value', location_id is null) from forge_legacy_records where id = ${q(linkOf('industrial_cranes_rigging_records', REC.PLAN))}`), "cranes|Lift plans|Approved|4,000 lb (Smith's scale)|t")
   assert.equal(one(`select count(*) from forge_legacy_links where organization_id = ${q(ORG)} and source_table = any(array[${RECORD_TABLES.map(q).join(', ')}]) and (snapshot ? 'source_payload' or snapshot::text like '%private-medical%')`), '0')
   assert.equal(one(`select count(*) from forge_forklifts where organization_id = ${q(ORG)}`), '0', 'none becomes a truck')
-  assert.deepEqual(report.counts.confined_space, { source: 4, copied: 0, toCopy: 2, skipped: 2 }, 'not the starter library')
-  assert.equal(one(`select string_agg(title, ',') from forge_legacy_records where organization_id = ${q(ORG)} and title like 'Starter %'`), 'Starter bin entry', 'but the one the company used')
+  assert.deepEqual(report.counts.confined_space, { source: 5, copied: 0, toCopy: 3, skipped: 2 }, 'not the starter library')
+  assert.equal(one(`select string_agg(title, ',' order by title) from forge_legacy_records where organization_id = ${q(ORG)} and title like 'Starter %'`), 'Starter bin entry,Starter silo entry', 'but the ones the company used')
   assert.ok(report.problems.some(item => item.module === 'confined_space' && /^2 starter record\(s\) not copied/.test(item.message)))
   assert.deepEqual([...Object.keys(OTHER_RECORDS), 'emergency_response'].filter(module => module !== 'confined_space' && JSON.stringify(report.counts[module]) !== JSON.stringify({ source: 1, copied: 0, toCopy: 1, skipped: 0 })), [])
   assert.equal(
