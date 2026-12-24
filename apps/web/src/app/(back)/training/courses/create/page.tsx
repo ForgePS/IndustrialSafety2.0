@@ -12,6 +12,10 @@ const CreateCoursePage = async () => {
     formKey: 'training.course'
   })
 
+  const canManageContent = context.access.effective.some(
+    item => item.permissionKey === 'training.manage_content' && item.allowed
+  )
+
   if (!form) {
     return <div className='rounded-lg border p-6'>Training Course form is not configured.</div>
   }
@@ -24,7 +28,7 @@ const CreateCoursePage = async () => {
         <p className='text-textSecondary mt-2'>{form.description}</p>
       </div>
 
-      <TrainingRecordForm form={form} mode='course' />
+      <TrainingRecordForm form={form} mode='course' starterContent={canManageContent} />
     </div>
   )
 }
