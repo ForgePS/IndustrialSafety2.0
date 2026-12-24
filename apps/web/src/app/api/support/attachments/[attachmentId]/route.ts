@@ -1,5 +1,6 @@
 import { NextResponse } from 'next/server'
 
+import { appUrl } from '@/lib/appPath'
 import { isUuid } from '@/lib/forgeHelpdeskAccess'
 import { jsonError } from '@/lib/forgeHelpdeskHttp'
 
@@ -9,5 +10,5 @@ export async function GET(request: Request, { params }: { params: Promise<{ atta
 
   if (!isUuid(attachmentId)) return jsonError('Attachment not found.', 404)
 
-  return NextResponse.redirect(new URL(`${process.env.BASEPATH || ''}/api/helpdesk/attachments/${attachmentId}`, request.url), 308)
+  return NextResponse.redirect(appUrl(`/api/helpdesk/attachments/${attachmentId}`, request.url), 308)
 }
