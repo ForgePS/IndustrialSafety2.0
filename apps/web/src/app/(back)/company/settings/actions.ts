@@ -3,6 +3,7 @@
 import { revalidatePath } from 'next/cache'
 import { z } from 'zod'
 import { createServiceRoleClient } from '@repo/supabase/server'
+
 import { requireTenantPermission } from '@/lib/forgeTenantAuth'
 
 const overrideSchema = z.object({
@@ -13,16 +14,16 @@ const overrideSchema = z.object({
   sortOrder: z.number().int().nullable()
 })
 
-export const saveTenantExperienceOverride = async (input: z.infer<typeof overrideSchema>) => {
-  const context = await requireTenantPermission('tenant.settings.manage')
-  const parsed = overrideSchema.safeParse(input)
-  if (!parsed.success) return { error: parsed.error.issues[0]?.message ?? 'Invalid customization.' }
+// Every changed item on the page goes in one save.
+const overridesSchema = z.array(overrideSchema).min(1).max(1000)
 
-  const supabase = createServiceRoleClient() as any
+type TenantContext = Awaited<ReturnType<typeof requireTenantPermission>>
+
+const saveOverride = async (context: TenantContext, supabase: any, input: z.infer<typeof overrideSchema>) => {
   const { data: element } = await supabase
     .from('forge_experience_elements')
     .select('*')
-    .eq('id', parsed.data.elementId)
+    .eq('id', input.elementId)
     .maybeSingle()
 
   if (!element) return { error: 'Experience element not found.' }
@@ -38,20 +39,20 @@ export const saveTenantExperienceOverride = async (input: z.infer<typeof overrid
   const payload = {
     organization_id: context.activeOrganization.id,
     element_id: element.id,
-    label: element.can_rename ? parsed.data.label || null : before?.label || null,
+    label: element.can_rename ? input.label || null : before?.label || null,
     description:
       ['content', 'full'].includes(element.tenant_edit_mode)
-        ? parsed.data.description || null
+        ? input.description || null
         : before?.description || null,
-    hidden: element.can_hide ? parsed.data.hidden : before?.hidden ?? null,
-    sort_order: element.can_reorder ? parsed.data.sortOrder : before?.sort_order ?? null,
+    hidden: element.can_hide ? input.hidden : before?.hidden ?? null,
+    sort_order: element.can_reorder ? input.sortOrder : before?.sort_order ?? null,
     updated_by: context.user.id,
     updated_at: new Date().toISOString()
   }
 
   const { error } = await supabase.from('forge_tenant_experience_overrides').upsert(payload)
 
-  if (error) return { error: error.message }
+  if (error) return { error: error.message as string }
 
   await supabase.from('forge_creator_audit_log').insert({
     actor_user_id: context.user.id,
@@ -63,11 +64,34 @@ export const saveTenantExperienceOverride = async (input: z.infer<typeof overrid
     after_value: payload
   })
 
-  revalidatePath('/company/settings')
-  revalidatePath('/dashboard')
-  revalidatePath('/', 'layout')
+  return { error: null }
+}
 
-  return { message: 'Company customization saved.' }
+/** Saves each item on its own, with its own audit entry: one that is refused doesn't stop the rest. */
+export const saveTenantExperienceOverrides = async (inputs: z.infer<typeof overridesSchema>) => {
+  const context = await requireTenantPermission('tenant.settings.manage')
+  const parsed = overridesSchema.safeParse(inputs)
+
+  if (!parsed.success) return { error: parsed.error.issues[0]?.message ?? 'Invalid customization.' }
+
+  const supabase = createServiceRoleClient() as any
+  const saved: string[] = []
+  const failed: { elementId: string; error: string }[] = []
+
+  for (const input of parsed.data) {
+    const { error } = await saveOverride(context, supabase, input)
+
+    if (error) failed.push({ elementId: input.elementId, error })
+    else saved.push(input.elementId)
+  }
+
+  if (saved.length) {
+    revalidatePath('/company/settings')
+    revalidatePath('/dashboard')
+    revalidatePath('/', 'layout')
+  }
+
+  return { saved, failed }
 }
 
 export const resetTenantExperienceOverride = async (elementId: string) => {
