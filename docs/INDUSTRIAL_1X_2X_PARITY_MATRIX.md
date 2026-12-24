@@ -149,7 +149,7 @@ Field slice F8b opened every module at a phone size (390 × 844) and a tablet si
 | Executive Walkthrough | 2 | 7 of 7 | 7 of 7 | No | Production check |
 | Grain Facilities Sanitation | 32 | 23 of 23 | 23 of 23 | Yes | 1.0 copy run and checked in production |
 | Food Safety | 19 | 6 of 6 | 6 of 6 | No | Production check |
-| Help Desk | 13 | 4 of 9 | 9 of 9 | No | Production check; staff console tests on a phone |
+| Help Desk | 13 | 4 of 9 | 9 of 9 | No | 1.0 copy (port slice 48) run and checked in production; staff console tests on a phone |
 | Forge AI | 10 | 12 of 12 | 12 of 12 | No | Production check |
 
 Together: 451 of 457 tests at phone size and 456 of 457 at tablet size. What didn't pass:
@@ -182,7 +182,7 @@ These are product requirements that should be delivered after or alongside parit
 | Permit-to-Work engine | Shared workflow engine underpinning Confined Space, Hot Work, Heights, Electrical and future permit types |
 | Universal Workflow Engine | Shared state transitions, approvals, returns, verification, closeout, escalation and history |
 | Forge AI workflow assistance | Drafting, completeness checks, source-grounded Q&A, trend detection and proposed actions requiring user approval |
-| Customer Support | Product support/ticketing for Forge customers; not a replacement for an EHS module |
+| Customer Support | Product support/ticketing for Forge customers; not a replacement for an EHS module. 1.0's Help Desk tickets are copied into it (port slice 48, docs/DATA_MIGRATION_1X.md) |
 | Creator 2.0 | Tenant configuration/control plane for forms, lookups, navigation, features, roles and experience |
 
 ---

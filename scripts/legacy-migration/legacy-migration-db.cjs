@@ -1644,6 +1644,132 @@ const checkMessagingLater = () => {
   assert.equal(conversation(never, crew), null)
 }
 
+// Help Desk (port slice 48): an open ticket worked by somebody on 2.0's Forge staff list and by somebody who isn't, a
+// closed one asked by a person with no login whose number 2.0 already gave away, merged into the first, and a deleted one.
+const HELP = Object.fromEntries(['OPEN', 'CLOSED', 'DELETED', 'M1', 'M2', 'M3', 'M4', 'M5', 'F_OK', 'F_NOTE', 'F_PENDING', 'D_OK', 'D_NOTE', 'D_PENDING', 'U_AGENT', 'U_LOST', 'TAG', 'TAKEN'].map(name => [name, id()]))
+const HELP_SEQ = 100000 + crypto.randomInt(800000)
+const helpNumber = offset => `SUP-2097-${HELP_SEQ + offset}`
+const helpPath = name => `tenants/${T}/support/${name}`
+const helpEvents = rows =>
+  `insert into support_ticket_events (id, tenant_id, ticket_id, event_type, from_value, to_value, is_internal, actor_user_id, actor_name, actor_type, created_at) values ${rows.map(([ticket, type, from, to, internal, user, name, kind, at]) => `(${q(id())}, ${q(T)}, ${q(ticket)}, ${q(type)}, ${from ? q(from) : 'null'}, ${to ? q(to) : 'null'}, ${internal}, ${user ? q(user) : 'null'}, ${q(name)}, ${q(kind)}, ${q(at)})`).join(', ')};`
+const helpMessages = rows =>
+  `insert into support_ticket_messages (id, tenant_id, ticket_id, author_user_id, author_name, author_type, message_type, body, is_internal, created_at, deleted_at) values ${rows.map(([key, ticket, user, name, kind, type, body, internal, at, deleted]) => `(${q(key)}, ${q(T)}, ${q(ticket)}, ${user ? q(user) : 'null'}, ${q(name)}, ${q(kind)}, ${q(type)}, ${q(body)}, ${internal}, ${q(at)}, ${deleted ? q(deleted) : 'null'})`).join(', ')};`
+
+const seedHelpDesk = () =>
+  source(`
+    insert into users (id, tenant_id, person_id, primary_email, status) values (${q(HELP.U_AGENT)}, ${q(T)}, null, 'Agent@${DOMAIN}', 'ACTIVE'), (${q(HELP.U_LOST)}, ${q(T)}, null, 'lost@${DOMAIN}', 'ACTIVE');
+    insert into forge_documents (id, tenant_id, original_filename, stored_filename, object_key, bucket_name, mime_type, file_size_bytes, malware_scan_status, upload_status, uploaded_at, uploaded_by_user_id, source) values
+      (${q(HELP.D_OK)}, ${q(T)}, 'screen.png', 'screen.png', ${q(helpPath('screen.png'))}, 'forge-docs-test', 'image/png', 2048, 'CLEAN', 'COMPLETE', '2025-07-01 12:00+00', ${q(U_ADMIN)}, 'INDUSTRIAL_WEB'),
+      (${q(HELP.D_NOTE)}, ${q(T)}, 'log.txt', 'log.txt', ${q(helpPath('log.txt'))}, 'forge-docs-test', 'text/plain', 512, 'PENDING', 'COMPLETE', '2025-07-01 12:00+00', ${q(HELP.U_LOST)}, 'INDUSTRIAL_WEB'),
+      (${q(HELP.D_PENDING)}, ${q(T)}, 'SECRETFILE.pdf', 'x.pdf', ${q(helpPath('x.pdf'))}, 'forge-docs-test', 'application/pdf', 4096, 'PENDING', 'INITIALIZED', null, ${q(U_ADMIN)}, 'INDUSTRIAL_WEB');
+    insert into support_tickets (id, tenant_id, product_code, ticket_number, requester_user_id, requester_name, requester_email, request_type, product_area, subject, description, priority, status, disposition, assigned_team, assigned_user_id, assigned_user_name, source, location_id, related_entity_type, technical_context, ask_forge_context, first_response_at, resolved_at, closed_at, created_at, updated_at, deleted_at) values
+      (${q(HELP.OPEN)}, ${q(T)}, 'FORGE_INDUSTRIAL', ${q(helpNumber(1))}, ${q(U_ADMIN)}, 'Dana Reyes', 'dana@${DOMAIN}', 'TECHNICAL_ISSUE', 'QR_CODES', 'SECRETSUBJECT scanner', 'SECRETWORDS it never loads', 'P2_HIGH', 'WAITING_ON_CUSTOMER', null, 'Technical Support', ${q(HELP.U_AGENT)}, 'Agent A', 'MOBILE', ${q(SITE_MILL)}, 'incident', ${json({ url: 'https://x.test/scan?token=SECRETTOKEN', deviceType: 'mobile', browser: 'Safari' })}, ${json({ question: 'SECRETWORDS' })}, '2025-07-01 11:00+00', null, null, '2025-07-01 10:00+00', '2025-07-01 13:00+00', null),
+      (${q(HELP.CLOSED)}, ${q(T)}, 'FORGE_ACADEMY', ${q(helpNumber(2))}, ${q(U_NEVER)}, 'Never Signed', null, 'HOW_DO_I', null, ${q('S'.repeat(300))}, ${q('d'.repeat(15000))}, 'P4_LOW', 'CLOSED', 'DUPLICATE', 'Night crew', ${q(HELP.U_LOST)}, 'Lost Agent', 'WEB', null, null, '{}'::jsonb, null, null, '2025-06-02 10:00+00', '2025-06-03 10:00+00', '2025-06-01 10:00+00', '2025-06-03 10:00+00', null),
+      (${q(HELP.DELETED)}, ${q(T)}, 'FORGE_INDUSTRIAL', ${q(helpNumber(3))}, ${q(U_ADMIN)}, 'Dana Reyes', null, 'OTHER', null, 'A mistake', 'Not needed any more', 'P3_NORMAL', 'NEW', null, null, null, null, 'WEB', null, null, '{}'::jsonb, null, null, null, null, '2025-06-01 10:00+00', '2025-06-01 10:00+00', '2025-06-01 11:00+00');
+    update support_tickets set merged_into_ticket_id = ${q(HELP.OPEN)} where id = ${q(HELP.CLOSED)};
+    ${helpMessages([
+      [HELP.M1, HELP.OPEN, U_ADMIN, 'Dana Reyes', 'CUSTOMER', 'CUSTOMER_MESSAGE', 'SECRETWORDS more', false, '2025-07-01 10:30+00'],
+      [HELP.M2, HELP.OPEN, HELP.U_AGENT, 'Agent A', 'SUPPORT', 'SUPPORT_REPLY', 'Try again', false, '2025-07-01 11:00+00'],
+      [HELP.M3, HELP.OPEN, HELP.U_LOST, 'Lost Agent', 'SUPPORT', 'INTERNAL_NOTE', 'SECRETNOTE', true, '2025-07-01 12:00+00'],
+      [HELP.M4, HELP.OPEN, U_ADMIN, 'Dana Reyes', 'CUSTOMER', 'CUSTOMER_MESSAGE', 'Removed words', false, '2025-07-01 12:30+00', '2025-07-01 12:31+00']
+    ])}
+    insert into support_ticket_attachments (id, tenant_id, ticket_id, message_id, document_id, original_filename, mime_type, size_bytes, is_internal, status, uploaded_by_user_id, uploaded_by_name, uploaded_by_type, uploaded_at, created_at) values
+      (${q(HELP.F_OK)}, ${q(T)}, ${q(HELP.OPEN)}, null, ${q(HELP.D_OK)}, 'screen.png', 'image/png', 2048, false, 'COMPLETE', ${q(U_ADMIN)}, 'Dana Reyes', 'CUSTOMER', '2025-07-01 10:31+00', '2025-07-01 10:31+00'),
+      (${q(HELP.F_NOTE)}, ${q(T)}, ${q(HELP.OPEN)}, ${q(HELP.M3)}, ${q(HELP.D_NOTE)}, 'log.txt', 'text/plain', 512, false, 'COMPLETE', ${q(HELP.U_LOST)}, 'Lost Agent', 'SUPPORT', '2025-07-01 12:01+00', '2025-07-01 12:01+00'),
+      (${q(HELP.F_PENDING)}, ${q(T)}, ${q(HELP.OPEN)}, null, ${q(HELP.D_PENDING)}, 'SECRETFILE.pdf', 'application/pdf', 4096, false, 'PENDING', ${q(U_ADMIN)}, 'Dana Reyes', 'CUSTOMER', null, '2025-07-01 10:32+00');
+    ${helpEvents([
+      [HELP.OPEN, 'CREATED', null, 'NEW', false, U_ADMIN, 'Dana Reyes', 'CUSTOMER', '2025-07-01 10:00+00'],
+      [HELP.OPEN, 'ASSIGNED', null, 'Agent A', true, HELP.U_LOST, 'Lost Agent', 'SUPPORT', '2025-07-01 10:40+00'],
+      [HELP.OPEN, 'STATUS_CHANGED', 'ASSIGNED', 'WAITING_ON_CUSTOMER', false, HELP.U_AGENT, 'Agent A', 'SUPPORT', '2025-07-01 11:00+00'],
+      [HELP.CLOSED, 'CLOSED', 'RESOLVED', 'CLOSED', false, HELP.U_LOST, 'Lost Agent', 'SUPPORT', '2025-06-03 10:00+00']
+    ])}
+    insert into support_tags (id, tenant_id, slug, label) values (${q(HELP.TAG)}, ${q(T)}, 'mill-visit', 'Mill visit');
+    insert into support_ticket_tags (tenant_id, ticket_id, tag_id) values (${q(T)}, ${q(HELP.OPEN)}, ${q(HELP.TAG)}), (${q(T)}, ${q(HELP.OPEN)}, (select id from support_tags where slug = 'bug' and tenant_id is null limit 1));
+    insert into support_ticket_watchers (tenant_id, ticket_id, user_id, user_name) values (${q(T)}, ${q(HELP.OPEN)}, ${q(HELP.U_AGENT)}, 'Agent A'), (${q(T)}, ${q(HELP.OPEN)}, ${q(HELP.U_LOST)}, 'Lost Agent');
+  `)
+
+/** The agent on 2.0's Forge staff list, and a 2.0 ticket that already has a 1.0 ticket's number. */
+const seedHelpDeskTarget = () =>
+  asSuperuser(`
+    insert into auth.users (id, email) values (${q(HELP.U_AGENT)}, 'agent@${DOMAIN}');
+    insert into public.forge_platform_users (user_id, platform_role, is_active) values (${q(HELP.U_AGENT)}, 'forge_support', true);
+    insert into public.forge_support_tickets (id, organization_id, ticket_number, subject, description, requester_user_id, product_id, category_id)
+    select ${q(HELP.TAKEN)}, ${q(ORG)}, ${q(helpNumber(2))}, 'Asked in 2.0', 'Asked in 2.0 already', ${q(HELP.U_AGENT)}, (select id from public.forge_support_products where product_key = 'forge_industrial_safety'), (select id from public.forge_support_categories where category_key = 'other');`)
+
+const ticketLine = (ticket, columns) => one(`select concat_ws('|', ${columns}) from forge_support_tickets t where t.id = ${q(ticket)}`)
+
+const checkHelpDesk = report => {
+  const dana = linkOf('users', U_ADMIN)
+  const [open, closed] = [HELP.OPEN, HELP.CLOSED].map(ticket => linkOf('support_tickets', ticket))
+
+  assert.deepEqual(report.counts.help_desk, { source: 14, copied: 0, toCopy: 11, skipped: 3 })
+  assert.equal(
+    ticketLine(open, "ticket_number, legacy_ticket_number is null, status, priority, source, requester_user_id = " + q(dana) + ", assigned_user_id = " + q(HELP.U_AGENT) + ", (select team_key from forge_support_teams where id = assigned_team_id), (select area_key from forge_support_product_areas where id = module_id), location_id = " + q(linkOf('industrial_sites', SITE_MILL)) + ', sla_state, row_version'),
+    `${helpNumber(1)}|t|waiting_on_customer|p2_high|mobile|t|t|technical_support|qr_codes|t|on_track|1`
+  )
+  assert.equal(
+    ticketLine(closed, "ticket_number ~ '^SUP-[0-9]{4}-[0-9]{6,}$' and ticket_number <> legacy_ticket_number, legacy_ticket_number, status, disposition, requester_user_id is null, requester_name, assigned_user_id is null, assigned_team_id is null, resolution_summary, merged_into_ticket_id = " + q(open) + ', char_length(subject), char_length(description), sla_state'),
+    `t|${helpNumber(2)}|closed|duplicate|t|Never Signed|t|t|Closed in Forge 1.0. See the conversation for how.|t|300|15000|completed`
+  )
+  assert.equal(one(`select next_value from forge_support_number_sequences where sequence_key = 'ticket' and sequence_year = 2097`), String(HELP_SEQ + 2), "2.0's counter is past the copied number")
+  assert.deepEqual(
+    rows(`select concat_ws('|', message_type, visibility, author_kind, author_user_id is not null, coalesce(legacy_author_name, '-'), body) as line from forge_support_messages where ticket_id = ${q(open)} order by created_at`),
+    ['customer_message|public|customer|t|-|SECRETWORDS more', 'support_reply|public|forge|t|-|Try again', 'internal_note|internal|forge|f|Lost Agent|SECRETNOTE']
+  )
+  assert.deepEqual(
+    rows(`select concat_ws('|', file_name, storage_bucket, storage_path, visibility, scan_status, coalesce(legacy_uploader_name, '-'), message_id is not null) as line from forge_support_attachments where ticket_id = ${q(open)} order by created_at`),
+    [`screen.png|forge-1x-documents|${helpPath('screen.png')}|public|clean|-|f`, `log.txt|forge-1x-documents|${helpPath('log.txt')}|internal|not_scanned|Lost Agent|t`],
+    'a file on an internal note is internal, whatever 1.0 marked it'
+  )
+  assert.deepEqual(
+    rows(`select concat_ws('|', event_type, visibility, coalesce(legacy_actor_name, '-'), coalesce(to_value, detail)) as line from forge_support_events where ticket_id = ${q(open)} order by created_at, event_type`),
+    ['ask_forge_context|internal|-|Sent from Ask Forge in Forge 1.0', 'created|public|-|new', 'assigned|internal|Lost Agent|Agent A', 'status_changed|public|-|waiting_on_customer']
+  )
+  assert.equal(one(`select string_agg(to_status, ',' order by created_at) from forge_support_ticket_status_history where ticket_id = ${q(open)}`), 'new,waiting_on_customer')
+  assert.equal(one(`select page_url || '|' || device_type from forge_support_ticket_technical_context where ticket_id = ${q(open)}`), 'https://x.test/scan|mobile')
+  assert.equal(one(`select string_agg(g.slug || (g.organization_id is null)::text, ',' order by g.slug) from forge_support_ticket_tags t join forge_support_tags g on g.id = t.tag_id where t.ticket_id = ${q(open)}`), 'bugtrue,mill-visitfalse')
+  assert.equal(one(`select string_agg(watcher_type, ',') from forge_support_ticket_watchers where ticket_id = ${q(open)}`), 'internal')
+  assert.equal(one(`select count(*) from forge_notification_events where organization_id = ${q(ORG)} and source_module = 'helpdesk'`), '0', 'nobody is told')
+  assert.equal(one(`select count(*) from forge_support_sla_instances where organization_id = ${q(ORG)}`), '0', 'no clock to run out')
+
+  const notes = report.problems.filter(item => item.module === 'help_desk').map(item => item.message).join('\n')
+
+  for (const expected of [/1 ticket\(s\) deleted in 1\.0/, /2\.0 already has a ticket with that number/, /pointed at a 1\.0 record/, /its upload never finished/, /1 ticket\(s\) are still open/, /1 ticket\(s\) were assigned to somebody/, /no support team named "Night crew"/, /asked by somebody with no 2\.0 login/, /1 watcher\(s\)/, /came from Ask Forge/, /1 message\(s\) deleted/]) assert.match(notes, expected)
+  assert.doesNotMatch(notes, /SECRET|screen\.png|log\.txt|Never Signed/, 'nothing a ticket says is in the notes')
+  assert.equal(one(`select count(*) from forge_legacy_links where organization_id = ${q(ORG)} and source_table like 'support_%' and snapshot::text ~ 'SECRET|Removed words|screen.png|dana@|Never Signed'`), '0', "or in the copy's records")
+
+  // Rules that compare people still hold when 1.0's person has no login here.
+  assert.match(one(`select public.forge_support_remove_attachment(${q(linkOf('support_ticket_attachments', HELP.F_NOTE))}, ${q(dana)}, 'customer', ${q(ORG)})->>'error'`), /only remove files you uploaded/)
+  assert.match(one(`select public.forge_support_submit_csat(${q(closed)}, ${q(dana)}, ${q(ORG)}, 5)->>'error'`), /Only the requester/)
+}
+
+const checkHelpDeskLater = () => {
+  const open = linkOf('support_tickets', HELP.OPEN)
+
+  // People go on using 1.0's until the switch: the next apply adds what they wrote, and the ticket's status follows.
+  source(`
+    ${helpMessages([[HELP.M5, HELP.OPEN, U_ADMIN, 'Dana Reyes', 'CUSTOMER', 'CUSTOMER_MESSAGE', 'Works now', false, '2025-07-02 10:00+00']])}
+    ${helpEvents([[HELP.OPEN, 'RESOLVED', 'WAITING_ON_CUSTOMER', 'RESOLVED', false, HELP.U_AGENT, 'Agent A', 'SUPPORT', '2025-07-02 11:00+00']])}
+    delete from support_ticket_tags where ticket_id = ${q(HELP.OPEN)} and tag_id = ${q(HELP.TAG)};
+    update support_tickets set status = 'RESOLVED', resolved_at = '2025-07-02 11:00+00', updated_at = '2025-07-02 11:00+00' where id = ${q(HELP.OPEN)};`)
+  const waiting = cli(['verify', '--operator', 'Test Operator', '--accept-changed', 'yes'], { fail: true })
+
+  assert.match(waiting, /\[help_desk\] 3 record\(s\) still to copy/)
+  assert.doesNotMatch(waiting, /support_tickets .* changed in 1\.0/, 'apply brings it across itself')
+  assert.match(cli(['apply', '--operator', 'Test Operator']), /help_desk\s+16\s+10\s+3\s+3/)
+  assert.equal(ticketLine(open, "status, sla_state, resolution_summary is not null, row_version, (select count(*) from forge_support_messages m where m.ticket_id = t.id), (select count(*) from forge_support_ticket_tags g where g.ticket_id = t.id)"), 'resolved|completed|t|1|4|1')
+  assert.match(cli(['verify', '--operator', 'Test Operator', '--accept-changed', 'yes']), /Verified/)
+
+  // Once somebody has worked it in 2.0, 1.0 no longer changes it: verify says so.
+  assert.equal(one(`select public.forge_support_add_message(${q(open)}, ${q(HELP.U_AGENT)}, 'staff', 'internal_note', 'Checked in 2.0')->>'ok'`), 'true')
+  source(`update support_tickets set status = 'REOPENED', updated_at = '2025-07-03 11:00+00' where id = ${q(HELP.OPEN)}`)
+  assert.match(cli(['apply', '--operator', 'Test Operator']), /help_desk\s+16\s+13\s+0\s+3/)
+  assert.equal(ticketLine(open, 'status, row_version'), 'resolved|2')
+  assert.match(cli(['verify', '--operator', 'Test Operator'], { fail: true }), new RegExp(`support_tickets ${HELP.OPEN} changed in 1\\.0`))
+  assert.match(cli(['verify', '--operator', 'Test Operator', '--accept-changed', 'yes']), /Verified/)
+  assert.match(cli(['switch', '--module', 'help_desk', '--operator', 'Test Operator']), /moved to 2\.0/)
+}
+
 // Tasks (port slice 43): one under way for Pat with both lists and a history, a finished one, one with a status and
 // priority 2.0 lacks, a deleted one (as is the item on it), and calendar's untitled one.
 const TASK = Object.fromEntries(['WORK', 'DONE', 'ODD', 'DELETED', 'S_DONE', 'S_OPEN', 'S_GONE', 'C_DONE', 'C_LATE', 'X_DELETED', 'LATER', 'EV', 'REM'].map(key => [key, id()]))
@@ -1851,6 +1977,8 @@ const cleanup = () => {
       delete from public.forge_identity_links where subject like ${q(SUBJECT + '%')};
       delete from public.user_roles where user_id in (select id from public.users where email like ${q('%@' + DOMAIN)});
       delete from public.users where email like ${q('%@' + DOMAIN)};
+      delete from public.forge_platform_users where user_id in (select id from auth.users where email like ${q('%@' + DOMAIN)});
+      delete from public.forge_support_number_sequences where sequence_key = 'ticket' and sequence_year = 2097;
       delete from auth.users where email like ${q('%@' + DOMAIN)};
       commit;`)
   } catch (failure) {
@@ -1863,6 +1991,7 @@ const cleanup = () => {
       ${['acknowledgments', 'deliveries', 'recipients', 'channels', 'versions', 'group_members', 'groups', 'templates', 'cap_feeds', 'settings'].map(name => `delete from industrial_emergency_alert_${name} where tenant_id = ${q(T)};`).join('\n')}
       delete from industrial_emergency_alerts where tenant_id = ${q(T)};
       ${['attachments', 'messages', 'thread_members', 'threads'].map(name => `delete from industrial_messaging_${name} where tenant_id = ${q(T)};`).join('\n')}
+      ${['ticket_tags', 'ticket_watchers', 'ticket_attachments', 'ticket_events', 'ticket_messages', 'tickets', 'tags'].map(name => `delete from support_${name} where tenant_id = ${q(T)};`).join('\n')}
       ${[...RECORD_TABLES, 'industrial_attachments'].map(table => `delete from ${table} where tenant_id = ${q(T)};`).join('\n')}
       ${['industrial_equipment_document_links', 'platform_document_acknowledgments', 'platform_document_ack_requirements', 'platform_document_distributions', 'platform_document_versions', 'platform_documents', 'platform_document_folders', 'platform_company_documents', 'industrial_training_access_links', 'industrial_training_acknowledgements', 'industrial_training_progress', 'industrial_training_source_groups', 'industrial_training_group_members', 'industrial_training_groups', 'industrial_training_materials', 'industrial_training_source_folders', 'industrial_training_questions', 'industrial_training_course_sections', 'industrial_training_course_versions', 'industrial_dot_compliance_records', 'industrial_fleet_driver_settings', 'industrial_fleet_drivers', 'industrial_fleet_documents', 'industrial_fleet_maintenance', 'industrial_fleet_mileage_history', 'industrial_fleet_engine_hours_history', 'industrial_fleet_assignment_history', 'industrial_fleet_vehicles', 'industrial_jsas', 'industrial_observations', 'industrial_inspections', 'platform_ehs_audit_templates', 'industrial_print_job_events', 'industrial_print_jobs', 'industrial_print_batches', 'industrial_print_supplies', 'industrial_print_routing_rules', 'industrial_printer_group_members', 'industrial_printer_groups', 'industrial_printer_profiles', 'industrial_printers', 'industrial_printer_bridges', 'industrial_label_template_fields', 'industrial_label_template_versions', 'industrial_label_templates', 'industrial_printer_media_profiles', 'industrial_workers_comp_forms', 'industrial_workers_comp_weekly_updates', 'industrial_workers_comp_medical_encounters', 'industrial_workers_comp_restrictions', 'industrial_workers_comp_work_status_periods', 'industrial_workers_comp_cases', 'industrial_workers_comp_carriers', 'industrial_reminders', 'industrial_calendar_events', 'industrial_calendar_categories', 'industrial_tasks', 'industrial_sanitation_concern_reports', 'industrial_sanitation_compressed_air_requests', 'industrial_sanitation_environmental_samples', 'industrial_sanitation_pest_findings', 'industrial_sanitation_pest_devices', 'industrial_sanitation_spills', 'industrial_sanitation_verifications', 'industrial_sanitation_cleaning_tasks', 'industrial_sanitation_master_schedule', 'industrial_sanitation_chemicals', 'industrial_sanitation_dust_measurements', 'industrial_sanitation_findings', 'industrial_sanitation_inspections', 'industrial_sanitation_templates', 'industrial_sanitation_locations', 'industrial_sanitation_zones', 'industrial_sanitation_facility_profiles', 'industrial_qr_link_audit_events', 'industrial_qr_link_scan_events', 'qr_link_versions', 'qr_links', 'industrial_scan_qr_codes', 'industrial_loto_records', 'industrial_loto_procedure_revisions', 'industrial_loto_steps', 'industrial_loto_isolation_points', 'industrial_loto_energy_sources', 'industrial_loto_procedures', 'industrial_equipment', 'industrial_personnel_disciplinary_actions', 'industrial_training_completions', 'industrial_training_attempts', 'industrial_training_quizzes', 'industrial_training_assignment_assignees', 'industrial_training_assignments', 'industrial_training_sources', 'industrial_training_records', 'industrial_supply_audit_log', 'industrial_supply_recall_events', 'industrial_supply_settings', 'industrial_supply_inspections', 'industrial_supply_kit_items', 'industrial_supply_kits', 'industrial_supply_request_events', 'industrial_supply_request_items', 'industrial_supply_requests', 'industrial_supply_count_items', 'industrial_supply_counts', 'industrial_supply_receipts', 'industrial_supply_purchase_order_items', 'industrial_supply_purchase_orders', 'industrial_supply_transfers', 'industrial_supply_transactions', 'industrial_supply_employee_assignments', 'industrial_supply_serials', 'industrial_supply_lots', 'industrial_supply_location_inventory', 'industrial_supply_item_variants', 'industrial_supply_items', 'industrial_supply_vendors', 'industrial_supply_locations', 'industrial_supply_categories', 'industrial_form_submissions', 'industrial_form_definitions', 'industrial_corrective_actions', 'forge_documents', 'industrial_osha_cases', 'industrial_incidents', 'industrial_personnel', 'industrial_positions', 'industrial_employment_types', 'industrial_departments', 'industrial_sites', 'membership_role_assignments', 'roles', 'user_tenant_memberships', 'authentication_identities', 'users', 'persons', 'tenant_settings']
         .map(table => `delete from ${table} where tenant_id in (${q(T)}, ${q(OTHER_T)});`)
@@ -1906,10 +2035,12 @@ const main = () => {
   seedDocuments()
   seedAlerts()
   seedMessaging()
+  seedHelpDesk()
   seedTasks()
   seedRecords()
   seedTarget()
   seedPrintingTarget()
+  seedHelpDeskTarget()
 
   // inventory: a draft mapping to review
   cli(['inventory'])
@@ -2102,6 +2233,7 @@ const main = () => {
   checkDocuments(report)
   checkAlerts(report)
   checkMessaging(report)
+  checkHelpDesk(report)
   checkTasks(report)
   checkRecords(report)
   checkAttachments(report)
@@ -3625,6 +3757,7 @@ const main = () => {
   assert.match(cli(['verify', '--operator', 'Test Operator', '--accept-changed', 'yes']), /Verified/)
 
   checkMessagingLater()
+  checkHelpDeskLater()
   checkTasksLater()
   checkRecordsLater()
 

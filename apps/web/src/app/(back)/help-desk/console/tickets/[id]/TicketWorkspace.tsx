@@ -154,7 +154,10 @@ const TicketWorkspace = (props: WorkspaceProps) => {
             Queue
           </Link>
           <h1 className='text-textPrimary mt-1 text-2xl font-bold'>
-            <span className='text-textSecondary mr-2 font-mono text-lg'>{ticket.ticket_number}</span>
+            <span className='text-textSecondary mr-2 font-mono text-lg'>
+              {ticket.ticket_number}
+              {ticket.legacy_ticket_number ? ` (${ticket.legacy_ticket_number} in Forge 1.0)` : ''}
+            </span>
             {ticket.subject}
           </h1>
           <div className='mt-2 flex flex-wrap items-center gap-2'>
