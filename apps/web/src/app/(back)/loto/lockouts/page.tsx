@@ -8,7 +8,9 @@ import { Input } from '@repo/ui/components/ui/input'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@repo/ui/components/ui/table'
 
 import LotoTabs from '../LotoTabs'
+import LegacyRecordsLink from '@/components/legacy/LegacyRecordsLink'
 import { appPath } from '@/lib/appPath'
+import { legacyGrant } from '@/lib/forgeLegacyAccess'
 import { getLockoutSearchOptions, getScopedLockouts } from '@/lib/forgeLoto'
 import { organizationTimeZone } from '@/lib/forgeLotoAcknowledgments'
 import { lockoutSearchQuery, parseLockoutSearch } from '@/lib/forgeLotoList'
@@ -27,10 +29,11 @@ const LockoutsPage = async ({ searchParams }: { searchParams: Promise<Record<str
   const searching = Boolean(search.q || search.holder || search.asset || search.procedure)
   const organizationId = context.activeOrganization.id
 
-  const [lockouts, options, timeZone] = await Promise.all([
+  const [lockouts, options, timeZone, recordsGrant] = await Promise.all([
     getScopedLockouts({ organizationId, userId: context.user.id, permission: context.permission, view, search }),
     getLockoutSearchOptions({ organizationId, userId: context.user.id, permission: context.permission }),
-    organizationTimeZone(organizationId)
+    organizationTimeZone(organizationId),
+    legacyGrant('loto', organizationId, context.user.id, context.access)
   ])
 
   const canSettings = context.access.effective.some(item => item.permissionKey === 'loto.settings' && item.allowed)
@@ -50,6 +53,8 @@ const LockoutsPage = async ({ searchParams }: { searchParams: Promise<Record<str
         <Link href={'/loto/lockouts' + lockoutSearchQuery('open', search)} className={'rounded-full border px-3 py-1 text-sm ' + (view === 'open' ? 'border-primary text-primary' : '')}>Open</Link>
         <Link href={'/loto/lockouts' + lockoutSearchQuery('history', search)} className={'rounded-full border px-3 py-1 text-sm ' + (view === 'history' ? 'border-primary text-primary' : '')}>History</Link>
       </div>
+
+      <LegacyRecordsLink module='loto' organizationId={organizationId} grant={recordsGrant} />
 
       <Card>
         <CardContent className='p-5'>

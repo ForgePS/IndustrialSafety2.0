@@ -677,7 +677,8 @@ const loadEquipmentSource = (db, t) => {
 
 /**
  * LOTO, when this 1.0 has it: procedures and the energy sources, isolation points and steps 1.0 keeps beside them.
- * Lockout records, revision history and the step library are counted: 2.0 has no place for them yet (see the notes).
+ * Lockouts are listed the same way, and lotoLockoutPayloads reads what they hold. Revision history is counted: 2.0 has no
+ * place for it (see the notes).
  *
  * 1.0 keeps LOTO photos inline, as data URLs in each row's source_payload, and repeats a procedure's photos on its
  * child rows: one company's LOTO can run to gigabytes, past what one query returns (Postgres builds a result as one
@@ -691,13 +692,16 @@ const LOTO_SOURCE = {
   lotoSteps: 'industrial_loto_steps'
 }
 
-const LOTO_COUNTED = ['industrial_loto_records', 'industrial_loto_procedure_revisions']
+const LOTO_RECORDS = ['industrial_loto_records', 'industrial_loto_procedure_revisions']
+
+/** Lockouts whose payloads are read together: an imported one can hold photos too. */
+const LOCKOUT_BATCH = 200
 
 /** Procedures whose whole rows lotoDetail reads together (one query a table per batch). */
 const LOTO_BATCH = Number(process.env.FORGE_COPY_LOTO_BATCH) || 10
 
 const loadLotoSource = (db, t) => {
-  const tables = [...Object.values(LOTO_SOURCE), ...LOTO_COUNTED]
+  const tables = [...Object.values(LOTO_SOURCE), ...LOTO_RECORDS]
   const present = new Set(db.rows(`select t from unnest(array[${tables.map(lit).join(', ')}]) t where to_regclass('public.' || t) is not null`).map(row => row.t))
   const rows = {
     lotoProcedures: present.has(LOTO_SOURCE.lotoProcedures)
@@ -743,8 +747,29 @@ const loadLotoSource = (db, t) => {
   }
 
   rows.lotoLockouts = present.has('industrial_loto_records')
-    ? db.rows(`select upper(coalesce(status, '')) as status, count(*)::int as n from industrial_loto_records where tenant_id = ${t} and archived_at is null group by 1`)
+    ? db.rows(`select to_jsonb(x) - 'source_payload' as row from industrial_loto_records x where tenant_id = ${t} order by created_at, id`).map(item => item.row)
     : []
+
+  /** The payloads of the lockouts `ids`, asked for in that order and read a batch at a time. */
+  rows.lotoLockoutPayloads = ids => {
+    const position = new Map(ids.map((id, index) => [String(id), index]))
+    let held = new Map()
+
+    return {
+      get: id => {
+        const at = position.get(String(id))
+
+        if (at === undefined) return null
+        if (!held.has(String(id))) {
+          const list = ids.slice(at, at + LOCKOUT_BATCH).map(lit).join(', ')
+
+          held = new Map(db.rows(`select id, source_payload from industrial_loto_records where tenant_id = ${t} and id in (${list})`).map(item => [String(item.id), item.source_payload]))
+        }
+
+        return held.get(String(id)) || null
+      }
+    }
+  }
   rows.lotoRevisions = present.has('industrial_loto_procedure_revisions') ? Number(db.rows(`select count(*)::int as n from industrial_loto_procedure_revisions where tenant_id = ${t} and archived_at is null`)[0].n) : 0
 
   return rows
@@ -5090,12 +5115,48 @@ const buildPlan = ({ source, target, mapping, runId, operator, today }) => {
     lotoAdded += 1
   }
 
-  const lockouts = source.lotoLockouts.reduce((sum, row) => sum + row.n, 0)
+  // ---- lockouts (port slice 46), kept to read ------------------------------------------------------------------------
+  // 1.0's lockouts were issued on 1.0's steps to names somebody typed, so none becomes a 2.0 lockout. One still on the
+  // equipment is closed in 1.0 first: a record to read would hide that the equipment is locked out.
+  const lockoutProcedures = new Map(source.lotoProcedures.map(row => [String(row.id), row]))
+  const lockoutUserNames = new Map(source.users.map(user => [String(user.id), map.text(user.name) || map.text(user.email)]))
+  const lockoutPayloads = source.lotoLockoutPayloads(
+    source.lotoLockouts.filter(row => !row.archived_at && !map.lockoutOpen(row) && !existing('industrial_loto_records', row.id, 'forge_legacy_records')).map(row => row.id)
+  )
 
-  if (lockouts) {
-    const open = source.lotoLockouts.filter(row => ['ISSUED', 'VERIFIED', 'OPEN', 'IN_PROGRESS', 'ACTIVE'].includes(row.status)).reduce((sum, row) => sum + row.n, 0)
+  for (const listed of source.lotoLockouts) {
+    counts.loto.source += 1
+    if (existing('industrial_loto_records', listed.id, 'forge_legacy_records')) {
+      counts.loto.copied += 1
+      continue
+    }
+    const label = map.cleanName(listed.title).slice(0, 80) || 'Lockout'
+    const note = (message, extra) => problem('loto', 'industrial_loto_records', listed.id, `Lockout "${label}": ${message}`, extra)
 
-    problem('loto', 'industrial_loto_records', null, `${lockouts} lockout record(s) in 1.0 aren't copied: 2.0 has no place for 1.0's lockout history yet${open ? `. ${open} are still open: close them in 1.0 before switching loto` : ''}.`)
+    if (listed.archived_at || map.text(listed.status).toUpperCase() === 'ARCHIVED') {
+      note('not copied: deleted in 1.0.')
+      counts.loto.skipped += 1
+      continue
+    }
+    if (map.lockoutOpen(listed)) {
+      note('not copied: it is still open in 1.0. Close it there, then apply again.', { needs_decision: true })
+      counts.loto.skipped += 1
+      continue
+    }
+    const procedure = listed.procedure_id ? lockoutProcedures.get(String(listed.procedure_id)) || null : null
+    const equipment = equipmentById.get(String(listed.equipment_id || procedure?.equipment_id || '')) || null
+    const mapped = map.mapLotoLockout({ ...listed, source_payload: lockoutPayloads.get(listed.id) }, { timeZone, procedure, equipment, userName: userId => lockoutUserNames.get(userId) })
+    const siteId = listed.site_id || procedure?.site_id || equipment?.site_id || null
+    const locationId = siteId ? siteLocation.get(siteId) || null : null
+    const id = crypto.randomUUID()
+
+    if (!locationId) note(`${siteId ? "its 1.0 site isn't in 2.0" : 'it has no site in 1.0'}; only people who see the whole company will see it.`)
+    for (const message of mapped.notes) note(message)
+    sql.push(
+      insert('public.forge_legacy_records', { id, organization_id: org, module: 'loto', ...mapped.fields, location_id: locationId, personnel_id: null, details: mapped.details, search_text: mapped.searchText })
+    )
+    link('industrial_loto_records', listed, 'forge_legacy_records', id)
+    counts.loto.toCopy += 1
   }
   if (source.lotoRevisions) problem('loto', 'industrial_loto_procedure_revisions', null, `${source.lotoRevisions} revision record(s) of 1.0 LOTO procedures (from the Firebase import) aren't copied; each copied procedure keeps its whole 1.0 record.`)
 
@@ -9862,7 +9923,7 @@ const TARGET_TABLES = {
   )
 }
 
-const MODULE_OF = { ...Object.fromEntries(Object.entries(RECORD_SOURCE).map(([module, table]) => [table, module])), ...Object.fromEntries(Object.values(TASK_SOURCE).map(table => [table, 'tasks'])), ...Object.fromEntries(Object.values(MESSAGING_SOURCE).map(table => [table, 'messaging'])), ...Object.fromEntries(Object.values(ALERT_SOURCE).map(table => [table, 'emergency_alerts'])), ...Object.fromEntries(Object.values(DOCUMENT_SOURCE).map(table => [table, 'documents'])), industrial_sites: 'structure', industrial_departments: 'structure', industrial_positions: 'structure', users: 'users', industrial_personnel: 'personnel', industrial_incidents: 'incidents', industrial_osha_cases: 'osha', osha_form300a: 'osha', forge_documents: 'files', industrial_corrective_actions: 'corrective_actions', industrial_form_definitions: 'forms', industrial_form_submissions: 'forms', inline_photos: 'photos', training_course_name: 'training', training_employee_number: 'training_people', industrial_personnel_disciplinary_actions: 'discipline', ...Object.fromEntries(Object.values(SUPPLY_SOURCE).map(table => [table, 'supplies'])), ...Object.fromEntries(Object.values(TRAINING_SOURCE).map(table => [table, 'training'])), ...Object.fromEntries(Object.values(SCAN_SOURCE).map(table => [table, 'scan'])), qr_issue_reports: 'scan', industrial_equipment: 'equipment', industrial_equipment_document_links: 'equipment', ...Object.fromEntries([...Object.values(LOTO_SOURCE), ...LOTO_COUNTED, 'loto_equipment'].map(table => [table, 'loto'])), ...Object.fromEntries(Object.values(SANITATION_SOURCE).map(table => [table, 'sanitation'])), ...Object.fromEntries(Object.values(PRINT_SOURCE).map(table => [table, 'printing'])), ...Object.fromEntries(Object.values(CALENDAR_SOURCE).map(table => [table, 'calendar'])), ...Object.fromEntries(Object.values(WORKERS_COMP_SOURCE).map(table => [table, 'workers_comp'])), industrial_personnel_sms_consents: 'text_consents', industrial_personnel_sms_state: 'text_consents', industrial_inspections: 'inspections', platform_ehs_audit_templates: 'inspections', industrial_observations: 'observations', industrial_jsas: 'jsas', industrial_fleet_vehicles: 'fleet', industrial_fleet_mileage_history: 'fleet', industrial_fleet_engine_hours_history: 'fleet', industrial_fleet_assignment_history: 'fleet', industrial_fleet_maintenance: 'fleet', industrial_fleet_documents: 'fleet', industrial_fleet_drivers: 'fleet', industrial_dot_compliance_records: 'fleet', inline_driver_files: 'fleet' }
+const MODULE_OF = { ...Object.fromEntries(Object.entries(RECORD_SOURCE).map(([module, table]) => [table, module])), ...Object.fromEntries(Object.values(TASK_SOURCE).map(table => [table, 'tasks'])), ...Object.fromEntries(Object.values(MESSAGING_SOURCE).map(table => [table, 'messaging'])), ...Object.fromEntries(Object.values(ALERT_SOURCE).map(table => [table, 'emergency_alerts'])), ...Object.fromEntries(Object.values(DOCUMENT_SOURCE).map(table => [table, 'documents'])), industrial_sites: 'structure', industrial_departments: 'structure', industrial_positions: 'structure', users: 'users', industrial_personnel: 'personnel', industrial_incidents: 'incidents', industrial_osha_cases: 'osha', osha_form300a: 'osha', forge_documents: 'files', industrial_corrective_actions: 'corrective_actions', industrial_form_definitions: 'forms', industrial_form_submissions: 'forms', inline_photos: 'photos', training_course_name: 'training', training_employee_number: 'training_people', industrial_personnel_disciplinary_actions: 'discipline', ...Object.fromEntries(Object.values(SUPPLY_SOURCE).map(table => [table, 'supplies'])), ...Object.fromEntries(Object.values(TRAINING_SOURCE).map(table => [table, 'training'])), ...Object.fromEntries(Object.values(SCAN_SOURCE).map(table => [table, 'scan'])), qr_issue_reports: 'scan', industrial_equipment: 'equipment', industrial_equipment_document_links: 'equipment', ...Object.fromEntries([...Object.values(LOTO_SOURCE), ...LOTO_RECORDS, 'loto_equipment'].map(table => [table, 'loto'])), ...Object.fromEntries(Object.values(SANITATION_SOURCE).map(table => [table, 'sanitation'])), ...Object.fromEntries(Object.values(PRINT_SOURCE).map(table => [table, 'printing'])), ...Object.fromEntries(Object.values(CALENDAR_SOURCE).map(table => [table, 'calendar'])), ...Object.fromEntries(Object.values(WORKERS_COMP_SOURCE).map(table => [table, 'workers_comp'])), industrial_personnel_sms_consents: 'text_consents', industrial_personnel_sms_state: 'text_consents', industrial_inspections: 'inspections', platform_ehs_audit_templates: 'inspections', industrial_observations: 'observations', industrial_jsas: 'jsas', industrial_fleet_vehicles: 'fleet', industrial_fleet_mileage_history: 'fleet', industrial_fleet_engine_hours_history: 'fleet', industrial_fleet_assignment_history: 'fleet', industrial_fleet_maintenance: 'fleet', industrial_fleet_documents: 'fleet', industrial_fleet_drivers: 'fleet', industrial_dot_compliance_records: 'fleet', inline_driver_files: 'fleet' }
 
 /** The module a link counts in: its 1.0 table's, except 1.0's one DOT table, which two modules copy, and course content. */
 const moduleOfLink = (sourceTable, targetTable) =>
@@ -9876,11 +9937,12 @@ const moduleOfLink = (sourceTable, targetTable) =>
 
 /**
  * Things only the company can decide, which block switching a module until they're decided (problems marked
- * needs_decision): recordable OSHA cases with no location, alerts still active in 1.0 and the signs that show them, active
+ * needs_decision): recordable OSHA cases with no location, lockouts still open in 1.0, alerts still active in 1.0 and the signs that show them, active
  * 1.0 QR codes 2.0 has no place for yet, and signed
  * workers' comp forms whose PDF the company hasn't uploaded to 2.0.
  */
 const DECISIONS = {
+  loto: n => `${n} lockout(s) are still open in 1.0 (close them there, then apply again)`,
   osha: n => `${n} recordable OSHA case(s) have no 2.0 location (set oshaUnplaced.recordable in the mapping file)`,
   emergency_alerts: n => `${n} thing(s) to settle: alerts still active in 1.0 (give the all-clear there, then apply again), and digital signs that read 1.0's address (alertSignFeeds in the mapping file)`,
   scan: n => `${n} active 1.0 QR code(s) have no place in 2.0 yet (copy what they point at first, or set scanUnplaced in the mapping file)`,
@@ -9948,7 +10010,7 @@ const verify = async ({ source, targetDb, organizationId, plan, acceptChanged, e
 
   const current = new Map()
 
-  for (const [table, rows] of [...Object.entries(RECORD_SOURCE).map(([module, table]) => [table, source[`${module}Records`]]), [MESSAGING_SOURCE.messagingMessages, source.messagingMessages], ...['tasks', 'taskSubtasks', 'taskChecklist'].map(key => [TASK_SOURCE[key], source[key]]), ...['alerts', 'alertVersions', 'alertTemplates', 'alertGroups'].map(key => [ALERT_SOURCE[key], source[key]]), ...['documentFolders', 'controlledDocuments', 'documentVersions', 'companyDocuments', 'equipmentDocumentLinks'].map(key => [DOCUMENT_SOURCE[key], source[key]]), ...['trainingVersions', 'trainingSections', 'trainingQuestions', 'trainingMaterials', 'trainingFolders', 'trainingGroups'].map(key => [TRAINING_SOURCE[key], source[key]]), ['industrial_sites', source.sites], ['industrial_departments', source.departments], ['industrial_positions', source.positions], ['industrial_personnel', source.personnel], ['industrial_incidents', source.incidents], ['industrial_osha_cases', source.oshaCases], ['users', source.users], ['forge_documents', source.documents], ['industrial_corrective_actions', source.correctiveActions], ['industrial_form_definitions', source.formDefinitions], ['industrial_form_submissions', source.formSubmissions], ...Object.entries(SUPPLY_SOURCE).map(([key, table]) => [table, source[key]]), ...Object.entries(TRAINING_SOURCE).map(([key, table]) => [table, source[key]]), ...Object.entries(EQUIPMENT_SOURCE).map(([key, table]) => [table, source[key]]), [LOTO_SOURCE.lotoProcedures, source.lotoProcedures], ...Object.entries(SCAN_SOURCE).map(([key, table]) => [table, source[key]]), ...Object.entries(SANITATION_SOURCE).map(([key, table]) => [table, source[key]]), ['industrial_inspections', source.inspections], ['platform_ehs_audit_templates', source.ehsTemplates], ['industrial_observations', source.observations], ['industrial_jsas', source.jsas], ['industrial_fleet_vehicles', source.fleetVehicles], ['industrial_fleet_maintenance', source.fleetMaintenance], ['industrial_fleet_documents', source.fleetDocuments], ['industrial_fleet_drivers', source.fleetDrivers], ['industrial_dot_compliance_records', [...source.dvirs, ...source.dotRecords]], ...Object.entries(PRINT_SOURCE).map(([key, table]) => [table, source[key]]), ...Object.entries(CALENDAR_SOURCE).map(([key, table]) => [table, source[key]]), ...Object.entries(WORKERS_COMP_SOURCE).map(([key, table]) => [table, source[key]])]) {
+  for (const [table, rows] of [...Object.entries(RECORD_SOURCE).map(([module, table]) => [table, source[`${module}Records`]]), [MESSAGING_SOURCE.messagingMessages, source.messagingMessages], ...['tasks', 'taskSubtasks', 'taskChecklist'].map(key => [TASK_SOURCE[key], source[key]]), ...['alerts', 'alertVersions', 'alertTemplates', 'alertGroups'].map(key => [ALERT_SOURCE[key], source[key]]), ...['documentFolders', 'controlledDocuments', 'documentVersions', 'companyDocuments', 'equipmentDocumentLinks'].map(key => [DOCUMENT_SOURCE[key], source[key]]), ...['trainingVersions', 'trainingSections', 'trainingQuestions', 'trainingMaterials', 'trainingFolders', 'trainingGroups'].map(key => [TRAINING_SOURCE[key], source[key]]), ['industrial_sites', source.sites], ['industrial_departments', source.departments], ['industrial_positions', source.positions], ['industrial_personnel', source.personnel], ['industrial_incidents', source.incidents], ['industrial_osha_cases', source.oshaCases], ['users', source.users], ['forge_documents', source.documents], ['industrial_corrective_actions', source.correctiveActions], ['industrial_form_definitions', source.formDefinitions], ['industrial_form_submissions', source.formSubmissions], ...Object.entries(SUPPLY_SOURCE).map(([key, table]) => [table, source[key]]), ...Object.entries(TRAINING_SOURCE).map(([key, table]) => [table, source[key]]), ...Object.entries(EQUIPMENT_SOURCE).map(([key, table]) => [table, source[key]]), [LOTO_SOURCE.lotoProcedures, source.lotoProcedures], ...Object.entries(SCAN_SOURCE).map(([key, table]) => [table, source[key]]), ...Object.entries(SANITATION_SOURCE).map(([key, table]) => [table, source[key]]), ['industrial_loto_records', source.lotoLockouts], ['industrial_inspections', source.inspections], ['platform_ehs_audit_templates', source.ehsTemplates], ['industrial_observations', source.observations], ['industrial_jsas', source.jsas], ['industrial_fleet_vehicles', source.fleetVehicles], ['industrial_fleet_maintenance', source.fleetMaintenance], ['industrial_fleet_documents', source.fleetDocuments], ['industrial_fleet_drivers', source.fleetDrivers], ['industrial_dot_compliance_records', [...source.dvirs, ...source.dotRecords]], ...Object.entries(PRINT_SOURCE).map(([key, table]) => [table, source[key]]), ...Object.entries(CALENDAR_SOURCE).map(([key, table]) => [table, source[key]]), ...Object.entries(WORKERS_COMP_SOURCE).map(([key, table]) => [table, source[key]])]) {
     for (const row of rows) current.set(`${table}|${row.id}`, row.updated_at)
   }
 

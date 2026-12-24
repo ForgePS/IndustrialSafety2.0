@@ -202,6 +202,7 @@ const QR_LOTO = id()
 const QR_KIT = id()
 const QR_GONE = id()
 const EQ_PUMP = id()
+const [LK_OPEN, LK_CLOSED, LK_IMPORTED, LK_DELETED] = [id(), id(), id(), id()]
 const EQ_LIFT = id()
 const EQ_PRESS = id()
 const EQ_OLD = id()
@@ -789,9 +790,17 @@ const seedSource = () => {
       (${q(LS_SHUT)}, ${q(T)}, ${q(LP_PUMP)}, 'SHUTDOWN', 1, 'Stop the pump at the HMI.', null, false),
       (${q(LS_ISO)}, ${q(T)}, ${q(LP_PUMP)}, 'ISOLATION', 2, 'Location: MCC-2 bucket 4 — Device: Lock and Hasp', ${q(LI_PUMP)}, false),
       (${q(LS_VERIFY)}, ${q(T)}, ${q(LP_PUMP)}, 'VERIFICATION', 3, 'Verify zero energy: Try start at the local station', ${q(LI_PUMP)}, true);
-    insert into industrial_loto_records (id, tenant_id, procedure_id, equipment_id, title, status) values
-      (${q(id())}, ${q(T)}, ${q(LP_PUMP)}, ${q(EQ_PUMP)}, 'Seal swap', 'ISSUED'),
-      (${q(id())}, ${q(T)}, ${q(LP_PUMP)}, ${q(EQ_PUMP)}, 'PM', 'CLOSED');
+    -- Lockouts: one still on the pump, one closed as 1.0 closes them (its site is the procedure's), one an import left
+    -- open, which 1.0 can't close, and a deleted one.
+    insert into industrial_loto_records (id, tenant_id, procedure_id, equipment_id, title, status, worker_name, source_payload, created_at, updated_at, archived_at) values
+      (${q(LK_OPEN)}, ${q(T)}, ${q(LP_PUMP)}, ${q(EQ_PUMP)}, 'Seal swap', 'ISSUED', null, ${json({ authorizedEmployee: 'Sam Ortiz', issuedAt: '2025-08-10T12:00:00Z' })}, '2025-08-10 12:00+00', '2025-08-10 12:00+00', null),
+      (${q(LK_CLOSED)}, ${q(T)}, ${q(LP_PUMP)}, null, 'LOTO-7 lockout', 'CLOSED', null, ${json({
+        authorizedEmployee: 'Sam Ortiz', affectedEmployees: 'Yard crew', lockTagId: 'L-14', tryStartRequired: true, procedureNumber: 'LOTO-7', equipmentName: 'Pump 3',
+        issuedAt: '2025-07-02T03:30:00Z', issuedByUserId: U_ADMIN, zeroEnergyConfirmed: true, closedAt: '2025-07-02T05:00:00Z', closedByUserId: U_ADMIN, photo: PNG_URL, medicalNotes: 'private-lockout',
+        energySources: [{ id: LE_PUMP, energyType: 'Electrical', magnitude: '480V', sortOrder: 0 }]
+      })}, '2025-07-02 03:30+00', '2025-07-02 05:00+00', null),
+      (${q(LK_IMPORTED)}, ${q(T)}, null, null, 'Old import', 'OPEN', 'Lee', '{}'::jsonb, '2024-01-02 12:00+00', '2024-01-02 12:00+00', null),
+      (${q(LK_DELETED)}, ${q(T)}, null, null, 'Mistake', 'CLOSED', null, '{}'::jsonb, '2024-01-02 12:00+00', '2024-01-03 12:00+00', '2024-01-03 12:00+00');
     insert into industrial_loto_procedure_revisions (id, tenant_id, procedure_id, revision) values (${q(id())}, ${q(T)}, ${q(LP_PUMP)}, '2');
     insert into qr_links (id, tenant_id, site_id, label, status, token_hash, target_type, target_id, display_code, description, access_mode, action_config, created_by_user_id, last_scanned_at, scan_count, metadata, source_system, created_at, updated_at, archived_at) values
       (${q(QR_LOC)}, ${q(T)}, ${q(SITE_MILL)}, 'Packing  floor', 'ACTIVE', ${q(sha256(TOKEN_LOC))}, 'LOCATION', ${q(SITE_MILL)}, 'QR-00A1B2', 'By the north door', 'EMPLOYEE_NUMBER',
@@ -2995,7 +3004,29 @@ const main = () => {
 
   // loto: the press's procedure on the press's asset (found by name), sent back for correction in 1.0; the mixer's on an
   // asset made for it. The pump's waits for its equipment; the deleted one isn't copied.
-  assert.deepEqual(report.counts.loto, { source: 5, copied: 0, toCopy: 3, skipped: 2 })
+  assert.deepEqual(report.counts.loto, { source: 9, copied: 0, toCopy: 5, skipped: 4 }, '5 procedures and 4 lockouts')
+  assert.equal(
+    one(`select concat_ws('|', r.module, r.title, r.status, r.record_date, r.person_name, l.name) from forge_legacy_records r join locations l on l.id = r.location_id where r.id = ${q(linkOf('industrial_loto_records', LK_CLOSED))}`),
+    'loto|LOTO-7 lockout|Closed|2025-07-01|Sam Ortiz|North Yard',
+    "the company's day it was issued, at the procedure's site"
+  )
+  assert.deepEqual(rows(`select d->>'label' || ': ' || (d->>'value') from forge_legacy_records r, jsonb_array_elements(r.details) with ordinality as x(d, n) where r.id = ${q(linkOf('industrial_loto_records', LK_CLOSED))} order by n`), [
+    'Procedure: LOTO-7 · Pump 3 lockout',
+    'Equipment: Pump 3',
+    'Authorized employee: Sam Ortiz',
+    'Affected employees: Yard crew',
+    'Lock or tag number: L-14',
+    'Issued: Jul 1, 2025, 10:30 PM by Dana Reyes',
+    'Zero energy confirmed: Yes',
+    'Try start required: Yes',
+    'Closed: Jul 2, 2025, 12:00 AM by Dana Reyes',
+    'Energy sources: 1. Electrical, 480V'
+  ])
+  assert.equal(one(`select concat_ws('|', status, person_name, location_id is null) from forge_legacy_records where id = ${q(linkOf('industrial_loto_records', LK_IMPORTED))}`), 'Open|Lee|t')
+  for (const left of [LK_OPEN, LK_DELETED]) assert.equal(linkOf('industrial_loto_records', left), '')
+  assert.equal(one(`select count(*) from forge_legacy_links where organization_id = ${q(ORG)} and source_table = 'industrial_loto_records' and snapshot::text ~ 'private-lockout|base64|source_payload'`), '0')
+  assert.deepEqual(report.problems.filter(item => item.needs_decision && item.module === 'loto').map(item => item.source_id), [LK_OPEN])
+  assert.match(plan, new RegExp(`NEEDS A DECISION before switching loto: 1 lockout\\(s\\) are still open[^]*industrial_loto_records ${LK_OPEN}`))
   const pressLoto = linkOf('industrial_loto_procedures', LP_PRESS)
 
   assert.equal(
@@ -3039,7 +3070,12 @@ const main = () => {
     /"Press LOTO": photos not copied: 1 links to files outside 1\.0/,
     /"Mixer 2 LOTO": no equipment record in 1\.0; put on a new 2\.0 asset "Mixer 2" \(AST-000003\)/,
     /"Mixer 2 LOTO": it has no energy sources in 1\.0/,
-    /2 lockout record\(s\) in 1\.0 aren't copied: 2\.0 has no place for 1\.0's lockout history yet\. 1 are still open/,
+    /Lockout "Seal swap": not copied: it is still open in 1\.0\. Close it there, then apply again/,
+    /Lockout "LOTO-7 lockout": 1 file\(s\) or photo\(s\) on it aren't copied/,
+    /Lockout "LOTO-7 lockout": 1 private field\(s\) aren't copied/,
+    /Lockout "Old import": it has no site in 1\.0; only people who see the whole company/,
+    /Lockout "Old import": 1\.0 still has it as "Open", which 1\.0 can't close/,
+    /Lockout "Mistake": not copied: deleted in 1\.0/,
     /1 revision record\(s\) of 1\.0 LOTO procedures/
   ]) {
     assert.match(notes, expected)
@@ -3200,6 +3236,8 @@ const main = () => {
   // The pump is restored in 1.0 (as 1.0's restore-archived-equipment script does). The next apply copies it, then its
   // LOTO procedure, and then its QR, the procedure's QR, their scans and the status change made from the pump's.
   source(`update industrial_equipment set archived_at = null, status = 'OUT_OF_SERVICE', updated_at = now() where id = ${q(EQ_PUMP)}`)
+  // Its lockout is closed too, so it is copied, and LOTO can be switched.
+  source(`update industrial_loto_records set status = 'CLOSED', updated_at = now() where id = ${q(LK_OPEN)}`)
 
   // Company drivers found after their people were copied. 2.0 made each a blank roster entry when their person became a
   // company driver: Sam's nobody touched, Kim's has a license someone entered in 2.0. 1.0 has Sam twice, once archived,
@@ -3248,7 +3286,9 @@ const main = () => {
   assert.match(again, /\ndocuments\s+19\s+15\s+2\s+2/, 'the late acknowledgment, and the document on the pump')
   assert.equal(one(`select version_id = ${q(linkOf('platform_document_versions', DC.S1))} from forge_document_acknowledgments where id = ${q(linkOf('platform_document_acknowledgments', DC.ACK_LATE, 'forge_document_acknowledgments'))}`), 't')
   assert.equal(one(`select asset_id = ${q(linkOf('industrial_equipment', EQ_PUMP))} from forge_asset_documents where id = ${q(linkOf('industrial_equipment_document_links', DC.L_PUMP))}`), 't')
-  assert.match(again, /loto\s+5\s+3\s+1\s+1/, "the pump's procedure")
+  assert.match(again, /loto\s+9\s+5\s+2\s+2/, "the pump's procedure and its lockout")
+  assert.doesNotMatch(again, /before switching loto/)
+  assert.equal(one(`select title || '|' || status from forge_legacy_records where id = ${q(linkOf('industrial_loto_records', LK_OPEN))}`), 'Seal swap|Closed')
   assert.match(again, /scan\s+22\s+14\s+5\s+3/, "the pump's QR and its procedure's, their scans and the status change")
   assert.match(again, /text_consents\s+2\s+2\s+0\s+0/, 'text consents are copied once')
   const pump = linkOf('industrial_equipment', EQ_PUMP)

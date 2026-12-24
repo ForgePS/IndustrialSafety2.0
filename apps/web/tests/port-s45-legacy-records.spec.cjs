@@ -106,6 +106,8 @@ test("a person's page lists the records about them from every module", async ({ 
   const card = page.getByTestId('personnel-legacy-records')
 
   await expect(card.getByRole('listitem')).toHaveCount(MODULES.length * 2)
+  // `next dev` can lose a click made just after a page loads; a production build does not.
+  await page.waitForLoadState('networkidle')
   await card.getByRole('link', { name: 'emergency_response north' }).click()
   await page.waitForURL('**/emergency/records/' + ids.emergency_response.north, { timeout: 240000 })
 })

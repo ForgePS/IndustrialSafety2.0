@@ -7292,6 +7292,16 @@ export const recordDetails = (payload: Row) => {
   return { details, left }
 }
 
+const leftOutNotes = (left: { files: number; private: number; cut: number }) =>
+  [
+    left.files ? `${left.files} file(s) or photo(s) on it aren't copied.` : '',
+    left.private ? `${left.private} private field(s) aren't copied (such as medical details, birth dates, licence, tax and bank numbers, and passwords).` : '',
+    left.cut ? `${left.cut} detail(s) were too long or too many to copy whole.` : ''
+  ].filter(Boolean)
+
+const recordSearchText = (fields: Row, details: { value: string }[]) =>
+  [fields.title, fields.category, fields.status, fields.location_text, fields.person_name, ...details.map(item => item.value)].filter(Boolean).join(' ').toLowerCase().slice(0, 20000)
+
 /**
  * A 1.0 module's titled record as 2.0 shows it. Deleted ones aren't copied. Emergency response records have a type and
  * the time it was activated where the others have a date.
@@ -7314,20 +7324,152 @@ export const mapSafetyRecord = (row: Row, timeZone: string) => {
     created_at: isoOf(row.created_at),
     updated_at: isoOf(row.updated_at)
   }
-  const notes = [
-    left.files ? `${left.files} file(s) or photo(s) on it aren't copied.` : '',
-    left.private ? `${left.private} private field(s) aren't copied (such as medical details, birth dates, licence, tax and bank numbers, and passwords).` : '',
-    left.cut ? `${left.cut} detail(s) were too long or too many to copy whole.` : ''
-  ].filter(Boolean)
 
   return {
     deleted: Boolean(row.archived_at) || text(row.status).toUpperCase() === 'ARCHIVED',
     fields,
     details,
-    notes,
-    searchText: [fields.title, fields.category, fields.status, fields.location_text, fields.person_name, ...details.map(item => item.value)].filter(Boolean).join(' ').toLowerCase().slice(0, 20000)
+    notes: leftOutNotes(left),
+    searchText: recordSearchText(fields, details)
   }
 }
 
 /** What the link keeps of the row: not its payload, which may hold what was left out. */
 export const safetyRecordSnapshot = ({ source_payload: _payload, ...row }: Row) => row
+
+// ---------------------------------------------------------------------------
+// Lockout records (port slice 46)
+// ---------------------------------------------------------------------------
+
+/** Issued and not closed: 1.0's lockout screen can close these two. Statuses from imports it can't. */
+export const lockoutOpen = (row: Row) => ['ISSUED', 'VERIFIED'].includes(text(row.status).toUpperCase())
+const LOCKOUT_LEFT_OPEN = ['OPEN', 'ACTIVE', 'IN_PROGRESS']
+
+/** A lockout's lists, when they hold only what 1.0 itself puts there (an import's others are read field by field). */
+const LOCKOUT_LISTS: [string, string, string[], (item: Row) => string][] = [
+  ['energySources', 'Energy sources', ['id', 'energyType', 'magnitude', 'sortOrder'], item => [item.energyType, item.magnitude].map(text).filter(Boolean).join(', ')],
+  ['isolationPoints', 'Isolation points', ['id', 'label', 'locationDescription', 'isolationMethod', 'sortOrder'], item => [item.label, item.locationDescription, item.isolationMethod].map(text).filter(Boolean).join(', ')],
+  ['steps', 'Steps', ['id', 'stepNumber', 'stepPhase', 'instruction', 'isVerification'], item => [item.stepPhase ? codeWords(item.stepPhase, 100) : '', text(item.instruction)].filter(Boolean).join(': ')]
+]
+
+/**
+ * One of 1.0's lockouts as 2.0 shows it, to read: who locked what out, when it was issued, verified and closed and by
+ * whom, and the energy sources, isolation points and steps it was issued with. `procedure` and `equipment` are the 1.0
+ * rows it was on; `userName` names a 1.0 user.
+ */
+export const mapLotoLockout = (row: Row, { timeZone, procedure, equipment, userName }: { timeZone: string; procedure?: Row | null; equipment?: Row | null; userName: (id: string) => string | null | undefined }) => {
+  const payload = { ...unwrapPayload(row.source_payload) }
+  const inner = record(payload.details) ? { ...(payload.details as Row) } : {}
+  const details: { label: string; value: string }[] = []
+  const left = { files: 0, private: 0, cut: 0 }
+
+  if (record(payload.details)) payload.details = inner
+
+  /** The first of `keys` that has a value, on the lockout or its details; it isn't shown again below. */
+  const take = (...keys: string[]) => {
+    let found: unknown = null
+
+    for (const source of [payload, inner]) {
+      for (const key of keys) {
+        const value = source[key]
+
+        if (value === null || value === undefined || value === '' || typeof value === 'object') continue
+        if (found === null) found = value
+        if (text(value) === text(found)) delete source[key]
+      }
+    }
+
+    return found
+  }
+
+  /** Read as any other field is, so a file or link in it is left out here too. */
+  const add = (label: string, value: unknown) => {
+    const read = recordDetails({ value: value === 'true' ? true : value === 'false' ? false : value })
+
+    for (const key of ['files', 'private', 'cut'] as const) left[key] += read.left[key]
+    for (const item of read.details) details.push({ label, value: item.value })
+  }
+
+  const when = (at: unknown, userId: unknown) => {
+    const time = text(at) && !Number.isNaN(Date.parse(text(at))) ? new Date(text(at)) : null
+    const who = text(userId) ? cleanName(userName(text(userId))) : ''
+    const shown = time ? new Intl.DateTimeFormat('en-US', { timeZone, dateStyle: 'medium', timeStyle: 'short' }).format(time).replace(/\u202f/g, ' ') : text(at)
+
+    return [shown, who ? `by ${who}` : ''].filter(Boolean).join(' ')
+  }
+
+  const issuedAt = take('issuedAt')
+  const worker = cleanName(take('authorizedEmployee', 'workerName')) || cleanName(row.worker_name)
+  const procedureName = [text(procedure?.procedure_number) || text(take('procedureNumber')), cleanName(procedure?.title)].filter(Boolean).join(' · ')
+
+  if (procedure) take('procedureNumber')
+  add('Procedure', procedureName)
+  add('Equipment', take('equipmentName', 'equipmentUnit') || cleanName(equipment?.name))
+  add('Authorized employee', worker)
+  add('Affected employees', take('affectedEmployees', 'affectedEmployeeNames'))
+  add('Lock or tag number', take('lockTagId') || row.lock_tag_id)
+  add('Issued', when(issuedAt, take('issuedByUserId')))
+  add('Verified', when(take('verifiedAt'), take('verifiedByUserId')))
+  add('Zero energy confirmed', take('zeroEnergyConfirmed'))
+  add('Try start required', take('tryStartRequired'))
+  add('Try start done', take('tryStartCompleted'))
+  add('Closed', when(take('closedAt'), take('closedByUserId')))
+  add('Restoration complete', take('restorationComplete'))
+  add('Due', text(row.due_date).slice(0, 10))
+  add('Reported by', row.reported_by)
+  add('Notes', take('notes') || row.notes)
+  if (text(row.notes) && !details.some(item => item.label === 'Notes' && item.value === text(row.notes))) add('Notes', row.notes)
+
+  for (const [key, label, known, line] of LOCKOUT_LISTS) {
+    const list = payload[key]
+
+    if (!Array.isArray(list) || !list.length || !list.every(item => record(item) && Object.keys(item).every(name => known.includes(name)))) continue
+    delete payload[key]
+    const ordered = key === 'steps' ? [...list].sort((a, b) => (Number(a.stepNumber) || 0) - (Number(b.stepNumber) || 0)) : list
+    // In as few fields as a field's length allows.
+    let block = ''
+
+    for (const [index, item] of ordered.entries()) {
+      const words = `${index + 1}. ${line(item) || 'Not described'}`
+
+      if (block && block.length + words.length >= RECORD_MAX_VALUE) {
+        add(label, block)
+        block = ''
+      }
+      block += (block ? '\n' : '') + words
+    }
+    add(label, block)
+  }
+
+  const category = codeWords(take('category'), 200) || codeWords(row.category, 200)
+  const place = cleanName(take('locationText')).slice(0, 500) || null
+
+  // 1.0's own ids say nothing to a reader.
+  for (const source of [payload, inner]) for (const key of Object.keys(source)) if (/^(user|procedure|equipment|machine)Id$|UserId$/.test(key)) delete source[key]
+  const rest = recordDetails(payload)
+
+  for (const key of ['files', 'private', 'cut'] as const) left[key] += rest.left[key]
+  if (details.length + rest.details.length > RECORD_MAX_DETAILS) left.cut += details.length + rest.details.length - RECORD_MAX_DETAILS
+  const all = [...details, ...rest.details].slice(0, RECORD_MAX_DETAILS)
+
+  const fields = {
+    title: (cleanName(row.title) || (procedureName ? `${procedureName} lockout` : 'Lockout from Forge 1.0')).slice(0, 500),
+    category,
+    status: codeWords(row.status, 100),
+    record_date: text(row.event_date).slice(0, 10) || localDate(issuedAt, timeZone),
+    location_text: place,
+    person_name: worker.slice(0, 300) || null,
+    created_at: isoOf(row.created_at),
+    updated_at: isoOf(row.updated_at)
+  }
+
+  return {
+    fields,
+    details: all,
+    notes: [
+      LOCKOUT_LEFT_OPEN.includes(text(row.status).toUpperCase()) ? `1.0 still has it as "${codeWords(row.status, 100)}", which 1.0 can't close. It is copied to read, and 2.0 doesn't show the equipment as locked out: check it.` : '',
+      ...leftOutNotes(left)
+    ].filter(Boolean),
+    searchText: recordSearchText(fields, all)
+  }
+}
