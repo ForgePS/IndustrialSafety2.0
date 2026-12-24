@@ -94,7 +94,8 @@ const patch = (table, query, body) => rest(table, query, { method: 'PATCH', body
 /** Run SQL as supabase_admin in the local database (test setup and clean-up only). */
 const psql = sql => execFileSync('docker', ['exec', '-i', DB_CONTAINER, 'psql', '-U', 'supabase_admin', '-d', 'postgres', '-qAt', '-v', 'ON_ERROR_STOP=1'], { input: sql, encoding: 'utf8', stdio: ['pipe', 'pipe', 'ignore'] })
 
-const isoDay = (offsetDays = 0) => new Date(Date.now() + offsetDays * 86400_000).toISOString().slice(0, 10)
+// The demo company's day, not UTC's: they differ every evening there.
+const isoDay = (offsetDays = 0) => new Date(Date.now() + offsetDays * 86400_000).toLocaleDateString('en-CA', { timeZone: 'America/Chicago' })
 
 const createMachine = (org, data, actor = ADMIN) => ok(rpc('forge_machine_create', { p_organization_id: org, p_actor_user_id: actor, p_data: data }), 'create machine ' + (data.name || data.asset_id))
 
