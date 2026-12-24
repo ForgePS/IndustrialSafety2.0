@@ -1,7 +1,10 @@
 import type { Metadata } from 'next'
 import { notFound } from 'next/navigation'
 
+import { getForgePlatformRole } from '@/lib/forgeCreatorAuth'
 import { requireHelpdeskStaff } from '@/lib/forgeHelpdeskAccess'
+import { ticketSupportAccess } from '@/lib/forgeSupportAccess'
+import { isSupportStaffRole } from '@/lib/forgeSupportAccessRules'
 import { evaluateSlaIfStale, findSimilarTickets, getConsoleReferenceData, getConsoleTicketDetail, getHelpdeskCatalog } from '@/lib/forgeHelpdeskData'
 import { listConfiguredDevelopmentProviders } from '@/lib/forgeHelpdeskDevelopment'
 import TicketWorkspace from './TicketWorkspace'
@@ -17,10 +20,12 @@ const ConsoleTicketPage = async ({ params }: { params: Promise<{ id: string }> }
 
   if (!detail) notFound()
 
-  const [reference, catalog, similar] = await Promise.all([
+  const [reference, catalog, similar, supportAccess, platformRole] = await Promise.all([
     getConsoleReferenceData(),
     getHelpdeskCatalog(),
-    findSimilarTickets(detail.ticket)
+    findSimilarTickets(detail.ticket),
+    ticketSupportAccess(detail.ticket.organization_id, detail.ticket.id),
+    getForgePlatformRole(staff.user.id)
   ])
 
   const me = reference.staff.find((s: any) => s.user_id === staff.user.id)
@@ -35,6 +40,8 @@ const ConsoleTicketPage = async ({ params }: { params: Promise<{ id: string }> }
       permissions={[...staff.permissions]}
       currentUser={{ id: staff.user.id, name: me?.name || 'Forge Support' }}
       developmentProviders={listConfiguredDevelopmentProviders().map(p => ({ key: p.key, label: p.label }))}
+      supportAccess={supportAccess}
+      canUseSupportAccess={isSupportStaffRole(platformRole)}
     />
   )
 }
