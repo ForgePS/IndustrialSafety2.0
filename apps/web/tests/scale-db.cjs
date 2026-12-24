@@ -263,7 +263,9 @@ async function main() {
   const ORG = org.id
 
   try {
-    const today = new Date().toISOString().slice(0, 10)
+    // The dashboard's day, not UTC's: they differ every evening in US time zones.
+    const { trainingTodayIso } = await lib('forgeTrainingLms')
+    const today = trainingTodayIso()
     const year = today.slice(0, 4)
     const [location] = await request('/rest/v1/locations', { method: 'POST', body: { organization_id: ORG, name: 'Main plant', code: 'MAIN' } })
 
