@@ -2,6 +2,7 @@
 
 import { useMemo, useState } from 'react'
 
+
 import Link from 'next/link'
 import { TbArrowLeft, TbCopy, TbLock, TbMessage, TbPaperclip, TbPrinter, TbWorld } from 'react-icons/tb'
 import {
@@ -18,6 +19,9 @@ import { Button } from '@repo/ui/components/ui/button'
 import { Card, CardContent, CardHeader, CardTitle } from '@repo/ui/components/ui/card'
 import { Textarea } from '@repo/ui/components/ui/textarea'
 import { cn } from '@repo/ui/lib/utils'
+
+import type { TicketSupportAccess } from '@/lib/forgeSupportAccess'
+import TicketSupportAccessCard, { supportAccessEventText } from '@/components/forge-support/TicketSupportAccessCard'
 
 import { label, renderSavedReply, STAFF_STATUS_TRANSITIONS, statusLabels } from '@/lib/forgeHelpdesk'
 import { PriorityBadge, SlaBadge, StatusBadge } from '@/components/helpdesk/HelpdeskBadges'
@@ -36,6 +40,10 @@ export type WorkspaceProps = {
   permissions: string[]
   currentUser: { id: string; name: string }
   developmentProviders: { key: string; label: string }[]
+
+  // Forge Support access asked for from this ticket (components/forge-support/TicketSupportAccessCard.tsx).
+  supportAccess?: TicketSupportAccess | null
+  canUseSupportAccess?: boolean
 }
 
 export type ComposerState = { mode: 'reply' | 'note'; body: string; savedReplyId: string | null; aiSuggestionId: string | null }
@@ -50,6 +58,8 @@ const eventLine = (e: any) => {
       return `${e.actor_name} changed status ${value(e.from_value)} → ${value(e.to_value)}`
     case 'priority_changed':
       return `${e.actor_name} changed priority ${e.from_value || '—'} → ${e.to_value || '—'}`
+    case 'support_access':
+      return `${e.actor_name || 'Forge'}: ${supportAccessEventText(e)}`
     case 'assigned':
     case 'reassigned':
     case 'unassigned':
@@ -154,7 +164,10 @@ const TicketWorkspace = (props: WorkspaceProps) => {
             Queue
           </Link>
           <h1 className='text-textPrimary mt-1 text-2xl font-bold'>
-            <span className='text-textSecondary mr-2 font-mono text-lg'>{ticket.ticket_number}</span>
+            <span className='text-textSecondary mr-2 font-mono text-lg'>
+              {ticket.ticket_number}
+              {ticket.legacy_ticket_number ? ` (${ticket.legacy_ticket_number} in Forge 1.0)` : ''}
+            </span>
             {ticket.subject}
           </h1>
           <div className='mt-2 flex flex-wrap items-center gap-2'>
@@ -388,6 +401,20 @@ const TicketWorkspace = (props: WorkspaceProps) => {
         </div>
 
         <div className='order-3 flex flex-col gap-4 lg:col-span-3'>
+          <TicketSupportAccessCard
+            side='forge'
+            access={props.supportAccess || null}
+            canAct={Boolean(props.canUseSupportAccess)}
+            ticket={{
+              id: ticket.id,
+              organizationId: ticket.organization_id,
+              number: ticket.ticket_number,
+              subject: ticket.subject,
+              closed: ['resolved', 'closed'].includes(ticket.status),
+              requesterUserId: ticket.requester_user_id,
+              requesterName: ticket.requester_name
+            }}
+          />
           <PropertiesPanel {...props} run={run} pending={pending} />
         </div>
       </div>

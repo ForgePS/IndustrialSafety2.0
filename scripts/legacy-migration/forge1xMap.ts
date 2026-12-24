@@ -7333,6 +7333,19 @@ const recordSearchText = (fields: Row, details: { value: string }[]) =>
   [fields.title, fields.category, fields.status, fields.location_text, fields.person_name, ...details.map(item => item.value)].filter(Boolean).join(' ').toLowerCase().slice(0, 20000)
 
 /**
+ * Whether a titled record is one of 1.0's starter job safety analyses, loaded in bulk ("JSA Library Seed", "Seed v1")
+ * and marked compliant though nobody did the work. One the company has since changed, or that has a place or a person,
+ * is its own.
+ */
+export const isStarterRecord = (row: Row) => {
+  const payload = unwrapPayload(row.source_payload)
+  const used = [row.site_id, row.personnel_id, payload.siteId, payload.locationText, payload.personnelId, payload.workerName].some(value => text(value))
+  const changed = Date.parse(text(row.updated_at)) > Date.parse(text(row.created_at))
+
+  return !used && !changed && text(payload.reportedBy) === 'JSA Library Seed' && text(payload.notes) === 'Seed v1'
+}
+
+/**
  * A 1.0 module's titled record as 2.0 shows it. Deleted ones aren't copied. Emergency response records have a type and
  * the time it was activated where the others have a date.
  */
@@ -7593,4 +7606,161 @@ export const mapLotoLockout = (row: Row, { timeZone, procedure, equipment, userN
     ].filter(Boolean),
     searchText: recordSearchText(fields, all)
   }
+}
+
+// ---------------------------------------------------------------------------
+// Help Desk tickets (port slice 48)
+// ---------------------------------------------------------------------------
+
+const TICKET_PRODUCTS: Record<string, string> = { FORGE_INDUSTRIAL: 'forge_industrial_safety', FORGE_RMS: 'forge_responder', FORGE_ACADEMY: 'forge_academy' }
+const TICKET_STATUSES = ['new', 'triage', 'assigned', 'in_progress', 'waiting_on_customer', 'waiting_on_forge', 'resolved', 'closed', 'reopened']
+const TICKET_PRIORITIES = ['p1_critical', 'p2_high', 'p3_normal', 'p4_low']
+const TICKET_SOURCES = ['web', 'mobile', 'ask_forge', 'email', 'phone', 'internal', 'api']
+const TICKET_DISPOSITIONS = ['duplicate', 'known_issue', 'feature_request', 'cannot_reproduce', 'configuration_issue', 'training_issue', 'third_party_issue', 'bug_confirmed', 'working_as_designed']
+
+const codeIn = (value: unknown, allowed: readonly string[]) => (allowed.includes(text(value).toLowerCase()) ? text(value).toLowerCase() : null)
+const timeOf = (value: unknown) => (value && !Number.isNaN(Date.parse(String(value))) ? isoOf(value) : null)
+
+/** The year and sequence of a ticket number both versions could have given ("SUP-2026-000123"), or null. */
+export const ticketNumberParts = (value: unknown) => {
+  const match = /^SUP-(2\d{3})-(\d{6,12})$/.exec(text(value).toUpperCase())
+
+  return match ? { number: match[0], year: Number(match[1]), sequence: Number(match[2]) } : null
+}
+
+/**
+ * A 1.0 ticket as 2.0's, except its number, people, places and catalog ids. 2.0's catalog keys are 1.0's codes in lower
+ * case. `notes` never repeat what the ticket says.
+ */
+export const mapTicket = (row: Row) => {
+  const notes: string[] = []
+  const status = codeIn(row.status, TICKET_STATUSES)
+  const done = status === 'resolved' || status === 'closed'
+  const disposition = codeIn(row.disposition, TICKET_DISPOSITIONS)
+  const subject = text(row.subject)
+  const description = text(row.description)
+
+  if (!status) notes.push(`its 1.0 status "${text(row.status)}" isn't one 2.0 has; it is New`)
+  if (text(row.disposition) && !disposition) notes.push(`its 1.0 disposition "${text(row.disposition)}" isn't one 2.0 has; left empty`)
+  if (text(row.related_entity_type) || row.related_entity_id) notes.push("it pointed at a 1.0 record; 2.0's ticket doesn't")
+
+  return {
+    ticket: {
+      subject: (subject.length < 3 ? `Ticket ${text(row.ticket_number)}` : subject).slice(0, 300),
+      description: (description.length < 10 ? `${description} (copied from Forge 1.0)`.trim() : description).slice(0, 20000),
+      priority: codeIn(row.priority, TICKET_PRIORITIES) || 'p3_normal',
+      status: status || 'new',
+      customer_reported_severity: codeIn(row.customer_reported_severity, TICKET_PRIORITIES),
+      source: codeIn(row.source, TICKET_SOURCES) || 'web',
+      disposition,
+      requester_name: text(row.requester_name) || 'Forge 1.0 user',
+      requester_email: text(row.requester_email) || null,
+      first_responded_at: timeOf(row.first_response_at),
+      resolved_at: done ? timeOf(row.resolved_at) || timeOf(row.closed_at) || timeOf(row.updated_at) : null,
+      closed_at: status === 'closed' ? timeOf(row.closed_at) || timeOf(row.updated_at) : null,
+      reopened_at: timeOf(row.reopened_at),
+      // 2.0 needs one on a finished ticket, and shows it to the customer. 1.0 had none.
+      resolution_summary: done ? `${status === 'closed' ? 'Closed' : 'Resolved'} in Forge 1.0. See the conversation for how.` : null,
+      sla_state: done ? 'completed' : 'on_track',
+      created_at: timeOf(row.created_at),
+      updated_at: timeOf(row.updated_at) || timeOf(row.created_at),
+      deleted_at: timeOf(row.deleted_at)
+    },
+    productKey: TICKET_PRODUCTS[text(row.product_code).toUpperCase()] || 'forge_industrial_safety',
+    categoryKey: lowerCode(row.request_type) || 'other',
+    areaKey: lowerCode(row.product_area),
+    notes
+  }
+}
+
+const lowerCode = (value: unknown) => text(value).toLowerCase() || null
+
+const contextText = (value: unknown, max: number) => text(value).slice(0, max) || null
+const contextSize = (value: unknown) => (Number.isInteger(value) && Number(value) >= 0 && Number(value) <= 20000 ? Number(value) : null)
+/** An address without its query and fragment, which can carry a sign-in token. */
+const plainAddress = (value: unknown, max: number) => contextText(text(value).split(/[?#]/)[0], max)
+
+/** What 1.0 recorded about the browser a ticket was sent from, or null when it recorded nothing. */
+export const mapTicketContext = (row: Row) => {
+  const context = record(row.technical_context) || {}
+
+  if (!Object.values(context).some(value => value !== null && value !== '')) return null
+
+  const device = text(context.deviceType).toLowerCase()
+
+  return {
+    captured: true,
+    module_key: contextText(row.product_area, 80)?.toLowerCase() || null,
+    route: plainAddress(context.route, 500),
+    page_url: plainAddress(context.url, 1000),
+    browser_name: contextText(context.browser, 80),
+    browser_version: contextText(context.browserVersion, 40),
+    os_name: contextText([context.os, context.osVersion].map(text).filter(Boolean).join(' '), 80),
+    device_type: device ? (['desktop', 'tablet', 'mobile'].includes(device) ? device : 'unknown') : null,
+    viewport_width: contextSize(context.viewportWidth),
+    viewport_height: contextSize(context.viewportHeight),
+    is_mobile: typeof context.isMobile === 'boolean' ? context.isMobile : null,
+    app_version: contextText(context.appVersion, 80),
+    build_version: contextText(context.buildVersion, 80),
+    client_timezone: contextText(context.timezone, 80),
+    client_timestamp: timeOf(context.clientTimestamp),
+    correlation_id: contextText(context.correlationId, 120),
+    client_error_id: contextText(context.lastErrorId, 120),
+    user_agent: contextText(context.userAgent, 500),
+    captured_at: timeOf(row.created_at)
+  }
+}
+
+/**
+ * A 1.0 ticket message, or null when it says nothing. What 1.0 kept from the customer (marked internal, an internal note,
+ * an AI draft, or a kind it never showed them) stays internal: a doubtful one is a note for Forge staff.
+ */
+export const mapTicketMessage = (row: Row) => {
+  const body = text(row.body)
+  const type = text(row.message_type).toUpperCase()
+  const author = text(row.author_type).toUpperCase()
+
+  if (!body) return null
+  const at = { body: body.slice(0, 20000), created_at: timeOf(row.created_at), updated_at: timeOf(row.updated_at) || timeOf(row.created_at) }
+
+  if (row.is_internal !== true && type === 'CUSTOMER_MESSAGE') return { ...at, author_kind: 'customer', visibility: 'public', message_type: 'customer_message' }
+  if (row.is_internal !== true && type === 'SUPPORT_REPLY') return { ...at, author_kind: 'forge', visibility: 'public', message_type: 'support_reply' }
+
+  // 2.0's own system messages are for everyone to read, and 1.0 didn't show its ones to customers.
+  return { ...at, body: (author === 'SYSTEM' ? `Forge 1.0: ${body}` : body).slice(0, 20000), author_kind: 'forge', visibility: 'internal', message_type: type === 'AI_DRAFT' ? 'ai_draft' : 'internal_note' }
+}
+
+const TICKET_EVENTS: Record<string, string> = { RESOLVED: 'status_changed', CLOSED: 'status_changed', SUPPORT_REPLY: 'forge_reply' }
+
+/** A 1.0 ticket's history entry, and the status or priority change it records (2.0 keeps those in lists of their own too). */
+export const mapTicketEvent = (row: Row) => {
+  const was = text(row.event_type).toUpperCase()
+  const type = TICKET_EVENTS[was] || was.toLowerCase() || 'updated'
+  const [from, to] = [text(row.from_value) || null, text(row.to_value) || null]
+  const coded = ['created', 'status_changed', 'reopened', 'priority_changed', 'disposition_changed'].includes(type)
+  const actor = text(row.actor_type).toUpperCase()
+
+  return {
+    event: {
+      event_type: type,
+      from_value: coded ? from?.toLowerCase() || null : null,
+      to_value: coded ? to?.toLowerCase() || null : null,
+      // Names, tags and files, which 2.0 shows beside what happened.
+      detail: coded ? null : [from, to].filter(Boolean).join(' → ') || null,
+      visibility: row.is_internal === true ? 'internal' : 'public',
+      created_at: timeOf(row.created_at)
+    },
+    actorType: actor === 'CUSTOMER' ? 'customer' : actor === 'SYSTEM' ? 'system' : 'staff',
+    status: ['created', 'status_changed', 'reopened'].includes(type) && codeIn(to, TICKET_STATUSES) ? { from: codeIn(from, TICKET_STATUSES), to: codeIn(to, TICKET_STATUSES) } : null,
+    priority: type === 'priority_changed' && codeIn(to, TICKET_PRIORITIES) ? { from: codeIn(from, TICKET_PRIORITIES), to: codeIn(to, TICKET_PRIORITIES) } : null
+  }
+}
+
+/** A 1.0 tag as 2.0 holds one, or null when nothing of it is left. */
+export const mapTicketTag = (row: Row) => {
+  const clean = (value: unknown) => text(value).toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 60).replace(/-+$/, '')
+  const slug = clean(row.slug) || clean(row.label)
+  const label = (cleanName(row.label) || slug).slice(0, 60)
+
+  return slug && label.length >= 2 ? { slug, label } : null
 }

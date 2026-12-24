@@ -4,30 +4,23 @@ import { NextResponse } from 'next/server'
 // Util Imports
 import { createClient } from '@repo/supabase/server'
 
+import { appUrl } from '@/lib/appPath'
+
 export async function GET(request: Request) {
-  const { searchParams, origin } = new URL(request.url)
+  const { searchParams } = new URL(request.url)
   const code = searchParams.get('code')
-  const next = searchParams.get('next') ?? '/'
+  const requested = searchParams.get('next') ?? '/'
+  const next = requested.startsWith('/') ? requested : '/'
+  const forwardedHost = request.headers.get('x-forwarded-host') // original origin before load balancer
+  const fallback = forwardedHost && process.env.NODE_ENV !== 'development' ? `https://${forwardedHost}` : request.url
 
   if (code) {
     const supabase = await createClient()
     const { error } = await supabase.auth.exchangeCodeForSession(code)
 
-    const forwardedHost = request.headers.get('x-forwarded-host') // original origin before load balancer
-    const isLocalEnv = process.env.NODE_ENV === 'development'
-
-    const redirectTo = error ? `/auth/error?message=${error?.message}` : next
-
-    if (isLocalEnv) {
-      // we can be sure that there is no load balancer in between, so no need to watch for X-Forwarded-Host
-      return NextResponse.redirect(`${origin}${redirectTo}`)
-    } else if (forwardedHost) {
-      return NextResponse.redirect(`https://${forwardedHost}${redirectTo}`)
-    } else {
-      return NextResponse.redirect(`${origin}${redirectTo}`)
-    }
+    return NextResponse.redirect(appUrl(error ? `/auth/error?message=${error.message}` : next, fallback))
   }
 
   // return the user to an error page with instructions
-  return NextResponse.redirect(`${origin}/auth/error`)
+  return NextResponse.redirect(appUrl('/auth/error', fallback))
 }

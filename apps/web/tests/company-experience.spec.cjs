@@ -270,6 +270,46 @@ test('fields Creator opened for this company are saved', async ({ page }) => {
   }
 })
 
+test('an item Creator opened for this company is listed and can be saved', async ({ page }) => {
+  const [first, second] = elements
+
+  await clear()
+
+  try {
+    // Forge's own rule keeps both off the page; only the first is open to this company.
+    await setElement(first, { tenant_edit_mode: 'none' })
+    await setElement(second, { tenant_edit_mode: 'none' })
+    await creatorSets(first, { tenant_edit_mode_override: 'full' })
+    await openSettings(page)
+    await expect(row(page, first)).toBeVisible()
+    await expect(row(page, second)).toHaveCount(0)
+    await label(page, first).fill('PW opened item')
+    await saveButton(page).click()
+    await expect(page.getByText('1 change saved.')).toBeVisible({ timeout: 60000 })
+    expect(await overrideOf(first)).toMatchObject({ tenant_edit_mode_override: 'full', label: 'PW opened item' })
+
+    // Switched off in Forge, it is not listed, whatever Creator set for the company.
+    await setElement(first, { platform_enabled: false })
+    await openSettings(page)
+    await expect(row(page, elements[2])).toBeVisible()
+    await expect(row(page, first)).toHaveCount(0)
+  } finally {
+    await setElement(first, { platform_enabled: true })
+    await putBack(first)
+    await putBack(second)
+  }
+})
+
+test('an item Creator closed for this company is not listed', async ({ page }) => {
+  const [first, second] = elements
+
+  await clear()
+  await creatorSets(first, { tenant_edit_mode_override: 'none', label: 'PW closed item' })
+  await openSettings(page)
+  await expect(row(page, second)).toBeVisible()
+  await expect(row(page, first)).toHaveCount(0)
+})
+
 test('a company reset clears its own values and keeps what Creator set', async ({ page }) => {
   const [first] = elements
   const creators = { can_hide_override: false, user_edit_mode_override: 'none' }

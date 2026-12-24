@@ -24,7 +24,6 @@ const CompanySettingsPage = async () => {
     supabase
       .from('forge_experience_elements')
       .select('*')
-      .neq('tenant_edit_mode', 'none')
       .eq('platform_enabled', true)
       .order('category')
       .order('sort_order'),
@@ -37,7 +36,7 @@ const CompanySettingsPage = async () => {
 
   const overrideByElement = new Map<string, any>((overrides || []).map((item: any) => [item.element_id, item]))
 
-  const items = (elements || []).map((element: any) => {
+  const merged = (elements || []).map((element: any) => {
     const override = overrideByElement.get(element.id) || null
 
     return {
@@ -48,6 +47,9 @@ const CompanySettingsPage = async () => {
       override
     }
   })
+
+  // Creator can open or close an item for one company, so what is listed depends on the merged mode.
+  const items = merged.filter((item: any) => item.tenant_edit_mode !== 'none')
 
   const canManage = context.access.effective.some(
     item => item.permissionKey === 'tenant.settings.manage' && item.allowed

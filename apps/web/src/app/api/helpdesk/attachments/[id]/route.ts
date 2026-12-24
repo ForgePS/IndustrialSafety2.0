@@ -2,7 +2,6 @@ import { NextResponse } from 'next/server'
 import { createServiceRoleClient } from '@repo/supabase/server'
 
 import { isUuid } from '@/lib/forgeHelpdeskAccess'
-import { HELPDESK_BUCKET } from '@/lib/forgeHelpdeskAttachments'
 import { jsonError, resolveTicketActor } from '@/lib/forgeHelpdeskHttp'
 import { storage } from '@/lib/platform/storage'
 
@@ -14,7 +13,7 @@ export async function GET(request: Request, { params }: { params: Promise<{ id: 
 
   const { data: attachment } = await db
     .from('forge_support_attachments')
-    .select('id,ticket_id,visibility,storage_path,file_name,mime_type,scan_status,deleted_at')
+    .select('id,ticket_id,visibility,storage_bucket,storage_path,file_name,mime_type,scan_status,deleted_at')
     .eq('id', id)
     .maybeSingle()
 
@@ -27,7 +26,7 @@ export async function GET(request: Request, { params }: { params: Promise<{ id: 
 
   const inline = new URL(request.url).searchParams.get('inline') === '1' && /^(image\/(png|jpeg|webp|gif)|application\/pdf|video\/(mp4|webm))$/.test(attachment.mime_type)
 
-  const { url, error } = await storage().createSignedUrl(HELPDESK_BUCKET, attachment.storage_path, 60, inline ? {} : { downloadAs: attachment.file_name })
+  const { url, error } = await storage().createSignedUrl(attachment.storage_bucket, attachment.storage_path, 60, inline ? {} : { downloadAs: attachment.file_name })
 
   if (error || !url) return jsonError('Unable to open the attachment.', 500)
 
