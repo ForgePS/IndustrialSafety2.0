@@ -206,3 +206,48 @@ export const companySupportOverview = async (organizationId: string) => {
     }))
   }
 }
+
+export type TicketSupportAccess = {
+  grantId: string
+  status: 'pending' | 'active' | 'declined' | 'revoked' | 'expired'
+  requestedHours: number
+  requestedByName: string
+  expiresAt: string | null
+  sessionOpen: boolean
+}
+
+/** The latest support access grant asked for from this ticket, or null (help desk ticket pages). */
+export const ticketSupportAccess = async (organizationId: string, ticketId: string): Promise<TicketSupportAccess | null> => {
+  const { data: grant } = await db()
+    .from('forge_support_access_grants')
+    .select('id, status, requested_hours, requested_by, expires_at')
+    .eq('organization_id', organizationId)
+    .eq('ticket_id', ticketId)
+    .order('created_at', { ascending: false })
+    .limit(1)
+    .maybeSingle()
+
+  if (!grant) return null
+  const live = grant.status === 'active' && isLive({ ended_at: null, expires_at: grant.expires_at })
+
+  const [names, { count }] = await Promise.all([
+    namesFor([grant.requested_by]),
+    live
+      ? db()
+          .from('forge_support_access_sessions')
+          .select('id', { count: 'exact', head: true })
+          .eq('grant_id', grant.id)
+          .is('ended_at', null)
+          .gt('expires_at', new Date().toISOString())
+      : Promise.resolve({ count: 0 })
+  ])
+
+  return {
+    grantId: grant.id,
+    status: grant.status === 'active' && !live ? 'expired' : grant.status,
+    requestedHours: grant.requested_hours,
+    requestedByName: names.get(grant.requested_by) || 'Forge Support',
+    expiresAt: grant.expires_at,
+    sessionOpen: Boolean(count)
+  }
+}

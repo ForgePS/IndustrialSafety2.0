@@ -15,6 +15,8 @@ import { customerStatusLabels, incidentStatusLabels, label, priorityLabels } fro
 import { StatusBadge } from '@/components/helpdesk/HelpdeskBadges'
 import AttachmentUploader, { AttachmentPicker, uploadTicketAttachment } from '@/components/helpdesk/AttachmentUploader'
 import { customerStatusAction, replyToTicketAction, submitCsatAction } from '@/app/(back)/help-desk/actions'
+import TicketSupportAccessCard, { supportAccessEventText } from '@/components/forge-support/TicketSupportAccessCard'
+import type { TicketSupportAccess } from '@/lib/forgeSupportAccess'
 
 const eventText = (e: any) => {
   switch (e.event_type) {
@@ -30,12 +32,30 @@ const eventText = (e: any) => {
       return `Merged ${e.detail ? 'into ' + e.detail : ''}`
     case 'incident_linked':
       return `Linked to platform incident ${e.to_value || ''}`
+    case 'support_access':
+      return supportAccessEventText(e)
     default:
       return e.event_type.replaceAll('_', ' ')
   }
 }
 
-const CustomerTicketView = ({ basePath, detail, currentUserId, justCreated, uploadFailures }: { basePath: string; detail: any; currentUserId: string; justCreated: boolean; uploadFailures: number }) => {
+const CustomerTicketView = ({
+  basePath,
+  detail,
+  currentUserId,
+  justCreated,
+  uploadFailures,
+  supportAccess = null,
+  canDecideSupportAccess = false
+}: {
+  basePath: string
+  detail: any
+  currentUserId: string
+  justCreated: boolean
+  uploadFailures: number
+  supportAccess?: TicketSupportAccess | null
+  canDecideSupportAccess?: boolean
+}) => {
   const router = useRouter()
   const { ticket, messages, events, attachments, csat, incidents, mergedInto, permissions } = detail
   const [reply, setReply] = useState('')
@@ -113,6 +133,19 @@ const CustomerTicketView = ({ basePath, detail, currentUserId, justCreated, uplo
           {ticket.requester_user_id !== currentUserId ? ` by ${ticket.requester_name || 'a colleague'}` : ''}
         </p>
       </div>
+
+      <TicketSupportAccessCard
+        side='customer'
+        access={supportAccess}
+        canAct={canDecideSupportAccess}
+        ticket={{
+          id: ticket.id,
+          organizationId: ticket.organization_id,
+          number: ticket.ticket_number,
+          subject: ticket.subject,
+          closed: ['resolved', 'closed'].includes(ticket.status)
+        }}
+      />
 
       {justCreated ? (
         <Card className='border-primary/40'>
