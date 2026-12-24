@@ -97,7 +97,7 @@ const DotDashboardPage = async () => {
             <Link
               key={card.kind}
               href={card.href}
-              className='hover:bg-secondary/50 flex items-center justify-between gap-2 rounded-lg border p-3'
+              className='hover:bg-secondary/10 flex items-center justify-between gap-2 rounded-lg border p-3'
               data-attention-card={card.kind}
             >
               <span>
@@ -120,12 +120,12 @@ const DotDashboardPage = async () => {
           </CardDescription>
         </CardHeader>
         <CardContent className='grid gap-3 sm:grid-cols-3 xl:grid-cols-6'>
-          <Link href='/dot/records?status=open' className='hover:bg-secondary/50 rounded-lg border p-3' data-dot-record-tile='open'>
+          <Link href='/dot/records?status=open' className='hover:bg-secondary/10 rounded-lg border p-3' data-dot-record-tile='open'>
             <span className='text-textSecondary block text-xs'>Open</span>
             <span className='text-2xl font-bold'>{recordSummary.open}</span>
           </Link>
           {Object.entries(DOT_RECORD_CATEGORY_LABELS).map(([key, label]) => (
-            <Link key={key} href={'/dot/records?category=' + key} className='hover:bg-secondary/50 rounded-lg border p-3' data-dot-record-tile={key}>
+            <Link key={key} href={'/dot/records?category=' + key} className='hover:bg-secondary/10 rounded-lg border p-3' data-dot-record-tile={key}>
               <span className='text-textSecondary block text-xs'>{label}</span>
               <span className='text-2xl font-bold'>{recordSummary.byCategory[key] || 0}</span>
             </Link>
@@ -141,7 +141,7 @@ const DotDashboardPage = async () => {
         <CardContent className='flex flex-col divide-y'>
           {attention.length ? (
             attention.slice(0, 200).map(item => (
-              <Link key={item.key} href={item.href} className='hover:bg-secondary/50 flex flex-wrap items-center justify-between gap-2 py-2' data-attention={item.issue.kind}>
+              <Link key={item.key} href={item.href} className='hover:bg-secondary/10 flex flex-wrap items-center justify-between gap-2 py-2' data-attention={item.issue.kind}>
                 <span>
                   <span className='font-semibold'>{item.name}</span>
                   <span className='text-textSecondary ml-2 text-xs'>{item.source}</span>

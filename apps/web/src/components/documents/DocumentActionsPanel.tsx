@@ -95,7 +95,7 @@ const DocumentActionsPanel = ({
 
       {open ? (
         <form
-          className='bg-secondary/50 flex flex-col gap-2 rounded-md p-3'
+          className='bg-secondary/10 flex flex-col gap-2 rounded-md p-3'
           onSubmit={event => {
             event.preventDefault()
             run(() => (open === 'review' ? confirmDocumentReview(documentId, text) : markDocumentObsolete(documentId, text)))

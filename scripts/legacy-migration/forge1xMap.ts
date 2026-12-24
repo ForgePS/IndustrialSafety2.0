@@ -355,6 +355,21 @@ export type PersonnelRefs = {
   departmentId: string | null
   positionId: string | null
   authUserId: string | null
+  /** The company's shared addresses (sharedCompanyEmails): never a person's own email. */
+  sharedEmails?: Set<string>
+}
+
+/** 1.0's company emails that two or more people have, such as info@<company>: the company's address, not theirs. */
+export const sharedCompanyEmails = (people: Row[]) => {
+  const seen = new Map<string, number>()
+
+  for (const person of people) {
+    const email = text(person.company_email).toLowerCase()
+
+    if (email) seen.set(email, (seen.get(email) || 0) + 1)
+  }
+
+  return new Set([...seen].filter(([, count]) => count > 1).map(([email]) => email))
 }
 
 /** One 1.0 employee as 2.0 personnel, with the sensitive details and emergency contacts kept apart as in 2.0. */
@@ -392,7 +407,7 @@ export const mapPersonnel = (person: Row, refs: PersonnelRefs) => {
       employee_number: text(person.employee_number) || null,
       employment_status: employmentStatus(person.status),
       job_title: cleanName(person.job_title) || null,
-      email: text(person.email) || text(person.company_email) || null,
+      email: [text(person.email), text(person.company_email)].find(email => email && !refs.sharedEmails?.has(email.toLowerCase())) || null,
       phone: text(person.phone) || text(person.company_phone) || null,
       hire_date: asDate(person.hire_date),
       location_id: refs.locationId,

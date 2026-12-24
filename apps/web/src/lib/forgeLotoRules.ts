@@ -360,3 +360,19 @@ export const lotoReviewUnscheduled = (procedure: { status: string; next_review_d
 /** Whether the procedure's periodic review is past due on the given day (YYYY-MM-DD). */
 export const lotoReviewOverdue = (procedure: { status: string; next_review_date: string | null }, todayIso: string) =>
   procedure.status === 'approved' && Boolean(procedure.next_review_date) && String(procedure.next_review_date) < todayIso
+
+/**
+ * The warning on a LOTO procedure that a sticker opens although it isn't approved (a 1.0 sticker on that procedure), or
+ * null for an approved one. People lock out equipment from this page, so any other status warns.
+ */
+export const lotoNotApprovedNotice = (status: string | null | undefined): { label: string; title: string; text: string } | null => {
+  if (status === 'approved') return null
+
+  const stop = 'Do not lock out or service this equipment from it alone. Contact your supervisor first.'
+
+  if (status === 'draft') return { label: 'Draft', title: 'Draft – not approved', text: `This procedure is still a draft and has not been approved. ${stop}` }
+  if (status === 'review') return { label: 'In review', title: 'In review – not approved', text: `This procedure is still being reviewed and has not been approved. ${stop}` }
+  if (status === 'retired') return { label: 'Retired', title: 'Retired – no longer approved', text: `This procedure has been retired and is no longer approved for use. ${stop}` }
+
+  return { label: 'Not approved', title: 'Not approved', text: `This procedure has not been approved. ${stop}` }
+}

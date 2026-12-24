@@ -3184,11 +3184,13 @@ const main = () => {
     one(`select concat_ws('|', qr_number, name, target_type, target_id = ${q(mill)}, status, access_mode, legacy_token_hash = ${q(sha256(TOKEN_NOTHING))}, action_config->>'reportIssue') from forge_qr_codes where id = ${q(nothingQr)}`),
     'QR-00N1N2|Screw Conveyor LOTO QR|unassigned|t|active|public_report|t|true'
   )
-  // A LOTO sticker with no target whose settings name its procedure: on the procedure's asset, as other LOTO stickers.
-  assert.equal(
-    one(`select concat_ws('|', target_type, target_id = (select asset_id from forge_loto_procedures where id = ${q(pressLoto)}), access_mode) from forge_qr_codes where id = ${q(linkOf('qr_links', QR_NAMED))}`),
-    'asset|t|public_report'
-  )
+  // A LOTO sticker with no target whose settings name its procedure. The procedure is a draft, which the equipment's
+  // menu doesn't offer: the sticker opens the procedure itself, as in 1.0.
+  const namedQr = linkOf('qr_links', QR_NAMED)
+  const namedPlace = () => one(`select concat_ws('|', target_type, target_id = ${q(pressLoto)}, access_mode) from forge_qr_codes where id = ${q(namedQr)}`)
+
+  assert.equal(namedPlace(), 'loto_procedure|t|public_report')
+  assert.ok(report.problems.some(item => item.source_id === QR_NAMED && /its LOTO procedure is draft in 2\.0\. As in 1\.0, the sticker opens it, with a warning/.test(item.message)))
   // A sticker with no target or site whose settings name a form, opened directly: on the copied form.
   assert.equal(
     one(`select concat_ws('|', target_type, target_id = ${q(linkOf('industrial_form_definitions', F_FIREBASE))}, status, access_mode, scan_count, action_config->>'formOnly') from forge_qr_codes where id = ${q(linkOf('qr_links', QR_FORM))}`),
@@ -3260,8 +3262,13 @@ const main = () => {
   // A document read after the copy is added; the policy goes on the pump once the pump is in 2.0.
   source(`insert into platform_document_acknowledgments (id, tenant_id, document_id, version_id, user_id, accepted_at) values (${q(DC.ACK_LATE)}, ${q(T)}, ${q(DC.SITE)}, ${q(DC.S1)}, ${q(U_ADMIN)}, '2025-09-01 15:00+00')`)
 
+  // The press's sticker as an earlier copy left it: on the press, asking for an employee number.
+  target(`update forge_qr_codes set target_type = 'asset', target_id = (select asset_id from forge_loto_procedures where id = ${q(pressLoto)}), access_mode = 'employee_number' where id = ${q(namedQr)}`)
+
   // apply again: only what's new
   const again = cli(['apply', '--operator', 'Test Operator'])
+
+  assert.equal(namedPlace(), 'loto_procedure|t|public_report', 'a draft LOTO sticker copied before is put right')
 
   assert.equal(linkOf('industrial_fleet_drivers', DRV.SAM), blankEntry, "1.0's entry becomes the blank one 2.0 made")
   assert.equal(
@@ -3349,7 +3356,9 @@ const main = () => {
     /"Pump 3 lockout": 2\.0 already has procedure number LOTO-7; this one is LOTO-000008/,
     /"Pump 3 lockout": photos not copied: 1 image\/gif, where 2\.0 keeps JPG, PNG and WebP/,
     /"Pump 3 lockout": 1 attachment\(s\) in 1\.0 \(pump-manual\.pdf\) aren't copied/,
-    /1 QR code\(s\) on LOTO procedures are copied onto the procedure's equipment/
+    /1 QR code\(s\) on LOTO procedures are copied onto the procedure's equipment/,
+    /1 QR code\(s\) copied before, on LOTO procedures that aren't approved, now open their procedure with a warning/,
+    /1 QR code\(s\) copied before, on LOTO procedures, now let anyone who scans them report a problem/
   ]) {
     assert.match(againNotes, expected)
   }
@@ -3519,9 +3528,13 @@ const main = () => {
   assert.doesNotMatch(cli(['verify', '--operator', 'Test Operator']), /before switching scan/)
   assert.match(cli(['switch', '--module', 'scan', '--operator', 'Test Operator']), /moved to 2\.0/)
 
+  // Once scan is in 2.0, a sticker's settings are 2.0's: a later copy leaves them alone.
+  target(`update forge_qr_codes set access_mode = 'signed_in' where id = ${q(linkOf('qr_links', QR_LOTO))}`)
+
   // The user decides where unplaced drafts go: once the mapping says so, the next apply copies them there.
   fs.writeFileSync(mapPath, JSON.stringify({ ...JSON.parse(fs.readFileSync(mapPath, 'utf8')), oshaUnplaced: { pending: `site:${SITE_MILL}`, recordable: 'skip' } }, null, 2))
   assert.match(cli(['apply', '--operator', 'Test Operator']), /Copied/)
+  assert.equal(one(`select access_mode from forge_qr_codes where id = ${q(linkOf('qr_links', QR_LOTO))}`), 'signed_in')
   assert.equal(placed(C_UNPLACED, `location_id = ${q(mill)}, recordability`), 't|pending', "oshaUnplaced.pending put it on the Main Mill's log")
   assert.equal(linkOf('industrial_osha_cases', C_UNPLACED_RECORDABLE), '', 'recordable ones still skipped')
   assert.match(cli(['verify', '--operator', 'Test Operator']), /NEEDS A DECISION before switching osha/)

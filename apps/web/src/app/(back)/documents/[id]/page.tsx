@@ -339,7 +339,7 @@ const DocumentPage = async ({ params }: { params: Promise<{ id: string }> }) => 
                     </span>
                     <span className='font-semibold'>{summary.percent}%</span>
                   </div>
-                  <div className='bg-secondary mt-1 h-2 overflow-hidden rounded'>
+                  <div className='bg-secondary/20 mt-1 h-2 overflow-hidden rounded'>
                     <div className='bg-primary h-full' style={{ width: `${summary.percent}%` }} />
                   </div>
                 </div>

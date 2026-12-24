@@ -63,7 +63,7 @@ const FolderPanel = ({
     })
 
   const linkClass = (selected: boolean) =>
-    'flex min-w-0 flex-1 items-center gap-2 rounded px-2 py-1.5 text-sm ' + (selected ? 'bg-primary/10 text-primary font-semibold' : 'hover:bg-secondary')
+    'flex min-w-0 flex-1 items-center gap-2 rounded px-2 py-1.5 text-sm ' + (selected ? 'bg-primary/10 text-primary font-semibold' : 'hover:bg-secondary/10')
 
   return (
     <Card data-testid='document-folders'>

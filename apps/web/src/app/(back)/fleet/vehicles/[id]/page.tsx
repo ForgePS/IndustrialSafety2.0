@@ -156,7 +156,7 @@ const VehiclePage = async ({ params }: { params: Promise<{ id: string }> }) => {
         </div>
       ) : null}
       {removed ? (
-        <div className='bg-secondary rounded-md border p-4 text-sm' role='status'>
+        <div className='bg-secondary/10 rounded-md border p-4 text-sm' role='status'>
           <strong>{VEHICLE_STATUS_LABELS[vehicle.status as VehicleStatus]}</strong>
           {vehicle.disposition_date ? ` on ${vehicle.disposition_date}` : ''}. {vehicle.disposition_notes || ''}
         </div>
