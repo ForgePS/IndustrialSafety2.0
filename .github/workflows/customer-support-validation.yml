@@ -481,6 +481,7 @@ jobs:
         run: >-
           node scripts/portability/aurora-stack.cjs test
           apps/web/tests/cognito-signin.spec.cjs
+          apps/web/tests/access-add-user.spec.cjs
           apps/web/tests/support-smoke.spec.cjs
           apps/web/tests/fis-hd-helpdesk.spec.cjs
           apps/web/tests/corrective-actions-smoke.spec.cjs
