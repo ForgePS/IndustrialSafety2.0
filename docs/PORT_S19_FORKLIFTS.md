@@ -194,4 +194,4 @@ All four can be scoped to locations: trucks by the asset's location, and operato
 - Fuel and battery-charging logs, and charging-area checks.
 - Load and attachment capacity calculations.
 - Pedestrian / traffic plans for the area.
-- 1.0 data migration: 1.0's records are generic, so at most titles and statuses.
+- 1.0's records are copied to read, not into the registers: `PORT_S44_RECORDS_FROM_1X.md`.

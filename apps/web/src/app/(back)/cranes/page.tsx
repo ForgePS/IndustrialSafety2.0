@@ -4,6 +4,7 @@ import { TbCrane } from 'react-icons/tb'
 import { Card, CardContent, CardHeader, CardTitle } from '@repo/ui/components/ui/card'
 
 import CraneTabs from '@/components/cranes/CraneTabs'
+import LegacyRecordsLink from '@/components/legacy/LegacyRecordsLink'
 import { DueBadge } from '@/components/cranes/CraneStatusBadge'
 import { formatWhen } from '@/components/permits/format'
 import { companyTimeZone, craneRights, latestShiftInspections, latestStatusChanges, listCraneDefects, listCranes, listRigging, loadCraneSettings, locationNames } from '@/lib/forgeCraneAccess'
@@ -108,6 +109,7 @@ const CraneOverviewPage = async () => {
         <p className='text-textSecondary mt-2'>Cranes and hoists, shift and periodic inspections, defects, rigging gear, qualified crews and lift plans (OSHA 1910.179, 1910.184, 1926 Subpart CC).</p>
       </div>
       <CraneTabs active='overview' canManage={Boolean(rights.manage)} />
+      <LegacyRecordsLink module='cranes' organizationId={organizationId} grant={rights.view} />
 
       <div className='grid gap-4 sm:grid-cols-2 lg:grid-cols-3' data-overview-counts>
         {counts.map(item => (

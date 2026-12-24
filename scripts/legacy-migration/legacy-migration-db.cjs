@@ -1678,6 +1678,46 @@ const checkTasksLater = () => {
   assert.match(cli(['switch', '--module', 'tasks', '--operator', 'Test Operator']), /moved to 2\.0/)
 }
 
+// Forklift, crane and machine safety records (port slice 44): a forklift one about Pat at the mill with private fields and
+// a photo, one with nothing but a title, a deleted one, a Firebase lift plan, and a machine added later.
+const REC = Object.fromEntries(['LIFT', 'PLAIN', 'DELETED', 'PLAN', 'MACHINE'].map(key => [key, id()]))
+const RECORD_TABLES = ['industrial_forklift_records', 'industrial_cranes_rigging_records', 'industrial_machine_safety_records']
+
+const seedRecords = () =>
+  source(`
+    insert into industrial_forklift_records (id, tenant_id, site_id, personnel_id, title, status, record_date, source_payload, created_at, updated_at, archived_at) values
+      (${q(REC.LIFT)}, ${q(T)}, ${q(SITE_MILL)}, (select id from industrial_personnel where tenant_id = ${q(T)} and archived_at is null order by created_at, id limit 1), 'Operator evaluation', 'DRAFT', '2026-05-04', ${json({ title: 'Operator evaluation', category: 'operators', locationText: 'Dock 3', truckClass: 'IV', medicalNotes: 'private-medical', photo: 'data:image/png;base64,' + 'A'.repeat(80), details: { score: 92 } })}, '2026-05-04 10:00+00', '2026-05-05 10:00+00', null),
+      (${q(REC.PLAIN)}, ${q(T)}, null, null, 'Truck 9', 'ACTIVE', null, '{}'::jsonb, '2026-05-06 10:00+00', '2026-05-06 10:00+00', null),
+      (${q(REC.DELETED)}, ${q(T)}, null, null, 'Mistake', 'ARCHIVED', null, '{}'::jsonb, '2026-05-06 10:00+00', '2026-05-07 10:00+00', '2026-05-07 10:00+00');
+    insert into industrial_cranes_rigging_records (id, tenant_id, title, status, source_system, source_payload, created_at, updated_at) values
+      (${q(REC.PLAN)}, ${q(T)}, 'Lift the boiler', 'APPROVED', 'FIREBASE', ${json({ category: 'liftPlans', loadWeight: "4,000 lb (Smith's scale)" })}, '2026-05-08 10:00+00', '2026-05-08 10:00+00');
+  `)
+
+const checkRecords = report => {
+  const lift = linkOf('industrial_forklift_records', REC.LIFT)
+  const said = report.problems.filter(item => ['forklifts', 'cranes', 'machines'].includes(item.module)).map(item => item.message).join('\n')
+
+  assert.deepEqual([report.counts.forklifts, report.counts.cranes, report.counts.machines], [{ source: 3, copied: 0, toCopy: 2, skipped: 1 }, { source: 1, copied: 0, toCopy: 1, skipped: 0 }, { source: 0, copied: 0, toCopy: 0, skipped: 0 }])
+  assert.equal(
+    one(`select concat_ws('|', r.module, r.title, r.category, r.status, r.record_date, l.name, r.location_text, r.personnel_id is not null, r.details, r.created_at at time zone 'UTC') from forge_legacy_records r join locations l on l.id = r.location_id where r.id = ${q(lift)}`),
+    'forklifts|Operator evaluation|Operators|Draft|2026-05-04|Main Mill|Dock 3|t|[{"label": "Details: Score", "value": "92"}, {"label": "Truck class", "value": "IV"}]|2026-05-04 10:00:00'
+  )
+  assert.equal(one(`select concat_ws('|', module, category, status, details->0->>'value', location_id is null) from forge_legacy_records where id = ${q(linkOf('industrial_cranes_rigging_records', REC.PLAN))}`), "cranes|Lift plans|Approved|4,000 lb (Smith's scale)|t")
+  assert.equal(one(`select count(*) from forge_legacy_links where organization_id = ${q(ORG)} and source_table = any(array[${RECORD_TABLES.map(q).join(', ')}]) and (snapshot ? 'source_payload' or snapshot::text like '%private-medical%')`), '0')
+  assert.equal(one(`select count(*) from forge_forklifts where organization_id = ${q(ORG)}`), '0', 'none becomes a truck')
+  for (const expected of [/"Mistake": not copied: deleted in 1\.0/, /"Operator evaluation": 1 file\(s\)/, /"Operator evaluation": 1 private field\(s\)/]) assert.match(said, expected)
+  assert.doesNotMatch(said, /private-medical/)
+}
+
+/** After a first copy: a record added since is copied, and each module can be switched. */
+const checkRecordsLater = () => {
+  source(`insert into industrial_machine_safety_records (id, tenant_id, title, status) values (${q(REC.MACHINE)}, ${q(T)}, 'Press 4', 'ACTIVE');`)
+  cli(['apply', '--operator', 'Test Operator'])
+  assert.equal(one(`select module || '|' || title from forge_legacy_records where id = ${q(linkOf('industrial_machine_safety_records', REC.MACHINE))}`), 'machines|Press 4')
+  assert.match(cli(['verify', '--operator', 'Test Operator', '--accept-changed', 'yes']), /Verified/)
+  for (const module of ['forklifts', 'cranes', 'machines']) assert.match(cli(['switch', '--module', module, '--operator', 'Test Operator']), /moved to 2\.0/)
+}
+
 const wcTemplate = key =>
   `insert into public.forge_wc_form_templates (organization_id, form_key, title, storage_path, file_name, size_bytes, sha256, page_count) values (${q(ORG)}, '${key}', 'Company form', '${ORG}/templates/${key}.pdf', '${key}.pdf', 1000, repeat('a', 64), 1);`
 
@@ -1765,6 +1805,7 @@ const cleanup = () => {
       ${['acknowledgments', 'deliveries', 'recipients', 'channels', 'versions', 'group_members', 'groups', 'templates', 'cap_feeds', 'settings'].map(name => `delete from industrial_emergency_alert_${name} where tenant_id = ${q(T)};`).join('\n')}
       delete from industrial_emergency_alerts where tenant_id = ${q(T)};
       ${['attachments', 'messages', 'thread_members', 'threads'].map(name => `delete from industrial_messaging_${name} where tenant_id = ${q(T)};`).join('\n')}
+      ${RECORD_TABLES.map(table => `delete from ${table} where tenant_id = ${q(T)};`).join('\n')}
       ${['industrial_equipment_document_links', 'platform_document_acknowledgments', 'platform_document_ack_requirements', 'platform_document_distributions', 'platform_document_versions', 'platform_documents', 'platform_document_folders', 'platform_company_documents', 'industrial_training_access_links', 'industrial_training_acknowledgements', 'industrial_training_progress', 'industrial_training_source_groups', 'industrial_training_group_members', 'industrial_training_groups', 'industrial_training_materials', 'industrial_training_source_folders', 'industrial_training_questions', 'industrial_training_course_sections', 'industrial_training_course_versions', 'industrial_dot_compliance_records', 'industrial_fleet_driver_settings', 'industrial_fleet_drivers', 'industrial_fleet_documents', 'industrial_fleet_maintenance', 'industrial_fleet_mileage_history', 'industrial_fleet_engine_hours_history', 'industrial_fleet_assignment_history', 'industrial_fleet_vehicles', 'industrial_jsas', 'industrial_observations', 'industrial_inspections', 'platform_ehs_audit_templates', 'industrial_print_job_events', 'industrial_print_jobs', 'industrial_print_batches', 'industrial_print_supplies', 'industrial_print_routing_rules', 'industrial_printer_group_members', 'industrial_printer_groups', 'industrial_printer_profiles', 'industrial_printers', 'industrial_printer_bridges', 'industrial_label_template_fields', 'industrial_label_template_versions', 'industrial_label_templates', 'industrial_printer_media_profiles', 'industrial_workers_comp_forms', 'industrial_workers_comp_weekly_updates', 'industrial_workers_comp_medical_encounters', 'industrial_workers_comp_restrictions', 'industrial_workers_comp_work_status_periods', 'industrial_workers_comp_cases', 'industrial_workers_comp_carriers', 'industrial_reminders', 'industrial_calendar_events', 'industrial_calendar_categories', 'industrial_tasks', 'industrial_sanitation_concern_reports', 'industrial_sanitation_compressed_air_requests', 'industrial_sanitation_environmental_samples', 'industrial_sanitation_pest_findings', 'industrial_sanitation_pest_devices', 'industrial_sanitation_spills', 'industrial_sanitation_verifications', 'industrial_sanitation_cleaning_tasks', 'industrial_sanitation_master_schedule', 'industrial_sanitation_chemicals', 'industrial_sanitation_dust_measurements', 'industrial_sanitation_findings', 'industrial_sanitation_inspections', 'industrial_sanitation_templates', 'industrial_sanitation_locations', 'industrial_sanitation_zones', 'industrial_sanitation_facility_profiles', 'industrial_qr_link_audit_events', 'industrial_qr_link_scan_events', 'qr_link_versions', 'qr_links', 'industrial_scan_qr_codes', 'industrial_loto_records', 'industrial_loto_procedure_revisions', 'industrial_loto_steps', 'industrial_loto_isolation_points', 'industrial_loto_energy_sources', 'industrial_loto_procedures', 'industrial_equipment', 'industrial_personnel_disciplinary_actions', 'industrial_training_completions', 'industrial_training_attempts', 'industrial_training_quizzes', 'industrial_training_assignment_assignees', 'industrial_training_assignments', 'industrial_training_sources', 'industrial_training_records', 'industrial_supply_audit_log', 'industrial_supply_recall_events', 'industrial_supply_settings', 'industrial_supply_inspections', 'industrial_supply_kit_items', 'industrial_supply_kits', 'industrial_supply_request_events', 'industrial_supply_request_items', 'industrial_supply_requests', 'industrial_supply_count_items', 'industrial_supply_counts', 'industrial_supply_receipts', 'industrial_supply_purchase_order_items', 'industrial_supply_purchase_orders', 'industrial_supply_transfers', 'industrial_supply_transactions', 'industrial_supply_employee_assignments', 'industrial_supply_serials', 'industrial_supply_lots', 'industrial_supply_location_inventory', 'industrial_supply_item_variants', 'industrial_supply_items', 'industrial_supply_vendors', 'industrial_supply_locations', 'industrial_supply_categories', 'industrial_form_submissions', 'industrial_form_definitions', 'industrial_corrective_actions', 'forge_documents', 'industrial_osha_cases', 'industrial_incidents', 'industrial_personnel', 'industrial_positions', 'industrial_employment_types', 'industrial_departments', 'industrial_sites', 'membership_role_assignments', 'roles', 'user_tenant_memberships', 'authentication_identities', 'users', 'persons', 'tenant_settings']
         .map(table => `delete from ${table} where tenant_id in (${q(T)}, ${q(OTHER_T)});`)
         .join('\n')}
@@ -1807,6 +1848,7 @@ const main = () => {
   seedAlerts()
   seedMessaging()
   seedTasks()
+  seedRecords()
   seedTarget()
   seedPrintingTarget()
 
@@ -2002,6 +2044,7 @@ const main = () => {
   checkAlerts(report)
   checkMessaging(report)
   checkTasks(report)
+  checkRecords(report)
   assert.deepEqual(report.counts.users, { source: 3, copied: 0, toCopy: 1, skipped: 2 })
   assert.deepEqual(report.counts.incidents, { source: 4, copied: 0, toCopy: 4, skipped: 1 })
   assert.deepEqual(report.counts.files, { source: 7, copied: 0, toCopy: 3, skipped: 4 })
@@ -3478,6 +3521,7 @@ const main = () => {
 
   checkMessagingLater()
   checkTasksLater()
+  checkRecordsLater()
 
   // A deleted 2.0 record fails verify.
   target(`update forge_osha_cases set incident_id = null where incident_id = ${q(linkOf('industrial_incidents', I_NODATE))}; delete from forge_incident_people where incident_id = ${q(linkOf('industrial_incidents', I_NODATE))}; delete from forge_incidents where id = ${q(linkOf('industrial_incidents', I_NODATE))};`)
