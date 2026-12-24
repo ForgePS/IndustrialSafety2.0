@@ -1277,6 +1277,7 @@ const buildPlan = ({ source, target, mapping, runId, operator, today }) => {
   const numberKeys = new Set(target.numberKeys)
   const supervisorLinks = []
   const names = new Map()
+  const sharedEmails = map.sharedCompanyEmails(source.personnel)
 
   for (const person of source.personnel) {
     counts.personnel.source += 1
@@ -1314,7 +1315,8 @@ const buildPlan = ({ source, target, mapping, runId, operator, today }) => {
       divisionId: divisionOf(person.division_name),
       departmentId,
       positionId,
-      authUserId: null
+      authUserId: null,
+      sharedEmails
     })
     const id = crypto.randomUUID()
     const key = map.employeeNumberKey(mapped.personnel.employee_number)

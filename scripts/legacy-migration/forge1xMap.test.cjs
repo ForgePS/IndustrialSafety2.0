@@ -2523,3 +2523,17 @@ test("a safety program record's files, secrets and private fields are counted, n
   assert.deepEqual(map.safetyRecordSnapshot({ id: 'a', source_payload: { medicalNotes: 'x' } }), { id: 'a' })
   assert.equal(map.recordDetails({ long: 'x'.repeat(5000) }).left.cut, 1)
 })
+
+test('personnel: the company\'s shared address is nobody\'s email', () => {
+  const people = [
+    { display_name: 'A One', company_email: 'Info@mill.test' },
+    { display_name: 'B Two', company_email: ' info@mill.test ', email: 'b@home.test' },
+    { display_name: 'C Three', company_email: 'c@mill.test' },
+    { display_name: 'D Four', email: 'INFO@mill.test', company_email: 'd@mill.test' }
+  ]
+  const sharedEmails = map.sharedCompanyEmails(people)
+  const refs = { locationId: null, divisionId: null, departmentId: null, positionId: null, authUserId: null, sharedEmails }
+
+  assert.deepEqual([...sharedEmails], ['info@mill.test'])
+  assert.deepEqual(people.map(person => map.mapPersonnel(person, refs).personnel.email), [null, 'b@home.test', 'c@mill.test', 'd@mill.test'])
+})
