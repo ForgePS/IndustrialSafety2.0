@@ -10,6 +10,7 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@
 import LotoTabs from '../LotoTabs'
 import { appPath } from '@/lib/appPath'
 import { getLockoutSearchOptions, getScopedLockouts } from '@/lib/forgeLoto'
+import { organizationTimeZone } from '@/lib/forgeLotoAcknowledgments'
 import { lockoutSearchQuery, parseLockoutSearch } from '@/lib/forgeLotoList'
 import { LOCKOUT_STATUS_LABELS, type LockoutStatus } from '@/lib/forgeLotoRules'
 import { requireTenantPermission } from '@/lib/forgeTenantAuth'
@@ -26,9 +27,10 @@ const LockoutsPage = async ({ searchParams }: { searchParams: Promise<Record<str
   const searching = Boolean(search.q || search.holder || search.asset || search.procedure)
   const organizationId = context.activeOrganization.id
 
-  const [lockouts, options] = await Promise.all([
+  const [lockouts, options, timeZone] = await Promise.all([
     getScopedLockouts({ organizationId, userId: context.user.id, permission: context.permission, view, search }),
-    getLockoutSearchOptions({ organizationId, userId: context.user.id, permission: context.permission })
+    getLockoutSearchOptions({ organizationId, userId: context.user.id, permission: context.permission }),
+    organizationTimeZone(organizationId)
   ])
 
   const canSettings = context.access.effective.some(item => item.permissionKey === 'loto.settings' && item.allowed)
@@ -126,7 +128,7 @@ const LockoutsPage = async ({ searchParams }: { searchParams: Promise<Record<str
                     </TableCell>
                     <TableCell className='max-w-xs whitespace-normal'>{lockout.work_description || '—'}</TableCell>
                     <TableCell>
-                      {new Date(view === 'open' ? lockout.started_at : lockout.completed_at || lockout.canceled_at || lockout.updated_at).toLocaleString()}
+                      {new Date(view === 'open' ? lockout.started_at : lockout.completed_at || lockout.canceled_at || lockout.updated_at).toLocaleString('en-US', { timeZone })}
                     </TableCell>
                   </TableRow>
                 )

@@ -332,6 +332,10 @@ export const lockoutBlockers = (lockout: LockoutState, locks: LockRow[]) => {
   }
 }
 
+/** The calendar day (YYYY-MM-DD) it is in a time zone: LOTO records carry the company's day, not UTC's. */
+export const dayIn = (timeZone: string, now = new Date()) =>
+  new Intl.DateTimeFormat('en-CA', { timeZone, year: 'numeric', month: '2-digit', day: '2-digit' }).format(now)
+
 /** The same day a year on (YYYY-MM-DD), 28 February for a leap day: when an annual review next falls due. */
 export const oneYearAfter = (dateIso: string) => {
   const [year, month, day] = dateIso.split('-').map(Number)
