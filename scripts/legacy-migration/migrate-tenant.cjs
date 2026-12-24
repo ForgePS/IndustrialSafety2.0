@@ -8497,7 +8497,10 @@ const buildPlan = ({ source, target, mapping, runId, operator, today }) => {
   // ---- 1.0's titled records (port slices 44 and 45), kept to read ---------------------------------------------------
   // They lack what 2.0's trucks, permits, chemicals and the rest need, so none becomes one. Only a location or person 1.0 linked is
   // linked in 2.0; one that was only typed stays as it was typed.
+  // 1.0's starter library isn't the company's history: 2.0 would show it as compliance records for work nobody did.
   for (const [module, table] of Object.entries(RECORD_SOURCE)) {
+    let starters = 0
+
     for (const row of source[`${module}Records`]) {
       const count = counts[module]
 
@@ -8516,6 +8519,11 @@ const buildPlan = ({ source, target, mapping, runId, operator, today }) => {
 
       if (mapped.deleted) {
         note('not copied: deleted in 1.0.')
+        count.skipped += 1
+        continue
+      }
+      if (map.isStarterRecord(row)) {
+        starters += 1
         count.skipped += 1
         continue
       }
@@ -8542,6 +8550,7 @@ const buildPlan = ({ source, target, mapping, runId, operator, today }) => {
       filesOf(id)
       count.toCopy += 1
     }
+    if (starters) problem(module, table, null, `${starters} starter record(s) not copied: 1.0's job safety analysis library ("JSA Library Seed"), with no place or person on them, not the company's own records.`)
   }
 
   // ---- tasks (port slice 43): with their subtasks, checklist and history ---------------------------------------------

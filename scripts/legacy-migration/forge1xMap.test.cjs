@@ -2511,6 +2511,20 @@ test('a safety program record: fields 1.0 shows, words for its codes, and every 
   assert.equal(map.mapSafetyRecord({ status: 'DRAFT', source_payload: { unitNumber: 'FL-7' } }, 'UTC').fields.title, 'FL-7')
 })
 
+test("1.0's starter library is told by both its marks, and only while nobody has used the record", () => {
+  const seed = { reportedBy: 'JSA Library Seed', notes: 'Seed v1', category: 'jsas', siteId: '', workerName: null }
+  const starter = (payload, row = {}) => map.isStarterRecord({ title: 'Lathe chuck guard use', status: 'COMPLIANT', source_payload: payload, ...row })
+
+  assert.equal(starter(seed), true)
+  assert.equal(starter(JSON.stringify(seed)), true, 'a payload stored as text')
+  assert.equal(starter({ ...seed, reportedBy: 'Dana Ray' }), false)
+  assert.equal(starter({ ...seed, notes: 'Checked by the crew' }), false)
+  assert.equal(starter({}), false)
+  assert.equal(starter(seed, { site_id: 's1' }), false, 'given a site')
+  assert.equal(starter(seed, { personnel_id: 'p1' }), false, 'given a person')
+  assert.equal(starter({ ...seed, locationText: 'Bay 2' }), false, 'given a typed location')
+})
+
 test("an emergency response record's type is its category, and its date the company's day it was activated", () => {
   const read = payload => map.mapSafetyRecord({ title: 'Leak', status: 'CLOSED', response_type: 'SPILL_RESPONSE', activated_at: '2026-05-05T03:30:00Z', source_payload: payload }, 'America/Chicago')
 
