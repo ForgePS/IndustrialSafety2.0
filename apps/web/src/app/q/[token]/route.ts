@@ -2,6 +2,7 @@ import type { NextRequest } from 'next/server'
 import { NextResponse } from 'next/server'
 import { createServiceRoleClient } from '@repo/supabase/server'
 
+import { appUrl } from '@/lib/appPath'
 import { optionalUserId } from '@/lib/platform/identity'
 
 export const dynamic = 'force-dynamic'
@@ -25,7 +26,7 @@ export async function GET(
   const { token } = await params
 
   if (!/^[a-f0-9]{48}$/i.test(token)) {
-    return NextResponse.redirect(new URL('/q/unavailable', request.url))
+    return NextResponse.redirect(appUrl('/q/unavailable', request.url))
   }
 
   const authUserId = await optionalUserId()
@@ -42,11 +43,10 @@ export async function GET(
   const resolved = Array.isArray(data) ? data[0] : null
 
   if (error || !resolved) {
-    return NextResponse.redirect(new URL('/q/unavailable', request.url))
+    return NextResponse.redirect(appUrl('/q/unavailable', request.url))
   }
 
   const destinationPath = destinationFor(token, resolved.target_type, resolved.target_id, resolved.default_action)
-  const appOrigin = process.env.NEXT_PUBLIC_APP_URL || request.nextUrl.origin
 
-  return NextResponse.redirect(new URL(destinationPath, appOrigin))
+  return NextResponse.redirect(appUrl(destinationPath, request.url))
 }

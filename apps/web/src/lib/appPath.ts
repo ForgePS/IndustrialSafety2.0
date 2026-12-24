@@ -6,3 +6,11 @@
  * NEXT_PUBLIC_FORGE_BASEPATH is set from BASEPATH at build time (next.config.js). No "@/" imports.
  */
 export const appPath = (path: string) => `${process.env.NEXT_PUBLIC_FORGE_BASEPATH || ''}${path}`
+
+/**
+ * The full address of an app page or route, for a redirect from a route handler. `new URL(path, origin)` drops the base
+ * path even when the origin ends with it, redirect() in a route handler does not add it, and request.url names the
+ * server's own host (http://0.0.0.0:3000 in the container), not the one in the browser. NEXT_PUBLIC_APP_URL may end
+ * with the base path or not: only its origin is used. `fallback` is for a deployment that does not set it.
+ */
+export const appUrl = (path: string, fallback: string) => `${new URL(process.env.NEXT_PUBLIC_APP_URL || fallback).origin}${appPath(path)}`

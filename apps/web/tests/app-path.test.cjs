@@ -53,6 +53,83 @@ test('no fetch of a root-relative app URL without appPath', () => {
   assert.deepEqual(offenders, [])
 })
 
+test('appUrl keeps the base path, whatever NEXT_PUBLIC_APP_URL ends with', () => {
+  const { appUrl } = require(path.join(SRC, 'lib/appPath.ts'))
+  const before = { ...process.env }
+
+  try {
+    for (const [base, configured, expected] of [
+      ['/v2', 'https://app.example.test/v2', 'https://app.example.test/v2/scan/x'],
+      ['/v2', 'https://app.example.test/v2/', 'https://app.example.test/v2/scan/x'],
+      ['/v2', 'https://app.example.test', 'https://app.example.test/v2/scan/x'],
+      ['/v2', '', 'http://localhost:3000/v2/scan/x'],
+      ['', 'https://app.example.test', 'https://app.example.test/scan/x'],
+      ['', '', 'http://localhost:3000/scan/x']
+    ]) {
+      process.env.NEXT_PUBLIC_FORGE_BASEPATH = base
+      process.env.NEXT_PUBLIC_APP_URL = configured
+      assert.equal(appUrl('/scan/x', 'http://localhost:3000/v2/q/x?y=1'), expected)
+    }
+  } finally {
+    for (const name of ['NEXT_PUBLIC_FORGE_BASEPATH', 'NEXT_PUBLIC_APP_URL']) {
+      if (before[name] === undefined) delete process.env[name]
+      else process.env[name] = before[name]
+    }
+  }
+})
+
+// Redirects from route handlers. new URL('/x', origin) drops the base path, and redirect() adds it in pages and server
+// actions but not in a route.ts. Variables that hold a full address: signed storage URLs, and an emailed link's target.
+const FULL_REDIRECTS = new Set(['url', 'result.url', 'signed.url', 'redirectTo'])
+// cognitoMiddleware.ts: `next` already has the base path, and 1.0's sign-in page is outside the app.
+const MIDDLEWARE_REDIRECTS = new Set(['`${origin}${next}`', 'loginRedirectUrl(next, config)', 'loginRedirectUrl(here, config)'])
+
+/** The first argument of every redirect, with its line. A bare redirect() counts only in a route handler. */
+const redirectTargets = (text, isRoute) =>
+  [...text.matchAll(isRoute ? /\bResponse\.redirect\(|NextResponse\.redirect\(|(?<![\w.])(?:permanentRedirect|redirect)\(/g : /\bResponse\.redirect\(|NextResponse\.redirect\(/g)].map(match => {
+    const start = match.index + match[0].length
+    let end = start
+
+    for (let depth = 0; end < text.length; end++) {
+      if ('([{'.includes(text[end])) depth++
+      else if (')]}'.includes(text[end]) && depth-- === 0) break
+      else if (text[end] === ',' && depth === 0) break
+    }
+
+    return { value: text.slice(start, end).trim(), bare: !match[0].includes('Response'), line: text.slice(0, match.index).split('\n').length }
+  })
+
+const badRedirects = (text, isRoute = true) => [
+  ...redirectTargets(text, isRoute).filter(({ value, bare }) => !(bare ? /^appPath\(/ : /^appUrl\(/).test(value) && !FULL_REDIRECTS.has(value) && !MIDDLEWARE_REDIRECTS.has(value)),
+  // An app path resolved against an origin first, then kept in a variable.
+  ...[...text.matchAll(/(?<!redirect\()\bnew URL\(\s*['"`]\/[^\n]*/g)].map(match => ({ value: match[0], line: text.slice(0, match.index).split('\n').length }))
+]
+
+test('the redirect check catches app paths without the base path', () => {
+  const bad = [
+    "return NextResponse.redirect(new URL('/q/unavailable', request.url))",
+    'return NextResponse.redirect(new URL(destinationPath, appOrigin))',
+    'return NextResponse.redirect(new URL(`/x/${id}`, request.url), 308)',
+    'return Response.redirect(`${origin}/x`)',
+    "const url = new URL('/x', request.url)\nreturn NextResponse.redirect(url)",
+    "redirect('/auth/error')",
+    'return NextResponse.redirect(\r\n  new URL(path, origin)\r\n)'
+  ]
+  const good = ["return NextResponse.redirect(appUrl('/x', request.url), 308)", 'return NextResponse.redirect(signed.url, { headers })', "redirect(appPath('/auth/error'))", 'const url = new URL(request.url)', "const at = new URL('https://example.com')"]
+
+  for (const text of bad) assert.equal(badRedirects(text).length, 1, text)
+  for (const text of good) assert.equal(badRedirects(text).length, 0, text)
+  assert.equal(badRedirects("redirect('/dashboard')", false).length, 0)
+})
+
+test('no redirect from a route handler to an app page without the base path', () => {
+  const offenders = sourceFiles(SRC).flatMap(file =>
+    badRedirects(fs.readFileSync(file, 'utf8'), path.basename(file) === 'route.ts').map(({ value, line }) => `${path.relative(SRC, file)}:${line} ${value}`)
+  )
+
+  assert.deepEqual(offenders, [], 'Use appUrl(path, request.url) from lib/appPath.ts. A variable that always holds a full URL goes in FULL_REDIRECTS.')
+})
+
 /** The value of one attribute on every native <tag>, with its line. Attributes may be on their own lines. */
 const attrValues = (text, tag, attr) =>
   [...text.matchAll(new RegExp(`<${tag}(?=\\s)(?:[^>]|=>)*?\\s${attr}=`, 'g'))].map(match => {
