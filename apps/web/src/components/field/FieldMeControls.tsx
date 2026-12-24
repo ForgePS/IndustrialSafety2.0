@@ -27,6 +27,7 @@ export const FieldCompanySwitch = ({ organizations, activeId }: { organizations:
         <span className='text-textSecondary text-sm font-semibold'>Company</span>
         <select
           className={cn('border-divider bg-backgroundPaper text-textPrimary min-h-12 rounded-lg border px-3', { 'opacity-100': !ready })}
+          data-company-box
           value={activeId}
           disabled={!ready || pending}
           onChange={event => change(event.target.value)}

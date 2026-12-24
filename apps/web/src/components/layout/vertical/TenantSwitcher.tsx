@@ -44,6 +44,7 @@ const TenantSwitcher = ({
     <div className='flex items-center gap-2 max-lg:order-last min-w-0 max-lg:grow max-lg:basis-[calc(100%-9rem)] md:max-lg:basis-[calc(100%-19rem)]'>
       <TbBuilding className='text-textSecondary shrink-0 max-lg:hidden' />
       <select
+        data-company-box
         value={activeId}
         disabled={!ready || pending}
         onChange={event => change(event.target.value)}

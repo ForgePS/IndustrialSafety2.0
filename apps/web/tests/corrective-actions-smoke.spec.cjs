@@ -234,7 +234,7 @@ test('corrective action CAPA lifecycle, reopen, cancel, and tenant isolation smo
   const orgSwitchPost = isolated.waitForResponse(
     response =>
       response.request().method() === 'POST' &&
-      /\/(dashboard|$)/.test(new URL(response.url()).pathname),
+      new URL(response.url()).pathname.endsWith('/api/active-company'),
     { timeout: 20000 }
   )
   await isolated.getByRole('combobox', { name: /Active company/i }).selectOption(

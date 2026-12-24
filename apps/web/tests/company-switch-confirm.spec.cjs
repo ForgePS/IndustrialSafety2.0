@@ -32,12 +32,12 @@ test.beforeEach(async ({ page }) => {
   proxy = http.createServer((request, response) => {
     if (line.down) return request.socket.destroy()
 
-    const action = request.method === 'POST' && request.headers['next-action']
+    const change = request.method === 'POST' && request.url.endsWith('/api/active-company')
 
-    if (action) line.saves++
+    if (request.method === 'POST' && request.headers['next-action']) line.saves++
 
     const onward = http.request({ host: ROOT.hostname, port: ROOT.port || 80, path: request.url, method: request.method, headers: request.headers }, answer => {
-      if (!action || !line.cutNext) {
+      if (!change || !line.cutNext) {
         response.writeHead(answer.statusCode, answer.headers)
 
         return answer.pipe(response)
@@ -90,11 +90,15 @@ const openForm = async page => {
   return { company, title, dialog: page.getByRole('alertdialog') }
 }
 
+/** Something was typed, so there is a warning first. */
+const carryOn = page => page.getByRole('alertdialog').getByRole('button', { name: /^Change to / }).click()
+
 test('the header: an answer cut partway is checked when the connection is back, and nothing can be saved until then', async ({ page }) => {
   const { company, title, dialog } = await openForm(page)
 
   Object.assign(line, { cutNext: true, stayDown: true })
   await company.selectOption(OUTSIDE_ORG)
+  await carryOn(page)
   await expect(dialog).toContainText(NOT_CONFIRMED)
   await expect(page.getByText(DID_NOT_CHANGE)).toHaveCount(0)
   expect(await openNow(page), 'the company did change').toBe(OUTSIDE_ORG)
@@ -116,7 +120,8 @@ test('the header: an answer cut partway is checked when the connection is back, 
   await expect(title).toHaveValue(TYPED)
 
   await dialog.getByRole('button', { name: /^Go to / }).click()
-  await expect(dialog).toHaveCount(0)
+  // It stays up until the new page is there.
+  await expect(dialog).toHaveCount(0, { timeout: 45000 })
   await expect(company).toHaveValue(OUTSIDE_ORG, { timeout: 45000 })
 })
 
@@ -125,6 +130,7 @@ test('the header: with the connection back at once, it can go back to the compan
 
   line.cutNext = true
   await company.selectOption(OUTSIDE_ORG)
+  await carryOn(page)
   await expect(dialog).toContainText('is open now', { timeout: 20000 })
   await expect(page.getByText(DID_NOT_CHANGE)).toHaveCount(0)
   await dialog.getByRole('button', { name: /^Go back to / }).click()

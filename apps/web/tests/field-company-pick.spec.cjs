@@ -46,6 +46,9 @@ test('a company picked while Me is loading is the one that opens', async ({ page
   await picked
 
   await expect.poll(async () => (await page.context().cookies()).some(cookie => cookie.value === OUTSIDE_ORG), { message: 'the picked company is open', timeout: 45000 }).toBe(true)
+  // Its own page opens by itself.
+  await expect(page.locator(`[data-page-company="${OUTSIDE_ORG}"]`)).toBeAttached({ timeout: 45000 })
+  await page.waitForLoadState('load')
   await page.goto(ROOT + '/dashboard', { waitUntil: 'load' })
   await expect(page.getByRole('combobox', { name: 'Active company' })).toHaveValue(OUTSIDE_ORG)
 })

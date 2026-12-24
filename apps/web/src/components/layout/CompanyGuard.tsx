@@ -1,11 +1,8 @@
 'use client'
 
-import { useEffect, useRef, useState } from 'react'
+import { useEffect } from 'react'
 
-import { useRouter } from 'next/navigation'
-
-import CompanyChangedDialog from '@/components/layout/CompanyChangedDialog'
-import { COMPANY_CHANNEL, announceCompany, installCompanyHeader, onRefusedWrite, openCompany, reopenCompany, type Company, type HeldWrite } from '@/lib/companyWriteClient'
+import { announceCompany, companyDrawn, installCompanyHeader, pageCompany } from '@/lib/companyWriteClient'
 
 if (typeof window !== 'undefined') installCompanyHeader()
 
@@ -31,99 +28,22 @@ clearInterval(t);f.forgeWaiting=0;f.requestSubmit(b&&b.isConnected?b:undefined)
 })()`
 
 /**
- * The company write guard on the page (docs/COMPANY_WRITE_GUARD.md): marks which company the page shows, for the header
- * every write carries, and asks the person what to do when the server refuses one. It also hears from other tabs that
- * the company was changed there. That is a courtesy; the server's check is what protects.
+ * The company write guard's mark on a page (docs/COMPANY_WRITE_GUARD.md): which company it is drawn for. The page keeps
+ * the first one for the header every write carries. CompanyGuardDialog, in the root layout, asks when that isn't the
+ * open one.
  */
 const CompanyGuard = ({ id, name }: { id: string | null; name: string | null }) => {
-  const router = useRouter()
-  const [held, setHeld] = useState<HeldWrite[]>([])
-  const [elsewhere, setElsewhere] = useState<Company | null>(null)
-  const [busy, setBusy] = useState(false)
-  const [problem, setProblem] = useState('')
-  const shown = useRef(id)
-
-  useEffect(() => onRefusedWrite(write => setHeld(writes => [...writes, write])), [])
-
   useEffect(() => {
-    shown.current = id
-    setElsewhere(null)
+    companyDrawn({ id, name })
 
-    if (typeof BroadcastChannel === 'undefined') return
-
-    const channel = new BroadcastChannel(COMPANY_CHANNEL)
-
-    channel.postMessage(id)
-
-    channel.onmessage = async event => {
-      if (event.data === id) return
-
-      // The other tab may itself be out of date, so ask the server.
-      const open = await openCompany()
-
-      if (typeof open === 'object' && shown.current === id) setElsewhere(open.id === id ? null : open)
-    }
-
-    return () => channel.close()
-  }, [id])
-
-  const write = held[held.length - 1]
-  const page = write?.page || { id, name }
-  const open = write?.open || elsewhere
-  const pageName = page.name || 'the company before'
-  const openName = open?.name || 'Another company'
-
-  const goBack = async () => {
-    setBusy(true)
-    setProblem('')
-
-    const result = await reopenCompany(page.id || '')
-
-    setBusy(false)
-
-    if (result !== 'open') {
-      return setProblem(result === 'refused' ? `You can’t open ${pageName} any more.` : 'That didn’t work. Check your connection and try again.')
-    }
-
-    // This page's company didn't change, so nothing else tells the other tabs.
-    announceCompany(page.id || '')
-    setHeld([])
-    setElsewhere(null)
-    held.forEach(item => item.sendAgain())
-    router.refresh()
-  }
-
-  const goToOpen = async () => {
-    setBusy(true)
-    setProblem('')
-
-    // Without a connection this would leave the page for the browser's own error page.
-    if ((await openCompany()) !== 'unreachable') return window.location.reload()
-    setBusy(false)
-    setProblem('That didn’t work. Check your connection and try again.')
-  }
+    // Tells the other tabs. Redrawn for another company, this page is itself out of date.
+    if (pageCompany()?.id === id) announceCompany(id || '')
+  }, [id, name])
 
   return (
     <>
       <span hidden data-page-company={id || ''} data-page-company-name={name || ''} />
       <script dangerouslySetInnerHTML={{ __html: HOLD_EARLY_FORMS }} />
-      <CompanyChangedDialog
-        open={Boolean(open)}
-        openName={openName}
-        backLabel={write ? `Go back to ${pageName} and save` : `Go back to ${pageName}`}
-        onBack={page.id ? goBack : undefined}
-        onGo={goToOpen}
-        busy={busy}
-      >
-        {write
-          ? `What you just saved was entered for ${pageName}, so it has not been saved anywhere yet. If you go to ${openName}, what you typed here will be lost.`
-          : `The company was changed somewhere else, such as another tab. This page still shows ${pageName}. If you go to ${openName}, what you typed here will be lost.`}
-        {problem ? (
-          <span role='alert' className='mt-2 block font-semibold text-red-600'>
-            {problem}
-          </span>
-        ) : null}
-      </CompanyChangedDialog>
     </>
   )
 }

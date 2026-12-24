@@ -25,9 +25,16 @@ const signIn = async page => {
   await page.waitForURL(url => !url.pathname.includes('/auth/login'), { timeout: 60000 })
 }
 
-const switchWorks = async (page, company) => {
+/** Something was typed, so there is a warning first. */
+const carryOn = page => page.getByRole('alertdialog').getByRole('button', { name: /^Change to / }).click()
+
+const switchWorks = async (page, company, typed = false) => {
   await company.selectOption(OUTSIDE_ORG)
+  if (typed) await carryOn(page)
   await expect.poll(async () => (await page.context().cookies()).some(cookie => cookie.value === OUTSIDE_ORG), { message: 'the picked company is open', timeout: 45000 }).toBe(true)
+  // Its own page opens by itself.
+  await expect(page.locator(`[data-page-company="${OUTSIDE_ORG}"]`)).toBeAttached({ timeout: 45000 })
+  await page.waitForLoadState('load')
   await page.goto(ROOT + '/dashboard', { waitUntil: 'load' })
   await expect(page.getByRole('combobox', { name: 'Active company' })).toHaveValue(OUTSIDE_ORG)
 }
@@ -47,6 +54,7 @@ test('the header: no connection keeps the page and what was typed, says so, and 
   for (let attempt = 1; attempt <= 2; attempt++) {
     await page.context().setOffline(true)
     await company.selectOption(OUTSIDE_ORG)
+    await carryOn(page)
     await expect(dialog).toContainText(NOT_CONFIRMED)
     await expect(page.getByText(MESSAGE)).toHaveCount(0)
     await dialog.getByRole('button', { name: 'Check now' }).click()
@@ -60,7 +68,7 @@ test('the header: no connection keeps the page and what was typed, says so, and 
     await expect(title).toHaveValue('Typed before the connection dropped')
   }
 
-  await switchWorks(page, company)
+  await switchWorks(page, company, true)
 })
 
 test('Me: no connection keeps the page, says so beside the box, and works when back', async ({ page }) => {
@@ -86,24 +94,15 @@ test('Me: no connection keeps the page, says so beside the box, and works when b
   await switchWorks(page, company)
 })
 
-for (const [place, address, name] of [['the header', '/corrective-actions/create', 'Active company'], ['Me', '/field/me', 'Company']]) {
-  test(`${place}: a redirect in answer to the change is followed, not taken for a failure`, async ({ page }) => {
-    await signIn(page)
-    await page.goto(ROOT + address, { waitUntil: 'load' })
+test('signed out elsewhere: the change says so and the page stays', async ({ page }) => {
+  await signIn(page)
+  await page.goto(ROOT + '/corrective-actions/create', { waitUntil: 'load' })
 
-    const company = page.getByRole('combobox', { name, exact: true })
+  const company = page.getByRole('combobox', { name: 'Active company' })
 
-    await expect(company).toBeEnabled({ timeout: 45000 })
-
-    // As when the action itself redirects: the same answer, with the header that says where to.
-    await page.route('**' + address, async route => {
-      if (!route.request().headers()['next-action']) return route.continue()
-      const response = await route.fetch()
-
-      await route.fulfill({ response, headers: { ...response.headers(), 'x-action-redirect': new URL(ROOT + '/my-profile').pathname + ';push' } })
-    })
-    await company.selectOption(OUTSIDE_ORG)
-    await page.waitForURL(url => url.pathname.endsWith('/my-profile'), { timeout: 45000 })
-    await expect(page.getByText(MESSAGE)).toHaveCount(0)
-  })
-}
+  await expect(company).toBeEnabled({ timeout: 45000 })
+  await page.context().clearCookies()
+  await company.selectOption(OUTSIDE_ORG)
+  await expect(page.getByText('You’re signed out, so the company can’t be changed.').first()).toBeVisible({ timeout: 20000 })
+  await expect(page.locator('input[name="title"]')).toBeVisible()
+})

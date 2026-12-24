@@ -45,7 +45,7 @@ for (const [size, viewport] of Object.entries(SIZES)) {
     if (viewport.width >= 1024) expect(height).toBeLessThan(70)
     else expect(height).toBeLessThan(120)
 
-    const changed = page.waitForResponse(response => response.request().method() === 'POST' && response.request().headers()['next-action'] !== undefined)
+    const changed = page.waitForResponse(response => response.request().method() === 'POST' && response.url().endsWith('/api/active-company'))
 
     await company.selectOption(OUTSIDE_ORG)
     expect((await changed).ok()).toBeTruthy()

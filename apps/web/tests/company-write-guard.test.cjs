@@ -52,7 +52,7 @@ test('when a write is refused', () => {
   assert.equal(rules.refusesWrite({ ...write, openId: 'b', companies: 1 }), true, 'the person left the page’s company')
   assert.equal(rules.refusesWrite({ ...write, openId: null, companies: 0 }), true)
   assert.equal(rules.refusesWrite({ ...write, sent: rules.NO_COMPANY, openId: null, companies: 0 }), false)
-  assert.equal(rules.refusesWrite({ ...write, sent: rules.CHANGING_COMPANY, openId: 'b' }), false)
+  assert.equal(rules.refusesWrite({ ...write, sent: 'change', openId: 'b' }), true, 'no word gets a write through')
   assert.equal(rules.refusesWrite({ ...write, sent: null }), true, 'several companies and no way to tell')
   assert.equal(rules.refusesWrite({ ...write, sent: null, companies: 1 }), false)
   assert.equal(rules.refusesWrite({ ...write, sent: null, fromBrowser: false }), false)
@@ -98,6 +98,8 @@ test('every page of the app marks its company, or is exempt or public', () => {
   const guarded = [join(APP, '(back)', 'layout.tsx'), join(SRC, 'components', 'field', 'FieldFrame.tsx')]
 
   for (const path of guarded) assert.match(read(path), /<CompanyGuard /, name(path))
+
+  assert.match(read(join(APP, 'layout.tsx')), /<CompanyGuardDialog \/>/, 'the dialog outlives the page')
 
   // A new top-level folder has to be put in one of these on purpose.
   const PUBLIC = ['(front)', 'q', 'loto-print', 'field-offline', 'field-sw.js', '[...not-found]']

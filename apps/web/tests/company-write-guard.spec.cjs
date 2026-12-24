@@ -129,28 +129,21 @@ test.describe('the full site', () => {
     expect(ticketsIn(subject)).toBe(HOME_ORG)
   })
 
-  test('a save while a slow change goes through is refused, then saved after going back', async ({ page }) => {
+  test('while a slow change goes through the page can’t save, and nothing is written', async ({ page }) => {
     const subject = `${TAG} slow`
 
     await signIn(page)
     await fillTicket(page, subject)
-
-    // Only the change of company is slow.
-    await page.route('**/help-desk/tickets/new', async route => {
-      const request = route.request()
-
-      if (!request.headers()['next-action'] || !(request.postData() || '').includes(OUTSIDE_ORG)) return route.continue()
-      await new Promise(resolve => setTimeout(resolve, 3000))
+    await page.route('**/api/active-company', async route => {
+      if (route.request().method() === 'POST') await new Promise(resolve => setTimeout(resolve, 3000))
       await route.continue()
     })
     await page.locator('select[aria-label="Active company"]').selectOption(OUTSIDE_ORG)
-    await page.getByRole('button', { name: 'Submit ticket' }).click()
-
-    await expect(dialogOf(page)).toContainText('not been saved', { timeout: 30000 })
-    expect(await openNow(page)).toBe(OUTSIDE_ORG)
+    await dialogOf(page).getByRole('button', { name: `Change to ${OUTSIDE_NAME}` }).click()
+    await expect(dialogOf(page)).toContainText('Changing company')
+    await expect(page.getByRole('button', { name: 'Submit ticket' }).click({ timeout: 1500 })).rejects.toThrow()
+    await expect(page.locator('select[aria-label="Active company"]')).toHaveValue(OUTSIDE_ORG, { timeout: 45000 })
     expect(ticketsIn(subject), 'nothing written in either company').toBe('none')
-    await goBackAndSave(page)
-    await expect.poll(() => ticketsIn(subject), { timeout: 45000 }).toBe(HOME_ORG)
   })
 
   test('another tab hears of the change and says so before a save', async ({ page }) => {

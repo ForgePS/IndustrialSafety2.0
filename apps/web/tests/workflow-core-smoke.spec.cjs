@@ -137,7 +137,7 @@ test('NX-01 universal workflow + shared evidence core smoke', async ({ browser }
   const orgSwitchPost = isolated.waitForResponse(
     response =>
       response.request().method() === 'POST' &&
-      /\/(dashboard|$)/.test(new URL(response.url()).pathname),
+      new URL(response.url()).pathname.endsWith('/api/active-company'),
     { timeout: 20000 }
   )
   await isolated.getByRole('combobox', { name: /Active company/i }).selectOption(outsideOrgId)

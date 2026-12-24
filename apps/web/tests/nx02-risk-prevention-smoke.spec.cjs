@@ -204,7 +204,7 @@ test('NX-02 risk prevention observation, risk, JSA, and tenant isolation smoke',
   const orgSwitchPost = page.waitForResponse(
     response =>
       response.request().method() === 'POST' &&
-      /\/(dashboard|$)/.test(new URL(response.url()).pathname),
+      new URL(response.url()).pathname.endsWith('/api/active-company'),
     { timeout: 20000 }
   )
   await page.getByRole('combobox', { name: /Active company/i }).selectOption(OUTSIDE_ORG)

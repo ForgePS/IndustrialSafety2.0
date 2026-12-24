@@ -2,10 +2,10 @@
 
 import { useState, useTransition } from 'react'
 
-import Link from 'next/link'
 import { Button } from '@repo/ui/components/ui/button'
 
 import FormRenderer from '@/components/forms/FormRenderer'
+import { appPath } from '@/lib/appPath'
 import type { KioskSubmitResult } from '@/lib/forgeFormKiosk'
 import type { FormSchema } from '@/lib/forgeFormRules'
 
@@ -82,7 +82,8 @@ const KioskFormFill = ({
           </div>
         </div>
         <Button size='lg' asChild>
-          <Link href={doneHref}>Done</Link>
+          {/* A full load: the router's saved copy of that page can still name the person who just signed. */}
+          <a href={appPath(doneHref)}>Done</a>
         </Button>
       </div>
     )
