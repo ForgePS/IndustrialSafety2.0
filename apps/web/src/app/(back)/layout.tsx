@@ -15,6 +15,7 @@ import { currentUser } from '@/lib/platform/identity'
 // Component Imports
 import Sidebar from '@components/layout/vertical/Sidebar'
 import Header from '@components/layout/vertical/Header'
+import CompanyGuard from '@components/layout/CompanyGuard'
 
 // Config Imports
 import appConfig from '@configs/appConfig'
@@ -88,6 +89,7 @@ const AdminLayout = async ({ children }: { children: ReactNode }) => {
 
   return (
     <SidebarProvider defaultOpen={sidebarCookie ? JSON.parse(sidebarCookie.value) : appConfig.layout === 'vertical'}>
+      <CompanyGuard id={tenantContext.activeOrganization?.id || null} name={tenantContext.activeOrganization?.name || null} />
       <Suspense fallback={null}>
         <NavigationProgress />
       </Suspense>

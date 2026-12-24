@@ -12,6 +12,7 @@ import {
   readCookie,
   verifyAccessToken
 } from './cognito'
+import { resolveCognitoUser } from './identity'
 
 // Pages that need someone signed in. Others check for themselves (the (back) layout, API routes)
 // or are public (QR scans, the help center's public articles). Same list as the Supabase middleware.
@@ -24,7 +25,7 @@ const isLocalHost = (host: string) => /^(localhost|127\.0\.0\.1|\[::1\])(:\d+)?$
  * session: refreshed through 1.0 when missing or expired, removed as soon as 1.0's session cookie is
  * gone (signed out in 1.0). Sign-in pages belong to 1.0, so 2.0's /auth pages redirect there.
  */
-export async function updateCognitoSession(request: NextRequest) {
+export async function updateCognitoSession(request: NextRequest, refuse?: (person: () => Promise<string | null>) => Promise<NextResponse | null>) {
   const config = cognitoConfig()
   const { pathname, basePath } = request.nextUrl
 
@@ -95,5 +96,11 @@ export async function updateCognitoSession(request: NextRequest) {
     return finish(NextResponse.redirect(loginRedirectUrl(here, config)))
   }
 
-  return finish(NextResponse.next({ request }))
+  const refusal = await refuse?.(async () => {
+    const claims = token ? await verifyAccessToken(token, config) : null
+
+    return claims && token ? (await resolveCognitoUser(claims.sub, token))?.id || null : null
+  })
+
+  return finish(refusal || NextResponse.next({ request }))
 }
