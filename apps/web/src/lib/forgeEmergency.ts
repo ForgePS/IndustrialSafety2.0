@@ -272,6 +272,23 @@ export const alertResponses = async (alertId: string) => {
   return data.map((row: any) => ({ userId: row.user_id as string, status: row.status as ResponseStatus, note: row.note as string | null, respondedAt: row.responded_at as string }))
 }
 
+export type LegacyRecipient = {
+  id: string
+  name: string
+  in_app: boolean
+  text_status: 'delivered' | 'sent' | 'failed' | 'not_sent' | null
+  text_note: string | null
+  acknowledged_at: string | null
+  acknowledgment_note: string | null
+}
+
+/** Who an alert copied from Forge 1.0 was for (port slice 41); empty for one sent from 2.0. */
+export const alertLegacyPeople = (alertId: string): Promise<LegacyRecipient[]> =>
+  fetchAllRows(
+    () => db().from('forge_emergency_alert_legacy_people').select('id, name, in_app, text_status, text_note, acknowledged_at, acknowledgment_note').eq('alert_id', alertId).order('name').order('id'),
+    'Unable to load who the alert was for'
+  )
+
 export const myResponse = async (alertId: string, userId: string) => {
   const { data } = await db().from('forge_emergency_alert_responses').select('status, note, responded_at').eq('alert_id', alertId).eq('user_id', userId).maybeSingle()
 

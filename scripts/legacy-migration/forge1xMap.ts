@@ -1019,6 +1019,7 @@ export type MappingFile = {
    * stickers stop working at the switch) or "location" (copied as a scan-menu QR code on their site's location).
    */
   scanUnplaced?: string
+  alertSignFeeds?: string
   /** 1.0 QR id → the 1.0 form its sticker opens in 2.0, for a sticker whose own 1.0 page has no place in 2.0. */
   scanForms?: Record<string, string>
   /** 1.0 form ids whose automatic EHS Director signature (autoEhsSignature) is turned on in 2.0 too. */
@@ -1097,6 +1098,10 @@ export const checkMapping = (mapping: MappingFile, known: { locationIds: string[
 
   if (mapping.scanUnplaced !== undefined && !(SCAN_UNPLACED_CHOICES as readonly string[]).includes(mapping.scanUnplaced)) {
     problems.push(`scanUnplaced: "${mapping.scanUnplaced}" isn't one of ${SCAN_UNPLACED_CHOICES.join(', ')}.`)
+  }
+
+  if (mapping.alertSignFeeds !== undefined && !(ALERT_SIGN_CHOICES as readonly string[]).includes(mapping.alertSignFeeds)) {
+    problems.push(`alertSignFeeds: "${mapping.alertSignFeeds}" isn't one of ${ALERT_SIGN_CHOICES.join(', ')}.`)
   }
 
   if (mapping.scanForms !== undefined && !record(mapping.scanForms)) problems.push('scanForms: must be an object such as { "<1.0 QR id>": "<1.0 form id>" }.')
@@ -6822,3 +6827,161 @@ export const documentScope = (raw: unknown): 'organization' | 'location' | 'depa
 
 /** A folder name as 2.0 keeps it. */
 export const documentFolderName = (raw: unknown) => text(raw).replace(/\s+/g, ' ').slice(0, 120).trim() || null
+
+// ---------------------------------------------------------------------------
+// Emergency alerts (port slice 41)
+// ---------------------------------------------------------------------------
+
+/** What to do with 1.0's address for digital signs, which 2.0 doesn't have: hold the switch, or leave it behind. */
+export const ALERT_SIGN_CHOICES = ['wait', 'leave'] as const
+
+/** 2.0's limits for an alert somebody writes (forgeEmergencyRules.ts cleanAlertMessage). */
+const ALERT_LIMITS = { headline: 120, message: 1000, instructions: 2000 }
+
+const ALERT_TYPE: Record<string, string> = {
+  GENERAL: 'general',
+  FIRE: 'fire',
+  WEATHER: 'severe_weather',
+  SEVERE_WEATHER: 'severe_weather',
+  SHELTER_IN_PLACE: 'shelter_in_place',
+  EVACUATION: 'evacuation',
+  MEDICAL: 'medical',
+  SECURITY: 'security',
+  HAZMAT: 'chemical_release',
+  CHEMICAL_RELEASE: 'chemical_release',
+  UTILITY_FAILURE: 'utility_failure',
+  ALL_CLEAR: 'general'
+}
+
+/** 1.0's alert type and severity as 2.0's. 1.0 took any text; one it didn't offer is general, or severe (1.0's default). */
+export const alertKind = (row: Row) => {
+  const type = text(row.alert_type).toUpperCase()
+  const severity = text(row.severity).toLowerCase()
+  const notes: string[] = []
+
+  if (!ALERT_TYPE[type]) notes.push(`its type "${text(row.alert_type)}" isn't one 2.0 has; it is General`)
+  const known = ['extreme', 'severe', 'moderate', 'minor'].includes(severity)
+
+  if (!known) notes.push(`its severity "${text(row.severity)}" isn't one 2.0 has; it is Severe`)
+
+  return { alert_type: ALERT_TYPE[type] || 'general', severity: known ? severity : 'severe', notes }
+}
+
+/**
+ * 1.0's short message, detailed message and instructions as 2.0's message and instructions, nothing cut. `fits`: within
+ * what 2.0 lets somebody send, so a template can be offered.
+ */
+export const alertWords = (row: Row) => {
+  const headline = text(row.headline).replace(/\s+/g, ' ')
+  const short = text(row.short_message)
+  const detailed = text(row.detailed_message) === short ? '' : text(row.detailed_message)
+  const together = [short, detailed].filter(Boolean).join('\n\n')
+  const joined = together.length <= ALERT_LIMITS.message
+  const instructions = [joined ? '' : detailed, text(row.instructions)].filter(Boolean).join('\n\n')
+
+  return {
+    headline: headline || short.slice(0, 120) || 'Emergency alert',
+    message: (joined ? together : short.slice(0, ALERT_LIMITS.message)) || headline || 'Emergency alert',
+    instructions: instructions || null,
+    fits: headline.length <= ALERT_LIMITS.headline && instructions.length <= ALERT_LIMITS.instructions
+  }
+}
+
+/** Where a 1.0 alert stands: still going, over, written but never sent, or canceled before it was sent. */
+export const alertState = (row: Row): 'active' | 'finished' | 'unsent' | 'canceled' => {
+  const status = text(row.status).toUpperCase()
+
+  if (['ACTIVE', 'UPDATING'].includes(status)) return 'active'
+  if (['CANCELLED', 'CANCELED'].includes(status)) return 'canceled'
+  if (['DRAFT', 'PENDING_APPROVAL', 'APPROVED'].includes(status) || !row.issued_at) return 'unsent'
+
+  return 'finished'
+}
+
+/** A step of an alert as 2.0's timeline keeps it. 1.0 repeated the all-clear's message as its instructions. */
+export const alertStep = (row: Row) => {
+  const change = text(row.change_type).toUpperCase()
+
+  if (change === 'ALL_CLEAR') {
+    const message = text(row.short_message) || 'All clear.'
+    const instructions = text(row.instructions)
+
+    return { kind: 'all_clear' as const, headline: text(row.headline) || 'ALL CLEAR', message, instructions: instructions && instructions !== message ? instructions : null }
+  }
+  const { headline, message, instructions } = alertWords(row)
+
+  return { kind: change === 'ISSUE' || change === 'DRILL' ? ('issued' as const) : ('update' as const), headline, message, instructions }
+}
+
+const NO_TEXT: Record<string, string> = {
+  NO_MOBILE_NUMBER: 'No phone number',
+  INVALID_PHONE: 'Phone number not valid',
+  INVALID_DESTINATION: 'Phone number not valid',
+  OPTED_OUT: 'Opted out of texts',
+  SMS_NOT_AUTHORIZED: "Hadn't agreed to texts",
+  DUPLICATE_NUMBER: 'Number shared with someone else who was texted',
+  TERMINATED: 'No longer employed',
+  INACTIVE: 'Not an active employee',
+  INACTIVE_EMPLOYEE: 'Not an active employee',
+  SELF_ACK_FIELD: "Wasn't on the list; acknowledged it in the app",
+  PROVIDER_NOT_CONFIGURED: "1.0's texting wasn't set up",
+  DEMO_TENANT_BLOCKED: 'Demo company: no texts go out'
+}
+
+/** How 1.0's text to one person went. Null status: the alert didn't use texts. Never the phone number. */
+export const alertText = (usedTexts: boolean, recipient: Row, delivery: Row | null) => {
+  if (!usedTexts) return { text_status: null, text_note: null }
+  const status = text(delivery?.status).toUpperCase()
+  const code = text(delivery ? delivery.failure_code : recipient.exclusion_reason).toUpperCase()
+  const reason = NO_TEXT[code] || null
+
+  if (status === 'DELIVERED') return { text_status: 'delivered' as const, text_note: null }
+  if (status === 'SENT') return { text_status: 'sent' as const, text_note: null }
+  if (status === 'FAILED') return { text_status: 'failed' as const, text_note: reason }
+  // 1.0's test mode was accepted by the carrier service but never sent on.
+  if (status === 'ACCEPTED') return { text_status: 'not_sent' as const, text_note: "1.0's texting was in test mode" }
+
+  return { text_status: 'not_sent' as const, text_note: reason }
+}
+
+export type PlannedAlertGroup = { locationIds: string[]; departmentIds: string[]; personnelIds: string[]; archived: boolean; notes: string[]; skip: string | null }
+
+/**
+ * A 1.0 alert group as a 2.0 saved group, in 1.0's own ids. 1.0's rule groups took people at any of the sites AND in any
+ * of the departments; a 2.0 group is everyone in either. Departments that belong to one of those sites say the same
+ * alone; otherwise the people who match today are listed by name.
+ */
+export const planAlertGroup = (group: Row, members: Row[], personnel: Row[], departments: Row[], now: Date): PlannedAlertGroup => {
+  const list = (value: unknown) => (Array.isArray(value) ? value : []).map(text).filter(Boolean)
+  const notes: string[] = []
+  const archived = group.enabled === false || Boolean(group.expires_at && Date.parse(String(group.expires_at)) < now.getTime())
+  const plan = { locationIds: [] as string[], departmentIds: [] as string[], personnelIds: [] as string[], archived, notes, skip: null as string | null }
+
+  if (!group.dynamic && text(group.group_type).toUpperCase() !== 'DYNAMIC') {
+    plan.personnelIds = [...new Set(members.map(row => text(row.personnel_id)))]
+    if (!plan.personnelIds.length) plan.skip = 'it has no members'
+
+    return plan
+  }
+  const rules = record(group.rule_json) || {}
+  const sites = [...new Set([...list(rules.locationIds ?? rules.location_ids), ...list([group.location_id])])]
+  const wanted = [...new Set([...list(rules.departmentIds ?? rules.department_ids), ...list([group.department_id])])]
+
+  if (!sites.length && !wanted.length) plan.skip = 'it was everyone in the company; choose "Everyone in the company" in 2.0 instead'
+  else if (!wanted.length) plan.locationIds = sites
+  else if (!sites.length) plan.departmentIds = wanted
+  else {
+    const siteOf = new Map(departments.map(row => [text(row.id), text(row.site_id)]))
+
+    if (wanted.every(id => sites.includes(siteOf.get(id) || ''))) plan.departmentIds = wanted
+    else {
+      plan.personnelIds = personnel
+        .filter(row => !row.archived_at && text(row.status).toUpperCase() === 'ACTIVE' && sites.includes(text(row.site_id)) && wanted.includes(text(row.department_id)))
+        .map(row => text(row.id))
+      if (plan.personnelIds.length) notes.push('1.0 worked out its members by site and department together, which 2.0 groups can\'t; the people in it now are listed by name, so keep it up to date in 2.0')
+      else plan.skip = 'nobody is at its sites and in its departments'
+    }
+  }
+
+  return plan
+}

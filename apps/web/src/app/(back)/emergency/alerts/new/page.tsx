@@ -5,6 +5,7 @@ import ComposeAlertForm from '@/components/emergency/ComposeAlertForm'
 import EmergencyTabs from '@/components/emergency/EmergencyTabs'
 import { alertTabs } from '@/components/emergency/tabs'
 import { activePersonnel, companyDepartments, companyLocations, grantOf, listTemplates, requireMember, sendRights } from '@/lib/forgeEmergency'
+import { usableGroups } from '@/lib/forgeMessagingServer'
 
 export const metadata: Metadata = { title: 'Send an alert' }
 
@@ -19,11 +20,12 @@ const NewAlertPage = async () => {
   // The wider of the two grants decides what can be picked; the server checks again for the kind sent.
   const locationsAllowed = rights.live?.locations === null || rights.drill?.locations === null ? null : [...new Set([...(rights.live?.locations || []), ...(rights.drill?.locations || [])])]
 
-  const [templates, locations, departments, personnel] = await Promise.all([
+  const [templates, locations, departments, personnel, groups] = await Promise.all([
     listTemplates(organizationId, { enabledOnly: true }),
     companyLocations(organizationId),
     companyDepartments(organizationId),
-    activePersonnel(organizationId)
+    activePersonnel(organizationId),
+    usableGroups(organizationId, { locations: locationsAllowed })
   ])
 
   return (
@@ -38,6 +40,7 @@ const NewAlertPage = async () => {
         locations={locationsAllowed === null ? locations : locations.filter(location => locationsAllowed.includes(location.id))}
         departments={departments.map(department => ({ id: department.id, name: department.name }))}
         people={personnel.filter(person => !person.archived && person.status === 'active').map(person => ({ id: person.id, name: person.name }))}
+        groups={groups.map(({ id, name }) => ({ id, name }))}
         canSendLive={Boolean(rights.live)}
         companyWideAllowed={locationsAllowed === null}
       />
