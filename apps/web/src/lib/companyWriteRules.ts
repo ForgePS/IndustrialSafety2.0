@@ -7,11 +7,8 @@
  * chooses a company or gives access. No "@/" imports.
  */
 
-/** The company the page shows. */
+/** The company the page was opened for. */
 export const COMPANY_HEADER = 'x-forge-company'
-
-/** What the header holds for the change of company itself, which has to work whatever the page shows. */
-export const CHANGING_COMPANY = 'change'
 
 /** What the header holds on a page of someone with no company. */
 export const NO_COMPANY = 'none'
@@ -37,6 +34,11 @@ export const EXEMPT_WRITES: Record<string, string> = {
   '/field/push': 'names its company, and is checked there'
 }
 
+/** Writes a page sends on its own, which nobody waits for. Leaving the page cuts nothing off: the phone sends unsent work again. */
+const BACKGROUND_WRITES = ['/api/active-company', '/api/forge-support', '/field/offline/sync', '/field/push']
+
+export const isBackgroundWrite = (pathname: string) => BACKGROUND_WRITES.some(path => pathname === path || pathname.startsWith(path + '/'))
+
 const READS = new Set(['GET', 'HEAD', 'OPTIONS'])
 
 export const isExemptWrite = (pathname: string) => Object.keys(EXEMPT_WRITES).some(path => pathname === path || pathname.startsWith(path + '/'))
@@ -52,7 +54,6 @@ export const isCheckedWrite = (method: string, pathname: string) => !READS.has(m
  * refused. A client that isn't a browser (`fromBrowser`: it sent no Sec-Fetch-Site) has no page, so it is allowed.
  */
 export const refusesWrite = ({ sent, fromBrowser, openId, companies }: { sent: string | null; fromBrowser: boolean; openId: string | null; companies: number }) => {
-  if (sent === CHANGING_COMPANY) return false
   if (sent) return sent !== (openId || NO_COMPANY)
 
   return fromBrowser && companies > 1

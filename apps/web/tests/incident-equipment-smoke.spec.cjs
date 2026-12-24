@@ -91,7 +91,7 @@ test('incident equipment link, asset history, and tenant isolation smoke test', 
   const orgSwitchPost = employee.waitForResponse(
     response =>
       response.request().method() === 'POST' &&
-      /\/(dashboard|$)/.test(new URL(response.url()).pathname),
+      new URL(response.url()).pathname.endsWith('/api/active-company'),
     { timeout: 20000 }
   )
   await employee.getByRole('combobox', { name: /Active company/i }).selectOption(outsideOrgId)

@@ -24,6 +24,7 @@ import type { SettingsConfiguration } from '@repo/supabase/settingsConfiguration
 
 // Component Imports
 import I18nProviderComponent from '@/lib/i18n/i18nProvider'
+import CompanyGuardDialog from '@/components/layout/CompanyGuardDialog'
 
 // Config Imports
 import appConfig from '@configs/appConfig'
@@ -148,6 +149,7 @@ const RootLayout = async ({ children }: { children: ReactNode }) => {
                   <AuthProvider>
                     <ImpersonationBanner />
                     {children}
+                    <CompanyGuardDialog />
                   </AuthProvider>
                 </TooltipProvider>
               </ReactQueryProvider>

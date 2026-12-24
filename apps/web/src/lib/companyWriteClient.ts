@@ -1,10 +1,14 @@
 import { appPath } from '@/lib/appPath'
-import { CHANGING_COMPANY, COMPANY_HEADER, NO_COMPANY, REFUSED_HEADER } from '@/lib/companyWriteRules'
+import { COMPANY_HEADER, NO_COMPANY, REFUSED_HEADER, isBackgroundWrite } from '@/lib/companyWriteRules'
 
 /**
  * The browser's half of the company write guard. Server actions, uploads and API calls all go through `fetch`, so this
- * wraps it: every write to the app says which company the page shows. A refused write isn't handed back to the form as
- * a failure. It waits while the person is asked, and is sent again if they go back to the company it was typed for.
+ * wraps it: every write to the app says which company the page was opened for. A refused write isn't handed back to the
+ * form as a failure. It waits while the person is asked, and is sent again if they go back to that company.
+ *
+ * A loaded page keeps the company it was opened for, even if it is redrawn for another. Code from before the redraw may
+ * still be running, such as the rest of an upload, and can't be told from new code. Another company needs a new page
+ * (`leaveForOpenCompany`).
  */
 
 export type Company = { id: string | null; name: string | null }
@@ -26,14 +30,16 @@ export const announceCompany = (organizationId: string) => {
 }
 
 const CHECK_TIMEOUT_MS = 10000
+const CHANGE_TIMEOUT_MS = 60000
 
-let changingTo: string | null = null
 let hold: ((write: HeldWrite) => void) | null = null
-
-/** The next change of company to this one is let through, whatever the page shows. */
-export const expectCompanyChange = (organizationId: string) => {
-  changingTo = organizationId
-}
+let redrawn: ((open: Company) => void) | null = null
+let opened: Company | null = null
+let writing = 0
+let held = 0
+let saved = false
+let typedOn: string | null = null
+let leaving = false
 
 export const onRefusedWrite = (handler: (write: HeldWrite) => void) => {
   hold = handler
@@ -43,11 +49,79 @@ export const onRefusedWrite = (handler: (write: HeldWrite) => void) => {
   }
 }
 
-/** The company the page shows, from CompanyGuard's marker. None on public pages. */
+/** The company this page was opened for: the first one CompanyGuard marked. None on public pages. */
 export const pageCompany = (): Company | null => {
+  if (opened) return opened
+
   const marker = document.querySelector<HTMLElement>('[data-page-company]')
 
-  return marker ? { id: marker.dataset.pageCompany || null, name: marker.dataset.pageCompanyName || null } : null
+  if (marker) opened = { id: marker.dataset.pageCompany || null, name: marker.dataset.pageCompanyName || null }
+
+  return opened
+}
+
+/** CompanyGuard has drawn the page for this company. */
+export const companyDrawn = (company: Company) => {
+  if (!opened) opened = company
+  else if (opened.id !== company.id && !leaving) redrawn?.(company)
+}
+
+export const onOtherCompanyDrawn = (handler: (open: Company) => void) => {
+  redrawn = handler
+
+  return () => {
+    if (redrawn === handler) redrawn = null
+  }
+}
+
+/** What would be cut off or lost if this page went away now. */
+export const unfinished = () => ({ typed: typedOn === window.location.pathname, saving: writing > 0 })
+
+export const hasHeldWrites = () => held > 0
+
+/** Whether this page already saved something, which a refused write may be the rest of. */
+export const savedBefore = () => saved
+
+// Choices made without an event of their own: custom boxes and lists, a signature, and buttons that change a draft.
+const CHOICES = '[role=checkbox],[role=switch],[role=radio],[role=option],[role=slider],[role=gridcell],[role=menuitemcheckbox],canvas,main button,[role=dialog] button'
+const NOT_WORK = 'header,nav,aside,[cmdk-root],[data-company-box],[role=alertdialog],[role=searchbox],[role=tab],[type=search]'
+
+/** Changed since the server sent it. The browser rewrites some filled-in values, such as dates, so those count only when they were empty. */
+const isChanged = (field: HTMLInputElement | HTMLTextAreaElement) => {
+  if (field.type === 'checkbox' || field.type === 'radio') return (field as HTMLInputElement).checked !== (field as HTMLInputElement).defaultChecked
+  if (field.defaultValue && field.type !== 'text' && field.type !== 'textarea') return false
+
+  return field.value !== '' && field.value !== field.defaultValue
+}
+
+/**
+ * Notes that something was typed or chosen on this address. It can't tell whether that was saved, or whether a button
+ * changed anything, so it errs towards a warning too many.
+ */
+const watchTyping = () => {
+  const note = (event: Event) => {
+    const target = event.target instanceof Element ? event.target : null
+
+    if (!target || target.closest(NOT_WORK)) return
+
+    if (event.type === 'click') {
+      const choice = target.closest(CHOICES)
+
+      if (!choice) return
+
+      // A button that sends a form is a save, not a choice.
+      if (choice instanceof HTMLButtonElement && choice.type === 'submit' && choice.form) return
+    }
+
+    typedOn = window.location.pathname
+  }
+
+  for (const type of ['input', 'change', 'click', 'drop', 'paste']) document.addEventListener(type, note, true)
+
+  // What was typed before this code had loaded.
+  for (const field of document.querySelectorAll<HTMLInputElement | HTMLTextAreaElement>('input:not([type=hidden]),textarea')) {
+    if (isChanged(field) && !field.closest(NOT_WORK)) typedOn = window.location.pathname
+  }
 }
 
 const isAppAddress = (address: URL) => {
@@ -62,39 +136,52 @@ export const installCompanyHeader = () => {
   if (marked.forgeCompanyHeader) return
   marked.forgeCompanyHeader = true
 
+  watchTyping()
+
   const send = window.fetch.bind(window)
 
   window.fetch = async (input, init) => {
     const request = input instanceof Request ? input : null
     const method = (init?.method || request?.method || 'GET').toUpperCase()
     const page = method === 'GET' || method === 'HEAD' ? null : pageCompany()
+    const address = page && new URL(request ? request.url : String(input), window.location.href)
 
-    if (!page || !isAppAddress(new URL(request ? request.url : String(input), window.location.href))) return send(input, init)
+    if (!page || !address || !isAppAddress(address)) return send(input, init)
 
     const headers = new Headers(init?.headers || request?.headers)
+    const counts = !isBackgroundWrite(address.pathname.slice(appPath('').length))
 
-    // The change of company is a server action with the new company as its only argument.
-    const changing = changingTo !== null && headers.has('next-action') && init?.body === JSON.stringify([changingTo])
+    headers.set(COMPANY_HEADER, page.id || NO_COMPANY)
+    if (counts) writing++
 
-    if (changing) changingTo = null
-    headers.set(COMPANY_HEADER, changing ? CHANGING_COMPANY : page.id || NO_COMPANY)
+    try {
+      for (;;) {
+        const response = await send(request ? request.clone() : input, { ...init, headers })
 
-    for (;;) {
-      const response = await send(request ? request.clone() : input, { ...init, headers })
+        if (response.status !== 409 || !response.headers.has(REFUSED_HEADER) || !hold) {
+          if (counts && response.ok) saved = true
 
-      if (response.status !== 409 || !response.headers.has(REFUSED_HEADER) || !hold) return response
+          return response
+        }
 
-      const open: Company = await response.json()
-      const ask = hold
+        const open: Company = await response.json()
 
-      await new Promise<void>(resolve => ask({ page, open, sendAgain: resolve }))
+        held++
+        await new Promise<void>(resolve => {
+          // The person has chosen to leave, and was told that the rest won't be saved.
+          if (!leaving) hold?.({ page, open, sendAgain: resolve })
+        })
+        held--
+      }
+    } finally {
+      if (counts) writing--
     }
   }
 }
 
-const answerWithin = async <T>(path: string, init: RequestInit, read: (response: Response) => Promise<T> | T): Promise<T | null> => {
+const answerWithin = async <T>(path: string, init: RequestInit, read: (response: Response) => Promise<T> | T, timeout = CHECK_TIMEOUT_MS): Promise<T | null> => {
   const stop = new AbortController()
-  const timer = setTimeout(() => stop.abort(), CHECK_TIMEOUT_MS)
+  const timer = setTimeout(() => stop.abort(), timeout)
 
   try {
     return await read(await fetch(appPath(path), { cache: 'no-store', ...init, signal: stop.signal }))
@@ -116,10 +203,59 @@ export const openCompany = async (): Promise<Company | 'signed out' | 'unreachab
     return company && 'id' in company ? (company as Company) : ('unreachable' as const)
   })) || 'unreachable'
 
-/** Opens a company outside the router, whose queue waits for a held write. */
-export const reopenCompany = async (organizationId: string): Promise<'open' | 'refused' | 'unreachable'> =>
+/**
+ * Opens a company. A plain request, not a server action: an action would redraw this page for the new company, and waits
+ * its turn behind a held write.
+ */
+export const changeCompany = async (organizationId: string): Promise<'open' | 'refused' | 'unreachable'> =>
   (await answerWithin(
     '/api/active-company',
     { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ id: organizationId }) },
-    response => (response.ok ? ('open' as const) : response.status < 500 ? ('refused' as const) : ('unreachable' as const))
+    async response => {
+      // An answer cut partway doesn't count.
+      await response.text()
+
+      return response.ok ? ('open' as const) : response.status < 500 ? ('refused' as const) : ('unreachable' as const)
+    },
+    CHANGE_TIMEOUT_MS
   )) || 'unreachable'
+
+const RECORD_ID = /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/i
+
+/**
+ * Loads a new page for the company that is open now, in place of this one: the same address, or the start page when the
+ * address names a record, which belongs to the company before. The new page is fetched first, so that a missing page or
+ * a lost connection doesn't end on an error. False when it couldn't be reached; then this page stays.
+ */
+export const leaveForOpenCompany = async () => {
+  leaving = true
+
+  const { pathname, search } = window.location
+  const path = pathname.slice(appPath('').length)
+  const start = appPath(path === '/field' || path.startsWith('/field/') ? '/field' : '/dashboard')
+
+  for (const address of RECORD_ID.test(pathname) ? [start] : [pathname + (RECORD_ID.test(search) ? '' : search), start]) {
+    const response = await fetch(address, { cache: 'no-store', signal: AbortSignal.timeout(CHANGE_TIMEOUT_MS) }).catch(() => null)
+
+    if (!response) break
+
+    if (response.ok || address === start) {
+      window.location.replace(address)
+
+      return true
+    }
+  }
+
+  leaving = false
+
+  return false
+}
+
+/** The browser brought this page back from its memory. True when it had been left for another company. */
+export const pageBroughtBack = () => {
+  const left = leaving
+
+  leaving = false
+
+  return left
+}
