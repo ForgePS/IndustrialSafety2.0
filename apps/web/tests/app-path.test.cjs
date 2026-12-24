@@ -180,3 +180,82 @@ test('no address held in a url variable without appPath', () => {
 
   assert.deepEqual(offenders, [], 'Wrap the address in appPath().')
 })
+
+// Cookies limited to some pages. The browser compares the path with the address, base path included, so under /v2 a cookie
+// for '/scan/x' is never sent back and the sign-in it holds is lost on the next request. Setting and deleting alike.
+const PACKAGES = path.join(__dirname, '../../../packages')
+const COOKIE_PATH_OK = [/^['"]\/['"]$/, /^appPath\(/, /^basePath \|\| '\/'$/, /^\(process\.env\.BASEPATH \|\| ''\) \+/]
+
+/** The path given to every cookie set or deleted through next/headers cookies(), a response's cookies or useCookie. */
+const cookiePaths = text => {
+  const jars = [...text.matchAll(/\b(?:const|let) (\w+) = await cookies\(\)/g)].map(match => match[1])
+  const setters = [...text.matchAll(/\[\s*\w+,\s*(\w+)(?:,\s*\w+)?\s*\] = useCookie\(/g)].map(match => match[1])
+  const target = ['\\(await cookies\\(\\)\\)\\.(?:set|delete)', '\\.cookies\\.(?:set|delete)', ...jars.map(name => `\\b${name}\\.(?:set|delete)`), ...setters.map(name => `\\b${name}`)].join('|')
+
+  return [...text.matchAll(new RegExp(`(?:${target})\\(`, 'g'))].flatMap(call => {
+    const start = call.index + call[0].length
+    let end = start
+
+    for (let depth = 1; end < text.length; end++) {
+      if ('([{'.includes(text[end])) depth++
+      if (')]}'.includes(text[end]) && --depth === 0) break
+    }
+
+    const line = text.slice(0, call.index).split('\n').length
+
+    return [...text.slice(start, end).matchAll(/\bpath(?:\s*:\s*([^\n]*)|(?=\s*[,}]))/g)].map(([, rest]) => {
+      if (rest === undefined) return { value: 'path', line }
+
+      // Up to the comma or brace that ends the value.
+      let stop = 0
+
+      for (let depth = 0; stop < rest.length; stop++) {
+        if ('([{'.includes(rest[stop])) depth++
+        else if (')]}'.includes(rest[stop]) && depth-- === 0) break
+        else if (rest[stop] === ',' && depth === 0) break
+      }
+
+      return { value: rest.slice(0, stop).trim(), line }
+    })
+  })
+}
+
+const badCookiePaths = text => cookiePaths(text).filter(({ value }) => !COOKIE_PATH_OK.some(ok => ok.test(value)))
+
+test('the cookie check catches paths without the base path', () => {
+  const bad = [
+    "(await cookies()).set(NAME, value, {\r\n  httpOnly: true,\r\n  path: cookiePath(qr),\r\n  expires\r\n})",
+    '(await cookies()).delete({ name: NAME, path: cookiePath(qr) })',
+    'const store = await cookies()\nstore.set(NAME, value, { path: `/training-portal/${token}`, maxAge: 60 })',
+    'const jar = await cookies()\njar.delete({ name: NAME, path: `/training-portal/${token}` })',
+    "response.cookies.set(NAME, value, { path: '/scan' })",
+    'response.cookies.set(NAME, value, { path, maxAge: 60 })',
+    "const [_, save] = useCookie('x')\nsave('1', { path: '/field' })"
+  ]
+  const good = [
+    '(await cookies()).set(NAME, value, { path: appPath(`/scan/${qr.token}`), expires })',
+    "response.cookies.set(NAME, '', { path: '/', maxAge: 0 })",
+    "response.cookies.set(NAME, '', { path: basePath || '/', maxAge: 0 })",
+    "(await cookies()).set(NAME, value, {\n  path: (process.env.BASEPATH || '') + '/walkthrough/' + token,\n  maxAge: 60\n})",
+    'const store = await cookies()\nstore.delete(NAME)'
+  ]
+
+  for (const text of bad) assert.equal(badCookiePaths(text).length, 1, text)
+  for (const text of good) assert.equal(badCookiePaths(text).length, 0, text)
+})
+
+test('no cookie limited to a path without the base path', () => {
+  const packages = fs.readdirSync(PACKAGES).map(name => path.join(PACKAGES, name, 'src')).filter(dir => fs.existsSync(dir))
+  const found = [SRC, ...packages].flatMap(sourceFiles).map(file => ({ file: path.relative(path.join(SRC, '../../..'), file), text: fs.readFileSync(file, 'utf8') }))
+
+  // The check still sees the cookies it is about: the scan and training portal sign-ins, set and deleted, and the walkthrough PIN.
+  for (const [name, count] of [['forgeScanContext.ts', 2], ['actions.ts', 2], ['forgeWalkthrough.ts', 1]]) {
+    const limited = found.filter(({ file }) => path.basename(file) === name).flatMap(({ text }) => cookiePaths(text)).filter(({ value }) => !/^['"]\/['"]$/.test(value))
+
+    assert.equal(limited.length, count, name)
+  }
+
+  const offenders = found.flatMap(({ file, text }) => badCookiePaths(text).map(({ value, line }) => `${file}:${line} ${value}`))
+
+  assert.deepEqual(offenders, [], 'Wrap the path in appPath(), for setting and deleting the cookie alike.')
+})
