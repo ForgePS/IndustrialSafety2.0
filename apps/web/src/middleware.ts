@@ -7,6 +7,7 @@ import { updateSession } from '@repo/supabase/middleware'
 // Config Imports
 import authConfig from '@configs/authConfig'
 
+import { companyWriteRefusal } from '@/lib/companyWriteGuard'
 import { updateCognitoSession } from '@/lib/platform/cognitoMiddleware'
 import { SUPPORT_SESSION_COOKIE, isSupportWriteBlocked } from '@/lib/forgeSupportAccessRules'
 
@@ -23,10 +24,13 @@ export async function middleware(request: NextRequest) {
     return NextResponse.json({ error: 'Forge Support sessions are read-only.' }, { status: 403 })
   }
 
-  // Inside 1.0, sign-in comes from 1.0's Cognito session (docs/INTEGRATION_2X_INTO_1X_PLAN.md).
-  if (process.env.FORGE_AUTH_PROVIDER === 'cognito') return await updateCognitoSession(request)
+  // A write from a page that shows another company than the open one is refused (docs/COMPANY_WRITE_GUARD.md).
+  const refuseWrite = (person: () => Promise<string | null>) => companyWriteRefusal(request, person)
 
-  return await updateSession(request, authConfig.providers.magicLink)
+  // Inside 1.0, sign-in comes from 1.0's Cognito session (docs/INTEGRATION_2X_INTO_1X_PLAN.md).
+  if (process.env.FORGE_AUTH_PROVIDER === 'cognito') return await updateCognitoSession(request, refuseWrite)
+
+  return await updateSession(request, authConfig.providers.magicLink, refuseWrite)
 }
 
 export const config = {

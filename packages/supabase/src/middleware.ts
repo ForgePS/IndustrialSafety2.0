@@ -36,7 +36,13 @@ function redirectTo(request: NextRequest, path: string) {
   return NextResponse.redirect(url)
 }
 
-export async function updateSession(request: NextRequest, isMagicLinkEnabled: boolean) {
+export async function updateSession(
+  request: NextRequest,
+  isMagicLinkEnabled: boolean,
+
+  /** The app's own check of a write, given who is signed in: an answer that refuses it, or null. */
+  refuse?: (person: () => Promise<string | null>) => Promise<NextResponse | null>
+) {
   let supabaseResponse = NextResponse.next({ request })
 
   const supabase = createServerClient(
@@ -111,6 +117,15 @@ export async function updateSession(request: NextRequest, isMagicLinkEnabled: bo
   ) {
     // Signed-out visitors to app pages go to sign-in.
     return redirectTo(request, '/auth/login')
+  }
+
+  const refusal = await refuse?.(async () => user?.id || null)
+
+  if (refusal) {
+    // A session refreshed above still has to reach the browser.
+    supabaseResponse.cookies.getAll().forEach(cookie => refusal.cookies.set(cookie))
+
+    return refusal
   }
 
   // IMPORTANT: You *must* return the supabaseResponse object as it is. If you're
