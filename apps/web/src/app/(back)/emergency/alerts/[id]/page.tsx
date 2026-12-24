@@ -3,9 +3,10 @@ import Link from 'next/link'
 import { notFound } from 'next/navigation'
 import { Card, CardContent, CardHeader, CardTitle } from '@repo/ui/components/ui/card'
 
+import LegacyRecipients from '@/components/emergency/LegacyRecipients'
 import ManageAlertPanel from '@/components/emergency/ManageAlertPanel'
 import RespondPanel from '@/components/emergency/RespondPanel'
-import { alertRecipients, alertResponses, alertUpdates, loadAlert, myResponse, requireMember } from '@/lib/forgeEmergency'
+import { alertLegacyPeople, alertRecipients, alertResponses, alertUpdates, loadAlert, myResponse, requireMember } from '@/lib/forgeEmergency'
 import { alertTypeLabel, rollCall, severityLabel } from '@/lib/forgeEmergencyRules'
 
 export const metadata: Metadata = { title: 'Emergency alert' }
@@ -15,7 +16,7 @@ const STATUS: Record<string, string> = { safe: 'Safe', need_help: 'Needs help', 
 
 /**
  * Port slice 14: one alert. Recipients answer here; people who can see it in their scope get the roll call;
- * people who can send it get update and all-clear.
+ * people who can send it get update and all-clear. One copied from Forge 1.0 shows who 1.0 had it for instead (slice 41).
  */
 const AlertPage = async ({ params }: { params: Promise<{ id: string }> }) => {
   const context = await requireMember()
@@ -26,14 +27,15 @@ const AlertPage = async ({ params }: { params: Promise<{ id: string }> }) => {
 
   const { alert, isRecipient, canSeeAll, canManage } = found
 
-  const [updates, mine, recipients, responses] = await Promise.all([
+  const [updates, mine, recipients, responses, legacyPeople] = await Promise.all([
     alertUpdates(alert.id),
     isRecipient ? myResponse(alert.id, context.user.id) : Promise.resolve(null),
     canSeeAll ? alertRecipients(alert.id) : Promise.resolve([]),
-    canSeeAll ? alertResponses(alert.id) : Promise.resolve([])
+    canSeeAll ? alertResponses(alert.id) : Promise.resolve([]),
+    canSeeAll ? alertLegacyPeople(alert.id) : Promise.resolve([])
   ])
 
-  const roll = canSeeAll ? rollCall(recipients, responses) : null
+  const roll = canSeeAll && !legacyPeople.length ? rollCall(recipients, responses) : null
   const active = alert.status === 'active'
 
   return (
@@ -75,6 +77,8 @@ const AlertPage = async ({ params }: { params: Promise<{ id: string }> }) => {
           </CardContent>
         </Card>
       ) : null}
+
+      {legacyPeople.length ? <LegacyRecipients people={legacyPeople} asked={alert.requires_response} /> : null}
 
       {roll && alert.requires_response ? (
         <Card>

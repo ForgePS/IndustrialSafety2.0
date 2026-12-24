@@ -1019,6 +1019,7 @@ export type MappingFile = {
    * stickers stop working at the switch) or "location" (copied as a scan-menu QR code on their site's location).
    */
   scanUnplaced?: string
+  alertSignFeeds?: string
   /** 1.0 QR id → the 1.0 form its sticker opens in 2.0, for a sticker whose own 1.0 page has no place in 2.0. */
   scanForms?: Record<string, string>
   /** 1.0 form ids whose automatic EHS Director signature (autoEhsSignature) is turned on in 2.0 too. */
@@ -1097,6 +1098,10 @@ export const checkMapping = (mapping: MappingFile, known: { locationIds: string[
 
   if (mapping.scanUnplaced !== undefined && !(SCAN_UNPLACED_CHOICES as readonly string[]).includes(mapping.scanUnplaced)) {
     problems.push(`scanUnplaced: "${mapping.scanUnplaced}" isn't one of ${SCAN_UNPLACED_CHOICES.join(', ')}.`)
+  }
+
+  if (mapping.alertSignFeeds !== undefined && !(ALERT_SIGN_CHOICES as readonly string[]).includes(mapping.alertSignFeeds)) {
+    problems.push(`alertSignFeeds: "${mapping.alertSignFeeds}" isn't one of ${ALERT_SIGN_CHOICES.join(', ')}.`)
   }
 
   if (mapping.scanForms !== undefined && !record(mapping.scanForms)) problems.push('scanForms: must be an object such as { "<1.0 QR id>": "<1.0 form id>" }.')
@@ -6822,3 +6827,352 @@ export const documentScope = (raw: unknown): 'organization' | 'location' | 'depa
 
 /** A folder name as 2.0 keeps it. */
 export const documentFolderName = (raw: unknown) => text(raw).replace(/\s+/g, ' ').slice(0, 120).trim() || null
+
+// ---------------------------------------------------------------------------
+// Emergency alerts (port slice 41)
+// ---------------------------------------------------------------------------
+
+/** What to do with 1.0's address for digital signs, which 2.0 doesn't have: hold the switch, or leave it behind. */
+export const ALERT_SIGN_CHOICES = ['wait', 'leave'] as const
+
+/** 2.0's limits for an alert somebody writes (forgeEmergencyRules.ts cleanAlertMessage). */
+const ALERT_LIMITS = { headline: 120, message: 1000, instructions: 2000 }
+
+const ALERT_TYPE: Record<string, string> = {
+  GENERAL: 'general',
+  FIRE: 'fire',
+  WEATHER: 'severe_weather',
+  SEVERE_WEATHER: 'severe_weather',
+  SHELTER_IN_PLACE: 'shelter_in_place',
+  EVACUATION: 'evacuation',
+  MEDICAL: 'medical',
+  SECURITY: 'security',
+  HAZMAT: 'chemical_release',
+  CHEMICAL_RELEASE: 'chemical_release',
+  UTILITY_FAILURE: 'utility_failure',
+  ALL_CLEAR: 'general'
+}
+
+/** 1.0's alert type and severity as 2.0's. 1.0 took any text; one it didn't offer is general, or severe (1.0's default). */
+export const alertKind = (row: Row) => {
+  const type = text(row.alert_type).toUpperCase()
+  const severity = text(row.severity).toLowerCase()
+  const notes: string[] = []
+
+  if (!ALERT_TYPE[type]) notes.push(`its type "${text(row.alert_type)}" isn't one 2.0 has; it is General`)
+  const known = ['extreme', 'severe', 'moderate', 'minor'].includes(severity)
+
+  if (!known) notes.push(`its severity "${text(row.severity)}" isn't one 2.0 has; it is Severe`)
+
+  return { alert_type: ALERT_TYPE[type] || 'general', severity: known ? severity : 'severe', notes }
+}
+
+/**
+ * 1.0's short message, detailed message and instructions as 2.0's message and instructions, nothing cut. `fits`: within
+ * what 2.0 lets somebody send, so a template can be offered.
+ */
+export const alertWords = (row: Row) => {
+  const headline = text(row.headline).replace(/\s+/g, ' ')
+  const short = text(row.short_message)
+  const detailed = text(row.detailed_message) === short ? '' : text(row.detailed_message)
+  const together = [short, detailed].filter(Boolean).join('\n\n')
+  const joined = together.length <= ALERT_LIMITS.message
+  const instructions = [joined ? '' : detailed, text(row.instructions)].filter(Boolean).join('\n\n')
+
+  return {
+    headline: headline || short.slice(0, 120) || 'Emergency alert',
+    message: (joined ? together : short.slice(0, ALERT_LIMITS.message)) || headline || 'Emergency alert',
+    instructions: instructions || null,
+    fits: headline.length <= ALERT_LIMITS.headline && instructions.length <= ALERT_LIMITS.instructions
+  }
+}
+
+/** Where a 1.0 alert stands: still going, over, written but never sent, or canceled before it was sent. */
+export const alertState = (row: Row): 'active' | 'finished' | 'unsent' | 'canceled' => {
+  const status = text(row.status).toUpperCase()
+
+  if (['ACTIVE', 'UPDATING'].includes(status)) return 'active'
+  if (['CANCELLED', 'CANCELED'].includes(status)) return 'canceled'
+  if (['DRAFT', 'PENDING_APPROVAL', 'APPROVED'].includes(status) || !row.issued_at) return 'unsent'
+
+  return 'finished'
+}
+
+/** A step of an alert as 2.0's timeline keeps it. 1.0 repeated the all-clear's message as its instructions. */
+export const alertStep = (row: Row) => {
+  const change = text(row.change_type).toUpperCase()
+
+  if (change === 'ALL_CLEAR') {
+    const message = text(row.short_message) || 'All clear.'
+    const instructions = text(row.instructions)
+
+    return { kind: 'all_clear' as const, headline: text(row.headline) || 'ALL CLEAR', message, instructions: instructions && instructions !== message ? instructions : null }
+  }
+  const { headline, message, instructions } = alertWords(row)
+
+  return { kind: change === 'ISSUE' || change === 'DRILL' ? ('issued' as const) : ('update' as const), headline, message, instructions }
+}
+
+const NO_TEXT: Record<string, string> = {
+  NO_MOBILE_NUMBER: 'No phone number',
+  INVALID_PHONE: 'Phone number not valid',
+  INVALID_DESTINATION: 'Phone number not valid',
+  OPTED_OUT: 'Opted out of texts',
+  SMS_NOT_AUTHORIZED: "Hadn't agreed to texts",
+  DUPLICATE_NUMBER: 'Number shared with someone else who was texted',
+  TERMINATED: 'No longer employed',
+  INACTIVE: 'Not an active employee',
+  INACTIVE_EMPLOYEE: 'Not an active employee',
+  SELF_ACK_FIELD: "Wasn't on the list; acknowledged it in the app",
+  PROVIDER_NOT_CONFIGURED: "1.0's texting wasn't set up",
+  DEMO_TENANT_BLOCKED: 'Demo company: no texts go out'
+}
+
+/** How 1.0's text to one person went. Null status: the alert didn't use texts. Never the phone number. */
+export const alertText = (usedTexts: boolean, recipient: Row, delivery: Row | null) => {
+  if (!usedTexts) return { text_status: null, text_note: null }
+  const status = text(delivery?.status).toUpperCase()
+  const code = text(delivery ? delivery.failure_code : recipient.exclusion_reason).toUpperCase()
+  const reason = NO_TEXT[code] || null
+
+  if (status === 'DELIVERED') return { text_status: 'delivered' as const, text_note: null }
+  if (status === 'SENT') return { text_status: 'sent' as const, text_note: null }
+  if (status === 'FAILED') return { text_status: 'failed' as const, text_note: reason }
+  // 1.0's test mode was accepted by the carrier service but never sent on.
+  if (status === 'ACCEPTED') return { text_status: 'not_sent' as const, text_note: "1.0's texting was in test mode" }
+
+  return { text_status: 'not_sent' as const, text_note: reason }
+}
+
+export type PlannedAlertGroup = { locationIds: string[]; departmentIds: string[]; personnelIds: string[]; archived: boolean; notes: string[]; skip: string | null }
+
+/**
+ * A 1.0 alert group as a 2.0 saved group, in 1.0's own ids. 1.0's rule groups took people at any of the sites AND in any
+ * of the departments; a 2.0 group is everyone in either. Departments that belong to one of those sites say the same
+ * alone; otherwise the people who match today are listed by name.
+ */
+export const planAlertGroup = (group: Row, members: Row[], personnel: Row[], departments: Row[], now: Date): PlannedAlertGroup => {
+  const list = (value: unknown) => (Array.isArray(value) ? value : []).map(text).filter(Boolean)
+  const notes: string[] = []
+  const archived = group.enabled === false || Boolean(group.expires_at && Date.parse(String(group.expires_at)) < now.getTime())
+  const plan = { locationIds: [] as string[], departmentIds: [] as string[], personnelIds: [] as string[], archived, notes, skip: null as string | null }
+
+  if (!group.dynamic && text(group.group_type).toUpperCase() !== 'DYNAMIC') {
+    plan.personnelIds = [...new Set(members.map(row => text(row.personnel_id)))]
+    if (!plan.personnelIds.length) plan.skip = 'it has no members'
+
+    return plan
+  }
+  const rules = record(group.rule_json) || {}
+  const sites = [...new Set([...list(rules.locationIds ?? rules.location_ids), ...list([group.location_id])])]
+  const wanted = [...new Set([...list(rules.departmentIds ?? rules.department_ids), ...list([group.department_id])])]
+
+  if (!sites.length && !wanted.length) plan.skip = 'it was everyone in the company; choose "Everyone in the company" in 2.0 instead'
+  else if (!wanted.length) plan.locationIds = sites
+  else if (!sites.length) plan.departmentIds = wanted
+  else {
+    const siteOf = new Map(departments.map(row => [text(row.id), text(row.site_id)]))
+
+    if (wanted.every(id => sites.includes(siteOf.get(id) || ''))) plan.departmentIds = wanted
+    else {
+      plan.personnelIds = personnel
+        .filter(row => !row.archived_at && text(row.status).toUpperCase() === 'ACTIVE' && sites.includes(text(row.site_id)) && wanted.includes(text(row.department_id)))
+        .map(row => text(row.id))
+      if (plan.personnelIds.length) notes.push('1.0 worked out its members by site and department together, which 2.0 groups can\'t; the people in it now are listed by name, so keep it up to date in 2.0')
+      else plan.skip = 'nobody is at its sites and in its departments'
+    }
+  }
+
+  return plan
+}
+
+// ---------------------------------------------------------------------------
+// Messaging (port slice 42)
+// ---------------------------------------------------------------------------
+
+export type PlannedConversation = {
+  type: 'direct' | 'group'
+  title: string | null
+  description: string | null
+
+  /** For a direct conversation between two people with a 2.0 login: their 1.0 ids. 2.0 keeps one conversation per pair. */
+  pair: [string, string] | null
+  ownerId: string | null
+
+  /** Its name or description is longer than 2.0 keeps. */
+  cut: boolean
+}
+
+/**
+ * A 1.0 conversation as 2.0 keeps it. 1.0's channels work as its groups do. A group with no name is called after its
+ * people, as 1.0 showed it. A direct conversation with somebody who has no 2.0 login is named after them, because 2.0
+ * has nobody to name it after.
+ */
+export const planConversation = (thread: Row, members: Row[], nameOf: (userId: string) => string, hasLogin: (userId: string) => boolean): PlannedConversation => {
+  const ordered = [...members].sort((a, b) => Date.parse(String(a.joined_at)) - Date.parse(String(b.joined_at)) || text(a.user_id).localeCompare(text(b.user_id)))
+  const ids = [...new Set(ordered.map(row => text(row.user_id)))]
+  const names = (list: string[]) => list.map(nameOf)
+
+  if (text(thread.thread_type).toUpperCase() === 'DIRECT') {
+    const both = ids.length === 2 && ids.every(hasLogin)
+
+    return {
+      type: 'direct',
+      title: both ? null : names(ids.filter(id => !hasLogin(id))).join(', ').slice(0, 120).trim() || null,
+      description: null,
+      pair: both ? ([...ids].sort() as [string, string]) : null,
+      ownerId: null,
+      cut: false
+    }
+  }
+  const title = text(thread.title).replace(/\s+/g, ' ') || names(ids.slice(0, 3)).join(', ') + (ids.length > 3 ? ` +${ids.length - 3}` : '') || 'Group conversation'
+  const description = text(thread.description)
+  const owner = ordered.find(row => text(row.role).toUpperCase() === 'OWNER' && hasLogin(text(row.user_id)))
+
+  return {
+    type: 'group',
+    title: title.slice(0, 120).trim(),
+    description: description.slice(0, 1000).trim() || null,
+    pair: null,
+    ownerId: owner ? text(owner.user_id) : null,
+    cut: title.length > 120 || description.length > 1000
+  }
+}
+
+/** Messages in the order they were sent. */
+export const inSendOrder = (messages: Row[]) => [...messages].sort((a, b) => Date.parse(String(a.created_at)) - Date.parse(String(b.created_at)) || text(a.id).localeCompare(text(b.id)))
+
+/**
+ * How many of these messages, from the first, somebody has read: up to the first that somebody else wrote after the
+ * person last read its conversation. `readAt`: when they last read each 1.0 conversation.
+ */
+export const readUpTo = (messages: Row[], userId: string, readAt: Map<string, unknown>) => {
+  const unread = messages.findIndex(row => {
+    const at = readAt.get(text(row.thread_id))
+
+    return text(row.sender_user_id) !== userId && !row.deleted_at && (!at || Date.parse(String(row.created_at)) > Date.parse(String(at)))
+  })
+
+  return unread < 0 ? messages.length : unread
+}
+
+/** A message's links: web addresses only, each once. 2.0 shows the address; `titles` are the ones 1.0 showed instead. */
+export const messageLinks = (attachments: Row[]) => {
+  const links: string[] = []
+  const titles: { url: string; title: string; description: string }[] = []
+
+  for (const row of attachments) {
+    const url = text(row.link_url)
+
+    if (text(row.attachment_type).toUpperCase() !== 'LINK' || !/^https?:\/\/\S+$/i.test(url) || links.includes(url)) continue
+    links.push(url)
+    if ((text(row.link_title) && text(row.link_title) !== url) || text(row.link_description)) titles.push({ url, title: text(row.link_title), description: text(row.link_description) })
+  }
+
+  return { links, titles }
+}
+
+/** The 1.0 message a message answers. */
+export const repliedTo = (row: Row) => text(record(record(row.metadata_json)?.replyTo)?.messageId) || null
+
+// ---------------------------------------------------------------------------
+// Tasks (port slice 43)
+// ---------------------------------------------------------------------------
+
+/** 1.0 wrote a task's status in either case, and as whatever a change said. Assigned and acknowledged work is open. */
+const TASK_STATUSES: Record<string, 'open' | 'in_progress' | 'blocked' | 'completed' | 'canceled'> = {
+  '': 'open', ACTIVE: 'open', OPEN: 'open', NEW: 'open', PENDING: 'open', ASSIGNED: 'open', ACKNOWLEDGED: 'open', SUBMITTED: 'open', APPROVED: 'open',
+  IN_PROGRESS: 'in_progress', STARTED: 'in_progress', BLOCKED: 'blocked', ON_HOLD: 'blocked',
+  COMPLETED: 'completed', COMPLETE: 'completed', DONE: 'completed', CLOSED: 'completed', CANCELLED: 'canceled', CANCELED: 'canceled'
+}
+
+const TASK_PRIORITIES: Record<string, 'low' | 'normal' | 'high' | 'critical'> = { '': 'normal', LOW: 'low', MEDIUM: 'normal', NORMAL: 'normal', HIGH: 'high', URGENT: 'critical', CRITICAL: 'critical' }
+
+export type TaskContext = {
+  timeZone: string
+  assigneeCopied: boolean
+  departmentName: string | null
+
+  /** The payload's division is one 2.0 has. */
+  divisionCopied: boolean
+}
+
+/** A 1.0 task in 2.0's terms. 1.0's due date was a day, late once the day was over. */
+export const mapTask = (row: Row, context: TaskContext) => {
+  const payload = unwrapPayload(row.source_payload)
+  const notes: string[] = []
+  const rawStatus = text(row.status)
+  const rawPriority = text(payload.priority)
+  let status = TASK_STATUSES[rawStatus.toUpperCase().replace(/[\s-]+/g, '_')]
+  let priority = TASK_PRIORITIES[rawPriority.toUpperCase()]
+
+  if (!status) {
+    status = 'open'
+    notes.push(`Status "${rawStatus}" isn't a 2.0 status; copied as Open. Review it.`)
+  }
+  if (!priority) {
+    priority = 'normal'
+    notes.push(`Priority "${rawPriority}" isn't one 2.0 has; set to Normal. Review it.`)
+  }
+
+  const day = asDate(row.due_date) || asDate(payload.dueDate) || asDate(payload.deadlineDate)
+  const updatedAt = isoOf(row.updated_at || row.created_at)
+  const assignee = cleanName(payload.assigneeName)
+  const description = [
+    text(payload.description),
+    text(payload.notes) !== text(payload.description) ? text(payload.notes) : '',
+    !context.assigneeCopied && assignee ? `Assigned in 1.0 to: ${assignee}` : '',
+    context.departmentName ? `Department in 1.0: ${context.departmentName}` : '',
+    !context.divisionCopied && cleanName(payload.divisionName) ? `Division in 1.0: ${cleanName(payload.divisionName)}` : ''
+  ].filter(Boolean)
+
+  if (!context.assigneeCopied && (row.assignee_personnel_id || assignee)) notes.push("Its assignee isn't in 2.0's Personnel; it is copied unassigned.")
+
+  return {
+    task: {
+      title: cleanName(row.title) || cleanName(payload.title) || 'Task from Forge 1.0',
+      description: description.join('\n\n') || null,
+      status,
+      priority,
+      due_at: day ? toInstant({ date: day, time: '23:59', offsetMinutes: null }, context.timeZone) : null,
+      completed_at: status === 'completed' ? isoOf(row.completed_at) || updatedAt : null,
+      created_at: isoOf(row.created_at),
+      updated_at: updatedAt
+    },
+    acknowledged: rawStatus.toUpperCase() === 'ACKNOWLEDGED',
+    createdBy: text(payload.createdByUserId) || null,
+    notes
+  }
+}
+
+const TASK_ACTIVITY: Record<string, [string, string]> = {
+  'task.created': ['created', 'Task created'],
+  'task.assigned': ['assignment_changed', 'Assignment changed'],
+  'task.assign': ['assignment_changed', 'Assignment changed'],
+  'task.updated': ['updated', 'Task details updated'],
+  'task.acknowledge': ['acknowledged', 'Acknowledged'],
+  'task.start': ['started', 'Started'],
+  'task.complete': ['completed', 'Task completed'],
+  'task.cancel': ['canceled', 'Task canceled'],
+  'task.reopen': ['reopened', 'Task reopened'],
+  'subtask.created': ['subtask_added', 'Subtask added'],
+  'subtask.done': ['subtask_done', 'Subtask done'],
+  'subtask.undone': ['subtask_reopened', 'Subtask no longer done'],
+  'subtask.archived': ['subtask_removed', 'Subtask removed'],
+  'checklist.created': ['checklist_added', 'Checklist item added'],
+  'checklist.done': ['checklist_done', 'Checklist item done'],
+  'checklist.undone': ['checklist_reopened', 'Checklist item no longer done'],
+  'checklist.archived': ['checklist_removed', 'Checklist item removed'],
+  'reminder.created': ['reminder_added', 'Reminder set']
+}
+
+/** The subtask or checklist item an entry in a task's history is about. */
+export const taskActivityItem = (row: Row) => text(record(row.detail_json)?.subtaskId) || text(record(row.detail_json)?.itemId) || null
+
+/** An entry in a task's history. `itemTitle`: the title of the item it is about. */
+export const mapTaskActivity = (row: Row, itemTitle: string | null) => {
+  const action = text(row.action)
+  const [type, message] = TASK_ACTIVITY[action] || ['updated', `In 1.0: ${action.replace(/[._]+/g, ' ')}`]
+
+  return { activity_type: type, message: `${message}${itemTitle ? `: ${itemTitle}` : ''}.`, created_at: isoOf(row.created_at) }
+}

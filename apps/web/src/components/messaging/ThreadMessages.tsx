@@ -55,7 +55,7 @@ const ThreadMessages = ({
         const before = messages[index - 1]
         const day = formatDay(message.created_at, timeZone)
         const newDay = !before || formatDay(before.created_at, timeZone) !== day
-        const grouped = !newDay && before.sender_id === message.sender_id && Date.parse(message.created_at) - Date.parse(before.created_at) < GROUP_MS
+        const grouped = !newDay && before.sender_id === message.sender_id && before.sender_name === message.sender_name && Date.parse(message.created_at) - Date.parse(before.created_at) < GROUP_MS
 
         return (
           <li key={message.id} data-message={message.seq} data-message-removed={message.removed || undefined} data-message-grouped={grouped || undefined}>

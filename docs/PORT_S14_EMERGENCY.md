@@ -100,14 +100,20 @@ The 2.0 menu: Emergency Management → **Emergency Alerts** (`/emergency/alerts`
   - the roll call and help notice, then update and all-clear, with the employee's response closed.
 - **Not in CI:** like slices 8–13, these aren't in the CI workflow yet.
 
+## Saved groups and 1.0's alerts (slice 41)
+
+- **Saved groups:** the alert form offers Messaging's saved groups that the sender may use. The audience check and the send both look them up again, and check the sender's scope with everyone in them. A group archived meanwhile stops the send until they choose again.
+- **Copied alerts:** alerts, templates and groups come from 1.0 as `DATA_MIGRATION_1X.md` says. A copied alert shows "Who it was for in Forge 1.0" to people who may see its roll call, and has no roll call of its own.
+- **Schema:** `20270329100000_s41_emergency_alerts_1x_copy.sql` adds `forge_emergency_alert_legacy_people` (server only, can't be rewritten), allows 1.0's 8-character alert numbers, and lets a stored headline or instructions be longer than the form allows.
+- **Tests:** `port-s41-emergency-copy-db.cjs`, `port-s41-emergency.spec.cjs` (3), and the copy itself in `scripts/legacy-migration/legacy-migration-db.cjs`.
+
 ## Remaining
 
 - QR self-signup for texts, and carrier delivery receipts. Port slice 26 added texts, consent and STOP handling (see `PORT_S26_MESSAGING.md`).
 - The CAP / digital signage (Mvix) feed.
-- Saved audience groups for alerts. 1.0 had static and dynamic groups; here, locations, departments and people are picked each time. The saved groups from slice 26 are only used for announcements.
 - An alert approval step. 1.0 had the statuses but never used them.
 - Dashboard tile for alerts waiting on you, and a site-wide banner while an alert is active.
 - Drill reminders and a plan review-due reminder cron.
 - Raising a corrective action from a drill's after-action review.
 - The roll call covers people with a Forge account. Employees without one can now get the alert by text, if they have consented, but they can't respond and aren't in the roll call.
-- 1.0 data migration: emergency response records, alerts and templates.
+- 1.0 data migration: emergency response records.

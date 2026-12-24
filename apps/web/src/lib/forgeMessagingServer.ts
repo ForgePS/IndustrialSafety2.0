@@ -167,7 +167,7 @@ export const loadAttachment = async (organizationId: string, id: string) => {
   const row: any = must(
     await db()
       .from('forge_msg_attachments')
-      .select('id, thread_id, message_id, storage_path, file_name, mime_type, uploaded_by, forge_msg_messages(removed_at)')
+      .select('id, thread_id, message_id, storage_bucket, storage_path, file_name, mime_type, uploaded_by, forge_msg_messages(removed_at)')
       .eq('organization_id', organizationId)
       .eq('id', id)
       .maybeSingle(),

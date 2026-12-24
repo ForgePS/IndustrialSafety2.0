@@ -16,10 +16,11 @@ const headers = { 'Cache-Control': 'private, no-store' }
 export async function GET(request: Request, { params }: { params: Promise<{ id: string }> }) {
   const query = new URL(request.url).searchParams
 
+  // Below 1: history from 1.0 that came before a conversation started in 2.0 (port slice 42).
   const seq = (key: string) => {
     const value = query.get(key)
 
-    return value !== null && /^\d{1,15}$/.test(value) ? Number(value) : undefined
+    return value !== null && /^-?\d{1,15}$/.test(value) ? Number(value) : undefined
   }
 
   try {

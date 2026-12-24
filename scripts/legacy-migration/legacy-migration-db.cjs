@@ -1401,6 +1401,283 @@ const checkDocuments = report => {
   for (const expected of [/Version 4 of "Lockout policy" not copied: its upload never finished/, /already has number ehs-1; this one is DOC-000001/, /it was for a department that isn't in 2\.0/, /1 document\(s\) have no file in 1\.0/, /"Lost upload" not copied/, /its equipment isn't in 2\.0/, /they have no 2\.0 login/]) assert.match(notes, expected)
 }
 
+// Emergency alerts (port slice 41): two groups that keep who they reach and an empty one; a template, one whose name 2.0
+// already uses and one too long for 2.0 to send; a finished drill with an update, texts and an acknowledgment, an alert
+// still active, one written but never sent and one canceled; and a digital sign's address.
+const EA = Object.fromEntries(['G_WARDENS', 'G_PACK', 'G_EMPTY', 'G_LATE', 'T_TORNADO', 'T_CLASH', 'T_LONG', 'DONE', 'OPEN', 'DRAFT', 'CANCELED', 'V1', 'V2', 'V3', 'R_PAT', 'R_SAM', 'R_KIM', 'V_OPEN', 'V_CLEAR'].map(name => [name, id()]))
+const EA_NUMBER = 'EA-20250610-0A1B2C3D'
+
+const seedAlerts = () =>
+  source(`
+    insert into industrial_emergency_alert_groups (id, tenant_id, name, description, group_type, location_id, dynamic, rule_json, enabled, created_by_user_id, created_at, updated_at) values
+      (${q(EA.G_WARDENS)}, ${q(T)}, 'Fire wardens', 'First floor', 'STATIC', null, false, '{}'::jsonb, true, ${q(U_ADMIN)}, '2025-01-01 12:00+00', '2025-01-01 12:00+00'),
+      (${q(EA.G_PACK)}, ${q(T)}, 'Mill packing', null, 'DYNAMIC', ${q(SITE_MILL)}, true, ${json({ locationIds: [SITE_MILL], departmentIds: [DEPT_PACK] })}, false, ${q(U_ADMIN)}, '2025-01-02 12:00+00', '2025-01-02 12:00+00'),
+      (${q(EA.G_EMPTY)}, ${q(T)}, 'Nobody yet', null, 'STATIC', null, false, '{}'::jsonb, true, ${q(U_ADMIN)}, '2025-01-03 12:00+00', '2025-01-03 12:00+00');
+    insert into industrial_emergency_alert_group_members (id, tenant_id, group_id, personnel_id) values (${q(id())}, ${q(T)}, ${q(EA.G_WARDENS)}, ${q(P_PAT)}), (${q(id())}, ${q(T)}, ${q(EA.G_WARDENS)}, ${q(P_SAM)});
+    insert into industrial_emergency_alert_templates (id, tenant_id, name, alert_type, severity, headline, short_message, detailed_message, instructions, requires_acknowledgment, enabled, created_by_user_id, created_at, updated_at) values
+      (${q(EA.T_TORNADO)}, ${q(T)}, 'Tornado warning', 'WEATHER', 'EXTREME', 'Tornado warning', 'Take shelter now.', 'Rotation seen nearby.', 'Go to the break room.', true, true, ${q(U_ADMIN)}, '2025-01-01 12:00+00', '2025-01-01 12:00+00'),
+      (${q(EA.T_CLASH)}, ${q(T)}, 'Fire drill', 'FIRE', 'MINOR', 'Fire drill', 'Leave the building.', null, null, false, true, ${q(U_ADMIN)}, '2025-01-02 12:00+00', '2025-01-02 12:00+00'),
+      (${q(EA.T_LONG)}, ${q(T)}, 'Long one', 'HAZMAT', 'SEVERE', ${q('H'.repeat(130))}, 'Leak.', null, null, false, true, ${q(U_ADMIN)}, '2025-01-03 12:00+00', '2025-01-03 12:00+00');
+    insert into industrial_emergency_alerts (id, tenant_id, alert_number, alert_type, severity, headline, short_message, detailed_message, instructions, status, is_drill, requires_acknowledgment, audience_json, channels_json, created_by_user_id, issued_at, effective_at, cleared_at, closed_at, created_at, updated_at) values
+      (${q(EA.DONE)}, ${q(T)}, ${q(EA_NUMBER)}, 'EVACUATION', 'SEVERE', 'Leave the mill now', 'Use the north doors.', null, null, 'CLEARED', true, true, ${json({ scope: 'TARGETED', locationIds: [SITE_MILL], departmentIds: [], groupIds: [EA.G_WARDENS], personnelIds: [] })}, '["SMS","IN_APP"]'::jsonb, ${q(U_ADMIN)}, '2025-06-10 15:00+00', '2025-06-10 15:00+00', '2025-06-10 15:30+00', '2025-06-10 15:30+00', '2025-06-10 14:55+00', '2025-06-10 15:30+00'),
+      (${q(EA.OPEN)}, ${q(T)}, 'EA-20250701-11111111', 'GENERAL', 'MINOR', 'Water is off', 'Use bottled water.', null, null, 'ACTIVE', false, false, '{"scope":"TENANT"}'::jsonb, '["IN_APP"]'::jsonb, ${q(U_ADMIN)}, '2025-07-01 15:00+00', '2025-07-01 15:00+00', null, null, '2025-07-01 15:00+00', '2025-07-01 15:00+00'),
+      (${q(EA.DRAFT)}, ${q(T)}, 'EA-20250702-22222222', 'SECURITY', 'SEVERE', 'Lock the gates', 'Lock the gates.', null, null, 'DRAFT', false, false, '{"scope":"TENANT"}'::jsonb, '["IN_APP"]'::jsonb, ${q(U_ADMIN)}, null, null, null, null, '2025-07-02 15:00+00', '2025-07-02 15:00+00'),
+      (${q(EA.CANCELED)}, ${q(T)}, 'EA-20250703-33333333', 'GENERAL', 'MINOR', 'Never mind', 'Never mind.', null, null, 'CANCELLED', false, false, '{"scope":"TENANT"}'::jsonb, '["IN_APP"]'::jsonb, ${q(U_ADMIN)}, null, null, null, '2025-07-03 15:00+00', '2025-07-03 15:00+00', '2025-07-03 15:00+00');
+    insert into industrial_emergency_alert_versions (id, tenant_id, alert_id, version_number, change_type, headline, short_message, instructions, severity, created_by_user_id, created_at) values
+      (${q(EA.V1)}, ${q(T)}, ${q(EA.DONE)}, 1, 'DRILL', 'Leave the mill', 'Use any door.', null, 'SEVERE', ${q(U_ADMIN)}, '2025-06-10 15:00+00'),
+      (${q(EA.V2)}, ${q(T)}, ${q(EA.DONE)}, 2, 'UPDATE', 'Leave the mill now', 'Use the north doors.', null, 'SEVERE', ${q(U_ADMIN)}, '2025-06-10 15:10+00'),
+      (${q(EA.V3)}, ${q(T)}, ${q(EA.DONE)}, 3, 'ALL_CLEAR', 'ALL CLEAR: Leave the mill now', 'Come back in.', 'Come back in.', 'MINOR', ${q(U_ADMIN)}, '2025-06-10 15:30+00'),
+      (${q(EA.V_OPEN)}, ${q(T)}, ${q(EA.OPEN)}, 1, 'ISSUE', 'Water is off', 'Use bottled water.', null, 'MINOR', ${q(U_ADMIN)}, '2025-07-01 15:00+00');
+    insert into industrial_emergency_alert_channels (id, tenant_id, alert_id, channel, enabled, status) values (${q(id())}, ${q(T)}, ${q(EA.DONE)}, 'SMS', true, 'PARTIAL'), (${q(id())}, ${q(T)}, ${q(EA.DONE)}, 'IN_APP', true, 'SENT');
+    insert into industrial_emergency_alert_recipients (id, tenant_id, alert_id, user_id, personnel_id, recipient_type, phone_number_snapshot, sms_eligible, exclusion_reason, created_at) values
+      (${q(EA.R_PAT)}, ${q(T)}, ${q(EA.DONE)}, ${q(U_ADMIN)}, ${q(P_PAT)}, 'EMPLOYEE', '3185550142', true, null, '2025-06-10 15:00+00'),
+      (${q(EA.R_SAM)}, ${q(T)}, ${q(EA.DONE)}, null, ${q(P_SAM)}, 'EMPLOYEE', '3185550177', true, null, '2025-06-10 15:00+00'),
+      (${q(EA.R_KIM)}, ${q(T)}, ${q(EA.DONE)}, ${q(U_SUSPENDED)}, ${q(P_CLASH)}, 'EMPLOYEE', '3185550188', false, 'OPTED_OUT', '2025-06-10 15:00+00');
+    insert into industrial_emergency_alert_deliveries (id, tenant_id, alert_id, recipient_id, channel, status, failure_code) values
+      (${q(id())}, ${q(T)}, ${q(EA.DONE)}, ${q(EA.R_PAT)}, 'SMS', 'SENT', null),
+      (${q(id())}, ${q(T)}, ${q(EA.DONE)}, ${q(EA.R_SAM)}, 'SMS', 'FAILED', 'INVALID_DESTINATION');
+    insert into industrial_emergency_alert_acknowledgments (id, tenant_id, alert_id, recipient_id, user_id, status, method, acknowledged_at, response_text) values
+      (${q(id())}, ${q(T)}, ${q(EA.DONE)}, ${q(EA.R_PAT)}, ${q(U_ADMIN)}, 'ACKNOWLEDGED', 'IN_APP', '2025-06-10 15:04+00', 'At the gate');
+    insert into industrial_emergency_alert_cap_feeds (id, tenant_id, public_feed_id, name, enabled) values (${q(id())}, ${q(T)}, ${q(`SECRETFEED${RUN}`)}, 'Lobby sign', true);
+    insert into industrial_emergency_alert_settings (id, tenant_id, sms_enabled) values (${q(id())}, ${q(T)}, true);
+  `)
+
+const checkAlerts = report => {
+  const alert = linkOf('industrial_emergency_alerts', EA.DONE)
+  const dana = linkOf('users', U_ADMIN)
+  const mill = linkOf('industrial_sites', SITE_MILL)
+  const wardens = linkOf('industrial_emergency_alert_groups', EA.G_WARDENS)
+
+  assert.deepEqual(report.counts.emergency_alerts, { source: 10, copied: 0, toCopy: 7, skipped: 3 })
+  assert.equal(
+    one(`select concat_ws('|', alert_number, alert_type, severity, headline, message, is_drill, requires_response, status, recipient_count, sent_by = ${q(dana)}, cleared_by = ${q(dana)}, sent_at at time zone 'UTC', cleared_at at time zone 'UTC', location_ids = array[${q(mill)}]::uuid[], audience->'groupIds'->>0 = ${q(wardens)}, audience->>'scope') from forge_emergency_alerts where id = ${q(alert)}`),
+    `${EA_NUMBER}|evacuation|severe|Leave the mill now|Use the north doors.|t|t|cleared|3|t|t|2025-06-10 15:00:00|2025-06-10 15:30:00|t|t|targeted`
+  )
+  assert.deepEqual(rows(`select concat_ws('|', kind, headline, message, instructions, created_by = ${q(dana)}) from forge_emergency_alert_updates where alert_id = ${q(alert)} order by created_at`), [
+    'issued|Leave the mill|Use any door.|t',
+    'update|Leave the mill now|Use the north doors.|t',
+    'all_clear|ALL CLEAR: Leave the mill now|Come back in.|t'
+  ])
+  assert.deepEqual(
+    rows(`select concat_ws('|', name, personnel_id is not null, user_id is not null, in_app, text_status, text_note, acknowledged_at at time zone 'UTC', acknowledgment_note) from forge_emergency_alert_legacy_people where alert_id = ${q(alert)} order by name`),
+    ['Kim Diaz|t|f|t|not_sent|Opted out of texts', 'Pat Lee|t|t|t|sent|2025-06-10 15:04:00|At the gate', 'Sam Ortiz|t|f|f|failed|Phone number not valid'],
+    'everyone it was for, with or without a login'
+  )
+  assert.deepEqual(rows(`select user_id from forge_emergency_alert_recipients where alert_id = ${q(alert)}`), [dana], 'who still sees it in 2.0')
+  assert.equal(one(`select count(*) from forge_emergency_alert_responses where alert_id = ${q(alert)}`), '0', "an acknowledgment in 1.0 isn't \"I'm safe\"")
+  assert.equal(one(`select count(*) from forge_notification_events where organization_id = ${q(ORG)} and source_module = 'emergency_alerts'`), '0', 'nobody is told')
+  assert.equal(one(`select count(*) from forge_sms_outbox where organization_id = ${q(ORG)}`), '0', 'or texted')
+  assert.equal(one(`select count(*) from forge_emergency_alerts where organization_id = ${q(ORG)}`), '1', 'the active, unsent and canceled ones are not alerts here')
+  assert.deepEqual(rows(`select concat_ws('|', name, alert_type, severity, message, instructions, requires_response, enabled) from forge_emergency_alert_templates where organization_id = ${q(ORG)} order by lower(name), 1`), [
+    'Draft: Lock the gates|security|severe|Lock the gates.|f|f',
+    'FIRE DRILL|fire|minor|Made in 2.0|t|t',
+    'Fire drill (1.0)|fire|minor|Leave the building.|f|t',
+    'Long one|chemical_release|severe|Leak.|f|f',
+    'Tornado warning|severe_weather|extreme|Take shelter now.\n\nRotation seen nearby.|Go to the break room.|t|t'
+  ].join('\n').split('\n'))
+  assert.equal(one(`select concat_ws('|', name, description, cardinality(personnel_ids), cardinality(location_ids), archived_at is null) from forge_msg_groups where id = ${q(wardens)}`), 'Fire wardens|First floor|2|0|t')
+  assert.equal(one(`select concat_ws('|', department_ids = array[${q(linkOf('industrial_departments', DEPT_PACK))}]::uuid[], cardinality(location_ids), archived_at is null) from forge_msg_groups where id = ${q(linkOf('industrial_emergency_alert_groups', EA.G_PACK))}`), 't|0|f')
+  const notes = report.problems.filter(item => item.module === 'emergency_alerts').map(item => item.message).join('\n')
+
+  for (const expected of [/EA-20250701-11111111 is still active in 1\.0/, /EA-20250702-22222222 was written in 1\.0 but never sent/, /EA-20250703-33333333 not copied: it was canceled/, /"Fire drill" is named "Fire drill \(1\.0\)"/, /"Long one" is longer than 2\.0 sends/, /"Nobody yet" not copied: it has no members/, /texts are off in 2\.0/, /address for "Lobby sign"/]) assert.match(notes, expected)
+  assert.doesNotMatch(notes, /SECRETFEED|318555/, "no sign address or phone number in the notes")
+}
+
+// Messaging (port slice 42): a direct conversation with somebody who has no 2.0 login yet, a group owned by somebody who
+// left, with a file, a deleted message and a file that never finished uploading, and a closed group.
+const MSG = Object.fromEntries(['DIRECT', 'GROUP', 'CLOSED', 'BO_1', 'BO_2', 'M1', 'M2', 'M3', 'G1', 'G2', 'G3', 'B1', 'B2', 'F_OK', 'F_PENDING', 'D_OK', 'D_PENDING', 'U_BO'].map(name => [name, id()]))
+const MSG_PATH = `tenants/${T}/messaging/${MSG.GROUP}/${MSG.D_OK}-spill.jpg`
+
+const messagingMembers = rows =>
+  `insert into industrial_messaging_thread_members (id, tenant_id, thread_id, user_id, role, joined_at, last_read_at) values ${rows.map(([thread, user, role, joined, read]) => `(${q(id())}, ${q(T)}, ${q(thread)}, ${q(user)}, ${q(role)}, ${q(joined)}, ${read ? q(read) : 'null'})`).join(', ')};`
+const messagingMessages = rows =>
+  `insert into industrial_messaging_messages (id, tenant_id, thread_id, sender_user_id, body, metadata_json, created_at, updated_at, deleted_at) values ${rows.map(([key, thread, user, body, at, reply, deleted]) => `(${q(key)}, ${q(T)}, ${q(thread)}, ${q(user)}, ${q(body)}, ${json(reply ? { replyTo: { messageId: reply, senderName: 'x', bodyPreview: 'SECRETWORDS' } } : {})}, ${q(at)}, ${q(at)}, ${deleted ? q(deleted) : 'null'})`).join(', ')};`
+
+const seedMessaging = () =>
+  source(`
+    insert into forge_documents (id, tenant_id, original_filename, stored_filename, object_key, bucket_name, mime_type, file_size_bytes, malware_scan_status, upload_status, uploaded_at, uploaded_by_user_id, source) values
+      (${q(MSG.D_OK)}, ${q(T)}, 'spill.jpg', 'spill.jpg', ${q(MSG_PATH)}, 'forge-docs-test', 'image/jpeg', 4096, 'CLEAN', 'COMPLETE', '2025-06-01 12:00+00', ${q(U_ADMIN)}, 'INDUSTRIAL_WEB'),
+      (${q(MSG.D_PENDING)}, ${q(T)}, 'SECRETNAME.pdf', 'x.pdf', ${q(`tenants/${T}/messaging/${MSG.GROUP}/x.pdf`)}, 'forge-docs-test', 'application/pdf', 4096, 'PENDING', 'INITIALIZED', null, ${q(U_ADMIN)}, 'INDUSTRIAL_WEB');
+    insert into industrial_messaging_threads (id, tenant_id, thread_type, title, description, created_by_user_id, last_message_at, last_message_preview, created_at, updated_at, archived_at) values
+      (${q(MSG.DIRECT)}, ${q(T)}, 'DIRECT', null, null, ${q(U_ADMIN)}, '2025-06-01 10:01+00', 'SECRETWORDS', '2025-06-01 09:00+00', '2025-06-01 10:01+00', null),
+      (${q(MSG.GROUP)}, ${q(T)}, 'GROUP', 'SECRETTITLE crew', 'Nights', ${q(U_SUSPENDED)}, '2025-06-02 10:02+00', null, '2025-06-02 09:00+00', '2025-06-02 10:02+00', null),
+      (${q(MSG.CLOSED)}, ${q(T)}, 'GROUP', 'Old crew', null, ${q(U_ADMIN)}, null, null, '2025-05-01 09:00+00', '2025-05-02 09:00+00', '2025-05-02 09:00+00');
+    ${messagingMembers([
+      [MSG.DIRECT, U_ADMIN, 'OWNER', '2025-06-01 09:00+00', '2025-06-01 10:00+00'],
+      [MSG.DIRECT, U_NEVER, 'MEMBER', '2025-06-01 09:00+00', null],
+      [MSG.GROUP, U_SUSPENDED, 'OWNER', '2025-06-02 09:00+00', '2025-06-02 10:00+00'],
+      [MSG.GROUP, U_ADMIN, 'MEMBER', '2025-06-02 09:00+00', '2025-06-02 10:02+00'],
+      [MSG.GROUP, U_NEVER, 'MEMBER', '2025-06-02 09:00+00', null],
+      [MSG.CLOSED, U_ADMIN, 'OWNER', '2025-05-01 09:00+00', null]
+    ])}
+    ${messagingMessages([
+      [MSG.M1, MSG.DIRECT, U_ADMIN, 'SECRETWORDS one', '2025-06-01 10:00+00'],
+      [MSG.M2, MSG.DIRECT, U_NEVER, 'SECRETWORDS two', '2025-06-01 10:01+00', MSG.M1],
+      [MSG.G1, MSG.GROUP, U_SUSPENDED, 'Look at this', '2025-06-02 10:00+00'],
+      [MSG.G2, MSG.GROUP, U_ADMIN, 'Deleted words', '2025-06-02 10:01+00', null, '2025-06-02 11:00+00'],
+      [MSG.G3, MSG.GROUP, U_ADMIN, '', '2025-06-02 10:02+00']
+    ])}
+    insert into industrial_messaging_attachments (id, tenant_id, message_id, thread_id, attachment_type, document_id, link_url, link_title, original_filename, mime_type, file_size_bytes, upload_status, created_by_user_id, created_at) values
+      (${q(id())}, ${q(T)}, ${q(MSG.M2)}, ${q(MSG.DIRECT)}, 'LINK', null, 'https://example.test/sds', 'The SDS', null, null, 0, 'COMPLETE', ${q(U_NEVER)}, '2025-06-01 10:01+00'),
+      (${q(MSG.F_OK)}, ${q(T)}, ${q(MSG.G1)}, ${q(MSG.GROUP)}, 'IMAGE', ${q(MSG.D_OK)}, null, null, 'spill.jpg', 'image/jpeg', 4096, 'COMPLETE', ${q(U_SUSPENDED)}, '2025-06-02 10:00+00'),
+      (${q(MSG.F_PENDING)}, ${q(T)}, ${q(MSG.G3)}, ${q(MSG.GROUP)}, 'DOCUMENT', ${q(MSG.D_PENDING)}, null, null, 'SECRETNAME.pdf', 'application/pdf', 4096, 'PENDING', ${q(U_ADMIN)}, '2025-06-02 10:02+00');
+  `)
+
+/** A conversation as one of its people sees it in 2.0, or null. */
+const conversation = (user, thread) => JSON.parse(one(`select coalesce(public.forge_msg_view(${q(ORG)}, ${q(user)}, ${q(thread)}), 'null'::jsonb)`))
+const lines = view => view.messages.map(item => [item.seq, item.sender_name, item.removed, item.body, item.links.length, item.files.length].join('|'))
+
+const checkMessaging = report => {
+  const dana = linkOf('users', U_ADMIN)
+  const [direct, crew, closed] = [MSG.DIRECT, MSG.GROUP, MSG.CLOSED].map(thread => linkOf('industrial_messaging_threads', thread))
+
+  assert.deepEqual(report.counts.messaging, { source: 10, copied: 0, toCopy: 9, skipped: 1 })
+  const talk = conversation(dana, direct)
+
+  assert.deepEqual([talk.thread_type, talk.title, talk.members.length, talk.last_seq, talk.last_read_seq], ['direct', `never@${DOMAIN}`, 1, 2, 1], 'named after the person with no login; the second message is still unread')
+  assert.deepEqual(lines(talk), ['1|Dana Reyes|false|SECRETWORDS one|0|0', `2|never@${DOMAIN}|false|SECRETWORDS two|1|0`])
+  assert.equal(talk.messages[1].reply.body, 'SECRETWORDS one')
+  const group = conversation(dana, crew)
+
+  assert.deepEqual([group.title, group.description, group.owner_user_id, group.last_read_seq], ['SECRETTITLE crew', 'Nights', dana, 3], 'its owner has no login, so the next person owns it')
+  assert.deepEqual(lines(group), [`1|gone@${DOMAIN}|false|Look at this|0|1`, '2|Dana Reyes|true||0|0', '3|Dana Reyes|false|(A file sent in Forge 1.0 that could not be copied.)|0|0'])
+  assert.equal(one(`select concat_ws('|', storage_bucket, storage_path, file_name, mime_type, size_bytes) from forge_msg_attachments where thread_id = ${q(crew)}`), `forge-1x-documents|${MSG_PATH}|spill.jpg|image/jpeg|4096`)
+  assert.equal(conversation(dana, closed), null, 'closed in 1.0')
+  assert.throws(() => target(`select public.forge_msg_send(${q(ORG)}, ${q(dana)}, ${q(direct)}, ${json({ client_key: id(), body: 'Anyone there?' })})`), /no longer active/, 'nobody to send it to')
+  assert.equal(one(`select count(*) from forge_notification_events where organization_id = ${q(ORG)} and source_module = 'messaging'`), '0', 'nobody is told')
+  const notes = report.problems.filter(item => item.module === 'messaging').map(item => item.message).join('\n')
+
+  for (const expected of [/2 person\(s\) in 1\.0's conversations have no 2\.0 login/, /its upload never finished/, /1 link\(s\) had their own title/]) assert.match(notes, expected)
+  assert.doesNotMatch(notes, /SECRET|spill|Old crew/, 'nothing said in a conversation is in the notes')
+  assert.equal(one(`select count(*) from forge_legacy_links where organization_id = ${q(ORG)} and source_table like 'industrial_messaging_%' and snapshot::text ~ 'SECRETWORDS|SECRETNAME|Deleted words'`), '0', "or in the copy's records")
+}
+
+const checkMessagingLater = () => {
+  // People go on writing in 1.0. Somebody gets a login: they are in their conversations, and the one named after them is
+  // an ordinary conversation between the two. The new message is unread, and only it is copied.
+  source(`
+    insert into users (id, tenant_id, person_id, primary_email, status) values (${q(MSG.U_BO)}, ${q(T)}, null, 'bo@${DOMAIN}', 'ACTIVE');
+    insert into user_tenant_memberships (id, tenant_id, user_id, status) values (${q(id())}, ${q(T)}, ${q(MSG.U_BO)}, 'ACTIVE');
+    insert into authentication_identities (id, tenant_id, user_id, provider, provider_subject) values (${q(id())}, ${q(T)}, ${q(U_NEVER)}, 'COGNITO', ${q(SUBJECT + '-never')}), (${q(id())}, ${q(T)}, ${q(MSG.U_BO)}, 'COGNITO', ${q(SUBJECT + '-bo')});
+    ${messagingMessages([[MSG.M3, MSG.DIRECT, U_NEVER, 'SECRETWORDS three', '2025-06-03 10:00+00']])}
+  `)
+  assert.match(cli(['verify', '--operator', 'Test Operator', '--accept-changed', 'yes'], { fail: true }), /\[messaging\] 3 record\(s\) still to copy/)
+  assert.match(cli(['apply', '--operator', 'Test Operator']), /messaging\s+11\s+7\s+3\s+1/)
+  const [dana, never, bo] = [U_ADMIN, U_NEVER, MSG.U_BO].map(user => linkOf('users', user))
+  const [talk, crew] = [MSG.DIRECT, MSG.GROUP].map(thread => linkOf('industrial_messaging_threads', thread))
+  const seen = conversation(never, talk)
+
+  assert.deepEqual([seen.title, seen.members.length, seen.last_seq, seen.last_read_seq], [null, 2, 3, 0])
+  assert.equal(conversation(dana, talk).last_read_seq, 1, 'still unread from the second message on')
+  assert.equal(one(`select direct_key = least(${q(dana)}::uuid, ${q(never)}::uuid)::text || ':' || greatest(${q(dana)}::uuid, ${q(never)}::uuid)::text from forge_msg_threads where id = ${q(talk)}`), 't')
+  assert.equal(conversation(never, crew).members.length, 2)
+
+  // Dana and Bo already talk in 2.0; 1.0 has two direct conversations between them. It is one conversation, 1.0's part
+  // first. Somebody taken out of a group in 1.0 can't open it in 2.0 either, and the group's new name follows.
+  const started = one(`select public.forge_msg_start_thread(${q(ORG)}, ${q(dana)}, 'direct', null, null, array[${q(bo)}]::uuid[])`)
+
+  target(`select public.forge_msg_send(${q(ORG)}, ${q(dana)}, ${q(started)}, ${json({ client_key: id(), body: 'Started in 2.0' })})`)
+  source(`
+    insert into industrial_messaging_threads (id, tenant_id, thread_type, created_by_user_id, created_at, updated_at) values
+      (${q(MSG.BO_1)}, ${q(T)}, 'DIRECT', ${q(U_ADMIN)}, '2025-06-04 09:00+00', '2025-06-04 09:00+00'), (${q(MSG.BO_2)}, ${q(T)}, 'DIRECT', ${q(MSG.U_BO)}, '2025-06-04 09:00:01+00', '2025-06-04 09:00:01+00');
+    ${messagingMembers([MSG.BO_1, MSG.BO_2].flatMap(thread => [U_ADMIN, MSG.U_BO].map(user => [thread, user, 'MEMBER', '2025-06-04 09:00+00', null])))}
+    ${messagingMessages([[MSG.B2, MSG.BO_2, MSG.U_BO, 'Second', '2025-06-04 10:01+00'], [MSG.B1, MSG.BO_1, U_ADMIN, 'First', '2025-06-04 10:00+00']])}
+    delete from industrial_messaging_thread_members where thread_id = ${q(MSG.GROUP)} and user_id = ${q(U_NEVER)};
+    update industrial_messaging_threads set title = 'Day crew' where id = ${q(MSG.GROUP)};
+  `)
+  assert.match(cli(['apply', '--operator', 'Test Operator']), /messaging\s+15\s+9\s+5\s+1/)
+  assert.deepEqual([MSG.BO_1, MSG.BO_2].map(thread => linkOf('industrial_messaging_threads', thread)), [started, started])
+  const both = conversation(dana, started)
+
+  assert.deepEqual(both.messages.map(item => `${item.seq}|${item.body}`), ['-1|First', '0|Second', '1|Started in 2.0'])
+  assert.deepEqual([both.last_seq, both.last_read_seq, conversation(bo, started).last_read_seq], [1, 1, 0])
+  assert.equal(conversation(never, crew), null, 'out of the group in 1.0, so out of it here')
+  assert.equal(conversation(dana, crew).title, 'Day crew')
+  assert.match(cli(['verify', '--operator', 'Test Operator', '--accept-changed', 'yes']), /Verified/)
+  assert.match(cli(['switch', '--module', 'messaging', '--operator', 'Test Operator']), /moved to 2\.0/)
+
+  // Once the company uses 2.0's, 2.0 says who is in a conversation: another apply doesn't put anybody back.
+  source(messagingMembers([[MSG.GROUP, U_NEVER, 'MEMBER', '2025-06-05 09:00+00', null]]))
+  assert.match(cli(['apply', '--operator', 'Test Operator']), /messaging\s+15\s+14\s+0\s+1/)
+  assert.equal(conversation(never, crew), null)
+}
+
+// Tasks (port slice 43): one under way for Pat with both lists and a history, a finished one, one with a status and
+// priority 2.0 lacks, a deleted one (as is the item on it), and calendar's untitled one.
+const TASK = Object.fromEntries(['WORK', 'DONE', 'ODD', 'DELETED', 'S_DONE', 'S_OPEN', 'S_GONE', 'C_DONE', 'C_LATE', 'X_DELETED', 'LATER', 'EV', 'REM'].map(key => [key, id()]))
+const taskActivity = rows =>
+  `insert into industrial_task_activity (id, tenant_id, task_id, actor_user_id, action, detail_json, created_at) values ${rows.map(([task, action, detail, at]) => `(${q(id())}, ${q(T)}, ${q(task)}, ${q(U_ADMIN)}, ${q(action)}, ${json(detail)}, ${q(at)})`).join(', ')};`
+
+const seedTasks = () =>
+  source(`
+    insert into industrial_tasks (id, tenant_id, site_id, title, status, assignee_personnel_id, due_date, completed_at, source_payload, created_at, updated_at, archived_at) values
+      (${q(TASK.WORK)}, ${q(T)}, ${q(SITE_MILL)}, 'Fix the auger guard', 'in_progress', (select id from industrial_personnel where tenant_id = ${q(T)} and archived_at is null order by created_at, id limit 1), '2026-07-01', null, ${json({ priority: 'High', description: 'Bolts are loose', createdByUserId: U_ADMIN })}, '2026-06-01 10:00+00', '2026-06-03 10:00+00', null),
+      (${q(TASK.DONE)}, ${q(T)}, null, 'Sweep the dock', 'completed', null, null, '2026-06-05 15:00+00', ${json({ priority: 'Low' })}, '2026-06-02 10:00+00', '2026-06-05 15:00+00', null),
+      (${q(TASK.ODD)}, ${q(T)}, null, 'Order gloves', 'Parked', null, null, null, ${json({ priority: 'P1', assigneeName: 'Lee Vendor' })}, '2026-06-03 10:00+00', '2026-06-03 10:00+00', null),
+      (${q(TASK.DELETED)}, ${q(T)}, null, 'A mistake', 'ARCHIVED', null, null, null, '{}'::jsonb, '2026-06-04 10:00+00', '2026-06-04 11:00+00', '2026-06-04 11:00+00');
+    insert into industrial_task_subtasks (id, tenant_id, task_id, title, is_done, sort_order, created_by_user_id, created_at, updated_at, archived_at) values
+      (${q(TASK.S_DONE)}, ${q(T)}, ${q(TASK.WORK)}, 'Order bolts', true, 0, ${q(U_ADMIN)}, '2026-06-01 10:05+00', '2026-06-02 09:00+00', null),
+      (${q(TASK.S_OPEN)}, ${q(T)}, ${q(TASK.WORK)}, 'Fit bolts', false, 1, ${q(U_NEVER)}, '2026-06-01 10:06+00', '2026-06-01 10:06+00', null),
+      (${q(TASK.S_GONE)}, ${q(T)}, ${q(TASK.WORK)}, 'Not needed', false, 2, null, '2026-06-01 10:07+00', '2026-06-01 10:08+00', '2026-06-01 10:08+00'),
+      (${q(TASK.X_DELETED)}, ${q(T)}, ${q(TASK.DELETED)}, 'Lost with its task', false, 0, null, '2026-06-04 10:01+00', '2026-06-04 10:01+00', null);
+    insert into industrial_task_checklist_items (id, tenant_id, task_id, title, is_done, sort_order, created_at, updated_at) values
+      (${q(TASK.C_DONE)}, ${q(T)}, ${q(TASK.WORK)}, 'Locked out', true, 0, '2026-06-01 10:09+00', '2026-06-02 08:00+00');
+    ${taskActivity([
+      [TASK.WORK, 'task.created', { title: 'Fix the auger guard' }, '2026-06-01 10:00+00'],
+      [TASK.WORK, 'task.acknowledge', {}, '2026-06-01 11:00+00'],
+      [TASK.WORK, 'subtask.done', { subtaskId: TASK.S_DONE }, '2026-06-02 08:59+00'],
+      [TASK.DONE, 'task.complete', {}, '2026-06-05 15:00+00'],
+      [TASK.DELETED, 'task.archived', {}, '2026-06-04 11:00+00']
+    ])}
+  `)
+
+const checkTasks = report => {
+  const work = linkOf('industrial_tasks', TASK.WORK)
+  const said = report.problems.filter(item => item.module === 'tasks').map(item => item.message).join('\n')
+  const dana = `dana@${DOMAIN}`
+
+  // 5 tasks (one deleted), 4 items on copied tasks (one deleted), 4 entries of history on copied tasks.
+  assert.deepEqual(report.counts.tasks, { source: 13, copied: 0, toCopy: 11, skipped: 2 })
+  assert.equal(
+    one(`select concat_ws('|', t.title, t.description, t.status, t.priority, l.name, t.due_at at time zone 'America/Chicago', t.assigned_personnel_id is not null, t.assigned_user_id is not distinct from p.auth_user_id, u.email, t.source_type) from forge_tasks t join locations l on l.id = t.location_id join auth.users u on u.id = t.created_by left join forge_personnel p on p.id = t.assigned_personnel_id where t.id = ${q(work)}`),
+    `Fix the auger guard|Bolts are loose|in_progress|high|Main Mill|2026-07-01 23:59:00|t|t|${dana}|manual`
+  )
+  assert.equal(one(`select concat_ws('|', status, completed_at at time zone 'UTC', u.email) from forge_tasks t join auth.users u on u.id = t.completed_by where t.id = ${q(linkOf('industrial_tasks', TASK.DONE))}`), `completed|2026-06-05 15:00:00|${dana}`)
+  assert.equal(one(`select concat_ws('|', status, priority, description) from forge_tasks where id = ${q(linkOf('industrial_tasks', TASK.ODD))}`), 'open|normal|Assigned in 1.0 to: Lee Vendor')
+  assert.equal(
+    one(`select string_agg(concat_ws('|', i.kind, i.title, i.done_at at time zone 'UTC', u.email), ' ; ' order by i.kind desc, i.sort_order) from forge_task_items i left join auth.users u on u.id = i.done_by where i.organization_id = ${q(ORG)}`),
+    `subtask|Order bolts|2026-06-02 08:59:00|${dana} ; subtask|Fit bolts ; checklist|Locked out|2026-06-02 08:00:00`
+  )
+  assert.equal(one(`select string_agg(message, ' ' order by created_at) from forge_task_activity where task_id = ${q(work)}`), 'Task created. Acknowledged. Subtask done: Order bolts. Copied from Forge 1.0 (status there: in_progress).')
+  assert.equal(one(`select count(distinct task_number) || '|' || min(task_number) from forge_tasks where organization_id = ${q(ORG)}`), '4|TASK-000001')
+  assert.equal(one(`select public.next_forge_task_number(${q(ORG)})`), 'TASK-000005', "2.0's next task follows on")
+  assert.equal(one(`select count(*) from forge_notification_events where organization_id = ${q(ORG)} and source_module = 'tasks'`), '0')
+  for (const expected of [/Not copied: deleted in 1\.0/, /Status "Parked" isn't a 2\.0 status/, /Priority "P1" isn't one 2\.0 has/, /Its assignee isn't in 2\.0's Personnel/, /1 subtask\(s\) or checklist item\(s\) deleted/]) assert.match(said, expected)
+}
+
+/** After a first copy: an item added since, and a calendar copied before its task was. */
+const checkTasksLater = () => {
+  source(`
+    insert into industrial_tasks (id, tenant_id, title, status, archived_at, created_at, updated_at) values (${q(TASK.LATER)}, ${q(T)}, 'Later', 'assigned', now(), '2026-06-06 10:00+00', '2026-06-06 10:00+00');
+    insert into industrial_task_checklist_items (id, tenant_id, task_id, title, sort_order) values (${q(TASK.C_LATE)}, ${q(T)}, ${q(TASK.WORK)}, 'Guard back on', 1);
+    insert into industrial_calendar_events (id, tenant_id, title, starts_at, ends_at, status, task_id) values (${q(TASK.EV)}, ${q(T)}, 'Guard check', '2030-01-05T15:00:00Z', '2030-01-05T16:00:00Z', 'SCHEDULED', ${q(TASK.LATER)});
+    insert into industrial_reminders (id, tenant_id, task_id, title, remind_at, channel, status, recipient_user_ids) values (${q(TASK.REM)}, ${q(T)}, ${q(TASK.LATER)}, 'Look again', '2030-01-05T15:00:00Z', 'IN_APP', 'CANCELLED', ${json([U_ADMIN])});
+  `)
+  cli(['apply', '--operator', 'Test Operator'])
+  assert.equal(one(`select count(*) from forge_task_items where task_id = ${q(linkOf('industrial_tasks', TASK.WORK))} and title = 'Guard back on'`), '1')
+  const [event, reminder] = [linkOf('industrial_calendar_events', TASK.EV), linkOf('industrial_reminders', TASK.REM)]
+  const linked = () => one(`select concat_ws('|', (select task_id from forge_calendar_events where id = ${q(event)}), (select task_id from forge_calendar_reminders where id = ${q(reminder)}))`)
+
+  assert.equal(linked(), '', 'without the task it is about')
+  source(`update industrial_tasks set archived_at = null where id = ${q(TASK.LATER)};`)
+  cli(['apply', '--operator', 'Test Operator'])
+  const later = linkOf('industrial_tasks', TASK.LATER)
+
+  assert.equal(linked(), `${later}|${later}`, 'linked once the task is copied, a cancelled reminder too')
+  assert.match(cli(['verify', '--operator', 'Test Operator', '--accept-changed', 'yes']), /Verified/)
+  assert.match(cli(['switch', '--module', 'tasks', '--operator', 'Test Operator']), /moved to 2\.0/)
+}
+
 const wcTemplate = key =>
   `insert into public.forge_wc_form_templates (organization_id, form_key, title, storage_path, file_name, size_bytes, sha256, page_count) values (${q(ORG)}, '${key}', 'Company form', '${ORG}/templates/${key}.pdf', '${key}.pdf', 1000, repeat('a', 64), 1);`
 
@@ -1437,6 +1714,8 @@ const seedTarget = () => {
     ${wcTemplate('injury_guidelines_ack')}
     -- A corrective action 2.0 already has, numbered without the sequence (as an older import might): copies skip it.
     insert into public.forge_corrective_actions (organization_id, action_number, title) values (${q(ORG)}, 'CA-000002', 'Already in 2.0');
+    -- An alert template 2.0 already has, named like one of 1.0's.
+    insert into public.forge_emergency_alert_templates (organization_id, name, alert_type, severity, headline, message) values (${q(ORG)}, 'FIRE DRILL', 'fire', 'minor', 'Drill', 'Made in 2.0');
     -- A training group 2.0 already has.
     insert into public.forge_training_groups (organization_id, name) values (${q(ORG)}, 'Yard crew');
     -- An asset 2.0 already has, numbered like the press's 1.0 tag, and an area at North Yard.
@@ -1483,6 +1762,9 @@ const cleanup = () => {
   try {
     asSuperuser(`begin; set local session_replication_role = replica;
       delete from platform_ehs_audit_templates where id in (${q(INS.EHS_USED)}, ${q(INS.EHS_UNUSED)});
+      ${['acknowledgments', 'deliveries', 'recipients', 'channels', 'versions', 'group_members', 'groups', 'templates', 'cap_feeds', 'settings'].map(name => `delete from industrial_emergency_alert_${name} where tenant_id = ${q(T)};`).join('\n')}
+      delete from industrial_emergency_alerts where tenant_id = ${q(T)};
+      ${['attachments', 'messages', 'thread_members', 'threads'].map(name => `delete from industrial_messaging_${name} where tenant_id = ${q(T)};`).join('\n')}
       ${['industrial_equipment_document_links', 'platform_document_acknowledgments', 'platform_document_ack_requirements', 'platform_document_distributions', 'platform_document_versions', 'platform_documents', 'platform_document_folders', 'platform_company_documents', 'industrial_training_access_links', 'industrial_training_acknowledgements', 'industrial_training_progress', 'industrial_training_source_groups', 'industrial_training_group_members', 'industrial_training_groups', 'industrial_training_materials', 'industrial_training_source_folders', 'industrial_training_questions', 'industrial_training_course_sections', 'industrial_training_course_versions', 'industrial_dot_compliance_records', 'industrial_fleet_driver_settings', 'industrial_fleet_drivers', 'industrial_fleet_documents', 'industrial_fleet_maintenance', 'industrial_fleet_mileage_history', 'industrial_fleet_engine_hours_history', 'industrial_fleet_assignment_history', 'industrial_fleet_vehicles', 'industrial_jsas', 'industrial_observations', 'industrial_inspections', 'platform_ehs_audit_templates', 'industrial_print_job_events', 'industrial_print_jobs', 'industrial_print_batches', 'industrial_print_supplies', 'industrial_print_routing_rules', 'industrial_printer_group_members', 'industrial_printer_groups', 'industrial_printer_profiles', 'industrial_printers', 'industrial_printer_bridges', 'industrial_label_template_fields', 'industrial_label_template_versions', 'industrial_label_templates', 'industrial_printer_media_profiles', 'industrial_workers_comp_forms', 'industrial_workers_comp_weekly_updates', 'industrial_workers_comp_medical_encounters', 'industrial_workers_comp_restrictions', 'industrial_workers_comp_work_status_periods', 'industrial_workers_comp_cases', 'industrial_workers_comp_carriers', 'industrial_reminders', 'industrial_calendar_events', 'industrial_calendar_categories', 'industrial_tasks', 'industrial_sanitation_concern_reports', 'industrial_sanitation_compressed_air_requests', 'industrial_sanitation_environmental_samples', 'industrial_sanitation_pest_findings', 'industrial_sanitation_pest_devices', 'industrial_sanitation_spills', 'industrial_sanitation_verifications', 'industrial_sanitation_cleaning_tasks', 'industrial_sanitation_master_schedule', 'industrial_sanitation_chemicals', 'industrial_sanitation_dust_measurements', 'industrial_sanitation_findings', 'industrial_sanitation_inspections', 'industrial_sanitation_templates', 'industrial_sanitation_locations', 'industrial_sanitation_zones', 'industrial_sanitation_facility_profiles', 'industrial_qr_link_audit_events', 'industrial_qr_link_scan_events', 'qr_link_versions', 'qr_links', 'industrial_scan_qr_codes', 'industrial_loto_records', 'industrial_loto_procedure_revisions', 'industrial_loto_steps', 'industrial_loto_isolation_points', 'industrial_loto_energy_sources', 'industrial_loto_procedures', 'industrial_equipment', 'industrial_personnel_disciplinary_actions', 'industrial_training_completions', 'industrial_training_attempts', 'industrial_training_quizzes', 'industrial_training_assignment_assignees', 'industrial_training_assignments', 'industrial_training_sources', 'industrial_training_records', 'industrial_supply_audit_log', 'industrial_supply_recall_events', 'industrial_supply_settings', 'industrial_supply_inspections', 'industrial_supply_kit_items', 'industrial_supply_kits', 'industrial_supply_request_events', 'industrial_supply_request_items', 'industrial_supply_requests', 'industrial_supply_count_items', 'industrial_supply_counts', 'industrial_supply_receipts', 'industrial_supply_purchase_order_items', 'industrial_supply_purchase_orders', 'industrial_supply_transfers', 'industrial_supply_transactions', 'industrial_supply_employee_assignments', 'industrial_supply_serials', 'industrial_supply_lots', 'industrial_supply_location_inventory', 'industrial_supply_item_variants', 'industrial_supply_items', 'industrial_supply_vendors', 'industrial_supply_locations', 'industrial_supply_categories', 'industrial_form_submissions', 'industrial_form_definitions', 'industrial_corrective_actions', 'forge_documents', 'industrial_osha_cases', 'industrial_incidents', 'industrial_personnel', 'industrial_positions', 'industrial_employment_types', 'industrial_departments', 'industrial_sites', 'membership_role_assignments', 'roles', 'user_tenant_memberships', 'authentication_identities', 'users', 'persons', 'tenant_settings']
         .map(table => `delete from ${table} where tenant_id in (${q(T)}, ${q(OTHER_T)});`)
         .join('\n')}
@@ -1522,6 +1804,9 @@ const main = () => {
   seedDrivers()
   seedDot()
   seedDocuments()
+  seedAlerts()
+  seedMessaging()
+  seedTasks()
   seedTarget()
   seedPrintingTarget()
 
@@ -1714,6 +1999,9 @@ const main = () => {
   }
 
   checkDocuments(report)
+  checkAlerts(report)
+  checkMessaging(report)
+  checkTasks(report)
   assert.deepEqual(report.counts.users, { source: 3, copied: 0, toCopy: 1, skipped: 2 })
   assert.deepEqual(report.counts.incidents, { source: 4, copied: 0, toCopy: 4, skipped: 1 })
   assert.deepEqual(report.counts.files, { source: 7, copied: 0, toCopy: 3, skipped: 4 })
@@ -1752,7 +2040,6 @@ const main = () => {
     /2\.0 already has a category "safety"; the 1\.0 category is matched to it/,
     /Its color "navy" isn't one 2\.0 reads/,
     /Not copied: "Old stuff" was archived in 1\.0/,
-    /"Fire drill": it was linked to a 1\.0 task/,
     /1 of the people it reminds weren't copied/,
     /Its event was cancelled in 1\.0; the reminder is copied cancelled/,
     /Not copied: nobody it reminds was copied/
@@ -1775,15 +2062,15 @@ const main = () => {
     'North Yard|2026-03-03 00:00:00|2026-03-04 00:00:00|t',
     'all day runs midnight to midnight where the company is'
   )
-  assert.equal(one(`select concat_ws('|', location_id is null, category_id is null, task_id is null, archived_at at time zone 'UTC') from forge_calendar_events where id = ${q(calLink('calendar_events', CAL.EV_CANCELLED))}`), 't|t|t|2026-02-01 00:00:00')
+  assert.equal(one(`select concat_ws('|', location_id is null, category_id is null, task_id = ${q(linkOf('industrial_tasks', CAL.TASK))}, archived_at at time zone 'UTC') from forge_calendar_events where id = ${q(calLink('calendar_events', CAL.EV_CANCELLED))}`), 't|t|t|2026-02-01 00:00:00')
   const beforeEvent = one(`select concat_ws('|', kind, offset_minutes, channel, status, title is null, cardinality(recipient_user_ids), next_at > now(), extract(isodow from occurrence_at at time zone 'America/Chicago'), (occurrence_at - next_at)::text) from forge_calendar_reminders where id = ${q(calLink('reminders', CAL.R_BEFORE))}`)
 
   assert.equal(beforeEvent, 'before|15|both|pending|t|1|t|1|00:15:00', 'the next Monday, 15 minutes before')
   assert.equal(one(`select concat_ws('|', kind, channel, status, sent_count, last_sent_at at time zone 'UTC') from forge_calendar_reminders where id = ${q(calLink('reminders', CAL.R_SENT))}`), 'at|email|sent|1|2026-03-02 15:01:00')
   assert.equal(one(`select concat_ws('|', status, cancelled_at is not null) from forge_calendar_reminders where id = ${q(calLink('reminders', CAL.R_CANCEL))}`), 'cancelled|t')
   assert.equal(
-    one(`select concat_ws('|', r.kind, r.title, r.status, r.event_id is null, r.task_id is null, u.email) from forge_calendar_reminders r join auth.users u on u.id = r.recipient_user_ids[1] where r.id = ${q(calLink('reminders', CAL.R_TASK))}`),
-    'at|Task reminder from Forge 1.0|pending|t|t|dana@' + DOMAIN
+    one(`select concat_ws('|', r.kind, r.title, r.status, r.event_id is null, r.task_id is not null, u.email) from forge_calendar_reminders r join auth.users u on u.id = r.recipient_user_ids[1] where r.id = ${q(calLink('reminders', CAL.R_TASK))}`),
+    'at|pending|t|t|dana@' + DOMAIN
   )
 
   // workers' comp: carriers matched by name, claims with their people, dates and numbers, one work status a day, days
@@ -3095,6 +3382,22 @@ const main = () => {
   assert.match(cli(['verify', '--operator', 'Test Operator'], { fail: true }), new RegExp(`\\[workers_comp\\] Photo ${WC.F_ACK} is recorded in 2\\.0, but .* isn't in .*forge-wc-forms`))
   fs.writeFileSync(signatureFile, signatureCopy)
   assert.match(cli(['verify', '--operator', 'Test Operator']), /Verified/)
+  // An alert still active in 1.0, and signs that read 1.0's address, hold the switch. Once the all-clear is given (and the
+  // draft has been sent and cleared too), the next apply brings both across, finished.
+  assert.match(cli(['switch', '--module', 'emergency_alerts', '--operator', 'Test Operator'], { fail: true }), /emergency_alerts can't be switched: 2 thing\(s\) to settle/)
+  // And a group made in 1.0 since, on an apply that copies no text consents (which would let Messaging be written to).
+  source(`
+    insert into industrial_emergency_alert_groups (id, tenant_id, name, group_type, location_id, dynamic, enabled) values (${q(EA.G_LATE)}, ${q(T)}, 'Whole mill', 'DYNAMIC', ${q(SITE_MILL)}, true, true);
+    insert into industrial_emergency_alert_versions (id, tenant_id, alert_id, version_number, change_type, headline, short_message, instructions, severity, created_by_user_id, created_at) values (${q(EA.V_CLEAR)}, ${q(T)}, ${q(EA.OPEN)}, 2, 'ALL_CLEAR', 'ALL CLEAR: Water is off', 'Water is back.', 'Water is back.', 'MINOR', ${q(U_ADMIN)}, now());
+    update industrial_emergency_alerts set status = 'CLEARED', issued_at = coalesce(issued_at, created_at), cleared_at = now(), closed_at = now(), updated_at = now() where id in (${q(EA.OPEN)}, ${q(EA.DRAFT)});
+  `)
+  fs.writeFileSync(mapPath, JSON.stringify({ ...JSON.parse(fs.readFileSync(mapPath, 'utf8')), alertSignFeeds: 'leave' }, null, 2))
+  assert.match(cli(['apply', '--operator', 'Test Operator']), /emergency_alerts\s+11\s+6\s+3\s+2/)
+  assert.equal(one(`select concat_ws('|', status, audience->>'scope', recipient_count) from forge_emergency_alerts where id = ${q(linkOf('industrial_emergency_alerts', EA.OPEN, 'forge_emergency_alerts'))}`), 'cleared|company|0')
+  assert.equal(one(`select concat_ws('|', name, location_ids = array[${q(mill)}]::uuid[]) from forge_msg_groups where id = ${q(linkOf('industrial_emergency_alert_groups', EA.G_LATE))}`), 'Whole mill|t')
+  assert.deepEqual(rows(`select concat_ws('|', kind, message) from forge_emergency_alert_updates where alert_id = ${q(linkOf('industrial_emergency_alerts', EA.DRAFT, 'forge_emergency_alerts'))}`), ['issued|Lock the gates.'], 'an alert 1.0 kept no steps for')
+  assert.match(cli(['verify', '--operator', 'Test Operator']), /Verified/)
+  assert.match(cli(['switch', '--module', 'emergency_alerts', '--operator', 'Test Operator']), /moved to 2\.0/)
   // A recordable case with no location blocks switching OSHA until the mapping file says where it goes.
   assert.match(cli(['switch', '--module', 'osha', '--operator', 'Test Operator'], { fail: true }), /osha can't be switched: 1 recordable OSHA case/)
 
@@ -3172,6 +3475,9 @@ const main = () => {
   assert.match(cli(['apply', '--operator', 'Test Operator']), /files\s+8\s+3\s+1\s+4/)
   assert.equal(one(`select evidence_type || '|' || size_bytes from forge_record_evidence where id = ${q(linkOf('forge_documents', D_LATER))}`), 'document|30000')
   assert.match(cli(['verify', '--operator', 'Test Operator', '--accept-changed', 'yes']), /Verified/)
+
+  checkMessagingLater()
+  checkTasksLater()
 
   // A deleted 2.0 record fails verify.
   target(`update forge_osha_cases set incident_id = null where incident_id = ${q(linkOf('industrial_incidents', I_NODATE))}; delete from forge_incident_people where incident_id = ${q(linkOf('industrial_incidents', I_NODATE))}; delete from forge_incidents where id = ${q(linkOf('industrial_incidents', I_NODATE))};`)

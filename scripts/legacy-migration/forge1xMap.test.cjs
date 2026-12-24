@@ -2387,3 +2387,104 @@ test('document files, acknowledgment and distribution read as 1.0 kept them', ()
   assert.equal(map.documentWorkflow('active'), 'published')
   assert.equal(map.documentFolderName('  Site   rules '), 'Site rules')
 })
+
+test("a 1.0 alert's words, state and steps read as 2.0 keeps them, with nothing cut", () => {
+  const words = map.alertWords({ headline: ' Tornado  warning ', short_message: 'Take shelter.', detailed_message: 'Rotation seen west of the mill.', instructions: 'Go to the break room.' })
+
+  assert.deepEqual(words, { headline: 'Tornado warning', message: 'Take shelter.\n\nRotation seen west of the mill.', instructions: 'Go to the break room.', fits: true })
+  const long = map.alertWords({ headline: 'x', short_message: 'Short.', detailed_message: 'd'.repeat(1200), instructions: 'Do this.' })
+
+  assert.deepEqual([long.message, long.instructions, long.fits], ['Short.', `${'d'.repeat(1200)}\n\nDo this.`, true])
+  assert.equal(map.alertWords({ headline: 'h'.repeat(121), short_message: 'a' }).fits, false)
+  assert.deepEqual(['WEATHER', 'hazmat', 'ALL_CLEAR'].map(type => map.alertKind({ alert_type: type, severity: 'EXTREME' }).alert_type), ['severe_weather', 'chemical_release', 'general'])
+  assert.deepEqual([map.alertKind({ alert_type: 'FLOOD', severity: 'HIGH' }).severity, map.alertKind({ alert_type: 'FLOOD', severity: 'HIGH' }).notes.length], ['severe', 2])
+  assert.deepEqual(
+    [{ status: 'UPDATING', issued_at: 'x' }, { status: 'CLEARED', issued_at: 'x' }, { status: 'EXPIRED', issued_at: 'x' }, { status: 'APPROVED' }, { status: 'CANCELLED' }].map(map.alertState),
+    ['active', 'finished', 'finished', 'unsent', 'canceled']
+  )
+  assert.deepEqual(map.alertStep({ change_type: 'ALL_CLEAR', headline: 'ALL CLEAR: Fire', short_message: 'Go back.', detailed_message: 'Old text', instructions: 'Go back.' }), { kind: 'all_clear', headline: 'ALL CLEAR: Fire', message: 'Go back.', instructions: null })
+  assert.deepEqual(['DRILL', 'ISSUE', 'UPDATE'].map(change_type => map.alertStep({ change_type, headline: 'a', short_message: 'b' }).kind), ['issued', 'issued', 'update'])
+})
+
+test('how a 1.0 text went, without claiming one that never left', () => {
+  const read = (delivery, recipient = {}) => Object.values(map.alertText(true, recipient, delivery))
+
+  assert.deepEqual(Object.values(map.alertText(false, {}, null)), [null, null])
+  assert.deepEqual(read({ status: 'DELIVERED' }), ['delivered', null])
+  assert.deepEqual(read({ status: 'ACCEPTED' }), ['not_sent', "1.0's texting was in test mode"])
+  assert.deepEqual(read({ status: 'STUBBED', failure_code: 'PROVIDER_NOT_CONFIGURED' }), ['not_sent', "1.0's texting wasn't set up"])
+  assert.deepEqual(read({ status: 'QUEUED' }), ['not_sent', null])
+  assert.deepEqual(read(null, { exclusion_reason: 'OPTED_OUT' }), ['not_sent', 'Opted out of texts'])
+})
+
+test('alert groups keep who they reach', () => {
+  const now = new Date('2026-01-01T00:00:00Z')
+  const people = [{ id: 'p1', status: 'ACTIVE', site_id: 's1', department_id: 'd2' }, { id: 'p2', status: 'TERMINATED', site_id: 's1', department_id: 'd2' }, { id: 'p3', status: 'ACTIVE', site_id: 's2', department_id: 'd2' }]
+  const departments = [{ id: 'd1', site_id: 's1' }, { id: 'd2', site_id: null }]
+  const plan = (group, members = []) => map.planAlertGroup(group, members, people, departments, now)
+  const reach = item => [item.locationIds, item.departmentIds, item.personnelIds, item.archived, item.skip === null]
+
+  assert.deepEqual(reach(plan({ group_type: 'STATIC' }, [{ personnel_id: 'p1' }, { personnel_id: 'p1' }])), [[], [], ['p1'], false, true])
+  assert.match(plan({ group_type: 'STATIC' }).skip, /no members/)
+  assert.deepEqual(reach(plan({ dynamic: true, rule_json: { locationIds: ['s1'] }, location_id: 's2', enabled: false })), [['s1', 's2'], [], [], true, true])
+  assert.deepEqual(reach(plan({ dynamic: true, rule_json: { locationIds: ['s1'], departmentIds: ['d1'] }, expires_at: '2025-12-31T00:00:00Z' })), [[], ['d1'], [], true, true], "a site's own department")
+  const both = plan({ dynamic: true, rule_json: { locationIds: ['s1'], departmentIds: ['d2'] } })
+
+  assert.deepEqual([...reach(both), both.notes.length], [[], [], ['p1'], false, true, 1], 'a department at more than one site')
+  assert.match(plan({ dynamic: true, rule_json: {} }).skip, /everyone in the company/)
+})
+
+test("a 1.0 conversation keeps its people, name and owner", () => {
+  const at = minute => `2025-07-01T10:0${minute}:00Z`
+  const names = { a: 'Ann', b: 'Bo', c: 'Cy', d: 'Di' }
+  const plan = (thread, people, logins = 'abcd') => map.planConversation(thread, people.map(([user_id, role], index) => ({ user_id, role, joined_at: at(index) })), id => names[id], id => logins.includes(id))
+
+  assert.deepEqual(plan({ thread_type: 'DIRECT', title: null }, [['b'], ['a']]), { type: 'direct', title: null, description: null, pair: ['a', 'b'], ownerId: null, cut: false })
+  assert.deepEqual(Object.values(plan({ thread_type: 'DIRECT' }, [['a'], ['b']], 'a')).slice(0, 4), ['direct', 'Bo', null, null], 'named after who has no login')
+  assert.deepEqual(Object.values(plan({ thread_type: 'CHANNEL', title: ' Night  shift ', description: 'x' }, [['a', 'MEMBER'], ['b', 'OWNER']])), ['group', 'Night shift', 'x', null, 'b', false])
+  assert.deepEqual([plan({ thread_type: 'GROUP' }, [['a'], ['b'], ['c'], ['d']]).title, plan({ thread_type: 'GROUP' }, [['a', 'OWNER']], '').ownerId], ['Ann, Bo, Cy +1', null])
+  assert.equal(plan({ thread_type: 'GROUP', title: 'x'.repeat(121) }, [['a']]).cut, true)
+})
+
+test('messages stay in order, unread ones stay unread, and only web links are links', () => {
+  const message = (id, minute, sender_user_id, extra) => ({ id, thread_id: 't', sender_user_id, created_at: `2025-07-01T10:0${minute}:00Z`, ...extra })
+  const messages = map.inSendOrder([message('m3', 2, 'a'), message('m2', 1, 'b'), message('m1', 1, 'a')])
+  const read = (user, at) => map.readUpTo(messages, user, new Map([['t', at]]))
+
+  assert.deepEqual(messages.map(row => row.id), ['m1', 'm2', 'm3'])
+  assert.deepEqual([read('b', '2025-07-01T10:01:00Z'), read('b', null), read('a', '2025-07-01T10:00:00Z'), read('b', '2025-07-01T10:05:00Z')], [2, 0, 1, 3])
+  assert.equal(map.readUpTo([message('m1', 1, 'a', { deleted_at: 'x' })], 'b', new Map()), 1, "a deleted message isn't unread")
+  const link = (link_url, link_title = link_url) => ({ attachment_type: 'LINK', link_url, link_title })
+
+  assert.deepEqual(map.messageLinks([link('https://a.test/x'), link('https://a.test/x'), link('javascript:alert(1)'), link('https://b.test', 'Site B'), { attachment_type: 'IMAGE' }]), {
+    links: ['https://a.test/x', 'https://b.test'],
+    titles: [{ url: 'https://b.test', title: 'Site B', description: '' }]
+  })
+  assert.deepEqual([map.repliedTo({ metadata_json: { replyTo: { messageId: 'm1' } } }), map.repliedTo({ metadata_json: {} })], ['m1', null])
+})
+
+test('a task: status, priority, the end of its due day, and what 2.0 has no place for', () => {
+  const context = { timeZone: 'America/Chicago', assigneeCopied: true, departmentName: null, divisionCopied: true }
+  const row = { title: ' Fix guard ', status: 'acknowledged', due_date: '2026-07-01', created_at: '2026-06-01T00:00:00Z', updated_at: '2026-06-02T00:00:00Z', source_payload: { priority: 'High', createdByUserId: 'u1' } }
+  const mapped = map.mapTask(row, context)
+
+  assert.deepEqual([mapped.task.title, mapped.task.status, mapped.task.priority, mapped.task.due_at, mapped.task.completed_at, mapped.acknowledged, mapped.createdBy], ['Fix guard', 'open', 'high', '2026-07-02T04:59:00.000Z', null, true, 'u1'])
+  const done = map.mapTask({ ...row, status: 'COMPLETED', completed_at: null }, context)
+
+  assert.deepEqual([done.task.status, done.task.completed_at], ['completed', '2026-06-02T00:00:00.000Z'])
+  assert.equal(map.mapTask({ ...row, status: 'In Progress' }, context).task.status, 'in_progress')
+  assert.equal(map.mapTask({ ...row, status: 'cancelled', completed_at: '2026-06-02T00:00:00Z' }, context).task.completed_at, null)
+  const odd = map.mapTask({ created_at: row.created_at, status: 'Parked', assignee_personnel_id: 'p', source_payload: { priority: 'P1', assigneeName: 'Lee', deadlineDate: '2026-01-05', divisionName: 'Rail' } }, { ...context, assigneeCopied: false, departmentName: 'Milling', divisionCopied: false })
+
+  assert.deepEqual([odd.task.title, odd.task.status, odd.task.priority, odd.task.due_at], ['Task from Forge 1.0', 'open', 'normal', '2026-01-06T05:59:00.000Z'])
+  assert.equal(odd.task.description, 'Assigned in 1.0 to: Lee\n\nDepartment in 1.0: Milling\n\nDivision in 1.0: Rail')
+  assert.equal(odd.notes.length, 3)
+})
+
+test("a task's history reads as 2.0's does", () => {
+  const entry = (action, detail_json = {}) => ({ action, detail_json, created_at: '2026-06-01T00:00:00Z' })
+
+  assert.equal(map.taskActivityItem(entry('checklist.done', { itemId: 'i1' })), 'i1')
+  assert.deepEqual(map.mapTaskActivity(entry('subtask.done', { subtaskId: 's1' }), 'Order parts'), { activity_type: 'subtask_done', message: 'Subtask done: Order parts.', created_at: '2026-06-01T00:00:00.000Z' })
+  assert.equal(map.mapTaskActivity(entry('task.snooze'), null).message, 'In 1.0: task snooze.')
+})
