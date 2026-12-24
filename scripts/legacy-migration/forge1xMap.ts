@@ -6985,3 +6985,92 @@ export const planAlertGroup = (group: Row, members: Row[], personnel: Row[], dep
 
   return plan
 }
+
+// ---------------------------------------------------------------------------
+// Messaging (port slice 42)
+// ---------------------------------------------------------------------------
+
+export type PlannedConversation = {
+  type: 'direct' | 'group'
+  title: string | null
+  description: string | null
+
+  /** For a direct conversation between two people with a 2.0 login: their 1.0 ids. 2.0 keeps one conversation per pair. */
+  pair: [string, string] | null
+  ownerId: string | null
+
+  /** Its name or description is longer than 2.0 keeps. */
+  cut: boolean
+}
+
+/**
+ * A 1.0 conversation as 2.0 keeps it. 1.0's channels work as its groups do. A group with no name is called after its
+ * people, as 1.0 showed it. A direct conversation with somebody who has no 2.0 login is named after them, because 2.0
+ * has nobody to name it after.
+ */
+export const planConversation = (thread: Row, members: Row[], nameOf: (userId: string) => string, hasLogin: (userId: string) => boolean): PlannedConversation => {
+  const ordered = [...members].sort((a, b) => Date.parse(String(a.joined_at)) - Date.parse(String(b.joined_at)) || text(a.user_id).localeCompare(text(b.user_id)))
+  const ids = [...new Set(ordered.map(row => text(row.user_id)))]
+  const names = (list: string[]) => list.map(nameOf)
+
+  if (text(thread.thread_type).toUpperCase() === 'DIRECT') {
+    const both = ids.length === 2 && ids.every(hasLogin)
+
+    return {
+      type: 'direct',
+      title: both ? null : names(ids.filter(id => !hasLogin(id))).join(', ').slice(0, 120).trim() || null,
+      description: null,
+      pair: both ? ([...ids].sort() as [string, string]) : null,
+      ownerId: null,
+      cut: false
+    }
+  }
+  const title = text(thread.title).replace(/\s+/g, ' ') || names(ids.slice(0, 3)).join(', ') + (ids.length > 3 ? ` +${ids.length - 3}` : '') || 'Group conversation'
+  const description = text(thread.description)
+  const owner = ordered.find(row => text(row.role).toUpperCase() === 'OWNER' && hasLogin(text(row.user_id)))
+
+  return {
+    type: 'group',
+    title: title.slice(0, 120).trim(),
+    description: description.slice(0, 1000).trim() || null,
+    pair: null,
+    ownerId: owner ? text(owner.user_id) : null,
+    cut: title.length > 120 || description.length > 1000
+  }
+}
+
+/** Messages in the order they were sent. */
+export const inSendOrder = (messages: Row[]) => [...messages].sort((a, b) => Date.parse(String(a.created_at)) - Date.parse(String(b.created_at)) || text(a.id).localeCompare(text(b.id)))
+
+/**
+ * How many of these messages, from the first, somebody has read: up to the first that somebody else wrote after the
+ * person last read its conversation. `readAt`: when they last read each 1.0 conversation.
+ */
+export const readUpTo = (messages: Row[], userId: string, readAt: Map<string, unknown>) => {
+  const unread = messages.findIndex(row => {
+    const at = readAt.get(text(row.thread_id))
+
+    return text(row.sender_user_id) !== userId && !row.deleted_at && (!at || Date.parse(String(row.created_at)) > Date.parse(String(at)))
+  })
+
+  return unread < 0 ? messages.length : unread
+}
+
+/** A message's links: web addresses only, each once. 2.0 shows the address; `titles` are the ones 1.0 showed instead. */
+export const messageLinks = (attachments: Row[]) => {
+  const links: string[] = []
+  const titles: { url: string; title: string; description: string }[] = []
+
+  for (const row of attachments) {
+    const url = text(row.link_url)
+
+    if (text(row.attachment_type).toUpperCase() !== 'LINK' || !/^https?:\/\/\S+$/i.test(url) || links.includes(url)) continue
+    links.push(url)
+    if ((text(row.link_title) && text(row.link_title) !== url) || text(row.link_description)) titles.push({ url, title: text(row.link_title), description: text(row.link_description) })
+  }
+
+  return { links, titles }
+}
+
+/** The 1.0 message a message answers. */
+export const repliedTo = (row: Row) => text(record(record(row.metadata_json)?.replyTo)?.messageId) || null

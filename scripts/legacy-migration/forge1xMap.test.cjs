@@ -2433,3 +2433,32 @@ test('alert groups keep who they reach', () => {
   assert.deepEqual([...reach(both), both.notes.length], [[], [], ['p1'], false, true, 1], 'a department at more than one site')
   assert.match(plan({ dynamic: true, rule_json: {} }).skip, /everyone in the company/)
 })
+
+test("a 1.0 conversation keeps its people, name and owner", () => {
+  const at = minute => `2025-07-01T10:0${minute}:00Z`
+  const names = { a: 'Ann', b: 'Bo', c: 'Cy', d: 'Di' }
+  const plan = (thread, people, logins = 'abcd') => map.planConversation(thread, people.map(([user_id, role], index) => ({ user_id, role, joined_at: at(index) })), id => names[id], id => logins.includes(id))
+
+  assert.deepEqual(plan({ thread_type: 'DIRECT', title: null }, [['b'], ['a']]), { type: 'direct', title: null, description: null, pair: ['a', 'b'], ownerId: null, cut: false })
+  assert.deepEqual(Object.values(plan({ thread_type: 'DIRECT' }, [['a'], ['b']], 'a')).slice(0, 4), ['direct', 'Bo', null, null], 'named after who has no login')
+  assert.deepEqual(Object.values(plan({ thread_type: 'CHANNEL', title: ' Night  shift ', description: 'x' }, [['a', 'MEMBER'], ['b', 'OWNER']])), ['group', 'Night shift', 'x', null, 'b', false])
+  assert.deepEqual([plan({ thread_type: 'GROUP' }, [['a'], ['b'], ['c'], ['d']]).title, plan({ thread_type: 'GROUP' }, [['a', 'OWNER']], '').ownerId], ['Ann, Bo, Cy +1', null])
+  assert.equal(plan({ thread_type: 'GROUP', title: 'x'.repeat(121) }, [['a']]).cut, true)
+})
+
+test('messages stay in order, unread ones stay unread, and only web links are links', () => {
+  const message = (id, minute, sender_user_id, extra) => ({ id, thread_id: 't', sender_user_id, created_at: `2025-07-01T10:0${minute}:00Z`, ...extra })
+  const messages = map.inSendOrder([message('m3', 2, 'a'), message('m2', 1, 'b'), message('m1', 1, 'a')])
+  const read = (user, at) => map.readUpTo(messages, user, new Map([['t', at]]))
+
+  assert.deepEqual(messages.map(row => row.id), ['m1', 'm2', 'm3'])
+  assert.deepEqual([read('b', '2025-07-01T10:01:00Z'), read('b', null), read('a', '2025-07-01T10:00:00Z'), read('b', '2025-07-01T10:05:00Z')], [2, 0, 1, 3])
+  assert.equal(map.readUpTo([message('m1', 1, 'a', { deleted_at: 'x' })], 'b', new Map()), 1, "a deleted message isn't unread")
+  const link = (link_url, link_title = link_url) => ({ attachment_type: 'LINK', link_url, link_title })
+
+  assert.deepEqual(map.messageLinks([link('https://a.test/x'), link('https://a.test/x'), link('javascript:alert(1)'), link('https://b.test', 'Site B'), { attachment_type: 'IMAGE' }]), {
+    links: ['https://a.test/x', 'https://b.test'],
+    titles: [{ url: 'https://b.test', title: 'Site B', description: '' }]
+  })
+  assert.deepEqual([map.repliedTo({ metadata_json: { replyTo: { messageId: 'm1' } } }), map.repliedTo({ metadata_json: {} })], ['m1', null])
+})
