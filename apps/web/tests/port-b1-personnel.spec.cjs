@@ -94,6 +94,7 @@ test.beforeAll(async () => {
     first_name: 'Zack',
     last_name: `Able ${TOKEN}`,
     employee_number: `${TOKEN}-2`,
+    job_title: `Zulu Desk ${TOKEN}`,
     department_id: seeded.department.id
   })
   seeded.archived = await makePerson({
@@ -162,6 +163,14 @@ test('directory: search, sort, Location filter, driver badges and linkable filte
   await page.getByLabel('Search personnel').fill(`Tanker ${TOKEN}`)
   await expect(page.getByTestId('personnel-row')).toHaveCount(1)
   await expect(rowNames(page).first()).toContainText(`Zulu ${TOKEN}`)
+
+  // A name match comes ahead of a job title match, whatever the name order: Zulu before Able, a "Zulu Desk" clerk.
+  await page.getByLabel('Search personnel').fill(`zulu ${TOKEN}`)
+  await expect(page.getByTestId('personnel-row')).toHaveCount(2)
+  await page.getByLabel('Sort personnel').selectOption('last')
+  await expect(rowNames(page).first()).toContainText(`Zulu ${TOKEN}`)
+  await expect(rowNames(page).last()).toContainText(`Able ${TOKEN}`)
+  await page.getByLabel('Sort personnel').selectOption('first')
 
   // Location filter.
   await page.getByLabel('Search personnel').fill(TOKEN)

@@ -10,6 +10,8 @@ import { Card, CardContent } from '@repo/ui/components/ui/card'
 import { Input } from '@repo/ui/components/ui/input'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@repo/ui/components/ui/table'
 
+import { rankPerson, searchWords } from './personnelSearch'
+
 export type PersonnelListItem = {
   id: string
   first_name: string
@@ -77,33 +79,29 @@ const PersonnelList = ({
   }, [view, search, status, location, sort])
 
   const filtered = useMemo(() => {
-    const q = search.trim().toLowerCase()
+    const terms = searchWords(search)
 
-    const matches = personnel.filter(person => {
-      const matchesText =
-        !q ||
-        `${person.first_name} ${person.last_name}`.toLowerCase().includes(q) ||
-        `${person.last_name} ${person.first_name}`.toLowerCase().includes(q) ||
-        person.employee_number?.toLowerCase().includes(q) ||
-        person.job_title?.toLowerCase().includes(q) ||
-        person.jobTitleText?.toLowerCase().includes(q) ||
-        person.positionName?.toLowerCase().includes(q) ||
-        person.email?.toLowerCase().includes(q) ||
-        person.locationName?.toLowerCase().includes(q) ||
-        person.divisionName?.toLowerCase().includes(q) ||
-        person.departmentName?.toLowerCase().includes(q)
-
+    const matches = personnel.flatMap(person => {
       const matchesLocation =
         location === 'all' || (location === NO_LOCATION ? !person.locationId : person.locationId === location)
 
-      return matchesText && matchesLocation && (status === 'all' || person.employment_status === status)
+      if (!matchesLocation || (status !== 'all' && person.employment_status !== status)) return []
+
+      const rank = rankPerson(person, terms)
+
+      return rank === null ? [] : [{ person, rank }]
     })
 
-    return matches.sort((a, b) =>
-      sort === 'first'
-        ? compareText(a.first_name, b.first_name) || compareText(a.last_name, b.last_name)
-        : compareText(a.last_name, b.last_name) || compareText(a.first_name, b.first_name)
-    )
+    // Name and employee number matches first, each group in the chosen name order.
+    return matches
+      .sort(
+        (a, b) =>
+          a.rank - b.rank ||
+          (sort === 'first'
+            ? compareText(a.person.first_name, b.person.first_name) || compareText(a.person.last_name, b.person.last_name)
+            : compareText(a.person.last_name, b.person.last_name) || compareText(a.person.first_name, b.person.first_name))
+      )
+      .map(match => match.person)
   }, [personnel, search, status, location, sort])
 
   const statuses = Array.from(new Set(personnel.map(person => person.employment_status))).sort()
