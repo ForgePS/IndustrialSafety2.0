@@ -6,6 +6,11 @@ still needs the import below.
 Source: `Forge_Rice_JSA_Manual.docx` (FIS-RICE-JSA-MAN-001, Rev 00, 17 December 2026) and
 `Forge_Rice_JSA_Master_Register.xlsx`. The two agree on every step, hazard, control and score. They are not in the repository.
 
+`Forge_Rice_JSA_Seed_Package.json` (`forge-industrial-safety.rice-processing.jsa` 1.0.0) is the same source as one file. It is
+here as the reference the templates are tested against, word for word and score for score. **Do not import it:** it has no
+control types or PPE and permit types, which the module needs, and the templates here already carry its text. Its 283
+controls are the 654 here before splitting, and its NFPA 660 references are cut short at "(2025".
+
 ## How the source was mapped
 
 - **Verbatim:** steps, hazards, risk ratings, authorized personnel, emergency procedures and stop-work criteria.

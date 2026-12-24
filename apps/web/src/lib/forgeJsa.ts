@@ -91,6 +91,7 @@ export type JsaHazardRow = {
   residual_severity_key: string | null
   residual_score: number | null
   residual_band_key: string | null
+  validated_band_key: string | null
   sort_order: number
   created_by: string | null
   created_at: string

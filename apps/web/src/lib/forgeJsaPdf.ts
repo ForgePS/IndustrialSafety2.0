@@ -1,5 +1,7 @@
 import { PDFDocument, StandardFonts, rgb } from 'pdf-lib'
-import type { PDFFont, PDFPage } from 'pdf-lib'
+import type { PDFFont, PDFImage, PDFPage } from 'pdf-lib'
+
+import type { CompanyLogo } from './forgeCompanyLogoRules'
 
 /**
  * JSA documents as letter-size PDFs: one JSA, or several (facility manual, department export). Every page of a
@@ -29,6 +31,9 @@ export type JsaPdfDocument = {
   permits: string[]
   references: string[]
   approvals: string[]
+
+  /** Who has acknowledged this revision, plus blank lines to sign on paper (0 for a revision not in effect). */
+  acknowledgments: { statement: string; signed: { name: string; detail: string }[]; blankLines: number }
 }
 
 const PAGE_WIDTH = 612
@@ -82,13 +87,24 @@ const wrap = (text: string, font: PDFFont, size: number, width: number) => {
 return lines
 }
 
-export const renderJsaPdf = async (input: { company: string; documents: JsaPdfDocument[]; generatedAt: string; title?: string }) => {
+export const renderJsaPdf = async (input: { company: string; documents: JsaPdfDocument[]; generatedAt: string; title?: string; logo?: CompanyLogo | null }) => {
   const pdf = await PDFDocument.create()
 
   pdf.setTitle(pdfText(input.title || input.documents.map(d => d.number).join(', ') || 'JSA'))
   pdf.setProducer('Forge Industrial Safety')
   const font = await pdf.embedFont(StandardFonts.Helvetica)
   const bold = await pdf.embedFont(StandardFonts.HelveticaBold)
+
+  let logo: PDFImage | null = null
+
+  // A logo that can't be embedded never stops the document.
+  if (input.logo) {
+    try {
+      logo = await (input.logo.type === 'image/jpeg' ? pdf.embedJpg(input.logo.bytes) : pdf.embedPng(input.logo.bytes))
+    } catch {
+      logo = null
+    }
+  }
 
   let page: PDFPage = null as unknown as PDFPage
   let y = 0
@@ -145,6 +161,15 @@ export const renderJsaPdf = async (input: { company: string; documents: JsaPdfDo
   for (const doc of input.documents) {
     current = doc
     newPage()
+
+    if (logo) {
+      const scale = Math.min(160 / logo.width, 42 / logo.height, 1)
+      const height = logo.height * scale
+
+      page.drawImage(logo, { x: MARGIN, y: y - height + 8, width: logo.width * scale, height })
+      y -= height + 8
+    }
+
     text(doc.number + '  ' + doc.title, { size: 15, font: bold })
     text('Revision ' + doc.revision + '  -  ' + doc.status, { color: MUTED })
     y -= 4
@@ -190,6 +215,35 @@ export const renderJsaPdf = async (input: { company: string; documents: JsaPdfDo
     list(doc.references, 'No references recorded.')
     heading('Reviews and approvals')
     list(doc.approvals, 'No review decisions recorded.')
+
+    heading('Employee acknowledgment')
+    text(doc.acknowledgments.statement)
+
+    // A company can write its own statement; the caution is added only when that lacks it.
+    if (!/does not replace/i.test(doc.acknowledgments.statement)) text('An acknowledgment does not replace required training, qualification or permits.', { color: MUTED })
+    for (const person of doc.acknowledgments.signed) text('- ' + person.name + ' - ' + person.detail, { indent: 6 })
+
+    if (!doc.acknowledgments.blankLines && !doc.acknowledgments.signed.length) {
+      text('Employees acknowledge this revision once it is approved and in effect.', { color: MUTED })
+    }
+
+    const columns: [string, number, number][] = [
+      ['Name (print)', 0, 200],
+      ['Signature', 212, 200],
+      ['Date', 424, CONTENT_WIDTH - 424]
+    ]
+
+    for (let i = 0; i < doc.acknowledgments.blankLines; i++) {
+      ensure(32)
+      y -= 20
+
+      for (const [label, x, width] of columns) {
+        page.drawLine({ start: { x: MARGIN + x, y }, end: { x: MARGIN + x + width, y }, thickness: 0.5, color: INK })
+        page.drawText(label, { x: MARGIN + x, y: y - 8, size: 6.5, font, color: MUTED })
+      }
+
+      y -= 12
+    }
   }
 
   // Page numbers.

@@ -36,6 +36,9 @@ export type JsaBuilderProps = {
   permitTypes: readonly { key: string; label: string }[]
   controlTypes: readonly string[]
   attachments: ReactNode
+
+  /** The 5 x 5 matrix, shown with the job steps and with site validation. */
+  riskMatrix: ReactNode
 }
 
 const SECTIONS = [
@@ -71,7 +74,7 @@ const RatingSelect = ({ kind, value, onChange, disabled }: { kind: 'likelihood' 
   </select>
 )
 
-const JsaBuilder = ({ workspace, options, rights, permitTypes, controlTypes, attachments }: JsaBuilderProps) => {
+const JsaBuilder = ({ workspace, options, rights, permitTypes, controlTypes, attachments, riskMatrix }: JsaBuilderProps) => {
   const router = useRouter()
   const [section, setSection] = useState<(typeof SECTIONS)[number][0]>('general')
   const [pending, start] = useTransition()
@@ -119,6 +122,7 @@ return
       ) : null}
 
       {section === 'general' ? <GeneralSection jsa={jsa} options={options} editable={editable} pending={pending} onSave={values => run(base, { values, expectedRowVersion: jsa.row_version }, 'Details saved.', 'PATCH')} /> : null}
+      {section === 'steps' || section === 'validation' ? riskMatrix : null}
       {section === 'steps' ? <StepsSection workspace={workspace} editable={editable} pending={pending} controlTypes={controlTypes} content={content} /> : null}
       {section === 'ppe' ? <PpeSection workspace={workspace} editable={editable} pending={pending} content={content} /> : null}
       {section === 'permits' ? <PermitSection workspace={workspace} editable={editable} pending={pending} permitTypes={permitTypes} content={content} /> : null}

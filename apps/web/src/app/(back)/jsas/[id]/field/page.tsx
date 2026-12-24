@@ -3,7 +3,7 @@ import Link from 'next/link'
 import { notFound } from 'next/navigation'
 import { Card, CardContent, CardHeader, CardTitle } from '@repo/ui/components/ui/card'
 
-import { FieldUseBanner, RiskBadge } from '@/components/jsa/JsaBadges'
+import { FieldUseBanner, JsaStatusBadge, RiskBadge } from '@/components/jsa/JsaBadges'
 import { AcknowledgeCard, FieldReportCard } from '@/components/jsa/FieldActions'
 import { actorPersonnel, can, db } from '@/lib/forgeJsaAccess'
 import { JSA_PERMIT_TYPES, loadJsaWorkspace } from '@/lib/forgeJsaManagement'
@@ -12,7 +12,7 @@ import { documentBanner } from '@/lib/forgeJsaWorkflowRules'
 
 export const metadata: Metadata = { title: 'JSA field view' }
 
-const lines = (text: string | null) => (text || '').split('\n').map(l => l.trim()).filter(Boolean)
+const lines = (text: string | null) => (text || '').split('\n').map(l => l.replace(/^\s*-\s+/, '').trim()).filter(Boolean)
 
 /** Mobile field view of one JSA revision. Revisions not authorized for field use are shown under their banner only. */
 const JsaFieldPage = async ({ params }: { params: Promise<{ id: string }> }) => {
@@ -24,7 +24,10 @@ const JsaFieldPage = async ({ params }: { params: Promise<{ id: string }> }) => 
   const jsa = w.jsa
   const banner = documentBanner(jsa)
 
-  const person = await actorPersonnel(actor)
+  const [person, { data: facility }] = await Promise.all([
+    actorPersonnel(actor),
+    jsa.location_id ? db().from('locations').select('name').eq('organization_id', actor.organizationId).eq('id', jsa.location_id).maybeSingle() : { data: null }
+  ])
 
   const { data: ack } = person
     ? await db().from('forge_jsa_acknowledgments').select('acknowledged_at').eq('organization_id', actor.organizationId).eq('jsa_id', jsa.id).eq('personnel_id', person.id).maybeSingle()
@@ -41,6 +44,16 @@ return (
         </p>
         <h1 className='text-xl font-semibold'>{jsa.title}</h1>
         {jsa.work_area ? <p className='text-sm text-slate-600'>{jsa.work_area}</p> : null}
+        <dl className='mt-2 grid grid-cols-[auto_1fr] gap-x-3 gap-y-1 text-sm'>
+          <dt className='text-slate-600'>Facility</dt>
+          <dd className='font-medium'>{facility?.name || 'Not set'}</dd>
+          <dt className='text-slate-600'>Effective</dt>
+          <dd className='font-medium'>{jsa.effective_at ? String(jsa.effective_at).slice(0, 10) : 'Not in effect'}</dd>
+          <dt className='text-slate-600'>Status</dt>
+          <dd>
+            <JsaStatusBadge status={jsa.status} />
+          </dd>
+        </dl>
       </div>
       <FieldUseBanner banner={banner} />
       {banner && activeId && activeId !== jsa.id ? (

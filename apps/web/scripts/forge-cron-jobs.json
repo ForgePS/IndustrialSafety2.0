@@ -102,6 +102,12 @@
     "secret": "FORGE_CRON_SECRET"
   },
   {
+    "name": "jsa",
+    "path": "/api/jsa/cron",
+    "cadence": "daily",
+    "secret": "FORGE_CRON_SECRET"
+  },
+  {
     "name": "chemicals",
     "path": "/api/chemicals/cron",
     "cadence": "daily",

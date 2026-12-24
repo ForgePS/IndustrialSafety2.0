@@ -277,7 +277,13 @@ export const loadFieldJsaRun = async (session: FieldSession, executionId: string
 
   if (!jsa) return null
 
-  const [{ data: crew }, signatures] = await Promise.all([
+  const [{ data: permits }, { data: crew }, signatures] = await Promise.all([
+    db()
+      .from('forge_jsa_permit_requirements')
+      .select('id, permit_type_key, required, conditional_requirement, verification_requirements')
+      .eq('organization_id', organizationId)
+      .eq('jsa_id', run.jsa_id)
+      .order('sort_order'),
     db()
       .from('forge_jsa_execution_participants')
       .select('id, role, user_id, personnel_id, acknowledged_at, requires_acknowledgement, forge_personnel!forge_jsa_execution_participants_personnel_id_fkey(first_name, last_name)')
@@ -292,6 +298,7 @@ export const loadFieldJsaRun = async (session: FieldSession, executionId: string
   return {
     run,
     jsa,
+    permits: (permits || []) as { id: string; permit_type_key: string; required: boolean; conditional_requirement: string | null; verification_requirements: string | null }[],
     crew: ((crew || []) as any[]).map(row => ({
       id: row.id as string,
       name: row.forge_personnel ? `${row.forge_personnel.first_name || ''} ${row.forge_personnel.last_name || ''}`.trim() || 'Crew member' : 'Crew member',

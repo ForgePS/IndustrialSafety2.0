@@ -254,6 +254,66 @@ export const buildRiskMatrixGrid = (
     })
   )
 
+/** The grid with a company's own bands, from its risk matrix (getRiskMatrix). Cells the matrix lacks keep the default. */
+export const riskMatrixGridFrom = (
+  matrix: {
+    likelihoodLevels: readonly { id: string; numeric_value: number }[]
+    severityLevels: readonly { id: string; numeric_value: number }[]
+    bands: readonly { id: string; band_key: string }[]
+    cells: readonly { likelihood_level_id: string; severity_level_id: string; score: number; risk_band_id: string }[]
+  } | null
+): MatrixCell[][] => {
+  const grid = buildRiskMatrixGrid()
+
+  if (!matrix) return grid
+
+  const likelihood = new Map(matrix.likelihoodLevels.map(l => [l.id, Number(l.numeric_value)]))
+  const severity = new Map(matrix.severityLevels.map(l => [l.id, Number(l.numeric_value)]))
+  const bands = new Map(matrix.bands.map(b => [b.id, b.band_key]))
+  const stored = new Map(matrix.cells.map(c => [likelihood.get(c.likelihood_level_id) + 'x' + severity.get(c.severity_level_id), c]))
+
+  return grid.map(row =>
+    row.map(cell => {
+      const own = stored.get(cell.likelihood + 'x' + cell.severity)
+      const band = own ? bands.get(own.risk_band_id) : null
+
+      return own && RISK_BAND_ORDER.includes(band as RiskBandKey) ? { ...cell, score: Number(own.score), band: band as RiskBandKey } : cell
+    })
+  )
+}
+
+export type RiskPhase = 'initial' | 'residual' | 'validated'
+
+const PHASE_COLUMNS = {
+  initial: ['likelihood_key', 'severity_key'],
+  residual: ['residual_likelihood_key', 'residual_severity_key'],
+  validated: ['validated_likelihood_key', 'validated_severity_key']
+} as const
+
+/** Stored hazards counted per matrix cell ("4x5" = likelihood x severity). Unrated ones are counted apart, never placed. */
+export const countHazardsByCell = (hazards: readonly Record<string, unknown>[], phase: RiskPhase, grid: readonly (readonly MatrixCell[])[]) => {
+  const [likelihoodColumn, severityColumn] = PHASE_COLUMNS[phase]
+  const cells = new Map(grid.flat().map(cell => [cell.likelihood + 'x' + cell.severity, cell]))
+  const counts = new Map<string, number>()
+  let unrated = 0
+  let highest: MatrixCell | null = null
+
+  for (const hazard of hazards) {
+    const key = likelihoodValue(hazard[likelihoodColumn]) + 'x' + severityValue(hazard[severityColumn])
+    const cell = cells.get(key)
+
+    if (!cell) {
+      unrated += 1
+      continue
+    }
+
+    counts.set(key, (counts.get(key) || 0) + 1)
+    if (!highest || cell.score > highest.score) highest = cell
+  }
+
+  return { counts, unrated, highest: highest as MatrixCell | null }
+}
+
 /** Whether a residual band blocks operational approval under the given policy. */
 export const residualBandBlocksApproval = (
   band: RiskBandKey | null,

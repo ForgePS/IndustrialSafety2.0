@@ -30,7 +30,8 @@ const activeMembers = async (organizationId: string, userIds: string[]) => {
 return new Set<string>((data || []).map((row: any) => row.user_id))
 }
 
-const queueNotices = async (organizationId: string, resourceId: string, notices: Notice[], actorUserId: string) => {
+/** Queues each notice once. actorUserId is null for the scheduled job. Returns how many were new. */
+export const queueJsaNotices = async (organizationId: string, resourceId: string, notices: Notice[], actorUserId: string | null) => {
   const members = await activeMembers(organizationId, [...new Set(notices.map(n => n.userId))])
   const supabase = db()
   let queued = 0
@@ -89,8 +90,11 @@ const queueNotices = async (organizationId: string, resourceId: string, notices:
 return queued
 }
 
+/** People's access already read in this run, by user id: for a job that checks many JSAs of one organization. */
+export type JsaAccessCache = Map<string, ReturnType<typeof getEffectiveTenantAccess>>
+
 /** Active members holding permissionKey whose scope covers the JSA. */
-export const jsaPermissionHolders = async (organizationId: string, permissionKey: string, jsa: any) => {
+export const jsaPermissionHolders = async (organizationId: string, permissionKey: string, jsa: any, cache?: JsaAccessCache) => {
   const supabase = db()
   const { data: permissions } = await supabase.from('forge_permission_registry').select('id').eq('permission_key', permissionKey)
   const permissionIds = (permissions || []).map((row: any) => row.id)
@@ -119,7 +123,10 @@ export const jsaPermissionHolders = async (organizationId: string, permissionKey
 
   const checked = await Promise.all(
     candidates.map(async userId => {
-      const access = await getEffectiveTenantAccess({ organizationId, userId })
+      const reading = cache?.get(userId) || getEffectiveTenantAccess({ organizationId, userId })
+
+      cache?.set(userId, reading)
+      const access = await reading
       const grant = access.effective.find(item => item.permissionKey === permissionKey && item.allowed)
 
       if (!grant) return null
@@ -246,5 +253,5 @@ export const notifyJsaEvent = async (actor: JsaActor, input: JsaNoticeInput) => 
 
   if (!notices.length) return 0
   
-return queueNotices(org, jsa.id, notices, actor.userId)
+return queueJsaNotices(org, jsa.id, notices, actor.userId)
 }
