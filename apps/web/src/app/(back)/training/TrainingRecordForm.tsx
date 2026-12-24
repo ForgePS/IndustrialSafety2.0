@@ -16,6 +16,12 @@ import {
   updateTrainingCourse
 } from './actions'
 import type { TrainingFormValues } from './actions'
+import CourseStarterContent from './CourseStarterContent'
+import type { StarterFile } from './CourseStarterContent'
+import { createStarterDraft } from './courses/[id]/content/actions'
+import { appPath } from '@/lib/appPath'
+import { starterQuestionBlank, starterQuestionError } from '@/lib/forgeTrainingReportRules'
+import type { StarterQuestion } from '@/lib/forgeTrainingReportRules'
 
 type Field = {
   id: string
@@ -63,6 +69,7 @@ const TrainingRecordForm = ({
   mode,
   initialValues = {},
   courseId,
+  starterContent = false,
   courses = [],
   personnel = []
 }: {
@@ -70,11 +77,18 @@ const TrainingRecordForm = ({
   mode: 'course' | 'assignment' | 'completion'
   initialValues?: TrainingFormValues
   courseId?: string
+  /** New courses only: also offer materials and test questions. Needs training.manage_content. */
+  starterContent?: boolean
   courses?: ResourceOption[]
   personnel?: ResourceOption[]
 }) => {
   const router = useRouter()
-  const [pending, startTransition] = useTransition()
+  const [transitionPending, startTransition] = useTransition()
+  const [progress, setProgress] = useState<string | null>(null)
+  const [createdId, setCreatedId] = useState<string | null>(null)
+  const [files, setFiles] = useState<StarterFile[]>([])
+  const [questions, setQuestions] = useState<StarterQuestion[]>([])
+  const pending = transitionPending || progress !== null
   const [values, setValues] = useState<TrainingFormValues>(() => {
     const next: TrainingFormValues = { ...initialValues }
     for (const field of form.fields) {
@@ -173,12 +187,90 @@ const TrainingRecordForm = ({
     )
   }
 
+  /**
+   * Course, then its files, then a draft with the sections and questions. A failure keeps everything on the
+   * page, and saving again picks up where it stopped instead of making a second course.
+   */
+  const saveWithContent = async (filled: StarterQuestion[]) => {
+    let finished = false
+
+    try {
+      setProgress('Saving course...')
+
+      const saved = createdId ? await updateTrainingCourse({ courseId: createdId, values }) : await createTrainingCourse(values)
+
+      if ('error' in saved) return toast('error', saved.error || 'Unable to save training record.')
+
+      const id = createdId || ('id' in saved ? String(saved.id) : '')
+
+      setCreatedId(id)
+
+      const materialIds: string[] = []
+
+      for (const [index, item] of files.entries()) {
+        if (item.materialId) {
+          materialIds.push(item.materialId)
+          continue
+        }
+
+        setProgress(`Uploading file ${index + 1} of ${files.length}...`)
+
+        const body = new FormData()
+
+        body.set('file', item.file)
+        body.set('courseId', id)
+        body.set('title', item.title)
+
+        const response = await fetch(appPath('/api/training/materials'), { method: 'POST', body })
+        const payload = await response.json().catch(() => ({}))
+
+        if (!response.ok || !payload.id) return toast('error', `${item.file.name}: ${payload.error || 'Upload failed.'} Remove the file or save again to retry.`)
+
+        materialIds.push(payload.id)
+        setFiles(current => current.map(row => (row.key === item.key ? { ...row, materialId: payload.id } : row)))
+      }
+
+      setProgress('Saving content...')
+
+      const draft = await createStarterDraft({ courseId: id, materialIds, questions: filled })
+
+      if (draft.error) return toast('error', draft.error)
+
+      finished = true
+      toast('success', draft.message || 'Course saved.')
+      router.push(`/training/courses/${id}/content`)
+      router.refresh()
+    } catch {
+      toast('error', 'The connection was lost before everything was saved. Save again to continue.')
+    } finally {
+      // Once saved, the form stays locked until the content page opens, so a second click cannot save again.
+      if (!finished) setProgress(null)
+    }
+  }
+
   const save = () => {
+    if (starterContent) {
+      const filled = questions.filter(question => !starterQuestionBlank(question))
+      const problem = questions.map((question, index) => (starterQuestionBlank(question) ? null : starterQuestionError(question, index + 1))).find(Boolean)
+
+      if (problem) {
+        toast('error', problem)
+
+        return
+      }
+
+      if (files.length || filled.length) {
+        void saveWithContent(filled)
+
+        return
+      }
+    }
+
     startTransition(async () => {
       const result =
         mode === 'course'
-          ? courseId
-            ? await updateTrainingCourse({ courseId, values })
+          ? courseId || createdId
+            ? await updateTrainingCourse({ courseId: String(courseId || createdId), values })
             : await createTrainingCourse(values)
           : mode === 'assignment'
             ? await assignTraining(values)
@@ -191,8 +283,8 @@ const TrainingRecordForm = ({
 
       toast('success', 'message' in result ? String(result.message) : 'Training record saved.')
 
-      if (mode === 'course' && !courseId && 'id' in result && result.id) {
-        router.push(`/training/courses/${result.id}`)
+      if (mode === 'course' && !courseId && (createdId || ('id' in result && result.id))) {
+        router.push(`/training/courses/${createdId || ('id' in result ? result.id : '')}`)
       } else {
         router.push('/training')
       }
@@ -223,8 +315,19 @@ const TrainingRecordForm = ({
         </Card>
       ))}
 
+      {starterContent ? (
+        <CourseStarterContent files={files} onFiles={setFiles} questions={questions} onQuestions={setQuestions} disabled={pending} />
+      ) : null}
+
+      {createdId && !pending ? (
+        <p className='text-textSecondary text-sm'>
+          The course is saved, but its content is not finished. Save again to continue, or{' '}
+          <Link className='text-primary hover:underline' href={`/training/courses/${createdId}/content`}>open the course</Link>.
+        </p>
+      ) : null}
+
       <div className='flex flex-wrap gap-3'>
-        <Button onClick={save} disabled={pending}>{pending ? 'Saving...' : form.submitLabel}</Button>
+        <Button onClick={save} disabled={pending}>{progress || (pending ? 'Saving...' : form.submitLabel)}</Button>
         <Button variant='outline' asChild><Link href='/training'>{form.cancelLabel || 'Cancel'}</Link></Button>
       </div>
     </div>

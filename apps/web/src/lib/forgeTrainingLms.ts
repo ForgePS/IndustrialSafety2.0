@@ -15,8 +15,7 @@ import { storage } from '@/lib/platform/storage'
 export const TRAINING_BUCKET = 'forge-training'
 export const PORTAL_COOKIE = 'forge-training-portal'
 export const PORTAL_SESSION_MINUTES = 60
-export const MATERIAL_TYPES = ['application/pdf', 'image/png', 'image/jpeg', 'image/webp', 'video/mp4', 'text/plain'] as const
-export const MATERIAL_MAX_BYTES = 52_428_800
+export { MATERIAL_MAX_BYTES, MATERIAL_TYPES } from '@/lib/forgeTrainingReportRules'
 
 export const trainingTodayIso = () => zonedDateTimeParts(new Date().toISOString(), OSHA_TIME_ZONE).date
 

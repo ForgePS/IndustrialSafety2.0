@@ -6,6 +6,8 @@ import { createServiceRoleClient } from '@repo/supabase/server'
 
 import { writeForgeAudit } from '@/lib/forgeAudit'
 import { trainingErrorMessage } from '@/lib/forgeTrainingLms'
+import { QUESTION_IMPORT_MAX } from '@/lib/forgeTrainingReportRules'
+import type { StarterQuestion } from '@/lib/forgeTrainingReportRules'
 import { requireTenantPermission } from '@/lib/forgeTenantAuth'
 
 // Form inputs arrive as text; accept text or numbers and convert.
@@ -194,11 +196,7 @@ const questionSchema = z.object({
 
 export type TrainingQuestionValues = z.input<typeof questionSchema>
 
-export const saveQuestion = async ({ versionId, questionId, values }: { versionId: string; questionId?: string; values: TrainingQuestionValues }): Promise<Result> => {
-  const target = await loadVersion(versionId)
-
-  if ('error' in target) return { error: target.error }
-
+const parseQuestion = (values: TrainingQuestionValues) => {
   // Blank answers are dropped, so the correct answer is chosen against the filled-in list.
   const filled = values.choices.map((choice, index) => ({ choice: choice.trim(), index })).filter(item => item.choice)
   const correctPosition = filled.findIndex(item => item.index === Number(values.correct_index))
@@ -207,7 +205,17 @@ export const saveQuestion = async ({ versionId, questionId, values }: { versionI
 
   const parsed = questionSchema.safeParse({ ...values, correct_index: correctPosition })
 
-  if (!parsed.success) return { error: parsed.error.issues[0]?.message || 'Check the question.' }
+  return parsed.success ? { data: parsed.data } : { error: parsed.error.issues[0]?.message || 'Check the question.' }
+}
+
+export const saveQuestion = async ({ versionId, questionId, values }: { versionId: string; questionId?: string; values: TrainingQuestionValues }): Promise<Result> => {
+  const target = await loadVersion(versionId)
+
+  if ('error' in target) return { error: target.error }
+
+  const parsed = parseQuestion(values)
+
+  if (!parsed.data) return { error: parsed.error }
 
   const query = questionId
     ? target.supabase.from('forge_training_questions').update(parsed.data).eq('id', questionId).eq('version_id', versionId)
@@ -234,6 +242,66 @@ export const deleteQuestion = async ({ versionId, questionId }: { versionId: str
   refresh(target.version.course_id)
 
   return { message: 'Question removed.' }
+}
+
+/**
+ * First draft of a course made on the New Course page: one section per uploaded material (learners only see
+ * a material through a section) and the quiz questions. All or nothing, so saving again can retry it.
+ */
+export const createStarterDraft = async ({ courseId, materialIds, questions }: { courseId: string; materialIds: string[]; questions: StarterQuestion[] }): Promise<Result> => {
+  const context = await requireTenantPermission('training.manage_content')
+  const organizationId = context.activeOrganization.id
+  const supabase = createServiceRoleClient() as any
+
+  if (questions.length > QUESTION_IMPORT_MAX) return { error: `Add up to ${QUESTION_IMPORT_MAX} questions at a time.` }
+
+  const questionRows = []
+
+  for (const [index, question] of questions.entries()) {
+    const parsed = parseQuestion({ ...question, sort_order: (index + 1) * 10, is_active: true })
+
+    if (!parsed.data) return { error: `Question ${index + 1}: ${parsed.error}` }
+    questionRows.push(parsed.data)
+  }
+
+  const { data: materials, error: materialError } = materialIds.length
+    ? await supabase.from('forge_training_materials').select('id, title').eq('organization_id', organizationId).eq('course_id', courseId).is('archived_at', null).in('id', materialIds)
+    : { data: [], error: null }
+
+  if (materialError) return { error: trainingErrorMessage(materialError) }
+
+  const titles = new Map<string, string>((materials || []).map((item: any) => [item.id, item.title]))
+
+  if (materialIds.some(id => !titles.has(id))) return { error: 'Material not found.' }
+
+  const draft = await createTrainingDraft({ courseId })
+
+  if (draft.error || !draft.id) return { error: draft.error || 'Unable to start the course content.' }
+
+  const versionId = draft.id
+  const owner = { organization_id: organizationId, version_id: versionId }
+
+  const { error: sectionError } = materialIds.length
+    ? await supabase.from('forge_training_sections').insert(
+        materialIds.map((id, index) => ({ ...owner, title: (titles.get(id) || 'Material').slice(0, 300), material_id: id, sort_order: (index + 1) * 10, is_required: true }))
+      )
+    : { error: null }
+
+  const { error: questionError } = !sectionError && questionRows.length
+    ? await supabase.from('forge_training_questions').insert(questionRows.map(row => ({ ...row, ...owner })))
+    : { error: null }
+
+  const error = sectionError || questionError
+
+  if (error) {
+    await supabase.from('forge_training_course_versions').delete().eq('id', versionId)
+
+    return { error: trainingErrorMessage(error) }
+  }
+
+  refresh(courseId)
+
+  return { id: versionId, message: 'Course saved as a draft. Check it, then publish it for learners.' }
 }
 
 export const publishVersion = async ({ versionId }: { versionId: string }): Promise<Result> => {

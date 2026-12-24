@@ -3,6 +3,7 @@ import { notFound } from 'next/navigation'
 import type { Metadata } from 'next'
 import { createServiceRoleClient } from '@repo/supabase/server'
 import { Badge } from '@repo/ui/components/ui/badge'
+import { Button } from '@repo/ui/components/ui/button'
 
 import TrainingRecordForm from '../../TrainingRecordForm'
 import type { TrainingFormValues } from '../../actions'
@@ -67,7 +68,7 @@ const TrainingCoursePage = async ({ params }: { params: Promise<{ id: string }> 
         <div className='flex flex-wrap items-center gap-3'>
           {canEdit ? <CourseLifecycleButton courseId={course.id} active={course.is_active} /> : null}
           {context.access.effective.some(item => item.permissionKey === 'training.manage_content' && item.allowed) ? (
-            <Link className='text-primary font-semibold hover:underline' href={`/training/courses/${course.id}/content`}>Content &amp; Quiz</Link>
+            <Button variant='outline' asChild><Link href={`/training/courses/${course.id}/content`}>Content &amp; Quiz</Link></Button>
           ) : null}
           {canUseAi ? (
             <ForgeAiContextButton

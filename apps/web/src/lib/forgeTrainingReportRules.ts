@@ -25,6 +25,22 @@ const csvCell = (value: unknown) => {
 export const toCsv = (header: string[], rows: unknown[][]) => [header, ...rows].map(line => line.map(csvCell).join(',')).join('\r\n') + '\r\n'
 
 // ---------------------------------------------------------------------------
+// Material files
+// ---------------------------------------------------------------------------
+
+/** What a course material can be. Checked in the browser before saving and again by the upload route. */
+export const MATERIAL_TYPES = ['application/pdf', 'image/png', 'image/jpeg', 'image/webp', 'video/mp4', 'text/plain'] as const
+export const MATERIAL_MAX_BYTES = 52_428_800
+
+export const materialFileError = (file: { name: string; type: string; size: number }) => {
+  if (!(MATERIAL_TYPES as readonly string[]).includes(file.type)) return `${file.name}: upload a PDF, PNG, JPG, WebP, MP4 video or text file.`
+  if (file.size < 1) return `${file.name} is empty.`
+  if (file.size > MATERIAL_MAX_BYTES) return `${file.name} is over 50 MB.`
+
+  return null
+}
+
+// ---------------------------------------------------------------------------
 // Material topics (1.0 training-material-topics.ts)
 // ---------------------------------------------------------------------------
 
@@ -68,6 +84,20 @@ export const QUESTION_MAX_CHOICES = 6
 const LETTERS = 'ABCDEF'
 
 export type ImportedQuestion = { stem: string; choices: string[]; correctIndex: number; explanation: string | null }
+export type StarterQuestion = { stem: string; choices: string[]; correct_index: number; explanation: string }
+
+/** A question card nobody typed in. It is left out when the course is saved. */
+export const starterQuestionBlank = (question: StarterQuestion) =>
+  !question.stem.trim() && !question.explanation.trim() && question.choices.every(choice => !choice.trim())
+
+export const starterQuestionError = (question: StarterQuestion, number: number) => {
+  if (!question.stem.trim()) return `Question ${number}: enter the question.`
+  if (question.choices.filter(choice => choice.trim()).length < 2) return `Question ${number}: enter at least 2 answers.`
+  if (!question.choices[question.correct_index]?.trim()) return `Question ${number}: choose which answer is correct.`
+
+  return null
+}
+
 export type QuestionImportResult = { questions: ImportedQuestion[]; errors: string[] }
 
 /** Smart quotes, dashes, non-breaking spaces and the common UTF-8-as-1252 mojibake (1.0 training-import-text.ts). */
