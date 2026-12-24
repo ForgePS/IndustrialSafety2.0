@@ -6,7 +6,6 @@ import { unstable_rethrow, useRouter } from 'next/navigation'
 
 import {
   AlertDialog,
-  AlertDialogAction,
   AlertDialogCancel,
   AlertDialogContent,
   AlertDialogDescription,
@@ -16,42 +15,19 @@ import {
 } from '@repo/ui/components/ui/alert-dialog'
 
 import { setActiveOrganization } from '@/app/(back)/actions/tenantContext'
-import { appPath } from '@/lib/appPath'
+import CompanyChangedDialog from '@/components/layout/CompanyChangedDialog'
+import { announceCompany, expectCompanyChange, openCompany, type Company } from '@/lib/companyWriteClient'
 
 const DID_NOT_CHANGE = 'The company didn’t change. Check your connection and try again.'
 const NOT_CONFIRMED = 'We couldn’t confirm whether the company changed. We’ll check again when the connection is back.'
 const SIGNED_OUT = 'You’re signed out, so the company can’t be changed. Sign in again.'
 
 const CHECK_EVERY_MS = 5000
-const CHECK_TIMEOUT_MS = 10000
-
-type Company = { id: string | null; name: string | null }
-
-/** The company the server would use for a page or a save now. */
-const openCompany = async (): Promise<Company | 'signed out' | 'unreachable'> => {
-  const stop = new AbortController()
-  const timer = setTimeout(() => stop.abort(), CHECK_TIMEOUT_MS)
-
-  try {
-    const response = await fetch(appPath('/api/active-company'), { cache: 'no-store', signal: stop.signal })
-
-    if (response.status === 401) return 'signed out'
-    if (!response.ok) return 'unreachable'
-
-    const company = await response.json()
-
-    return company && 'id' in company ? company : 'unreachable'
-  } catch {
-    return 'unreachable'
-  } finally {
-    clearTimeout(timer)
-  }
-}
 
 /**
  * Changing company, for the header and the Field app's Me page. The open company is a cookie that arrives with the
- * answer, so an answer cut partway can change it while the page still shows the old one, and a save would go to the
- * new one. So after every change the server is asked which company is open before the page says anything.
+ * answer, so an answer cut partway can change it while the page still shows the old one. So after every change the
+ * server is asked which company is open before the page says anything. A save in between is refused (CompanyGuard).
  *
  * `holdPage` covers the page until that is known. The Field app doesn't use it: its work goes on without a connection,
  * and what waits on the phone names its own company.
@@ -111,8 +87,10 @@ export const useCompanySwitch = ({
         if (answered) router.refresh()
         else latest.current.say(SIGNED_OUT)
       } else if (open.id === latest.current.activeId) {
-        if (open.id === wanted) router.refresh()
-        else latest.current.say(DID_NOT_CHANGE)
+        if (open.id === wanted) {
+          announceCompany(wanted)
+          router.refresh()
+        } else latest.current.say(DID_NOT_CHANGE)
       } else if (answered) router.refresh()
       else setChanged(open)
     },
@@ -127,6 +105,8 @@ export const useCompanySwitch = ({
 
     startTransition(async () => {
       try {
+        expectCompanyChange(organizationId)
+
         const result = await setActiveOrganization(organizationId)
 
         if (result && 'error' in result) return say(result.error || 'Unable to change company.')
@@ -175,38 +155,31 @@ export const useCompanySwitch = ({
   const shown = organizations.find(organization => organization.id === activeId)
   const name = changed?.name || 'Another company'
 
-  const dialog = (
-    <AlertDialog open={Boolean(changed || (holdPage && asking))}>
+  const dialog = changed ? (
+    <CompanyChangedDialog
+      open
+      openName={name}
+      backLabel={`Go back to ${shown?.name}`}
+      onBack={shown ? () => change(shown.id) : undefined}
+      onGo={() => goToOpen(changed)}
+    >
+      The connection dropped while the company was changing, but it did change. This page still shows {shown?.name || 'the company before'}. If you go to{' '}
+      {name}, what you typed here may be lost.
+    </CompanyChangedDialog>
+  ) : (
+    <AlertDialog open={Boolean(holdPage && asking)}>
       <AlertDialogContent>
-        {changed ? (
-          <>
-            <AlertDialogHeader>
-              <AlertDialogTitle>{name} is open now</AlertDialogTitle>
-              <AlertDialogDescription>
-                The connection dropped while the company was changing, but it did change. This page still shows {shown?.name || 'the company before'}, and
-                anything you save would go to {name}. If you go to {name}, what you typed here may be lost.
-              </AlertDialogDescription>
-            </AlertDialogHeader>
-            <AlertDialogFooter>
-              {shown ? <AlertDialogCancel onClick={() => change(shown.id)}>Go back to {shown.name}</AlertDialogCancel> : null}
-              <AlertDialogAction onClick={() => goToOpen(changed)}>Go to {name}</AlertDialogAction>
-            </AlertDialogFooter>
-          </>
-        ) : (
-          <>
-            <AlertDialogHeader>
-              <AlertDialogTitle>Checking which company is open</AlertDialogTitle>
-              <AlertDialogDescription>
-                {asking?.missed ? NOT_CONFIRMED : 'The connection dropped while the company was changing.'} You can’t save here until we know, so
-                nothing goes to the wrong company. What you typed is still on the page.
-              </AlertDialogDescription>
-            </AlertDialogHeader>
-            <AlertDialogFooter>
-              {/* A cancel button, because that is what the dialog moves the focus to. Without it the page can still be reached by keyboard. */}
-              <AlertDialogCancel onClick={() => asking && void settle(asking.wanted, false)}>Check now</AlertDialogCancel>
-            </AlertDialogFooter>
-          </>
-        )}
+        <AlertDialogHeader>
+          <AlertDialogTitle>Checking which company is open</AlertDialogTitle>
+          <AlertDialogDescription>
+            {asking?.missed ? NOT_CONFIRMED : 'The connection dropped while the company was changing.'} You can’t save here until we know, so nothing goes
+            to the wrong company. What you typed is still on the page.
+          </AlertDialogDescription>
+        </AlertDialogHeader>
+        <AlertDialogFooter>
+          {/* A cancel button, because that is what the dialog moves the focus to. Without it the page can still be reached by keyboard. */}
+          <AlertDialogCancel onClick={() => asking && void settle(asking.wanted, false)}>Check now</AlertDialogCancel>
+        </AlertDialogFooter>
       </AlertDialogContent>
     </AlertDialog>
   )

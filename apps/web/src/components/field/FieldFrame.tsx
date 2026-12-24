@@ -5,6 +5,7 @@ import { TbBell } from 'react-icons/tb'
 
 import FieldLocationPicker from '@/components/field/FieldLocationPicker'
 import FieldTabs from '@/components/field/FieldTabs'
+import CompanyGuard from '@/components/layout/CompanyGuard'
 import FieldOfflineAgent from '@/components/field/offline/FieldOfflineAgent'
 import { loadFieldAlerts, loadMyWork, type FieldSession } from '@/lib/forgeField'
 import { matchesFieldLocation } from '@/lib/forgeFieldRules'
@@ -21,6 +22,7 @@ const FieldFrame = async ({ session, children }: { session: FieldSession; childr
 
   return (
     <div className='bg-background min-h-dvh pb-[calc(4.5rem+env(safe-area-inset-bottom))] md:pb-0 md:pl-24' data-field-app>
+      <CompanyGuard id={session.organizationId} name={session.organizationName} />
       <a href='#field-main' className='sr-only focus:not-sr-only focus:absolute focus:left-2 focus:top-2 focus:z-50 focus:rounded focus:bg-white focus:p-2 focus:text-black'>
         Skip to content
       </a>
