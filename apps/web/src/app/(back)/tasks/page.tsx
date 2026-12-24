@@ -37,7 +37,9 @@ const TasksPage = async () => {
       : null,
     locationName: record.locations?.name || null,
     source_reference: record.source_reference,
-    corrective_action: Boolean(record.corrective_action)
+    corrective_action: Boolean(record.corrective_action),
+    itemsDone: (record.forge_task_items || []).filter((item: any) => item.done_at).length,
+    itemsTotal: (record.forge_task_items || []).length
   }))
 
   return (

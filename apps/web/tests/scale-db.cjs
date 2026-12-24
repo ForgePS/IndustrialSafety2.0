@@ -263,7 +263,7 @@ async function main() {
   const ORG = org.id
 
   try {
-    // The dashboard's own day (US Central): UTC is a day ahead every evening.
+    // The dashboard's day, not UTC's: they differ every evening in US time zones.
     const { trainingTodayIso } = await lib('forgeTrainingLms')
     const today = trainingTodayIso()
     const year = today.slice(0, 4)

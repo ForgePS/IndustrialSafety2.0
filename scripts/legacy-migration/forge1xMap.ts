@@ -6985,3 +6985,194 @@ export const planAlertGroup = (group: Row, members: Row[], personnel: Row[], dep
 
   return plan
 }
+
+// ---------------------------------------------------------------------------
+// Messaging (port slice 42)
+// ---------------------------------------------------------------------------
+
+export type PlannedConversation = {
+  type: 'direct' | 'group'
+  title: string | null
+  description: string | null
+
+  /** For a direct conversation between two people with a 2.0 login: their 1.0 ids. 2.0 keeps one conversation per pair. */
+  pair: [string, string] | null
+  ownerId: string | null
+
+  /** Its name or description is longer than 2.0 keeps. */
+  cut: boolean
+}
+
+/**
+ * A 1.0 conversation as 2.0 keeps it. 1.0's channels work as its groups do. A group with no name is called after its
+ * people, as 1.0 showed it. A direct conversation with somebody who has no 2.0 login is named after them, because 2.0
+ * has nobody to name it after.
+ */
+export const planConversation = (thread: Row, members: Row[], nameOf: (userId: string) => string, hasLogin: (userId: string) => boolean): PlannedConversation => {
+  const ordered = [...members].sort((a, b) => Date.parse(String(a.joined_at)) - Date.parse(String(b.joined_at)) || text(a.user_id).localeCompare(text(b.user_id)))
+  const ids = [...new Set(ordered.map(row => text(row.user_id)))]
+  const names = (list: string[]) => list.map(nameOf)
+
+  if (text(thread.thread_type).toUpperCase() === 'DIRECT') {
+    const both = ids.length === 2 && ids.every(hasLogin)
+
+    return {
+      type: 'direct',
+      title: both ? null : names(ids.filter(id => !hasLogin(id))).join(', ').slice(0, 120).trim() || null,
+      description: null,
+      pair: both ? ([...ids].sort() as [string, string]) : null,
+      ownerId: null,
+      cut: false
+    }
+  }
+  const title = text(thread.title).replace(/\s+/g, ' ') || names(ids.slice(0, 3)).join(', ') + (ids.length > 3 ? ` +${ids.length - 3}` : '') || 'Group conversation'
+  const description = text(thread.description)
+  const owner = ordered.find(row => text(row.role).toUpperCase() === 'OWNER' && hasLogin(text(row.user_id)))
+
+  return {
+    type: 'group',
+    title: title.slice(0, 120).trim(),
+    description: description.slice(0, 1000).trim() || null,
+    pair: null,
+    ownerId: owner ? text(owner.user_id) : null,
+    cut: title.length > 120 || description.length > 1000
+  }
+}
+
+/** Messages in the order they were sent. */
+export const inSendOrder = (messages: Row[]) => [...messages].sort((a, b) => Date.parse(String(a.created_at)) - Date.parse(String(b.created_at)) || text(a.id).localeCompare(text(b.id)))
+
+/**
+ * How many of these messages, from the first, somebody has read: up to the first that somebody else wrote after the
+ * person last read its conversation. `readAt`: when they last read each 1.0 conversation.
+ */
+export const readUpTo = (messages: Row[], userId: string, readAt: Map<string, unknown>) => {
+  const unread = messages.findIndex(row => {
+    const at = readAt.get(text(row.thread_id))
+
+    return text(row.sender_user_id) !== userId && !row.deleted_at && (!at || Date.parse(String(row.created_at)) > Date.parse(String(at)))
+  })
+
+  return unread < 0 ? messages.length : unread
+}
+
+/** A message's links: web addresses only, each once. 2.0 shows the address; `titles` are the ones 1.0 showed instead. */
+export const messageLinks = (attachments: Row[]) => {
+  const links: string[] = []
+  const titles: { url: string; title: string; description: string }[] = []
+
+  for (const row of attachments) {
+    const url = text(row.link_url)
+
+    if (text(row.attachment_type).toUpperCase() !== 'LINK' || !/^https?:\/\/\S+$/i.test(url) || links.includes(url)) continue
+    links.push(url)
+    if ((text(row.link_title) && text(row.link_title) !== url) || text(row.link_description)) titles.push({ url, title: text(row.link_title), description: text(row.link_description) })
+  }
+
+  return { links, titles }
+}
+
+/** The 1.0 message a message answers. */
+export const repliedTo = (row: Row) => text(record(record(row.metadata_json)?.replyTo)?.messageId) || null
+
+// ---------------------------------------------------------------------------
+// Tasks (port slice 43)
+// ---------------------------------------------------------------------------
+
+/** 1.0 wrote a task's status in either case, and as whatever a change said. Assigned and acknowledged work is open. */
+const TASK_STATUSES: Record<string, 'open' | 'in_progress' | 'blocked' | 'completed' | 'canceled'> = {
+  '': 'open', ACTIVE: 'open', OPEN: 'open', NEW: 'open', PENDING: 'open', ASSIGNED: 'open', ACKNOWLEDGED: 'open', SUBMITTED: 'open', APPROVED: 'open',
+  IN_PROGRESS: 'in_progress', STARTED: 'in_progress', BLOCKED: 'blocked', ON_HOLD: 'blocked',
+  COMPLETED: 'completed', COMPLETE: 'completed', DONE: 'completed', CLOSED: 'completed', CANCELLED: 'canceled', CANCELED: 'canceled'
+}
+
+const TASK_PRIORITIES: Record<string, 'low' | 'normal' | 'high' | 'critical'> = { '': 'normal', LOW: 'low', MEDIUM: 'normal', NORMAL: 'normal', HIGH: 'high', URGENT: 'critical', CRITICAL: 'critical' }
+
+export type TaskContext = {
+  timeZone: string
+  assigneeCopied: boolean
+  departmentName: string | null
+
+  /** The payload's division is one 2.0 has. */
+  divisionCopied: boolean
+}
+
+/** A 1.0 task in 2.0's terms. 1.0's due date was a day, late once the day was over. */
+export const mapTask = (row: Row, context: TaskContext) => {
+  const payload = unwrapPayload(row.source_payload)
+  const notes: string[] = []
+  const rawStatus = text(row.status)
+  const rawPriority = text(payload.priority)
+  let status = TASK_STATUSES[rawStatus.toUpperCase().replace(/[\s-]+/g, '_')]
+  let priority = TASK_PRIORITIES[rawPriority.toUpperCase()]
+
+  if (!status) {
+    status = 'open'
+    notes.push(`Status "${rawStatus}" isn't a 2.0 status; copied as Open. Review it.`)
+  }
+  if (!priority) {
+    priority = 'normal'
+    notes.push(`Priority "${rawPriority}" isn't one 2.0 has; set to Normal. Review it.`)
+  }
+
+  const day = asDate(row.due_date) || asDate(payload.dueDate) || asDate(payload.deadlineDate)
+  const updatedAt = isoOf(row.updated_at || row.created_at)
+  const assignee = cleanName(payload.assigneeName)
+  const description = [
+    text(payload.description),
+    text(payload.notes) !== text(payload.description) ? text(payload.notes) : '',
+    !context.assigneeCopied && assignee ? `Assigned in 1.0 to: ${assignee}` : '',
+    context.departmentName ? `Department in 1.0: ${context.departmentName}` : '',
+    !context.divisionCopied && cleanName(payload.divisionName) ? `Division in 1.0: ${cleanName(payload.divisionName)}` : ''
+  ].filter(Boolean)
+
+  if (!context.assigneeCopied && (row.assignee_personnel_id || assignee)) notes.push("Its assignee isn't in 2.0's Personnel; it is copied unassigned.")
+
+  return {
+    task: {
+      title: cleanName(row.title) || cleanName(payload.title) || 'Task from Forge 1.0',
+      description: description.join('\n\n') || null,
+      status,
+      priority,
+      due_at: day ? toInstant({ date: day, time: '23:59', offsetMinutes: null }, context.timeZone) : null,
+      completed_at: status === 'completed' ? isoOf(row.completed_at) || updatedAt : null,
+      created_at: isoOf(row.created_at),
+      updated_at: updatedAt
+    },
+    acknowledged: rawStatus.toUpperCase() === 'ACKNOWLEDGED',
+    createdBy: text(payload.createdByUserId) || null,
+    notes
+  }
+}
+
+const TASK_ACTIVITY: Record<string, [string, string]> = {
+  'task.created': ['created', 'Task created'],
+  'task.assigned': ['assignment_changed', 'Assignment changed'],
+  'task.assign': ['assignment_changed', 'Assignment changed'],
+  'task.updated': ['updated', 'Task details updated'],
+  'task.acknowledge': ['acknowledged', 'Acknowledged'],
+  'task.start': ['started', 'Started'],
+  'task.complete': ['completed', 'Task completed'],
+  'task.cancel': ['canceled', 'Task canceled'],
+  'task.reopen': ['reopened', 'Task reopened'],
+  'subtask.created': ['subtask_added', 'Subtask added'],
+  'subtask.done': ['subtask_done', 'Subtask done'],
+  'subtask.undone': ['subtask_reopened', 'Subtask no longer done'],
+  'subtask.archived': ['subtask_removed', 'Subtask removed'],
+  'checklist.created': ['checklist_added', 'Checklist item added'],
+  'checklist.done': ['checklist_done', 'Checklist item done'],
+  'checklist.undone': ['checklist_reopened', 'Checklist item no longer done'],
+  'checklist.archived': ['checklist_removed', 'Checklist item removed'],
+  'reminder.created': ['reminder_added', 'Reminder set']
+}
+
+/** The subtask or checklist item an entry in a task's history is about. */
+export const taskActivityItem = (row: Row) => text(record(row.detail_json)?.subtaskId) || text(record(row.detail_json)?.itemId) || null
+
+/** An entry in a task's history. `itemTitle`: the title of the item it is about. */
+export const mapTaskActivity = (row: Row, itemTitle: string | null) => {
+  const action = text(row.action)
+  const [type, message] = TASK_ACTIVITY[action] || ['updated', `In 1.0: ${action.replace(/[._]+/g, ' ')}`]
+
+  return { activity_type: type, message: `${message}${itemTitle ? `: ${itemTitle}` : ''}.`, created_at: isoOf(row.created_at) }
+}
