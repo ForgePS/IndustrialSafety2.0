@@ -7074,3 +7074,105 @@ export const messageLinks = (attachments: Row[]) => {
 
 /** The 1.0 message a message answers. */
 export const repliedTo = (row: Row) => text(record(record(row.metadata_json)?.replyTo)?.messageId) || null
+
+// ---------------------------------------------------------------------------
+// Tasks (port slice 43)
+// ---------------------------------------------------------------------------
+
+/** 1.0 wrote a task's status in either case, and as whatever a change said. Assigned and acknowledged work is open. */
+const TASK_STATUSES: Record<string, 'open' | 'in_progress' | 'blocked' | 'completed' | 'canceled'> = {
+  '': 'open', ACTIVE: 'open', OPEN: 'open', NEW: 'open', PENDING: 'open', ASSIGNED: 'open', ACKNOWLEDGED: 'open', SUBMITTED: 'open', APPROVED: 'open',
+  IN_PROGRESS: 'in_progress', STARTED: 'in_progress', BLOCKED: 'blocked', ON_HOLD: 'blocked',
+  COMPLETED: 'completed', COMPLETE: 'completed', DONE: 'completed', CLOSED: 'completed', CANCELLED: 'canceled', CANCELED: 'canceled'
+}
+
+const TASK_PRIORITIES: Record<string, 'low' | 'normal' | 'high' | 'critical'> = { '': 'normal', LOW: 'low', MEDIUM: 'normal', NORMAL: 'normal', HIGH: 'high', URGENT: 'critical', CRITICAL: 'critical' }
+
+export type TaskContext = {
+  timeZone: string
+  assigneeCopied: boolean
+  departmentName: string | null
+
+  /** The payload's division is one 2.0 has. */
+  divisionCopied: boolean
+}
+
+/** A 1.0 task in 2.0's terms. 1.0's due date was a day, late once the day was over. */
+export const mapTask = (row: Row, context: TaskContext) => {
+  const payload = unwrapPayload(row.source_payload)
+  const notes: string[] = []
+  const rawStatus = text(row.status)
+  const rawPriority = text(payload.priority)
+  let status = TASK_STATUSES[rawStatus.toUpperCase().replace(/[\s-]+/g, '_')]
+  let priority = TASK_PRIORITIES[rawPriority.toUpperCase()]
+
+  if (!status) {
+    status = 'open'
+    notes.push(`Status "${rawStatus}" isn't a 2.0 status; copied as Open. Review it.`)
+  }
+  if (!priority) {
+    priority = 'normal'
+    notes.push(`Priority "${rawPriority}" isn't one 2.0 has; set to Normal. Review it.`)
+  }
+
+  const day = asDate(row.due_date) || asDate(payload.dueDate) || asDate(payload.deadlineDate)
+  const updatedAt = isoOf(row.updated_at || row.created_at)
+  const assignee = cleanName(payload.assigneeName)
+  const description = [
+    text(payload.description),
+    text(payload.notes) !== text(payload.description) ? text(payload.notes) : '',
+    !context.assigneeCopied && assignee ? `Assigned in 1.0 to: ${assignee}` : '',
+    context.departmentName ? `Department in 1.0: ${context.departmentName}` : '',
+    !context.divisionCopied && cleanName(payload.divisionName) ? `Division in 1.0: ${cleanName(payload.divisionName)}` : ''
+  ].filter(Boolean)
+
+  if (!context.assigneeCopied && (row.assignee_personnel_id || assignee)) notes.push("Its assignee isn't in 2.0's Personnel; it is copied unassigned.")
+
+  return {
+    task: {
+      title: cleanName(row.title) || cleanName(payload.title) || 'Task from Forge 1.0',
+      description: description.join('\n\n') || null,
+      status,
+      priority,
+      due_at: day ? toInstant({ date: day, time: '23:59', offsetMinutes: null }, context.timeZone) : null,
+      completed_at: status === 'completed' ? isoOf(row.completed_at) || updatedAt : null,
+      created_at: isoOf(row.created_at),
+      updated_at: updatedAt
+    },
+    acknowledged: rawStatus.toUpperCase() === 'ACKNOWLEDGED',
+    createdBy: text(payload.createdByUserId) || null,
+    notes
+  }
+}
+
+const TASK_ACTIVITY: Record<string, [string, string]> = {
+  'task.created': ['created', 'Task created'],
+  'task.assigned': ['assignment_changed', 'Assignment changed'],
+  'task.assign': ['assignment_changed', 'Assignment changed'],
+  'task.updated': ['updated', 'Task details updated'],
+  'task.acknowledge': ['acknowledged', 'Acknowledged'],
+  'task.start': ['started', 'Started'],
+  'task.complete': ['completed', 'Task completed'],
+  'task.cancel': ['canceled', 'Task canceled'],
+  'task.reopen': ['reopened', 'Task reopened'],
+  'subtask.created': ['subtask_added', 'Subtask added'],
+  'subtask.done': ['subtask_done', 'Subtask done'],
+  'subtask.undone': ['subtask_reopened', 'Subtask no longer done'],
+  'subtask.archived': ['subtask_removed', 'Subtask removed'],
+  'checklist.created': ['checklist_added', 'Checklist item added'],
+  'checklist.done': ['checklist_done', 'Checklist item done'],
+  'checklist.undone': ['checklist_reopened', 'Checklist item no longer done'],
+  'checklist.archived': ['checklist_removed', 'Checklist item removed'],
+  'reminder.created': ['reminder_added', 'Reminder set']
+}
+
+/** The subtask or checklist item an entry in a task's history is about. */
+export const taskActivityItem = (row: Row) => text(record(row.detail_json)?.subtaskId) || text(record(row.detail_json)?.itemId) || null
+
+/** An entry in a task's history. `itemTitle`: the title of the item it is about. */
+export const mapTaskActivity = (row: Row, itemTitle: string | null) => {
+  const action = text(row.action)
+  const [type, message] = TASK_ACTIVITY[action] || ['updated', `In 1.0: ${action.replace(/[._]+/g, ' ')}`]
+
+  return { activity_type: type, message: `${message}${itemTitle ? `: ${itemTitle}` : ''}.`, created_at: isoOf(row.created_at) }
+}

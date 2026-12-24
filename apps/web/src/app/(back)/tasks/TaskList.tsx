@@ -20,6 +20,8 @@ export type TaskListItem = {
   locationName: string | null
   source_reference: string | null
   corrective_action: boolean
+  itemsDone: number
+  itemsTotal: number
 }
 
 const TaskList = ({
@@ -113,7 +115,7 @@ const TaskList = ({
                       <div className='font-semibold'>{task.title}</div>
                       {task.corrective_action ? <Badge size='sm' variant='outline'>Corrective Action</Badge> : null}
                     </div>
-                    <div className='text-textSecondary text-xs'>{task.task_number}{task.source_reference ? ' · ' + task.source_reference : ''}</div>
+                    <div className='text-textSecondary text-xs'>{task.task_number}{task.source_reference ? ' · ' + task.source_reference : ''}{task.itemsTotal ? ` · ${task.itemsDone} of ${task.itemsTotal} items done` : ''}</div>
                   </TableCell>
                   <TableCell>
                     <Badge size='sm' variant={task.priority === 'critical' ? 'destructive' : task.priority === 'high' ? 'secondary' : 'outline'}>

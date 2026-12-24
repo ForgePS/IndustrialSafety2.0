@@ -6,13 +6,14 @@ import { Button } from '@repo/ui/components/ui/button'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@repo/ui/components/ui/card'
 import { createServiceRoleClient } from '@repo/supabase/server'
 import TaskControls from '../TaskControls'
+import TaskItems from '../TaskItems'
 import TaskRecordForm from '../TaskRecordForm'
 import type { TaskFormValues } from '../actions'
 import { getEffectiveForm } from '@/lib/forgeForms'
 import { getEffectiveLookup } from '@/lib/forgeLookups'
 import { getScopedPersonnel } from '@/lib/forgePersonnel'
 import { getTenantScopeAssignments } from '@/lib/forgeScope'
-import { getTaskDetail, taskWithinScope } from '@/lib/forgeTasks'
+import { getTaskDetail, taskListsOpen, taskWithinScope } from '@/lib/forgeTasks'
 import { requireTenantPermission } from '@/lib/forgeTenantAuth'
 import ForgeAiContextButton from '@/components/forge-ai/ForgeAiContextButton'
 
@@ -196,6 +197,19 @@ const TaskDetailPage = async ({ params }: { params: Promise<{ id: string }> }) =
         canArchive={Boolean(canArchive) && !capaManaged}
         archived={Boolean(task.archived_at)}
       />
+
+      <div className='grid gap-4 xl:grid-cols-2'>
+        {(['subtask', 'checklist'] as const).map(kind => (
+          <TaskItems
+            key={kind}
+            taskId={task.id}
+            kind={kind}
+            items={detail.items.filter(item => item.kind === kind)}
+            canTick={taskListsOpen(task) && Boolean(canEdit || canComplete)}
+            canEdit={taskListsOpen(task) && Boolean(canEdit)}
+          />
+        ))}
+      </div>
 
       <TaskRecordForm
         form={form}

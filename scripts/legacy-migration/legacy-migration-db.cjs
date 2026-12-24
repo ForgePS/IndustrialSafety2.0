@@ -1602,6 +1602,82 @@ const checkMessagingLater = () => {
   assert.equal(conversation(never, crew), null)
 }
 
+// Tasks (port slice 43): one under way for Pat with both lists and a history, a finished one, one with a status and
+// priority 2.0 lacks, a deleted one (as is the item on it), and calendar's untitled one.
+const TASK = Object.fromEntries(['WORK', 'DONE', 'ODD', 'DELETED', 'S_DONE', 'S_OPEN', 'S_GONE', 'C_DONE', 'C_LATE', 'X_DELETED', 'LATER', 'EV', 'REM'].map(key => [key, id()]))
+const taskActivity = rows =>
+  `insert into industrial_task_activity (id, tenant_id, task_id, actor_user_id, action, detail_json, created_at) values ${rows.map(([task, action, detail, at]) => `(${q(id())}, ${q(T)}, ${q(task)}, ${q(U_ADMIN)}, ${q(action)}, ${json(detail)}, ${q(at)})`).join(', ')};`
+
+const seedTasks = () =>
+  source(`
+    insert into industrial_tasks (id, tenant_id, site_id, title, status, assignee_personnel_id, due_date, completed_at, source_payload, created_at, updated_at, archived_at) values
+      (${q(TASK.WORK)}, ${q(T)}, ${q(SITE_MILL)}, 'Fix the auger guard', 'in_progress', (select id from industrial_personnel where tenant_id = ${q(T)} and archived_at is null order by created_at, id limit 1), '2026-07-01', null, ${json({ priority: 'High', description: 'Bolts are loose', createdByUserId: U_ADMIN })}, '2026-06-01 10:00+00', '2026-06-03 10:00+00', null),
+      (${q(TASK.DONE)}, ${q(T)}, null, 'Sweep the dock', 'completed', null, null, '2026-06-05 15:00+00', ${json({ priority: 'Low' })}, '2026-06-02 10:00+00', '2026-06-05 15:00+00', null),
+      (${q(TASK.ODD)}, ${q(T)}, null, 'Order gloves', 'Parked', null, null, null, ${json({ priority: 'P1', assigneeName: 'Lee Vendor' })}, '2026-06-03 10:00+00', '2026-06-03 10:00+00', null),
+      (${q(TASK.DELETED)}, ${q(T)}, null, 'A mistake', 'ARCHIVED', null, null, null, '{}'::jsonb, '2026-06-04 10:00+00', '2026-06-04 11:00+00', '2026-06-04 11:00+00');
+    insert into industrial_task_subtasks (id, tenant_id, task_id, title, is_done, sort_order, created_by_user_id, created_at, updated_at, archived_at) values
+      (${q(TASK.S_DONE)}, ${q(T)}, ${q(TASK.WORK)}, 'Order bolts', true, 0, ${q(U_ADMIN)}, '2026-06-01 10:05+00', '2026-06-02 09:00+00', null),
+      (${q(TASK.S_OPEN)}, ${q(T)}, ${q(TASK.WORK)}, 'Fit bolts', false, 1, ${q(U_NEVER)}, '2026-06-01 10:06+00', '2026-06-01 10:06+00', null),
+      (${q(TASK.S_GONE)}, ${q(T)}, ${q(TASK.WORK)}, 'Not needed', false, 2, null, '2026-06-01 10:07+00', '2026-06-01 10:08+00', '2026-06-01 10:08+00'),
+      (${q(TASK.X_DELETED)}, ${q(T)}, ${q(TASK.DELETED)}, 'Lost with its task', false, 0, null, '2026-06-04 10:01+00', '2026-06-04 10:01+00', null);
+    insert into industrial_task_checklist_items (id, tenant_id, task_id, title, is_done, sort_order, created_at, updated_at) values
+      (${q(TASK.C_DONE)}, ${q(T)}, ${q(TASK.WORK)}, 'Locked out', true, 0, '2026-06-01 10:09+00', '2026-06-02 08:00+00');
+    ${taskActivity([
+      [TASK.WORK, 'task.created', { title: 'Fix the auger guard' }, '2026-06-01 10:00+00'],
+      [TASK.WORK, 'task.acknowledge', {}, '2026-06-01 11:00+00'],
+      [TASK.WORK, 'subtask.done', { subtaskId: TASK.S_DONE }, '2026-06-02 08:59+00'],
+      [TASK.DONE, 'task.complete', {}, '2026-06-05 15:00+00'],
+      [TASK.DELETED, 'task.archived', {}, '2026-06-04 11:00+00']
+    ])}
+  `)
+
+const checkTasks = report => {
+  const work = linkOf('industrial_tasks', TASK.WORK)
+  const said = report.problems.filter(item => item.module === 'tasks').map(item => item.message).join('\n')
+  const dana = `dana@${DOMAIN}`
+
+  // 5 tasks (one deleted), 4 items on copied tasks (one deleted), 4 entries of history on copied tasks.
+  assert.deepEqual(report.counts.tasks, { source: 13, copied: 0, toCopy: 11, skipped: 2 })
+  assert.equal(
+    one(`select concat_ws('|', t.title, t.description, t.status, t.priority, l.name, t.due_at at time zone 'America/Chicago', t.assigned_personnel_id is not null, t.assigned_user_id is not distinct from p.auth_user_id, u.email, t.source_type) from forge_tasks t join locations l on l.id = t.location_id join auth.users u on u.id = t.created_by left join forge_personnel p on p.id = t.assigned_personnel_id where t.id = ${q(work)}`),
+    `Fix the auger guard|Bolts are loose|in_progress|high|Main Mill|2026-07-01 23:59:00|t|t|${dana}|manual`
+  )
+  assert.equal(one(`select concat_ws('|', status, completed_at at time zone 'UTC', u.email) from forge_tasks t join auth.users u on u.id = t.completed_by where t.id = ${q(linkOf('industrial_tasks', TASK.DONE))}`), `completed|2026-06-05 15:00:00|${dana}`)
+  assert.equal(one(`select concat_ws('|', status, priority, description) from forge_tasks where id = ${q(linkOf('industrial_tasks', TASK.ODD))}`), 'open|normal|Assigned in 1.0 to: Lee Vendor')
+  assert.equal(
+    one(`select string_agg(concat_ws('|', i.kind, i.title, i.done_at at time zone 'UTC', u.email), ' ; ' order by i.kind desc, i.sort_order) from forge_task_items i left join auth.users u on u.id = i.done_by where i.organization_id = ${q(ORG)}`),
+    `subtask|Order bolts|2026-06-02 08:59:00|${dana} ; subtask|Fit bolts ; checklist|Locked out|2026-06-02 08:00:00`
+  )
+  assert.equal(one(`select string_agg(message, ' ' order by created_at) from forge_task_activity where task_id = ${q(work)}`), 'Task created. Acknowledged. Subtask done: Order bolts. Copied from Forge 1.0 (status there: in_progress).')
+  assert.equal(one(`select count(distinct task_number) || '|' || min(task_number) from forge_tasks where organization_id = ${q(ORG)}`), '4|TASK-000001')
+  assert.equal(one(`select public.next_forge_task_number(${q(ORG)})`), 'TASK-000005', "2.0's next task follows on")
+  assert.equal(one(`select count(*) from forge_notification_events where organization_id = ${q(ORG)} and source_module = 'tasks'`), '0')
+  for (const expected of [/Not copied: deleted in 1\.0/, /Status "Parked" isn't a 2\.0 status/, /Priority "P1" isn't one 2\.0 has/, /Its assignee isn't in 2\.0's Personnel/, /1 subtask\(s\) or checklist item\(s\) deleted/]) assert.match(said, expected)
+}
+
+/** After a first copy: an item added since, and a calendar copied before its task was. */
+const checkTasksLater = () => {
+  source(`
+    insert into industrial_tasks (id, tenant_id, title, status, archived_at, created_at, updated_at) values (${q(TASK.LATER)}, ${q(T)}, 'Later', 'assigned', now(), '2026-06-06 10:00+00', '2026-06-06 10:00+00');
+    insert into industrial_task_checklist_items (id, tenant_id, task_id, title, sort_order) values (${q(TASK.C_LATE)}, ${q(T)}, ${q(TASK.WORK)}, 'Guard back on', 1);
+    insert into industrial_calendar_events (id, tenant_id, title, starts_at, ends_at, status, task_id) values (${q(TASK.EV)}, ${q(T)}, 'Guard check', '2030-01-05T15:00:00Z', '2030-01-05T16:00:00Z', 'SCHEDULED', ${q(TASK.LATER)});
+    insert into industrial_reminders (id, tenant_id, task_id, title, remind_at, channel, status, recipient_user_ids) values (${q(TASK.REM)}, ${q(T)}, ${q(TASK.LATER)}, 'Look again', '2030-01-05T15:00:00Z', 'IN_APP', 'CANCELLED', ${json([U_ADMIN])});
+  `)
+  cli(['apply', '--operator', 'Test Operator'])
+  assert.equal(one(`select count(*) from forge_task_items where task_id = ${q(linkOf('industrial_tasks', TASK.WORK))} and title = 'Guard back on'`), '1')
+  const [event, reminder] = [linkOf('industrial_calendar_events', TASK.EV), linkOf('industrial_reminders', TASK.REM)]
+  const linked = () => one(`select concat_ws('|', (select task_id from forge_calendar_events where id = ${q(event)}), (select task_id from forge_calendar_reminders where id = ${q(reminder)}))`)
+
+  assert.equal(linked(), '', 'without the task it is about')
+  source(`update industrial_tasks set archived_at = null where id = ${q(TASK.LATER)};`)
+  cli(['apply', '--operator', 'Test Operator'])
+  const later = linkOf('industrial_tasks', TASK.LATER)
+
+  assert.equal(linked(), `${later}|${later}`, 'linked once the task is copied, a cancelled reminder too')
+  assert.match(cli(['verify', '--operator', 'Test Operator', '--accept-changed', 'yes']), /Verified/)
+  assert.match(cli(['switch', '--module', 'tasks', '--operator', 'Test Operator']), /moved to 2\.0/)
+}
+
 const wcTemplate = key =>
   `insert into public.forge_wc_form_templates (organization_id, form_key, title, storage_path, file_name, size_bytes, sha256, page_count) values (${q(ORG)}, '${key}', 'Company form', '${ORG}/templates/${key}.pdf', '${key}.pdf', 1000, repeat('a', 64), 1);`
 
@@ -1730,6 +1806,7 @@ const main = () => {
   seedDocuments()
   seedAlerts()
   seedMessaging()
+  seedTasks()
   seedTarget()
   seedPrintingTarget()
 
@@ -1924,6 +2001,7 @@ const main = () => {
   checkDocuments(report)
   checkAlerts(report)
   checkMessaging(report)
+  checkTasks(report)
   assert.deepEqual(report.counts.users, { source: 3, copied: 0, toCopy: 1, skipped: 2 })
   assert.deepEqual(report.counts.incidents, { source: 4, copied: 0, toCopy: 4, skipped: 1 })
   assert.deepEqual(report.counts.files, { source: 7, copied: 0, toCopy: 3, skipped: 4 })
@@ -1962,7 +2040,6 @@ const main = () => {
     /2\.0 already has a category "safety"; the 1\.0 category is matched to it/,
     /Its color "navy" isn't one 2\.0 reads/,
     /Not copied: "Old stuff" was archived in 1\.0/,
-    /"Fire drill": it was linked to a 1\.0 task/,
     /1 of the people it reminds weren't copied/,
     /Its event was cancelled in 1\.0; the reminder is copied cancelled/,
     /Not copied: nobody it reminds was copied/
@@ -1985,15 +2062,15 @@ const main = () => {
     'North Yard|2026-03-03 00:00:00|2026-03-04 00:00:00|t',
     'all day runs midnight to midnight where the company is'
   )
-  assert.equal(one(`select concat_ws('|', location_id is null, category_id is null, task_id is null, archived_at at time zone 'UTC') from forge_calendar_events where id = ${q(calLink('calendar_events', CAL.EV_CANCELLED))}`), 't|t|t|2026-02-01 00:00:00')
+  assert.equal(one(`select concat_ws('|', location_id is null, category_id is null, task_id = ${q(linkOf('industrial_tasks', CAL.TASK))}, archived_at at time zone 'UTC') from forge_calendar_events where id = ${q(calLink('calendar_events', CAL.EV_CANCELLED))}`), 't|t|t|2026-02-01 00:00:00')
   const beforeEvent = one(`select concat_ws('|', kind, offset_minutes, channel, status, title is null, cardinality(recipient_user_ids), next_at > now(), extract(isodow from occurrence_at at time zone 'America/Chicago'), (occurrence_at - next_at)::text) from forge_calendar_reminders where id = ${q(calLink('reminders', CAL.R_BEFORE))}`)
 
   assert.equal(beforeEvent, 'before|15|both|pending|t|1|t|1|00:15:00', 'the next Monday, 15 minutes before')
   assert.equal(one(`select concat_ws('|', kind, channel, status, sent_count, last_sent_at at time zone 'UTC') from forge_calendar_reminders where id = ${q(calLink('reminders', CAL.R_SENT))}`), 'at|email|sent|1|2026-03-02 15:01:00')
   assert.equal(one(`select concat_ws('|', status, cancelled_at is not null) from forge_calendar_reminders where id = ${q(calLink('reminders', CAL.R_CANCEL))}`), 'cancelled|t')
   assert.equal(
-    one(`select concat_ws('|', r.kind, r.title, r.status, r.event_id is null, r.task_id is null, u.email) from forge_calendar_reminders r join auth.users u on u.id = r.recipient_user_ids[1] where r.id = ${q(calLink('reminders', CAL.R_TASK))}`),
-    'at|Task reminder from Forge 1.0|pending|t|t|dana@' + DOMAIN
+    one(`select concat_ws('|', r.kind, r.title, r.status, r.event_id is null, r.task_id is not null, u.email) from forge_calendar_reminders r join auth.users u on u.id = r.recipient_user_ids[1] where r.id = ${q(calLink('reminders', CAL.R_TASK))}`),
+    'at|pending|t|t|dana@' + DOMAIN
   )
 
   // workers' comp: carriers matched by name, claims with their people, dates and numbers, one work status a day, days
@@ -3400,6 +3477,7 @@ const main = () => {
   assert.match(cli(['verify', '--operator', 'Test Operator', '--accept-changed', 'yes']), /Verified/)
 
   checkMessagingLater()
+  checkTasksLater()
 
   // A deleted 2.0 record fails verify.
   target(`update forge_osha_cases set incident_id = null where incident_id = ${q(linkOf('industrial_incidents', I_NODATE))}; delete from forge_incident_people where incident_id = ${q(linkOf('industrial_incidents', I_NODATE))}; delete from forge_incidents where id = ${q(linkOf('industrial_incidents', I_NODATE))};`)
