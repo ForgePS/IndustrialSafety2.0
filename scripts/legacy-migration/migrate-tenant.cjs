@@ -879,7 +879,8 @@ const loadTarget = (db, organizationId) => {
     // Scan: QR numbers 2.0 uses, the QR codes copied before (for their scan log and issues), and where copied assets are.
     qrNumbers: db.rows(`select qr_number from forge_qr_codes where organization_id = ${o}`).map(row => row.qr_number),
     qrSequence: Number(db.rows(`select next_value from forge_qr_sequences where organization_id = ${o}`)[0]?.next_value || 1),
-    qrCodes: db.rows(`select id, target_type, target_id from forge_qr_codes where organization_id = ${o} and id in (select target_id from forge_legacy_links where organization_id = ${o} and target_table = 'forge_qr_codes')`),
+    qrCodes: db.rows(`select id, target_type, target_id, access_mode from forge_qr_codes where organization_id = ${o} and id in (select target_id from forge_legacy_links where organization_id = ${o} and target_table = 'forge_qr_codes')`),
+    scanSwitched: db.rows(`select 1 as here from forge_legacy_module_cutover where organization_id = ${o} and module = 'scan'`).length > 0,
     assetLocations: db.rows(`select id, location_id from forge_assets where organization_id = ${o} and id in (select target_id from forge_legacy_links where organization_id = ${o} and target_table = 'forge_assets')`),
     // Conversations already copied, as they are in 2.0 now, and whether the company has moved to them.
     messagingThreads: db.rows(`select id, title, description, direct_key, archived_at from forge_msg_threads where organization_id = ${o} and id in (select target_id from forge_legacy_links where organization_id = ${o} and source_table = 'industrial_messaging_threads')`),
@@ -6754,7 +6755,7 @@ const buildPlan = ({ source, target, mapping, runId, operator, today }) => {
   // sends a 1.0 token to the copied QR (forgeScanContext findQrTokenForLegacyToken).
   const scanUnplaced = mapping.scanUnplaced || 'wait'
   const qrIds = new Map(target.links.filter(row => row.source_table === 'qr_links' && row.target_table === 'forge_qr_codes').map(row => [row.source_id, row.target_id]))
-  const qrTargets = new Map(target.qrCodes.map(row => [row.id, { type: row.target_type, id: row.target_id }]))
+  const qrTargets = new Map(target.qrCodes.map(row => [row.id, { type: row.target_type, id: row.target_id, accessMode: row.access_mode }]))
   const usedQrNumbers = new Set(target.qrNumbers.map(number => number.toUpperCase()))
   const qrSites = new Map()
   let qrNext = target.qrSequence
@@ -6768,12 +6769,23 @@ const buildPlan = ({ source, target, mapping, runId, operator, today }) => {
     return number
   }
 
+  /** The equipment a QR is for: its asset, or the asset of the LOTO procedure it opens. */
+  const placeAsset = place => (place?.type === 'asset' ? place.id : place?.type === 'loto_procedure' ? lotoAsset.get(place.id) || null : null)
+
+  /**
+   * Whether a LOTO sticker opens its procedure itself, not the equipment's menu. 1.0 opens a LOTO sticker's procedure
+   * whatever its status, and 2.0's equipment menu offers only approved ones.
+   */
+  const opensLotoItself = (row, procedure) => lotoStatusOf.get(procedure) !== 'approved' && map.mapScanConfig(row.action_config).config.lotoView
+
   /** Where a QR's issues are filed: its location, its asset's location, else its 1.0 site's location. */
   const qrLocation = qrId => {
     const place = qrTargets.get(qrId)
 
     if (place?.type === 'location') return place.id
-    if (place?.type === 'asset' && assetLocation.get(place.id)) return assetLocation.get(place.id)
+    const asset = placeAsset(place)
+
+    if (asset && assetLocation.get(asset)) return assetLocation.get(asset)
 
     return siteLocation.get(qrSites.get(qrId)) || null
   }
@@ -6784,6 +6796,8 @@ const buildPlan = ({ source, target, mapping, runId, operator, today }) => {
   for (const [sourceId, id] of roomIds) if (roomLocation.get(sourceId)) supplyRoomLocation.set(id, roomLocation.get(sourceId))
 
   let lotoQrs = 0
+  let lotoRepointed = 0
+  let lotoOpened = 0
 
   // Stickers the mapping file puts on a form (scanForms): what they open in 1.0 has no place in 2.0.
   const scanForms = mapping.scanForms || {}
@@ -6800,6 +6814,26 @@ const buildPlan = ({ source, target, mapping, runId, operator, today }) => {
       qrIds.set(String(row.id), done)
       qrSites.set(done, map.text(row.site_id))
       counts.scan.copied += 1
+
+      // A LOTO sticker copied before the copy opened unapproved procedures, or made every LOTO sticker public, as 1.0
+      // does: put right, as long as it's still on its procedure's equipment (nobody has pointed it elsewhere in 2.0) and the
+      // company hasn't moved to 2.0 for scan, where the QR's settings are then its own.
+      const effective = map.scanEffectiveTarget(row)
+      const before = qrTargets.get(done)
+      const procedure = effective.type === 'LOTO_PROCEDURE' ? existing('industrial_loto_procedures', effective.id, 'forge_loto_procedures') : null
+
+      if (!target.scanSwitched && procedure && before?.type === 'asset' && before.id === lotoAsset.get(procedure)) {
+        const repoint = opensLotoItself(row, procedure)
+        const open = before.accessMode !== 'public_report'
+        const set = [...(repoint ? [`target_type = 'loto_procedure', target_id = ${lit(procedure)}`] : []), ...(open ? ["access_mode = 'public_report'"] : [])]
+
+        if (set.length) sql.push(`update public.forge_qr_codes set ${set.join(', ')}, updated_at = now() where id = ${lit(done)} and target_type = 'asset' and target_id = ${lit(before.id)};`)
+        if (repoint) {
+          qrTargets.set(done, { type: 'loto_procedure', id: procedure })
+          lotoRepointed += 1
+        }
+        if (open) lotoOpened += 1
+      }
       continue
     }
 
@@ -6881,11 +6915,12 @@ const buildPlan = ({ source, target, mapping, runId, operator, today }) => {
       const targetId = pointsAt.id
       const copied = placement.type === 'location' ? siteLocation.get(targetId) : existing(placement.sourceTable, targetId, placement.targetTable)
 
-      // A LOTO procedure's QR goes on the procedure's equipment, where 2.0's scan menu opens it (View LOTO). A procedure
-      // deleted in 1.0 (copied as retired, see loto) isn't offered there: its sticker opens that procedure itself.
+      // A LOTO procedure's QR goes on the procedure's equipment, where 2.0's scan menu opens it (View LOTO). That
+      // menu offers only approved procedures, so the sticker of any other opens the procedure itself, with a warning:
+      // one deleted in 1.0 (copied as retired, see loto), a draft, or one in review.
       const lotoTarget = placement.sourceTable === 'industrial_loto_procedures'
 
-      if (copied && lotoTarget && targetRow?.archived_at) place = { type: 'loto_procedure', id: copied }
+      if (copied && lotoTarget && (targetRow?.archived_at || opensLotoItself(row, copied))) place = { type: 'loto_procedure', id: copied }
       else if (copied && lotoTarget) {
         if (lotoAsset.get(copied)) place = { type: 'asset', id: lotoAsset.get(copied) }
         else why = "its LOTO procedure's 2.0 record is gone"
@@ -6935,7 +6970,8 @@ const buildPlan = ({ source, target, mapping, runId, operator, today }) => {
     }
 
     notes.push(...stationNotes)
-    if (place.type === 'loto_procedure') notes.push("its LOTO procedure was deleted in 1.0, where the sticker still opens it: it's retired in 2.0, and the sticker opens it, as in 1.0.")
+    if (place.type === 'loto_procedure' && !targetRow?.archived_at) notes.push(`its LOTO procedure is ${lotoStatusOf.get(place.id)} in 2.0. As in 1.0, the sticker opens it, with a warning that it isn't approved.`)
+    else if (place.type === 'loto_procedure') notes.push("its LOTO procedure was deleted in 1.0, where the sticker still opens it: it's retired in 2.0, and the sticker opens it, as in 1.0.")
     else if (lotoCopied && lotoStatusOf.get(lotoHere) !== 'approved') notes.push(`its LOTO procedure is ${lotoStatusOf.get(lotoHere)} in 2.0. View LOTO shows only approved procedures.`)
     if (lotoCopied && place.type === 'asset' && pointsAt.type === 'LOTO_PROCEDURE') lotoQrs += 1
 
@@ -6980,6 +7016,8 @@ const buildPlan = ({ source, target, mapping, runId, operator, today }) => {
     counts.scan.toCopy += 1
   }
 
+  if (lotoRepointed) problem('scan', 'qr_links', null, `${lotoRepointed} QR code(s) copied before, on LOTO procedures that aren't approved, now open their procedure with a warning, as in 1.0. They opened the equipment's menu, which doesn't show it.`)
+  if (lotoOpened) problem('scan', 'qr_links', null, `${lotoOpened} QR code(s) copied before, on LOTO procedures, now let anyone who scans them report a problem, as in 1.0.`)
   if (lotoQrs) problem('scan', 'qr_links', null, `${lotoQrs} QR code(s) on LOTO procedures are copied onto the procedure's equipment: the sticker opens the equipment's scan menu, where View LOTO shows its approved procedures.`)
 
   // The scan log. 2.0's entries have no uuid, so each copy carries its 1.0 id (metadata.forge_1x_id), which the link names.
@@ -7076,7 +7114,7 @@ const buildPlan = ({ source, target, mapping, runId, operator, today }) => {
       continue
     }
 
-    if (place?.type !== 'asset') {
+    if (!placeAsset(place)) {
       changesLeft += 1
       counts.scan.skipped += 1
       continue
@@ -7085,7 +7123,7 @@ const buildPlan = ({ source, target, mapping, runId, operator, today }) => {
     const id = crypto.randomUUID()
     const { personnelId, ...fields } = change
 
-    sql.push(insert('public.forge_asset_status_history', { id, organization_id: org, asset_id: place.id, ...fields, qr_code_id: qr, actor_personnel_id: personnelId ? personnelIds.get(personnelId) || null : null }))
+    sql.push(insert('public.forge_asset_status_history', { id, organization_id: org, asset_id: placeAsset(place), ...fields, qr_code_id: qr, actor_personnel_id: personnelId ? personnelIds.get(personnelId) || null : null }))
     link('industrial_qr_link_audit_events', row, 'forge_asset_status_history', id)
     counts.scan.toCopy += 1
   }
