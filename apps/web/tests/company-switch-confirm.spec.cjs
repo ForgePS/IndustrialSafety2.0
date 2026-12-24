@@ -120,7 +120,8 @@ test('the header: an answer cut partway is checked when the connection is back, 
   await expect(title).toHaveValue(TYPED)
 
   await dialog.getByRole('button', { name: /^Go to / }).click()
-  await expect(dialog).toHaveCount(0)
+  // It stays up until the new page is there.
+  await expect(dialog).toHaveCount(0, { timeout: 45000 })
   await expect(company).toHaveValue(OUTSIDE_ORG, { timeout: 45000 })
 })
 

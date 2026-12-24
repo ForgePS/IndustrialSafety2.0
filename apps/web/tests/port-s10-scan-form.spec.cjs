@@ -155,7 +155,10 @@ test('an employee number opens the form, which is signed and saved for the super
   expect(scans).toEqual([{ result: 'ok', record_id: saved.id, personnel_id: fixture.personnelId }])
 
   // The next person on the same phone gives their own number.
-  await page.getByRole('link', { name: 'Done' }).click()
+  const done = page.getByRole('link', { name: 'Done' })
+
+  await expect(done).toHaveAttribute('href', new URL(baseURL).pathname.replace(/\/$/, '') + `/scan/${token}`)
+  await done.click()
   await expect(page.getByLabel('Enter your employee number')).toBeVisible({ timeout: 60000 })
   await context.close()
 })

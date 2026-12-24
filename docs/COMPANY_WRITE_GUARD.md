@@ -28,6 +28,8 @@ Only two places set the open company: `setActiveOrganization` and the QR code's 
 
 If the new page can't be reached, this page stays, and a save that was refused in the meantime is put to the person.
 
+The dialog is on every page, QR pages included, and can change the order in which the parts of a server action's answer arrive. Next.js clears its saved pages only in one order. So "Done" after a form signed on a shared phone (`KioskFormFill`) is a plain link that loads the page again: the saved copy could still name the person before.
+
 **When it warns.** The browser can't tell whether what was typed has been saved, so the warning errs towards one too many. It counts typing, choosing, dropping and pasting on the current address, clicks on custom checkboxes, lists and signatures, and clicks on any button in the page that isn't a form's submit button. It warns although nothing would be lost after typing that was saved without leaving the page, after filtering a list, and after a click on a button that only shows something. The header, the menus, the tabs and the search boxes don't count. The Field app's queue and push don't count as saving: that work stays on the phone.
 
 ## A write without the header
