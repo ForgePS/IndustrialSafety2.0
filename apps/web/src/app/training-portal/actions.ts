@@ -3,6 +3,7 @@
 import { cookies, headers } from 'next/headers'
 import { createServiceRoleClient } from '@repo/supabase/server'
 
+import { appPath } from '@/lib/appPath'
 import { writeForgeAudit } from '@/lib/forgeAudit'
 import { submitKioskForm, type KioskSubmitResult } from '@/lib/forgeFormKiosk'
 import {
@@ -90,7 +91,7 @@ export const portalSignIn = async (token: string, employeeNumber: string): Promi
     httpOnly: true,
     sameSite: 'strict',
     secure: process.env.NODE_ENV === 'production',
-    path: `/training-portal/${token}`,
+    path: appPath(`/training-portal/${token}`),
     expires: expiresAt
   })
 
@@ -107,7 +108,7 @@ export const portalSignOut = async (token: string): Promise<Result> => {
     await supabase.from('forge_training_portal_sessions').update({ revoked_at: new Date().toISOString() }).eq('session_token_hash', hashToken(sessionToken))
   }
 
-  store.delete({ name: PORTAL_COOKIE, path: `/training-portal/${token}` })
+  store.delete({ name: PORTAL_COOKIE, path: appPath(`/training-portal/${token}`) })
 
   return { message: 'Signed out.' }
 }

@@ -3,6 +3,7 @@ import { createHash, randomBytes } from 'node:crypto'
 import { cookies, headers } from 'next/headers'
 import { createServiceRoleClient } from '@repo/supabase/server'
 
+import { appPath } from '@/lib/appPath'
 import { getEffectiveTenantAccess } from '@/lib/forgeEffectiveAccess'
 import { vehicleDisplayName } from '@/lib/forgeFleetRules'
 import { optionalUserId } from '@/lib/platform/identity'
@@ -424,8 +425,6 @@ export const clientIp = async () => {
 
 export const scanUserAgent = async () => (await headers()).get('user-agent')
 
-const cookiePath = (qr: ScanQr) => `/scan/${qr.token}`
-
 /** The employee session on this QR, from the httpOnly cookie, or null. */
 const employeeSession = async (qr: ScanQr) => {
   const raw = (await cookies()).get(SCAN_SESSION_COOKIE)?.value
@@ -507,7 +506,7 @@ const GENERIC_FAILURE = 'That employee number was not recognized.'
 
 /**
  * Employee-number sign-in on one QR. Failures never reveal whether a number exists. On success the
- * session cookie is set (httpOnly, path /scan/<token>).
+ * session cookie is set (httpOnly, only for this QR's pages: /scan/<token> under the base path).
  */
 export const identifyScanEmployee = async (qr: ScanQr, employeeNumber: string): Promise<{ error: string } | { personnelId: string; name: string }> => {
   if (!allowsEmployeeIdentification(qr.accessMode)) return { error: 'This QR code needs you to sign in to Forge.' }
@@ -559,7 +558,7 @@ export const identifyScanEmployee = async (qr: ScanQr, employeeNumber: string): 
     httpOnly: true,
     sameSite: 'lax',
     secure: process.env.NODE_ENV === 'production',
-    path: cookiePath(qr),
+    path: appPath(`/scan/${qr.token}`),
     expires: expiresAt
   })
 
@@ -584,7 +583,7 @@ export const endScanEmployeeSession = async (qr: ScanQr) => {
 
 export const signOutScanEmployee = async (qr: ScanQr) => {
   await endScanEmployeeSession(qr)
-  ;(await cookies()).delete({ name: SCAN_SESSION_COOKIE, path: cookiePath(qr) })
+  ;(await cookies()).delete({ name: SCAN_SESSION_COOKIE, path: appPath(`/scan/${qr.token}`) })
 }
 
 /** One scan-log row. 'open' also bumps the QR's scan count. Never throws. */

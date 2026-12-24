@@ -11,6 +11,7 @@
  *   procedure is approved the warning goes
  * - rate limit: after 8 wrong numbers even the right one is refused (separate QR, cleaned up after)
  *
+ * Under a base path, include it: SMOKE_BASE_URL=http://localhost:3000/v2 (built with BASEPATH=/v2).
  * Run from apps/web: SMOKE_BASE_URL=http://localhost:3001 npx playwright test tests/port-s10-scan-menu.spec.cjs --reporter=line --workers=1
  */
 const crypto = require('crypto')
@@ -26,7 +27,9 @@ if (fs.existsSync(envPath)) {
   }
 }
 
-const baseURL = process.env.SMOKE_BASE_URL || 'http://127.0.0.1:3000'
+const baseURL = (process.env.SMOKE_BASE_URL || 'http://127.0.0.1:3000').replace(/\/+$/, '')
+// The base path of the build under test ('/v2', or '' at the root), for every address compared below.
+const BASE = new URL(baseURL).pathname.replace(/\/$/, '')
 const API_URL = process.env.API_URL || process.env.NEXT_PUBLIC_SUPABASE_URL
 const SERVICE_ROLE_KEY = process.env.SERVICE_ROLE_KEY || process.env.SUPABASE_SERVICE_ROLE_KEY
 const ORG = '20000000-0000-4000-8000-000000000100'
@@ -53,7 +56,7 @@ async function login(page, email) {
   await page.locator('input[name="email"]').fill(email)
   await page.locator('input[name="password"]').fill('ForgeDev2!')
   await page.getByRole('button', { name: /Sign in to Forge Industrial Safety 2\.0/i }).click()
-  await page.waitForURL(url => !url.pathname.startsWith('/auth/login'), { timeout: 60000 })
+  await page.waitForURL(url => !url.pathname.startsWith(BASE + '/auth/login'), { timeout: 60000 })
 }
 
 const open = async (page, url) => {
@@ -145,7 +148,7 @@ test('employee scans, identifies and marks the asset out of service; return to s
   const redirect = await page.request.get(baseURL + '/q/' + token, { maxRedirects: 0 })
 
   expect(redirect.status()).toBe(307)
-  expect(new URL(redirect.headers().location).pathname).toBe('/scan/' + token)
+  expect(new URL(redirect.headers().location).pathname).toBe(BASE + '/scan/' + token)
 
   await open(page, '/scan/' + token)
 
@@ -196,7 +199,7 @@ test('employee scans, identifies and marks the asset out of service; return to s
 
   // Employees see history with names but no links into Forge.
   await page.getByTestId('scan-action-history').click()
-  await page.waitForURL(url => url.pathname === `/scan/${token}/history`)
+  await page.waitForURL(url => url.pathname === `${BASE}/scan/${token}/history`)
   await expect(page.getByTestId('scan-history-row').filter({ hasText: 'Marked out of service' })).toContainText(`Scan Tester${RUN}`)
   await expect(page.getByTestId('scan-history').locator('a')).toHaveCount(0)
 
@@ -208,11 +211,11 @@ test('employee scans, identifies and marks the asset out of service; return to s
 
   // History now redirects to the identify panel with ?next=history.
   await page.goto(baseURL + `/scan/${token}/history`)
-  await page.waitForURL(url => url.pathname === '/scan/' + token && url.searchParams.get('next') === 'history')
+  await page.waitForURL(url => url.pathname === BASE + '/scan/' + token && url.searchParams.get('next') === 'history')
   await page.waitForLoadState('networkidle')
   await expect(page.getByTestId('scan-identify')).toContainText('Then you can see the equipment history.')
   await identify(page, fixture.employeeNumber)
-  await page.waitForURL(url => url.pathname === `/scan/${token}/history`)
+  await page.waitForURL(url => url.pathname === `${BASE}/scan/${token}/history`)
 
   await context.close()
 })
@@ -266,13 +269,13 @@ test('a signed-in-only QR asks an anonymous visitor to sign in', async ({ browse
   await expect(page.getByTestId('scan-sign-in-required')).toBeVisible()
   await expect(page.getByTestId('scan-sign-in-required').getByRole('link', { name: 'Sign in' })).toHaveAttribute(
     'href',
-    '/auth/login?next=' + encodeURIComponent('/scan/' + token)
+    BASE + '/auth/login?next=' + encodeURIComponent('/scan/' + token)
   )
   await expect(page.getByTestId('scan-action-report_issue')).toHaveAttribute('data-locked', 'sign_in')
 
   // History on a signed-in-only QR goes to sign-in.
   await page.goto(baseURL + `/scan/${token}/history`)
-  await page.waitForURL(url => url.pathname === '/auth/login')
+  await page.waitForURL(url => url.pathname === BASE + '/auth/login')
 
   await context.close()
 })

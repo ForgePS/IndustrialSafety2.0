@@ -306,6 +306,13 @@ jobs:
           SMOKE_BASE_URL: http://127.0.0.1:3000
         run: pnpm exec playwright test apps/web/tests/forms-person-assignment.spec.cjs --reporter=line --workers=1
 
+      # The employee-number sign-ins on QR codes and training portal links, at the root. The base path (/v2) part of the
+      # same rule is checked without a second build by app-path.test.cjs in the web job.
+      - name: Run QR code and training portal sign-in regression
+        env:
+          SMOKE_BASE_URL: http://127.0.0.1:3000
+        run: pnpm exec playwright test apps/web/tests/public-sign-in-cookies.spec.cjs --reporter=line --workers=1
+
       - name: Run Forge AI pipeline regression
         env:
           SMOKE_BASE_URL: http://127.0.0.1:3000
