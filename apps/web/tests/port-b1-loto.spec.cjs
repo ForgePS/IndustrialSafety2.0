@@ -197,16 +197,20 @@ test('an approved procedure with no review date is counted, and a satisfactory r
     await open(page, '/loto/' + undated.id)
     await expect(page.getByText('Not scheduled')).toBeVisible()
     await page.locator('select').filter({ has: page.locator('option[value="satisfactory"]') }).selectOption('satisfactory')
+    const started = new Date()
+
     await page.getByRole('button', { name: 'Record Review' }).click()
     await expect(page.getByText('Not scheduled')).toHaveCount(0, { timeout: 20000 })
 
     const [after] = await rest(`/rest/v1/forge_loto_procedures?select=status,next_review_date&id=eq.${undated.id}`)
     const [review] = await rest(`/rest/v1/forge_loto_reviews?select=next_review_date&procedure_id=eq.${undated.id}`)
-    const days = (Date.parse(after.next_review_date) - Date.now()) / 86400000
+    const [{ timezone }] = await rest(`/rest/v1/organizations?select=timezone&id=eq.${ORG}`)
+    const companyDay = time => new Intl.DateTimeFormat('en-CA', { timeZone: timezone || 'America/Chicago', year: 'numeric', month: '2-digit', day: '2-digit' }).format(time)
+    const nextYear = day => `${Number(day.slice(0, 4)) + 1}${day.slice(4) === '-02-29' ? '-02-28' : day.slice(4)}`
 
+    // The company's day, not UTC's: they differ every evening in America. (Either side of midnight, if the test crosses it.)
     expect(after.status).toBe('approved')
-    expect(days).toBeGreaterThan(363)
-    expect(days).toBeLessThan(367)
+    expect([started, new Date()].map(time => nextYear(companyDay(time)))).toContain(after.next_review_date)
     expect(review.next_review_date).toBe(after.next_review_date)
 
     await open(page, '/loto?status=no-review-date&q=' + encodeURIComponent(title))

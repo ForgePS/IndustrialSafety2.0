@@ -23,8 +23,10 @@ import {
   getUserNames,
   lotoProcedureWithinScope
 } from '@/lib/forgeLoto'
+import { organizationTimeZone } from '@/lib/forgeLotoAcknowledgments'
 import {
   LOCKOUT_STATUS_LABELS,
+  dayIn,
   isOpenLockout,
   lotoReviewOverdue,
   normalizePrecautions,
@@ -43,8 +45,6 @@ import { getForgeQrScanUrl } from '@/lib/forgeQr'
 
 export const metadata: Metadata = { title: 'LOTO Procedure' }
 
-const formatDateTime = (value: string | null | undefined) => (value ? new Date(value).toLocaleString() : '—')
-
 const LotoProcedurePage = async ({ params }: { params: Promise<{ id: string }> }) => {
   const context = await requireTenantPermission('loto.view')
   const { id } = await params
@@ -61,7 +61,8 @@ const LotoProcedurePage = async ({ params }: { params: Promise<{ id: string }> }
     statusLookup,
     energyTypeLookup,
     stepTypeLookup,
-    reviewResultLookup
+    reviewResultLookup,
+    timeZone
   ] = await Promise.all([
     supabase
       .from('forge_loto_procedures')
@@ -77,7 +78,8 @@ const LotoProcedurePage = async ({ params }: { params: Promise<{ id: string }> }
     getEffectiveLookup({ organizationId, lookupKey: 'loto.status' }),
     getEffectiveLookup({ organizationId, lookupKey: 'loto.energy_type' }),
     getEffectiveLookup({ organizationId, lookupKey: 'loto.step_type' }),
-    getEffectiveLookup({ organizationId, lookupKey: 'loto.review_result' })
+    getEffectiveLookup({ organizationId, lookupKey: 'loto.review_result' }),
+    organizationTimeZone(organizationId)
   ])
 
   if (!procedure || !procedureForm) notFound()
@@ -144,8 +146,9 @@ const LotoProcedurePage = async ({ params }: { params: Promise<{ id: string }> }
     next_review_date: procedure.next_review_date || ''
   }
 
-  const today = new Date().toISOString().slice(0, 10)
-  const reviewOverdue = lotoReviewOverdue(procedure, today)
+  // This page is rendered on the server, so times need the company's time zone.
+  const formatDateTime = (value: string | null | undefined) => (value ? new Date(value).toLocaleString('en-US', { timeZone }) : '—')
+  const reviewOverdue = lotoReviewOverdue(procedure, dayIn(timeZone))
   const latestReturn = procedure.status === 'draft' ? returns.find(item => item.revision_number === procedure.revision_number) || null : null
   const equipmentPhotos = photos.filter(photo => !photo.energy_source_id)
 

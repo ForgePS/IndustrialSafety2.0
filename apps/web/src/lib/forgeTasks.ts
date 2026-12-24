@@ -3,6 +3,13 @@ import type { EffectivePermission } from '@/lib/forgeEffectiveAccess'
 import { getTenantScopeAssignments } from '@/lib/forgeScope'
 import { selectAll } from '@/lib/forgeInChunks'
 
+/** A subtask or checklist item. */
+export type TaskItem = { id: string; kind: 'subtask' | 'checklist'; title: string; done_at: string | null }
+
+/** Whether a task's subtasks and checklist can still change: not once it is finished, or while a CAPA runs it. */
+export const taskListsOpen = (task: { archived_at?: string | null; status: string; source_type?: string | null }) =>
+  !task.archived_at && !['completed', 'canceled'].includes(task.status) && task.source_type !== 'corrective_action'
+
 export const taskWithinScope = async ({
   organizationId,
   userId,
@@ -62,7 +69,7 @@ export const getScopedTasks = async ({
 
   let query = supabase
     .from('forge_tasks')
-    .select('*, forge_personnel!forge_tasks_assigned_personnel_id_fkey(first_name, last_name, employee_number, auth_user_id), locations(name, code), divisions(name, code)')
+    .select('*, forge_personnel!forge_tasks_assigned_personnel_id_fkey(first_name, last_name, employee_number, auth_user_id), locations(name, code), divisions(name, code), forge_task_items(done_at)')
     .eq('organization_id', organizationId)
     .order('due_at', { ascending: true, nullsFirst: false })
     .order('created_at', { ascending: false })
@@ -119,7 +126,7 @@ export const getTaskDetail = async ({
 }) => {
   const supabase = createServiceRoleClient() as any
 
-  const [{ data: comments, error: commentsError }, { data: activity, error: activityError }] = await Promise.all([
+  const [{ data: comments, error: commentsError }, { data: activity, error: activityError }, { data: items, error: itemsError }] = await Promise.all([
     supabase
       .from('forge_task_comments')
       .select('*')
@@ -131,14 +138,24 @@ export const getTaskDetail = async ({
       .select('*')
       .eq('organization_id', organizationId)
       .eq('task_id', taskId)
-      .order('created_at', { ascending: false })
+      .order('created_at', { ascending: false }),
+    supabase
+      .from('forge_task_items')
+      .select('id, kind, title, done_at')
+      .eq('organization_id', organizationId)
+      .eq('task_id', taskId)
+      .order('sort_order')
+      .order('created_at')
+      .order('id')
   ])
 
   if (commentsError) throw new Error('Unable to load task comments: ' + commentsError.message)
   if (activityError) throw new Error('Unable to load task activity: ' + activityError.message)
+  if (itemsError) throw new Error('Unable to load task lists: ' + itemsError.message)
 
   return {
     comments: comments || [],
-    activity: activity || []
+    activity: activity || [],
+    items: (items || []) as TaskItem[]
   }
 }
