@@ -118,7 +118,7 @@ const VersionWorkflowButtons = ({ documentId, version, canManage, canApprove, ca
       ) : null}
 
       {mode === 'approve' ? (
-        <div className='bg-secondary/40 flex flex-col gap-2 rounded-md border p-3' data-testid='approve-form'>
+        <div className='bg-secondary/10 flex flex-col gap-2 rounded-md border p-3' data-testid='approve-form'>
           <div>
             <Label htmlFor={`effective-${version.id}`}>Effective date</Label>
             <input id={`effective-${version.id}`} type='date' className={inputClass} value={effectiveOn} onChange={event => setEffectiveOn(event.target.value)} />
@@ -140,7 +140,7 @@ const VersionWorkflowButtons = ({ documentId, version, canManage, canApprove, ca
       ) : null}
 
       {mode === 'reject' ? (
-        <div className='bg-secondary/40 flex flex-col gap-2 rounded-md border p-3' data-testid='reject-form'>
+        <div className='bg-secondary/10 flex flex-col gap-2 rounded-md border p-3' data-testid='reject-form'>
           <div>
             <Label htmlFor={`reason-${version.id}`}>Reason for sending it back</Label>
             <textarea id={`reason-${version.id}`} className={areaClass} value={reason} maxLength={2000} onChange={event => setReason(event.target.value)} />

@@ -74,7 +74,7 @@ const DotFileSlot = ({
   return (
     <div className='flex flex-wrap items-center gap-2' data-dot-slot={slot}>
       {files.map(file => (
-        <span key={file.id} className='bg-secondary inline-flex items-center gap-1 rounded px-2 py-1 text-xs'>
+        <span key={file.id} className='bg-secondary/10 inline-flex items-center gap-1 rounded px-2 py-1 text-xs'>
           <TbFileText />
           <a href={appPath('/api/dot/files/' + file.id)} target='_blank' rel='noopener' className='text-primary max-w-48 truncate hover:underline'>
             {file.file_name}

@@ -34,6 +34,7 @@ In a browser this happens on a page that was open before the guard was deployed.
 - Use `fetch` or a server action from a page under `(back)` or `/field`, and there is nothing to do.
 - `tests/company-write-guard.test.cjs` fails if browser code writes another way, if the middleware doesn't see a route that takes writes, if an exempt address uses the open company, or if a new top-level folder is neither marked nor exempt.
 - `tests/company-write-guard.spec.cjs` checks the whole path in a browser and in the database.
+- `tests/company-write-guard-cognito.spec.cjs` checks a refusal when people sign in through 1.0, including when the access cookie is renewed in the refused request. CI runs it in the `off-supabase` job.
 
 ## Not covered
 

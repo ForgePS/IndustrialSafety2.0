@@ -35,7 +35,7 @@ const DistributionEditor = ({ documentId, initial, options, canEdit }: { documen
     return rows.length ? (
       <ul className='flex flex-wrap gap-2 text-sm'>
         {rows.map(row => (
-          <li key={row.scope_type + row.scope_id} className='bg-secondary rounded px-2 py-1'>
+          <li key={row.scope_type + row.scope_id} className='bg-secondary/10 rounded px-2 py-1'>
             {SCOPE_LABELS[row.scope_type as Scope]}: {nameOf(row)}
           </li>
         ))}
@@ -50,7 +50,7 @@ const DistributionEditor = ({ documentId, initial, options, canEdit }: { documen
       {rows.length ? (
         <ul className='flex flex-wrap gap-2 text-sm'>
           {rows.map(row => (
-            <li key={row.scope_type + row.scope_id} className='bg-secondary inline-flex items-center gap-1 rounded px-2 py-1' data-distribution={row.scope_type}>
+            <li key={row.scope_type + row.scope_id} className='bg-secondary/10 inline-flex items-center gap-1 rounded px-2 py-1' data-distribution={row.scope_type}>
               {SCOPE_LABELS[row.scope_type as Scope]}: {nameOf(row)}
               <button
                 type='button'

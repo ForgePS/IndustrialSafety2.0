@@ -218,7 +218,7 @@ const DriverFilePage = async ({ params }: { params: Promise<{ id: string }> }) =
                 <Link
                   key={record.id}
                   href={'/dot/records/' + record.id}
-                  className='hover:bg-secondary/50 flex flex-wrap items-center justify-between gap-2 py-2'
+                  className='hover:bg-secondary/10 flex flex-wrap items-center justify-between gap-2 py-2'
                   data-related-dot-record={record.record_number}
                 >
                   <span>
