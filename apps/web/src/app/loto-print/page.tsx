@@ -5,6 +5,7 @@ import { createServiceRoleClient } from '@repo/supabase/server'
 import LotoAnnotatedImage from '@/components/loto/LotoAnnotatedImage'
 import LotoEnergyBadge from '@/components/loto/LotoEnergyBadge'
 import { getLotoPhotos, lotoProcedureWithinScope, type LotoPhoto } from '@/lib/forgeLoto'
+import { organizationTimeZone } from '@/lib/forgeLotoAcknowledgments'
 import { effectiveLotoContent, normalizePrecautions } from '@/lib/forgeLotoRules'
 import { findOrCreateLotoQr } from '@/lib/forgeLotoServer'
 import { getForgeQrScanUrl } from '@/lib/forgeQr'
@@ -86,7 +87,7 @@ const LotoPrintPage = async ({ searchParams }: { searchParams: Promise<{ ids?: s
     }
   }
 
-  const printedAt = new Date().toLocaleDateString('en-US', { year: 'numeric', month: 'short', day: 'numeric' })
+  const printedAt = new Date().toLocaleDateString('en-US', { timeZone: await organizationTimeZone(organizationId), year: 'numeric', month: 'short', day: 'numeric' })
 
   return (
     <div className='min-h-screen bg-slate-100 py-6'>

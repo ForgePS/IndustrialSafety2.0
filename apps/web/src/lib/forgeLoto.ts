@@ -4,7 +4,9 @@ import type { EffectivePermission } from '@/lib/forgeEffectiveAccess'
 import { assetScopeFilter, assetWithinScope, getScopedAssets } from '@/lib/forgeAssets'
 import { fetchAllRows } from '@/lib/forgeFetchAll'
 import { byColumns, fetchInChunks, selectInChunks } from '@/lib/forgeInChunks'
+import { organizationTimeZone } from '@/lib/forgeLotoAcknowledgments'
 import { lockHolderFromKey, lockHolderKey, searchTermForIlike, type LockoutSearch } from '@/lib/forgeLotoList'
+import { dayIn } from '@/lib/forgeLotoRules'
 import { getScopedPersonnel } from '@/lib/forgePersonnel'
 import { storage } from '@/lib/platform/storage'
 
@@ -555,6 +557,9 @@ export const getUserNames = async ({ organizationId, userIds }: { organizationId
   return names
 }
 
+/** Today in the company's time zone (YYYY-MM-DD), for approval, effective and review dates. */
+export const lotoToday = async (organizationId: string) => dayIn(await organizationTimeZone(organizationId))
+
 /**
  * People who can be picked as lock holders (within the executor's personnel scope), with whether they
  * hold current authorized-employee training when the tenant requires it (null when not required).
@@ -579,7 +584,7 @@ export const getLockHolderOptions = async ({
 
   if (required && active.length) {
     const supabase = createServiceRoleClient() as any
-    const today = new Date().toISOString().slice(0, 10)
+    const today = await lotoToday(organizationId)
 
     const { data } = await selectInChunks<any>(
       active.map((person: any) => person.id),

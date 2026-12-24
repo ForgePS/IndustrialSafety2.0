@@ -125,6 +125,15 @@ test('open lockout statuses and overdue reviews', () => {
   assert.equal(rules.lotoReviewUnscheduled({ status: 'draft', next_review_date: null }), false)
 })
 
+test('LOTO days are the company\'s, not UTC\'s', () => {
+  const evening = new Date('2026-12-24T00:54:00Z')
+
+  assert.equal(rules.dayIn('America/Chicago', evening), '2026-12-23', '6:54 pm on the 23rd in Chicago')
+  assert.equal(rules.dayIn('UTC', evening), '2026-12-24')
+  assert.equal(rules.dayIn('America/Chicago', new Date('2026-07-02T04:59:00Z')), '2026-07-01', 'summer time')
+  assert.equal(rules.dayIn('America/Chicago', new Date('2026-07-02T05:00:00Z')), '2026-07-02')
+})
+
 test('a satisfactory review with no date entered is next due in a year', () => {
   assert.equal(rules.oneYearAfter('2026-12-23'), '2027-12-23')
   assert.equal(rules.oneYearAfter('2028-02-29'), '2029-02-28')

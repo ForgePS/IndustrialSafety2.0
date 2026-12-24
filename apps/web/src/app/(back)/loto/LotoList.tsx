@@ -64,6 +64,7 @@ const LotoList = ({
   procedures,
   paging,
   params,
+  today,
   stats,
   locationOptions,
   divisionOptions,
@@ -76,6 +77,9 @@ const LotoList = ({
   procedures: LotoListItem[]
   paging: { page: number; pageCount: number; total: number; from: number; to: number }
   params: LotoListParams
+
+  /** Today in the company's time zone, for overdue reviews. */
+  today: string
   stats: LotoListStats
   locationOptions: Option[]
   divisionOptions: Option[]
@@ -123,8 +127,6 @@ const LotoList = ({
       }
     })
   }
-
-  const today = new Date().toISOString().slice(0, 10)
 
   const statCards = [
     { label: 'Procedures', value: stats.procedures, icon: <TbFileText />, status: 'active' },
