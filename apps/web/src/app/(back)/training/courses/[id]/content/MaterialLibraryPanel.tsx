@@ -43,7 +43,7 @@ const MaterialLibraryPanel = ({ courseId, folders, materials }: { courseId: stri
       <CardContent className='flex flex-col gap-4'>
         <div className='flex flex-wrap items-center gap-2'>
           {folders.map(folder => (
-            <span key={folder.id} className='bg-secondary inline-flex items-center gap-2 rounded px-2 py-1 text-sm' data-folder={folder.name}>
+            <span key={folder.id} className='bg-secondary/10 inline-flex items-center gap-2 rounded px-2 py-1 text-sm' data-folder={folder.name}>
               {folder.name}
               <button
                 type='button'

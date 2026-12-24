@@ -88,7 +88,7 @@ const AcknowledgmentsPage = async () => {
                     <TableCell>
                       <div className='flex flex-wrap items-center gap-2'>
                         <a
-                          className='border-input hover:bg-secondary inline-flex h-8 items-center rounded-md border px-3 text-sm'
+                          className='border-input hover:bg-secondary/10 inline-flex h-8 items-center rounded-md border px-3 text-sm'
                           href={appPath(`/documents/${doc.id}/versions/${doc.current_version_id}/file`)}
                           target='_blank'
                           rel='noreferrer'

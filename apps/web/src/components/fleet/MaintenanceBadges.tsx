@@ -8,7 +8,7 @@ const TONES = {
   critical: 'bg-destructive/15 text-destructive',
   warning: 'bg-amber-500/15 text-amber-700 dark:text-amber-300',
   ok: 'bg-success/15 text-success',
-  muted: 'bg-secondary text-textSecondary'
+  muted: 'bg-secondary/10 text-textSecondary'
 } as const
 
 export type FleetTone = keyof typeof TONES

@@ -3,7 +3,7 @@ const TONES = {
   ok: 'bg-success/15 text-success',
   critical: 'bg-destructive/15 text-destructive',
   pending: 'bg-pink-500/15 text-pink-700 dark:text-pink-300',
-  muted: 'bg-secondary text-textSecondary'
+  muted: 'bg-secondary/10 text-textSecondary'
 } as const
 
 export type DotTone = keyof typeof TONES
