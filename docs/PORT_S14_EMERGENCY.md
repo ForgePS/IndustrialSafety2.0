@@ -116,4 +116,4 @@ The 2.0 menu: Emergency Management → **Emergency Alerts** (`/emergency/alerts`
 - Drill reminders and a plan review-due reminder cron.
 - Raising a corrective action from a drill's after-action review.
 - The roll call covers people with a Forge account. Employees without one can now get the alert by text, if they have consented, but they can't respond and aren't in the roll call.
-- 1.0 data migration: emergency response records.
+- 1.0's emergency response records are copied to read, not into this module's registers: `PORT_S44_RECORDS_FROM_1X.md`.

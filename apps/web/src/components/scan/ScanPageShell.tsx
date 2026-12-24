@@ -4,6 +4,7 @@ import FieldFrame from '@/components/field/FieldFrame'
 import { fieldSessionForScan } from '@/lib/forgeField'
 
 import { VEHICLE_STATUS_LABELS } from '@/lib/forgeFleetRules'
+import { lotoNotApprovedNotice } from '@/lib/forgeLotoRules'
 import type { ScanQr, ScanTarget } from '@/lib/forgeScanContext'
 import type { ScanViewer } from '@/lib/forgeScanRules'
 import { scanPath } from '@/lib/forgeScanRules'
@@ -84,7 +85,7 @@ const ScanPageShell = async ({
                           : target.type === 'pest_device'
                             ? ['Pest device ' + target.number, target.locationName].filter(Boolean).join(' · ')
                             : target.type === 'loto_procedure'
-                              ? ['LOTO procedure ' + target.number, target.status === 'approved' ? null : target.status === 'retired' ? 'Retired' : target.status, target.locationName]
+                              ? ['LOTO procedure ' + target.number, lotoNotApprovedNotice(target.status)?.title, target.locationName]
                                   .filter(Boolean)
                                   .join(' · ')
                               : target.type === 'unassigned'

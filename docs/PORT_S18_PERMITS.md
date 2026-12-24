@@ -203,4 +203,4 @@ All four can be scoped to locations. Default grants by role:
 - Field / mobile flow, QR on the posted permit, and signatures. 1.0's field app had a drawn signature on acknowledge.
 - Simultaneous operations: a warning when permits overlap in the same area.
 - Cranes & rigging lift plans and machine safety, which 1.0 grouped with these: separate slices.
-- 1.0 data migration: 1.0's generic records have no structure to map, so at most titles and statuses.
+- 1.0's generic records are copied to read, not into this module's registers: `PORT_S44_RECORDS_FROM_1X.md`.

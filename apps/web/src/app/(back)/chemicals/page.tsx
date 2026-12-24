@@ -5,6 +5,7 @@ import { Card, CardContent, CardHeader, CardTitle } from '@repo/ui/components/ui
 
 import { DueBadge, ExposureBadge } from '@/components/chemicals/ChemicalBadges'
 import ChemicalTabs from '@/components/chemicals/ChemicalTabs'
+import LegacyRecordsLink from '@/components/legacy/LegacyRecordsLink'
 import {
   chemicalRights,
   companyTimeZone,
@@ -118,6 +119,7 @@ const ChemicalOverviewPage = async () => {
         </p>
       </div>
       <ChemicalTabs active='overview' canManage={Boolean(rights.manage)} canMonitor={Boolean(monitor)} />
+      <LegacyRecordsLink module='chemicals' organizationId={organizationId} grant={grant} />
 
       <div className='grid gap-4 sm:grid-cols-2 lg:grid-cols-4' data-overview-counts>
         {counts.map(item => (

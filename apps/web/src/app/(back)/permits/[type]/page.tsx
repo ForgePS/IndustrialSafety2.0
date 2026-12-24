@@ -5,9 +5,10 @@ import { Badge } from '@repo/ui/components/ui/badge'
 import { Button } from '@repo/ui/components/ui/button'
 import { Card, CardContent } from '@repo/ui/components/ui/card'
 
+import LegacyRecordsLink from '@/components/legacy/LegacyRecordsLink'
 import PermitTabs from '@/components/permits/PermitTabs'
 import { formatWhen, timeLeftLabel } from '@/components/permits/format'
-import { companyLocations, companyTimeZone, listPermits, permitRights } from '@/lib/forgePermitAccess'
+import { companyLocations, companyTimeZone, listPermits, permitRights, viewGrant } from '@/lib/forgePermitAccess'
 import { isExpired, minutesLeft, PERMIT_STATUS_LABELS, PERMIT_STATUSES, PERMIT_TYPE_INFO, permitPath, permitStatusTone, permitTypeFromSlug } from '@/lib/forgePermitRules'
 import type { PermitStatus } from '@/lib/forgePermitRules'
 import { requireTenantPermission } from '@/lib/forgeTenantAuth'
@@ -62,6 +63,7 @@ const PermitListPage = async ({ params, searchParams }: { params: Promise<{ type
         ) : null}
       </div>
       <PermitTabs active={slug} canManage={Boolean(rights.manage)} />
+      <LegacyRecordsLink module={type} organizationId={organizationId} grant={viewGrant(rights)} />
       <form method='get' className='flex flex-wrap items-end gap-2' data-permit-filters>
         <label className='flex flex-col gap-1 text-xs font-medium'>
           Status

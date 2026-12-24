@@ -6,13 +6,11 @@ import { createServiceRoleClient } from '@repo/supabase/server'
 import LotoAnnotatedImage from '@/components/loto/LotoAnnotatedImage'
 import LotoEnergyBadge from '@/components/loto/LotoEnergyBadge'
 import { getPublicLotoForAsset, type LotoPhoto } from '@/lib/forgeLoto'
-import { effectiveLotoContent, normalizePrecautions } from '@/lib/forgeLotoRules'
+import { effectiveLotoContent, lotoNotApprovedNotice, normalizePrecautions } from '@/lib/forgeLotoRules'
 import { loadScanQr, recordScanEvent, resolveScanViewer } from '@/lib/forgeScanContext'
 
 export const dynamic = 'force-dynamic'
 export const metadata: Metadata = { title: 'LOTO Procedures', robots: { index: false, follow: false } }
-
-const LOTO_STATUS_LABELS: Record<string, string> = { draft: 'Draft', review: 'In review', approved: 'Approved', retired: 'Retired' }
 
 const Photos = ({ photos }: { photos: LotoPhoto[] }) =>
   photos.length ? (
@@ -30,7 +28,8 @@ const Photos = ({ photos }: { photos: LotoPhoto[] }) =>
 
 /**
  * What a QR sticker on equipment opens, without signing in (1.0 behaviour). Shows approved
- * procedures only. No names, lockout history or review notes.
+ * procedures only, except a 1.0 sticker on one procedure, which opens it whatever its status, with a
+ * warning. No names, lockout history or review notes.
  */
 const PublicLotoPage = async ({ params }: { params: Promise<{ token: string }> }) => {
   const { token } = await params
@@ -42,7 +41,7 @@ const PublicLotoPage = async ({ params }: { params: Promise<{ token: string }> }
   const resolved = Array.isArray(data) ? data[0] : null
 
   // A QR copied from a 1.0 sticker on one LOTO procedure (target 'loto_procedure') opens that procedure, whatever its
-  // status: 1.0 kept showing a deleted (archived) procedure on scan, and 2.0 keeps it as retired.
+  // status, as 1.0 did: a draft, one in review, or one deleted (archived) in 1.0, which 2.0 keeps as retired.
   const oneProcedure = resolved?.target_type === 'loto_procedure'
 
   if (!resolved || (resolved.target_type !== 'asset' && !oneProcedure)) redirect('/q/unavailable')
@@ -103,10 +102,17 @@ const PublicLotoPage = async ({ params }: { params: Promise<{ token: string }> }
         {procedures.map((procedure: any) => {
           const content = effectiveLotoContent(procedure)
           const precautions = normalizePrecautions(procedure.precautions)
+          const notApproved = oneProcedure ? lotoNotApprovedNotice(procedure.status) : null
           const equipmentPhotos = photos.filter((photo: LotoPhoto) => photo.procedure_id === procedure.id && !photo.energy_source_id)
 
           return (
             <article key={procedure.id} className='rounded-lg border bg-white p-4 shadow-sm' data-public-loto={procedure.procedure_number}>
+              {notApproved ? (
+                <div role='alert' className='mb-4 rounded-md border-2 border-amber-500 bg-amber-100 p-3 text-amber-950' data-loto-not-approved={procedure.status}>
+                  <div className='text-lg font-extrabold uppercase'>⚠ {notApproved.title}</div>
+                  <p className='mt-1 text-sm font-semibold'>{notApproved.text}</p>
+                </div>
+              ) : null}
               <div className='flex flex-wrap items-start justify-between gap-2'>
                 <div>
                   <h2 className='text-lg font-bold'>{procedure.title}</h2>
@@ -117,9 +123,9 @@ const PublicLotoPage = async ({ params }: { params: Promise<{ token: string }> }
                 {procedure.lockedOut ? (
                   <span className='rounded bg-red-600 px-2 py-1 text-xs font-bold text-white'>LOCKED OUT NOW</span>
                 ) : null}
-                {oneProcedure && procedure.status !== 'approved' ? (
+                {notApproved ? (
                   <span className='rounded bg-slate-200 px-2 py-1 text-xs font-bold text-slate-800' data-loto-status={procedure.status}>
-                    {LOTO_STATUS_LABELS[procedure.status] || procedure.status}
+                    {notApproved.label}
                   </span>
                 ) : null}
               </div>

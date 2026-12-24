@@ -2493,7 +2493,7 @@ test('a safety program record: fields 1.0 shows, words for its codes, and every 
   const mapped = map.mapSafetyRecord({
     title: ' Bridge  crane lift ', status: 'IN_REVIEW', record_date: '2026-05-01', created_at: '2026-05-01T00:00:00Z', updated_at: '2026-05-02T00:00:00Z',
     source_payload: JSON.stringify({ title: 'x', category: 'liftPlans', locationText: 'Bay 2', workerName: 'Lee', siteId: 's', loadWeightLb: 4000, tandem: false, notes: '', details: { crew: ['Ann', 'Bo'], points: [{ radius: 10 }, { radius: 20 }] }, checkedAt: { _seconds: 1770000000, _nanoseconds: 0 } })
-  })
+  }, 'America/Chicago')
 
   assert.equal(mapped.deleted, false)
   assert.deepEqual([mapped.fields.title, mapped.fields.category, mapped.fields.status, mapped.fields.location_text, mapped.fields.person_name], ['Bridge crane lift', 'Lift plans', 'In review', 'Bay 2', 'Lee'])
@@ -2507,19 +2507,49 @@ test('a safety program record: fields 1.0 shows, words for its codes, and every 
   ])
   assert.deepEqual(mapped.notes, [])
   assert.match(mapped.searchText, /bay 2 lee .*4000/)
-  assert.equal(map.mapSafetyRecord({ status: 'ARCHIVED' }).deleted, true)
-  assert.equal(map.mapSafetyRecord({ status: 'DRAFT', source_payload: { unitNumber: 'FL-7' } }).fields.title, 'FL-7')
+  assert.equal(map.mapSafetyRecord({ status: 'ARCHIVED' }, 'UTC').deleted, true)
+  assert.equal(map.mapSafetyRecord({ status: 'DRAFT', source_payload: { unitNumber: 'FL-7' } }, 'UTC').fields.title, 'FL-7')
+})
+
+test("an emergency response record's type is its category, and its date the company's day it was activated", () => {
+  const read = payload => map.mapSafetyRecord({ title: 'Leak', status: 'CLOSED', response_type: 'SPILL_RESPONSE', activated_at: '2026-05-05T03:30:00Z', source_payload: payload }, 'America/Chicago')
+
+  assert.deepEqual([read({}).fields.category, read({}).fields.record_date, read({}).details], ['Spill response', '2026-05-04', []])
+  assert.equal(read({ category: 'drills' }).fields.category, 'Drills')
+  assert.deepEqual(read({ category: 'drills' }).details, [{ label: 'Response type', value: 'Spill response' }])
+  assert.deepEqual(read({ category: 'drills', responseType: 'x' }).details, [{ label: 'Response type', value: 'x' }])
+  assert.equal(map.mapSafetyRecord({ title: 'T', status: 'OPEN' }, 'UTC').fields.record_date, null)
+})
+
+test("who was hurt, and a contractor's tax and bank numbers, are left out", () => {
+  const { details, left } = map.recordDetails({ injuredPersons: ['Ann'], patientName: 'Bo', casualties: 1, taxId: '12-3', ein: '4', bankAccount: '5', routingNumber: '6', routing: 'Gate 2', protein: 'soy', embankment: 'North' })
+
+  assert.deepEqual([details, left.private], [[{ label: 'Embankment', value: 'North' }, { label: 'Protein', value: 'soy' }, { label: 'Routing', value: 'Gate 2' }], 7])
 })
 
 test("a safety program record's files, secrets and private fields are counted, never copied or named", () => {
   const mapped = map.mapSafetyRecord({
     title: 'T', status: 'OPEN',
     source_payload: { photo: 'data:image/png;base64,AAAA', files: ['https://firebasestorage.googleapis.com/x?token=t', 'https://example.com/manual'], accessToken: 'tok-9', dateOfBirth: '1980-01-01', driverLicenseNumber: 'D1', medicalNotes: 'asthma', sensitive: {}, pinCode: '1234', spinningParts: 'Yes', licensePlate: 'ABC', shippingPin: null }
-  })
+  }, 'UTC')
 
   assert.deepEqual(mapped.details, [{ label: 'Files', value: 'https://example.com/manual' }, { label: 'License plate', value: 'ABC' }, { label: 'Spinning parts', value: 'Yes' }])
   assert.deepEqual(mapped.notes.map(note => note.slice(0, 9)), ['2 file(s)', '5 private'])
   assert.doesNotMatch(JSON.stringify(mapped), /asthma|1980|D1|1234|tok-9/)
   assert.deepEqual(map.safetyRecordSnapshot({ id: 'a', source_payload: { medicalNotes: 'x' } }), { id: 'a' })
   assert.equal(map.recordDetails({ long: 'x'.repeat(5000) }).left.cut, 1)
+})
+
+test('personnel: the company\'s shared address is nobody\'s email', () => {
+  const people = [
+    { display_name: 'A One', company_email: 'Info@mill.test' },
+    { display_name: 'B Two', company_email: ' info@mill.test ', email: 'b@home.test' },
+    { display_name: 'C Three', company_email: 'c@mill.test' },
+    { display_name: 'D Four', email: 'INFO@mill.test', company_email: 'd@mill.test' }
+  ]
+  const sharedEmails = map.sharedCompanyEmails(people)
+  const refs = { locationId: null, divisionId: null, departmentId: null, positionId: null, authUserId: null, sharedEmails }
+
+  assert.deepEqual([...sharedEmails], ['info@mill.test'])
+  assert.deepEqual(people.map(person => map.mapPersonnel(person, refs).personnel.email), [null, 'b@home.test', 'c@mill.test', 'd@mill.test'])
 })

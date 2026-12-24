@@ -1,42 +1,29 @@
 import Link from 'next/link'
 import { Card, CardContent, CardHeader, CardTitle } from '@repo/ui/components/ui/card'
 
-import { craneRights } from '@/lib/forgeCraneAccess'
 import type { EffectivePermission } from '@/lib/forgeEffectiveAccess'
-import { forkliftRights } from '@/lib/forgeForkliftAccess'
-import type { LegacyModule } from '@/lib/forgeLegacyRecords'
-import { LEGACY_MODULE_NAMES, legacyRecordsForPerson } from '@/lib/forgeLegacyRecords'
-import { machineRights } from '@/lib/forgeMachineAccess'
+import { legacyGrant } from '@/lib/forgeLegacyAccess'
+import { LEGACY_MODULES, legacyRecordsForPerson, legacyRecordsPath } from '@/lib/forgeLegacyRecords'
 
-const RIGHTS = { forklifts: forkliftRights, cranes: craneRights, machines: machineRights }
-
-/** Port slice 44: 1.0's forklift, crane and machine records about this person (1.0 listed them as qualifications). */
+/** Port slices 44 and 45: 1.0's safety records about this person, from the modules the viewer may see. */
 const PersonnelLegacyRecordsCard = async ({ organizationId, userId, access, personnelId }: { organizationId: string; userId: string; access: { effective: EffectivePermission[] }; personnelId: string }) => {
-  const records = (
-    await Promise.all(
-      (Object.keys(RIGHTS) as LegacyModule[]).map(async module => {
-        const { view } = await RIGHTS[module](organizationId, userId, access)
-
-        return legacyRecordsForPerson(organizationId, module, view, personnelId)
-      })
-    )
-  ).flat()
+  const records = await legacyRecordsForPerson(organizationId, personnelId, module => legacyGrant(module, organizationId, userId, access))
 
   if (!records.length) return null
 
   return (
     <Card data-testid='personnel-legacy-records'>
       <CardHeader>
-        <CardTitle>Equipment records from 1.0</CardTitle>
+        <CardTitle>Safety records from 1.0</CardTitle>
       </CardHeader>
       <CardContent>
-        <ul className='flex flex-col gap-2 text-sm'>
+        <ul className='flex max-h-96 flex-col gap-2 overflow-y-auto text-sm'>
           {records.map(record => (
             <li key={record.id} className='break-words'>
-              <Link href={`/${record.module}/records/${record.id}`} className='text-primary font-medium hover:underline'>
+              <Link href={legacyRecordsPath(record.module, record.id)} className='text-primary font-medium hover:underline'>
                 {record.title}
               </Link>
-              <span className='text-textSecondary'> · {[LEGACY_MODULE_NAMES[record.module], record.status].filter(Boolean).join(' · ')}</span>
+              <span className='text-textSecondary'> · {[LEGACY_MODULES[record.module].name, record.status].filter(Boolean).join(' · ')}</span>
             </li>
           ))}
         </ul>

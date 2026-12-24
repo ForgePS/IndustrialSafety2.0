@@ -146,3 +146,13 @@ test('a satisfactory review with no date entered is next due in a year', () => {
   assert.equal(next({ result: 'needs_revision', current: '2026-01-01' }), '2026-01-01', 'sent back to Draft: keeps its date')
   assert.equal(next({ result: 'needs_revision' }), null)
 })
+
+test('a procedure a sticker opens without being approved warns, whatever its status', () => {
+  assert.equal(rules.lotoNotApprovedNotice('approved'), null)
+  assert.equal(rules.lotoNotApprovedNotice('draft').title, 'Draft – not approved')
+  assert.equal(rules.lotoNotApprovedNotice('review').title, 'In review – not approved')
+  assert.equal(rules.lotoNotApprovedNotice('retired').title, 'Retired – no longer approved')
+  for (const status of ['draft', 'review', 'retired', 'something new', '', null, undefined]) {
+    assert.match(rules.lotoNotApprovedNotice(status).text, /Do not lock out or service this equipment from it alone/, String(status))
+  }
+})

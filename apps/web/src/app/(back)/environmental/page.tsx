@@ -6,6 +6,7 @@ import { Card, CardContent, CardHeader, CardTitle } from '@repo/ui/components/ui
 
 import EmergencyTabs from '@/components/emergency/EmergencyTabs'
 import { environmentalTabs } from '@/components/environmental/fields'
+import LegacyRecordsLink from '@/components/legacy/LegacyRecordsLink'
 import { envRights, listEvents, listObligations, listPermits, listShipments, todayIso } from '@/lib/forgeEnvironmental'
 import { eventTypeLabel, exceptionDueOn, MANIFEST_STATE_LABELS, manifestState, obligationState, PERMIT_STATE_LABELS, permitState } from '@/lib/forgeEnvironmentalRules'
 import { tenantPermissionOrNull } from '@/lib/forgeLotoServer'
@@ -67,6 +68,7 @@ const EnvironmentalPage = async () => {
         ) : null}
       </div>
       {rights.view ? <EmergencyTabs tabs={environmentalTabs} current='overview' label='Environmental Safety' /> : null}
+      <LegacyRecordsLink module='environmental' organizationId={organizationId} grant={rights.view} />
       <div className='grid gap-6 lg:grid-cols-2'>
         <Section title='Obligations due' empty='Nothing due in the next two weeks.' count={due.length} dataKey='obligations'>
           {due.map((item: any) => (

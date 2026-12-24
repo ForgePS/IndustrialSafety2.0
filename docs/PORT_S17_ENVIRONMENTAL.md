@@ -136,4 +136,4 @@ The 2.0 menu: Compliance Programs → **Environmental** (`/environmental`). It h
 - Inspections: SPCC, stormwater (SWPPP) and satellite and central accumulation area checklists, possibly through the inspections module.
 - Attachments on events and shipments (photos, the signed manifest copy).
 - Linking events to incidents.
-- 1.0 data migration: 1.0's generic `waste` records.
+- 1.0's generic `waste` records are copied to read, not into this module's registers: `PORT_S44_RECORDS_FROM_1X.md`.

@@ -1,13 +1,34 @@
 import { createServiceRoleClient } from '@repo/supabase/server'
 
+import { fetchAllRows } from '@/lib/forgeFetchAll'
+
 /**
- * Port slice 44: records of 1.0 modules that hold too little to become 2.0's trucks, cranes or machines, kept to read.
+ * Port slices 44 and 45: records of 1.0 modules that hold too little to become 2.0's trucks, permits, chemicals and the
+ * rest, kept to read.
  * Whoever may view the module sees them: at their own locations, or all of them (those with no location included) with a
  * company-wide right.
  */
-export type LegacyModule = 'forklifts' | 'cranes' | 'machines'
+export const LEGACY_MODULES = {
+  forklifts: { name: 'Forklifts', path: '/forklifts' },
+  cranes: { name: 'Cranes & Rigging', path: '/cranes' },
+  machines: { name: 'Machine Safety', path: '/machines' },
+  hot_work: { name: 'Hot Work', path: '/permits/hot-work' },
+  confined_space: { name: 'Confined Space', path: '/permits/confined-space' },
+  heights: { name: 'Working at Heights', path: '/permits/working-at-heights' },
+  electrical: { name: 'Electrical Safety', path: '/permits/electrical' },
+  chemicals: { name: 'Chemical Safety', path: '/chemicals' },
+  warehouse: { name: 'Warehouse Safety', path: '/warehouse' },
+  manufacturing: { name: 'Manufacturing Safety', path: '/manufacturing' },
+  contractors: { name: 'Contractor Safety', path: '/contractors' },
+  process_safety: { name: 'Process Safety', path: '/process-safety' },
+  environmental: { name: 'Environmental Safety', path: '/environmental' },
+  emergency_response: { name: 'Emergency Response', path: '/emergency' }
+} as const
 
-export const LEGACY_MODULE_NAMES: Record<LegacyModule, string> = { forklifts: 'Forklifts', cranes: 'Cranes & Rigging', machines: 'Machine Safety' }
+export type LegacyModule = keyof typeof LEGACY_MODULES
+
+/** A module's "Records from 1.0" page, or one record on it. */
+export const legacyRecordsPath = (module: LegacyModule, id?: string) => `${LEGACY_MODULES[module].path}/records${id ? `/${id}` : ''}`
 
 export const LEGACY_PAGE_SIZE = 25
 
@@ -25,12 +46,13 @@ export type LegacyRecord = {
   person_name: string | null
   created_at: string
   updated_at: string
+  location_id: string | null
   location: { name: string } | null
   person: { id: string; first_name: string; last_name: string } | null
 }
 
 const COLUMNS =
-  'id, module, title, category, status, record_date, location_text, person_name, created_at, updated_at, location:locations(name), person:forge_personnel(id, first_name, last_name)'
+  'id, module, title, category, status, record_date, location_text, person_name, created_at, updated_at, location_id, location:locations(name), person:forge_personnel(id, first_name, last_name)'
 
 const scoped = (columns: string, organizationId: string, module: LegacyModule, grant: NonNullable<LegacyGrant>, options?: object) => {
   const query = (createServiceRoleClient() as any).from('forge_legacy_records').select(columns, options).eq('organization_id', organizationId).eq('module', module)
@@ -83,13 +105,21 @@ export const getLegacyRecord = async (organizationId: string, module: LegacyModu
   return data as (LegacyRecord & { details: { label: string; value: string }[] }) | null
 }
 
-export const legacyRecordsForPerson = async (organizationId: string, module: LegacyModule, grant: LegacyGrant, personnelId: string) => {
-  if (reachesNothing(grant)) return []
-  const { data, error } = await scoped(COLUMNS, organizationId, module, grant!).eq('personnel_id', personnelId).order('updated_at', { ascending: false }).limit(50)
+/** The records about a person that the viewer may see. `grantFor` is asked only for modules that have one about them. */
+export const legacyRecordsForPerson = async (organizationId: string, personnelId: string, grantFor: (module: LegacyModule) => Promise<LegacyGrant>) => {
+  const records = await fetchAllRows<LegacyRecord>(
+    () => (createServiceRoleClient() as any).from('forge_legacy_records').select(COLUMNS).eq('organization_id', organizationId).eq('personnel_id', personnelId).order('updated_at', { ascending: false }).order('id'),
+    'Unable to load records from Forge 1.0'
+  )
 
-  if (error) throw new Error('Unable to load records from Forge 1.0: ' + error.message)
+  const modules = [...new Set(records.map(record => record.module))]
+  const grants = new Map(await Promise.all(modules.map(async module => [module, await grantFor(module)] as const)))
 
-  return (data || []) as LegacyRecord[]
+  return records.filter(record => {
+    const grant = grants.get(record.module)
+
+    return Boolean(grant) && (grant!.locations === null || (Boolean(record.location_id) && grant!.locations.includes(record.location_id!)))
+  })
 }
 
 export const legacyPerson = (record: LegacyRecord) => (record.person ? `${record.person.first_name} ${record.person.last_name}`.trim() : record.person_name)

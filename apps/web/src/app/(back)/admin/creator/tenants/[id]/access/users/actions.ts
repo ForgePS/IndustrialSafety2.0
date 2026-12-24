@@ -4,6 +4,7 @@ import { revalidatePath } from 'next/cache'
 import { z } from 'zod'
 import { createServiceRoleClient } from '@repo/supabase/server'
 import { requireForgePlatformRole } from '@/lib/forgeCreatorAuth'
+import { isCognitoMode } from '@/lib/platform/cognito'
 
 const scopeSchema = z.enum(['own', 'assigned', 'location', 'division', 'organization'])
 
@@ -118,6 +119,51 @@ export const saveIndividualTenantAccess = async (input: z.infer<typeof saveIndiv
   revalidatePath(`/admin/creator/tenants/${data.organizationId}/access/users/${data.userId}`)
 
   return { message: 'Individual access saved.' }
+}
+
+const addUserSchema = z.object({
+  organizationId: z.string().uuid(),
+  email: z.string().trim().email('Enter a valid email address.').max(254),
+  name: z.string().trim().max(200, 'Keep the name to 200 characters.'),
+  roleId: z.string().uuid('Choose a role.')
+})
+
+/**
+ * Adds a person to the company by email, with one role. Somebody new to 2.0 gets their user now, and their Forge login
+ * is matched to it by email when they first sign in. This doesn't create the login: logins and passwords belong to 1.0.
+ */
+export const addTenantUser = async (input: z.infer<typeof addUserSchema>): Promise<{ error?: string; message?: string; needsLogin?: boolean }> => {
+  const { user } = await requireForgePlatformRole(['forge_owner', 'forge_creator'])
+  const parsed = addUserSchema.safeParse(input)
+
+  if (!parsed.success) return { error: parsed.error.issues[0]?.message ?? 'Check the details and try again.' }
+
+  const { organizationId, email, name, roleId } = parsed.data
+  const supabase = createServiceRoleClient() as any
+
+  const { data, error } = await supabase.rpc('forge_access_add_member', {
+    p_actor_user_id: user.id,
+    p_organization_id: organizationId,
+    p_email: email,
+    p_name: name || null,
+    p_role_id: roleId
+  })
+
+  if (error || !data) {
+    // The function's own messages are written for people; anything else is not.
+    if (error?.code === '22023') return { error: error.message }
+    if (error?.code === '23505') return { error: 'That person is already in this company.' }
+    console.error('[access] adding a user failed', error?.code)
+
+    return { error: 'The user could not be added. Try again.' }
+  }
+
+  revalidatePath(`/admin/creator/tenants/${organizationId}/access/users`)
+
+  return {
+    message: data.result === 'reactivated' ? `${email} is back in this company.` : `${email} was added.`,
+    needsLogin: isCognitoMode() && !data.signed_in_before
+  }
 }
 
 export const saveTenantUserScopeAssignments = async ({
