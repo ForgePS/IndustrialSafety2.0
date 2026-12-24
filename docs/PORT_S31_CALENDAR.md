@@ -85,6 +85,5 @@ Run from `apps/web`:
 
 ## Not yet
 
-- Links from events and reminders to 1.0 tasks, until 1.0's tasks are copied.
 - Reminders before a task's due date set from the task's own page (a reminder about a task is set on the Reminders page).
 - Changing or cancelling one time of a repeating event (1.0 couldn't either).
