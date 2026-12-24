@@ -30,6 +30,8 @@ const ADMIN = '20000000-0000-4000-8000-000000000001'
 const RUN = Date.now().toString().slice(-7) + crypto.randomBytes(2).toString('hex')
 const NUMBER = `COOKIE-${RUN}`
 const NAME = `Cookie Tester${RUN}`
+const NEXT_NUMBER = `COOKIE-NEXT-${RUN}`
+const NEXT_NAME = `Next Person${RUN}`
 
 const newToken = () => crypto.randomBytes(24).toString('hex')
 const hash = value => crypto.createHash('sha256').update(value).digest('hex')
@@ -58,6 +60,7 @@ const fx = { qrs: [], links: [] }
 
 test.beforeAll(async () => {
   fx.person = await insert('forge_personnel', { organization_id: ORG, first_name: 'Cookie', last_name: `Tester${RUN}`, employee_number: NUMBER, employment_status: 'active' })
+  fx.nextPerson = await insert('forge_personnel', { organization_id: ORG, first_name: 'Next', last_name: `Person${RUN}`, employee_number: NEXT_NUMBER, employment_status: 'active' })
   fx.asset = await insert('forge_assets', { organization_id: ORG, asset_number: NUMBER, name: `Cookie forklift ${RUN}`, status: 'active' })
 
   for (const n of [1, 2]) {
@@ -98,6 +101,7 @@ test.afterAll(async () => {
   await remove('forge_training_courses', fx.course?.id)
   await remove('forge_assets', fx.asset?.id)
   await remove('forge_personnel', fx.person?.id)
+  await remove('forge_personnel', fx.nextPerson?.id)
 })
 
 test('an employee number given on a QR code holds on the next page, on that QR code only, until sign-out', async ({ page }) => {
@@ -133,6 +137,15 @@ test('an employee number given on a QR code holds on the next page, on that QR c
 
   await open(page, `/scan/${qr.token}`)
   await expect(viewer).toHaveAttribute('data-viewer', 'anonymous')
+
+  // The next person on the same phone: their own session, with nothing left of the first one.
+  await page.getByLabel('Enter your employee number').fill(NEXT_NUMBER)
+  await page.getByTestId('scan-identify').getByRole('button', { name: 'Continue' }).click()
+  await expect(page.getByTestId('scan-employee')).toContainText(NEXT_NAME)
+  await open(page, `/scan/${qr.token}`)
+  await expect(page.getByTestId('scan-employee')).toContainText(NEXT_NAME)
+  await expect(page.getByText(NAME)).toHaveCount(0)
+  expect((await cookiesNamed(page, 'forge_scan_session')).map(cookie => cookie.path)).toEqual([`${BASE}/scan/${qr.token}`])
 })
 
 test('a training portal sign-in holds on the next page, on that link only, until sign-out', async ({ page }) => {
@@ -169,4 +182,14 @@ test('a training portal sign-in holds on the next page, on that link only, until
   await open(page, `/training-portal/${link.token}/course/${fx.assignment.id}`)
   await expect(page).toHaveURL(`${ROOT}/training-portal/${link.token}`)
   await expect(signIn).toBeVisible()
+
+  // The next person at the same kiosk: their own session, and not the first person's course.
+  await page.locator('#portal-employee-number').fill(NEXT_NUMBER)
+  await page.getByRole('button', { name: 'Continue' }).click()
+  await expect(welcome).toContainText(NEXT_NAME)
+  await open(page, `/training-portal/${link.token}`)
+  await expect(welcome).toContainText(NEXT_NAME)
+  expect((await cookiesNamed(page, 'forge-training-portal')).map(cookie => cookie.path)).toEqual([`${BASE}/training-portal/${link.token}`])
+  await open(page, `/training-portal/${link.token}/course/${fx.assignment.id}`)
+  await expect(page.getByTestId('course-player')).toHaveCount(0)
 })
