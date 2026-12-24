@@ -68,7 +68,7 @@ QR: a new `loto_view` default action. `/q/<token>` sends it to `/q/<token>/loto`
 | --- | --- |
 | `/loto` | Procedures list with Procedures / Lockouts / Settings tabs, a "Locked out" badge, and checkboxes to print up to 100 procedures at once. |
 | `/loto/[id]` | Procedure: photos with the arrow editor (camera, file, paste or drag-drop), energy source and step cards (edit, reorder, delete), content form, lifecycle (submit, approve, return for correction, revise, issue lockout, print, retire), correction banner, and lockout, review, return and revision history. |
-| `/loto/lockouts` | Open lockouts, or history (`?view=history`). |
+| `/loto/lockouts` | Open lockouts, or history (`?view=history`). Links to 1.0's at `/loto/records` (port slice 46). |
 | `/loto/lockouts/[id]` | Runs a lockout: stage bar, work and precautions, locks (add, remove with note), isolation points, step checklist, verify, return to service, cancel, and create a corrective action. |
 | `/loto/settings` | Authorized-employee course and enforcement. |
 | `/loto-print?ids=a,b` | Printable sheets, two letter pages per procedure. |

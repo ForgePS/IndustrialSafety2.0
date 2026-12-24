@@ -2540,6 +2540,41 @@ test("a safety program record's files, secrets and private fields are counted, n
   assert.equal(map.recordDetails({ long: 'x'.repeat(5000) }).left.cut, 1)
 })
 
+test('a lockout: who, what and when, in the order it happened, with its steps', () => {
+  const read = (row, extra = {}) => map.mapLotoLockout(row, { timeZone: 'America/Chicago', userName: id => ({ u1: 'Dana Reyes' })[id], ...extra })
+  const mapped = read(
+    {
+      title: 'LOTO-7 lockout', status: 'CLOSED', notes: 'Column note', created_at: '2026-05-05T03:30:00Z', updated_at: '2026-05-05T05:00:00Z',
+      source_payload: {
+        authorizedEmployee: 'Lee', workerName: 'Lee', procedureNumber: 'LOTO-7', issuedAt: '2026-05-05T03:30:00Z', issuedByUserId: 'u1', verifiedAt: '2026-05-05T03:45:00Z', verifiedByUserId: 'gone', tryStartCompleted: 'true', notes: 'Shift 2', shift: 'Night',
+        steps: [{ id: 's2', stepNumber: 2, stepPhase: 'ISOLATION', instruction: 'Lock it', isVerification: false }, { id: 's1', stepNumber: 1, stepPhase: null, instruction: 'Stop it' }],
+        isolationPoints: [{ id: 'p', label: 'Breaker', locationDescription: 'MCC-2', isolationMethod: null, sortOrder: 0 }]
+      }
+    },
+    { procedure: { procedure_number: 'LOTO-7', title: 'Pump 3' }, equipment: { name: 'Pump 3' } }
+  )
+
+  assert.deepEqual([mapped.fields.record_date, mapped.fields.person_name, mapped.fields.status, mapped.notes], ['2026-05-04', 'Lee', 'Closed', []])
+  assert.deepEqual(mapped.details.map(item => `${item.label}: ${item.value}`), [
+    'Procedure: LOTO-7 · Pump 3', 'Equipment: Pump 3', 'Authorized employee: Lee', 'Issued: May 4, 2026, 10:30 PM by Dana Reyes', 'Verified: May 4, 2026, 10:45 PM', 'Try start done: Yes', 'Notes: Shift 2', 'Notes: Column note',
+    'Isolation points: 1. Breaker, MCC-2', 'Steps: 1. Stop it\n2. Isolation: Lock it', 'Shift: Night'
+  ])
+  assert.match(mapped.searchText, /night/)
+})
+
+test('a lockout from an import: details read where they are, unknown lists field by field, and long steps kept whole', () => {
+  const read = (payload, row = {}) => map.mapLotoLockout({ title: '', status: 'OPEN', worker_name: 'Kim', source_payload: payload, ...row }, { timeZone: 'UTC', userName: () => null })
+  const mapped = read({ details: { equipmentName: 'Press', zeroEnergyConfirmed: false, crew: 'B' }, energySources: [{ type: 'Air', psi: 90 }] })
+
+  assert.deepEqual(mapped.details.map(item => `${item.label}: ${item.value}`), ['Equipment: Press', 'Authorized employee: Kim', 'Zero energy confirmed: No', 'Details: Crew: B', 'Energy sources 1: Psi: 90', 'Energy sources 1: Type: Air'])
+  assert.deepEqual([mapped.fields.title, mapped.fields.record_date, mapped.notes.length], ['Lockout from Forge 1.0', null, 1])
+  assert.match(mapped.notes[0], /1\.0 can't close/)
+  const steps = read({ steps: Array.from({ length: 60 }, (_, index) => ({ stepNumber: index + 1, instruction: 'x'.repeat(150) })) }, { status: 'CLOSED' })
+
+  assert.deepEqual([steps.notes, steps.details.filter(item => item.label === 'Steps').map(item => item.value.split('\n').length).reduce((a, b) => a + b)], [[], 60])
+  assert.deepEqual(['ISSUED', 'verified', 'CLOSED', 'OPEN'].map(status => map.lockoutOpen({ status })), [true, true, false, false])
+})
+
 test('personnel: the company\'s shared address is nobody\'s email', () => {
   const people = [
     { display_name: 'A One', company_email: 'Info@mill.test' },

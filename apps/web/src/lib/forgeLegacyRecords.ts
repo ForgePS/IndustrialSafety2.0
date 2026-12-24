@@ -3,8 +3,8 @@ import { createServiceRoleClient } from '@repo/supabase/server'
 import { fetchAllRows } from '@/lib/forgeFetchAll'
 
 /**
- * Port slices 44 and 45: records of 1.0 modules that hold too little to become 2.0's trucks, permits, chemicals and the
- * rest, kept to read.
+ * Port slices 44 to 46: records of 1.0 modules that hold too little to become 2.0's trucks, permits, chemicals and the
+ * rest, kept to read, and 1.0's closed lockouts.
  * Whoever may view the module sees them: at their own locations, or all of them (those with no location included) with a
  * company-wide right.
  */
@@ -22,7 +22,8 @@ export const LEGACY_MODULES = {
   contractors: { name: 'Contractor Safety', path: '/contractors' },
   process_safety: { name: 'Process Safety', path: '/process-safety' },
   environmental: { name: 'Environmental Safety', path: '/environmental' },
-  emergency_response: { name: 'Emergency Response', path: '/emergency' }
+  emergency_response: { name: 'Emergency Response', path: '/emergency' },
+  loto: { name: 'Lockout / Tagout', path: '/loto' }
 } as const
 
 export type LegacyModule = keyof typeof LEGACY_MODULES
