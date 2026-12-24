@@ -20,6 +20,7 @@ import ForgeAiContextButton from '@/components/forge-ai/ForgeAiContextButton'
 import PersonnelTrainingCard from '@/components/training/PersonnelTrainingCard'
 import PersonnelForkliftCard from '@/components/forklifts/PersonnelForkliftCard'
 import PersonnelCraneCard from '@/components/cranes/PersonnelCraneCard'
+import PersonnelLegacyRecordsCard from '@/components/legacy/PersonnelLegacyRecordsCard'
 import PersonnelSupplyCard from '@/components/supplies/PersonnelSupplyCard'
 import PersonnelDisciplineCard from '@/components/personnel/PersonnelDisciplineCard'
 import PersonnelFormsCard from '@/components/forms/PersonnelFormsCard'
@@ -335,6 +336,7 @@ const PersonnelDetailPage = async ({ params }: { params: Promise<{ id: string }>
       <PersonnelForkliftCard organizationId={organizationId} userId={context.user.id} access={context.access} personnelId={record.id} locationId={record.location_id || null} />
 
       <PersonnelCraneCard organizationId={organizationId} userId={context.user.id} access={context.access} personnelId={record.id} locationId={record.location_id || null} />
+      <PersonnelLegacyRecordsCard organizationId={organizationId} userId={context.user.id} access={context.access} personnelId={record.id} />
       <PersonnelSupplyCard organizationId={organizationId} userId={context.user.id} access={context.access} personnelId={record.id} locationId={record.location_id || null} />
 
       <Card data-testid='personnel-employment-history'>

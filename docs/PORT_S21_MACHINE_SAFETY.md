@@ -216,4 +216,4 @@ The page-side mirror of the rules is `apps/web/src/lib/forgeMachineRules.ts`. Th
 ## Remaining
 
 - Category, MTTFd, DCavg and CCF for a safety function (the full ISO 13849-1 verification). Today a function's PL is recorded as given, and checked against the PLr.
-- 1.0 data migration: 1.0's records are generic, so at most titles and statuses.
+- 1.0's records are copied to read, not into the registers: `PORT_S44_RECORDS_FROM_1X.md`.

@@ -5,6 +5,7 @@ import { Card, CardContent, CardHeader, CardTitle } from '@repo/ui/components/ui
 
 import { DueBadge } from '@/components/machines/MachineStatusBadge'
 import MachineTabs from '@/components/machines/MachineTabs'
+import LegacyRecordsLink from '@/components/legacy/LegacyRecordsLink'
 import { formatWhen } from '@/components/permits/format'
 import { companyTimeZone, latestStatusChanges, listMachines, loadMachineSettings, locationNames, machineRights, machineStandings } from '@/lib/forgeMachineAccess'
 import { reviewDue, todayIn } from '@/lib/forgeMachineRules'
@@ -106,6 +107,7 @@ const MachineOverviewPage = async () => {
         <p className='text-textSecondary mt-2'>Machines and their safeguards, pre-use and periodic inspections, defects, guarding risk assessments and LOTO (OSHA 1910.212, 1910.217, 1910.147; ANSI B11.0).</p>
       </div>
       <MachineTabs active='overview' canManage={Boolean(rights.manage)} />
+      <LegacyRecordsLink module='machines' organizationId={organizationId} grant={rights.view} />
 
       <div className='grid gap-4 sm:grid-cols-2 lg:grid-cols-3' data-overview-counts>
         {counts.map(item => (

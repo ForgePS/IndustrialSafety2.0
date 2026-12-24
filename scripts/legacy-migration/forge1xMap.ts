@@ -7176,3 +7176,136 @@ export const mapTaskActivity = (row: Row, itemTitle: string | null) => {
 
   return { activity_type: type, message: `${message}${itemTitle ? `: ${itemTitle}` : ''}.`, created_at: isoOf(row.created_at) }
 }
+
+// ---------------------------------------------------------------------------
+// Safety program records (port slice 44)
+// ---------------------------------------------------------------------------
+
+/** Shown elsewhere on the record, or only 1.0's own ids. */
+const RECORD_OWN_KEYS = new Set(
+  ['id', 'uid', 'docId', 'documentId', 'tenantId', 'organizationId', 'businessId', 'companyId', 'siteId', 'facilityId', 'locationId', 'departmentId', 'personnelId', 'employeeId', 'title', 'displayName', 'category', 'status', 'locationText', 'workerName', 'createdAt', 'updatedAt'].map(key => key.toLowerCase())
+)
+const RECORD_SECRET = /password|passcode|secret|token|api_?key|credential|(^|_)pin(_|$|code|hash)/i
+const RECORD_PRIVATE = /ssn|social_?security|birth|(^|_)dob(_|$)|licen[cs]e_?(number|no|num)(_|$)|medical|medication|diagnos|drug|alcohol|(^|_)sensitive(_|$)/i
+const RECORD_FILE = /^data:|^gs:\/\/|firebasestorage\.|storage\.googleapis\.com|[?&](token|x-amz-signature|signature)=/i
+const RECORD_MAX_DETAILS = 300
+const RECORD_MAX_VALUE = 4000
+
+const snakeKey = (key: string) => key.replace(/([a-z0-9])([A-Z])/g, '$1_$2').replace(/[\s-]+/g, '_')
+
+const keyLabel = (key: string) => {
+  const words = snakeKey(key).replace(/_+/g, ' ').trim().toLowerCase()
+
+  return words.charAt(0).toUpperCase() + words.slice(1)
+}
+
+/** 1.0's codes ("IN_PROGRESS", "liftPlans", "equipment") as words. Text somebody wrote stays as it is. */
+const codeWords = (value: unknown, max: number) => {
+  const raw = cleanName(value)
+
+  return (/^[A-Z0-9_-]+$/.test(raw) || /^[a-z]+([A-Z]\w*)?$/.test(raw) ? keyLabel(raw) : raw).slice(0, max) || null
+}
+
+/** A Firestore timestamp as an instant. */
+const firestoreTime = (value: Row) => {
+  const seconds = value._seconds ?? value.seconds
+
+  return typeof seconds === 'number' && Object.keys(value).every(key => /^_?(nano)?seconds$/.test(key)) ? new Date(seconds * 1000).toISOString() : null
+}
+
+/**
+ * A 1.0 payload's fields as labelled lines. Files, and what is secret or private, are left out and only counted: the
+ * page is open to everyone who can see the module.
+ */
+export const recordDetails = (payload: Row) => {
+  const details: { label: string; value: string }[] = []
+  const left = { files: 0, private: 0, cut: 0 }
+
+  const add = (label: string, value: unknown, depth: number) => {
+    if (value === null || value === undefined || value === '') return
+    if (typeof value === 'object') {
+      const time = record(value) ? firestoreTime(value as Row) : null
+
+      if (time) return add(label, time, depth)
+      if (depth >= 6) {
+        left.cut += 1
+
+        return
+      }
+      if (Array.isArray(value) && value.every(item => item === null || typeof item !== 'object')) {
+        const files = value.filter(item => typeof item === 'string' && RECORD_FILE.test(item.trim())).length
+
+        left.files += files
+
+        return add(label, value.filter(item => text(item) && !RECORD_FILE.test(text(item))).map(text).join(', '), depth)
+      }
+      // By name: 1.0's database didn't keep the order the fields were in.
+      const entries = Array.isArray(value) ? Object.entries(value) : Object.entries(value).sort(([a], [b]) => (keyLabel(a) < keyLabel(b) ? -1 : 1))
+
+      for (const [key, item] of entries) {
+        if (!Array.isArray(value) && (RECORD_SECRET.test(snakeKey(key)) || RECORD_PRIVATE.test(snakeKey(key)))) {
+          if (item !== null && item !== '' && JSON.stringify(item) !== '{}' && JSON.stringify(item) !== '[]') left.private += 1
+          continue
+        }
+        if (!depth && RECORD_OWN_KEYS.has(key.toLowerCase())) continue
+        const part = Array.isArray(value) ? String(Number(key) + 1) : keyLabel(key)
+
+        add(label ? `${label}${Array.isArray(value) ? ' ' : ': '}${part}` : part, item, depth + 1)
+      }
+
+      return
+    }
+    const words = typeof value === 'boolean' ? (value ? 'Yes' : 'No') : text(value)
+
+    if (!words) return
+    if (RECORD_FILE.test(words)) {
+      left.files += 1
+
+      return
+    }
+    if (details.length >= RECORD_MAX_DETAILS) {
+      left.cut += 1
+
+      return
+    }
+    if (words.length > RECORD_MAX_VALUE) left.cut += 1
+    details.push({ label: label.slice(0, 300), value: words.slice(0, RECORD_MAX_VALUE).replace(/[\uD800-\uDBFF]$/, '') })
+  }
+
+  add('', payload, 0)
+
+  return { details, left }
+}
+
+/** A 1.0 forklift, crane or machine safety record as 2.0 shows it. Deleted ones aren't copied. */
+export const mapSafetyRecord = (row: Row) => {
+  const payload = unwrapPayload(row.source_payload)
+  const { details, left } = recordDetails(payload)
+  const title = (cleanName(row.title) || firstText(payload, ['title', 'name', 'displayName', 'equipmentNumber', 'unitNumber']) || 'Record from Forge 1.0').slice(0, 500)
+  const fields = {
+    title,
+    category: codeWords(payload.category, 200),
+    status: codeWords(row.status, 100),
+    record_date: text(row.record_date).slice(0, 10) || null,
+    location_text: cleanName(payload.locationText).slice(0, 500) || null,
+    person_name: cleanName(payload.workerName).slice(0, 300) || null,
+    created_at: isoOf(row.created_at),
+    updated_at: isoOf(row.updated_at)
+  }
+  const notes = [
+    left.files ? `${left.files} file(s) or photo(s) on it aren't copied.` : '',
+    left.private ? `${left.private} private field(s) aren't copied (such as medical details, birth dates, licence numbers and passwords).` : '',
+    left.cut ? `${left.cut} detail(s) were too long or too many to copy whole.` : ''
+  ].filter(Boolean)
+
+  return {
+    deleted: Boolean(row.archived_at) || text(row.status).toUpperCase() === 'ARCHIVED',
+    fields,
+    details,
+    notes,
+    searchText: [fields.title, fields.category, fields.status, fields.location_text, fields.person_name, ...details.map(item => item.value)].filter(Boolean).join(' ').toLowerCase().slice(0, 20000)
+  }
+}
+
+/** What the link keeps of the row: not its payload, which may hold what was left out. */
+export const safetyRecordSnapshot = ({ source_payload: _payload, ...row }: Row) => row

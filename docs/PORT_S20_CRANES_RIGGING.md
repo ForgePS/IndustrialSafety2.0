@@ -272,4 +272,4 @@ All six can be scoped to locations. Cranes are scoped by the asset's location, r
 
 - Personnel lifts: the platform's own record (a register of platforms with their proof tests, reused across plans), the hoisting checks of 1926.1431(g) and the boom-free-fall and anti-two-block equipment checks. Today these are per plan.
 - Corrective actions from crane defects. Cranes have no CAPA link today, so there is no back-link to add.
-- 1.0 data migration: 1.0's records are generic, so at most titles and statuses.
+- 1.0's records are copied to read, not into the registers: `PORT_S44_RECORDS_FROM_1X.md`.

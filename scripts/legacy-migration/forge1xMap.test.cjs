@@ -2488,3 +2488,38 @@ test("a task's history reads as 2.0's does", () => {
   assert.deepEqual(map.mapTaskActivity(entry('subtask.done', { subtaskId: 's1' }), 'Order parts'), { activity_type: 'subtask_done', message: 'Subtask done: Order parts.', created_at: '2026-06-01T00:00:00.000Z' })
   assert.equal(map.mapTaskActivity(entry('task.snooze'), null).message, 'In 1.0: task snooze.')
 })
+
+test('a safety program record: fields 1.0 shows, words for its codes, and every other field as a line', () => {
+  const mapped = map.mapSafetyRecord({
+    title: ' Bridge  crane lift ', status: 'IN_REVIEW', record_date: '2026-05-01', created_at: '2026-05-01T00:00:00Z', updated_at: '2026-05-02T00:00:00Z',
+    source_payload: JSON.stringify({ title: 'x', category: 'liftPlans', locationText: 'Bay 2', workerName: 'Lee', siteId: 's', loadWeightLb: 4000, tandem: false, notes: '', details: { crew: ['Ann', 'Bo'], points: [{ radius: 10 }, { radius: 20 }] }, checkedAt: { _seconds: 1770000000, _nanoseconds: 0 } })
+  })
+
+  assert.equal(mapped.deleted, false)
+  assert.deepEqual([mapped.fields.title, mapped.fields.category, mapped.fields.status, mapped.fields.location_text, mapped.fields.person_name], ['Bridge crane lift', 'Lift plans', 'In review', 'Bay 2', 'Lee'])
+  assert.deepEqual(mapped.details, [
+    { label: 'Checked at', value: new Date(1770000000000).toISOString() },
+    { label: 'Details: Crew', value: 'Ann, Bo' },
+    { label: 'Details: Points 1: Radius', value: '10' },
+    { label: 'Details: Points 2: Radius', value: '20' },
+    { label: 'Load weight lb', value: '4000' },
+    { label: 'Tandem', value: 'No' }
+  ])
+  assert.deepEqual(mapped.notes, [])
+  assert.match(mapped.searchText, /bay 2 lee .*4000/)
+  assert.equal(map.mapSafetyRecord({ status: 'ARCHIVED' }).deleted, true)
+  assert.equal(map.mapSafetyRecord({ status: 'DRAFT', source_payload: { unitNumber: 'FL-7' } }).fields.title, 'FL-7')
+})
+
+test("a safety program record's files, secrets and private fields are counted, never copied or named", () => {
+  const mapped = map.mapSafetyRecord({
+    title: 'T', status: 'OPEN',
+    source_payload: { photo: 'data:image/png;base64,AAAA', files: ['https://firebasestorage.googleapis.com/x?token=t', 'https://example.com/manual'], accessToken: 'tok-9', dateOfBirth: '1980-01-01', driverLicenseNumber: 'D1', medicalNotes: 'asthma', sensitive: {}, pinCode: '1234', spinningParts: 'Yes', licensePlate: 'ABC', shippingPin: null }
+  })
+
+  assert.deepEqual(mapped.details, [{ label: 'Files', value: 'https://example.com/manual' }, { label: 'License plate', value: 'ABC' }, { label: 'Spinning parts', value: 'Yes' }])
+  assert.deepEqual(mapped.notes.map(note => note.slice(0, 9)), ['2 file(s)', '5 private'])
+  assert.doesNotMatch(JSON.stringify(mapped), /asthma|1980|D1|1234|tok-9/)
+  assert.deepEqual(map.safetyRecordSnapshot({ id: 'a', source_payload: { medicalNotes: 'x' } }), { id: 'a' })
+  assert.equal(map.recordDetails({ long: 'x'.repeat(5000) }).left.cut, 1)
+})

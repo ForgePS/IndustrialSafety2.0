@@ -4,6 +4,7 @@ import { TbForklift } from 'react-icons/tb'
 import { Card, CardContent, CardHeader, CardTitle } from '@repo/ui/components/ui/card'
 
 import ForkliftTabs from '@/components/forklifts/ForkliftTabs'
+import LegacyRecordsLink from '@/components/legacy/LegacyRecordsLink'
 import OperatorSummaryCard from '@/components/forklifts/OperatorSummaryCard'
 import { formatWhen } from '@/components/permits/format'
 import { companyTimeZone, forkliftRights, latestChecks, latestStatusChanges, listDefects, listTrucks, locationNames } from '@/lib/forgeForkliftAccess'
@@ -75,6 +76,7 @@ const ForkliftOverviewPage = async () => {
         <p className='text-textSecondary mt-2'>Powered industrial trucks: pre-shift checks, defects, out of service and operator authorizations (OSHA 1910.178).</p>
       </div>
       <ForkliftTabs active='overview' canManage={Boolean(rights.manage)} />
+      <LegacyRecordsLink module='forklifts' organizationId={organizationId} grant={rights.view} />
 
       <div className='grid gap-4 sm:grid-cols-2 lg:grid-cols-4' data-overview-counts>
         {counts.map(item => (

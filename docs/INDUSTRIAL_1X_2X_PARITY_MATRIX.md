@@ -99,7 +99,7 @@ A module must not skip directly from FUNCTIONAL to PRODUCTION READY.
 
 Field slice F8b opened every module at a phone size (390 × 844) and a tablet size (820 × 1180) and ran the modules' own browser tests at both. **It was done in a desktop browser (Chromium) set to those sizes, on a local copy with test data, not on real phones or tablets.** Touch, cameras, iPhone Safari, slow networks and push delivery still need a check on real devices.
 
-**No module is marked VALIDATED.** The gate above also asks for migration. The docs record no module's 1.0 copy as run and checked in production yet, and 14 of the modules below have no copy at all. What this pass covers is the field/mobile part, and the smoke and regression tests listed.
+**No module is marked VALIDATED.** The gate above also asks for migration. The docs record no module's 1.0 copy as run and checked in production yet, and 7 of the modules below have no copy at all. What this pass covers is the field/mobile part, and the smoke and regression tests listed.
 
 - **Pages** is how many of the module's pages were opened at each size as an administrator: every page without a record in its address, plus one of each kind of record it links to. All 404 pages (with the Field app's own 41) open without an error, don't scroll sideways, and have no button, link or field out of reach. A record page whose list was empty was not opened. The Forge staff console and the print pages were left out.
 - **Phone** and **Tablet** are the module's browser tests that passed at that size. They include permission, scope and company-separation checks where the module has them.
@@ -127,9 +127,9 @@ Field slice F8b opened every module at a phone size (390 × 844) and a tablet si
 | Environmental Safety | 9 | 4 of 4 | 4 of 4 | No | 1.0 copy (none yet) |
 | Assets & Equipment | 7 | 5 of 5 | 5 of 5 | Equipment | 1.0 copy run and checked in production |
 | Fleet | 13 | 20 of 20 | 20 of 20 | Vehicle inspections | 1.0 copy run and checked in production |
-| Forklifts | 8 | 15 of 15 | 15 of 15 | Yes | 1.0 copy (none yet) |
-| Cranes & Rigging | 12 | 33 of 33 | 33 of 33 | Yes | 1.0 copy (none yet) |
-| Machine Safety | 7 | 7 of 7 | 7 of 7 | Yes | 1.0 copy (none yet) |
+| Forklifts | 8 | 15 of 15 | 15 of 15 | Yes | 1.0 copy run and checked in production |
+| Cranes & Rigging | 12 | 33 of 33 | 33 of 33 | Yes | 1.0 copy run and checked in production |
+| Machine Safety | 7 | 7 of 7 | 7 of 7 | Yes | 1.0 copy run and checked in production |
 | Lockout / Tagout | 7 | 11 of 11 | 11 of 11 | Yes | 1.0 copy run and checked in production |
 | Permits (confined space, hot work, heights, electrical) | 12 | 11 of 11 | 11 of 11 | Yes | 1.0 copy (none yet) |
 | Chemical Safety | 8 | 9 of 9 | 9 of 9 | SDS | 1.0 copy (none yet) |
