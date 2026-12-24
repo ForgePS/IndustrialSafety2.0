@@ -107,7 +107,8 @@ const CustomerTicketView = ({ basePath, detail, currentUserId, justCreated, uplo
           <StatusBadge status={ticket.status} audience='customer' />
         </div>
         <p className='text-textSecondary mt-1 text-sm'>
-          {ticket.ticket_number} · {ticket.category?.label}
+          {ticket.ticket_number}
+          {ticket.legacy_ticket_number ? ` (${ticket.legacy_ticket_number} in Forge 1.0)` : ''} · {ticket.category?.label}
           {ticket.module?.label ? ' · ' + ticket.module.label : ''} · Submitted {new Date(ticket.created_at).toLocaleString()}
           {ticket.requester_user_id !== currentUserId ? ` by ${ticket.requester_name || 'a colleague'}` : ''}
         </p>

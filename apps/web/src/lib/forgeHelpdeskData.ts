@@ -68,12 +68,16 @@ const userNames = async (ids: (string | null | undefined)[]) => {
   )
 }
 
+// A ticket's number, or the one it had in Forge 1.0 when 2.0 had to give it another.
+const TICKET_NUMBER = /^SUP-\d{4}-\d+$/i
+const numberIs = (term: string) => `ticket_number.eq.${term.toUpperCase()},legacy_ticket_number.eq.${term.toUpperCase()}`
+
 // ---------------------------------------------------------------------------
 // Customer tickets
 // ---------------------------------------------------------------------------
 const CUSTOMER_TICKET_FIELDS =
   'id,organization_id,ticket_number,subject,status,priority,customer_reported_severity,source,requester_user_id,requester_name,location_id,' +
-  'category_id,module_id,product_id,created_at,updated_at,resolved_at,closed_at,merged_into_ticket_id,first_responded_at,row_version'
+  'category_id,module_id,product_id,created_at,updated_at,resolved_at,closed_at,merged_into_ticket_id,first_responded_at,row_version,legacy_ticket_number'
 
 export const listCustomerTickets = async (
   access: HelpdeskCustomerAccess,
@@ -94,7 +98,7 @@ export const listCustomerTickets = async (
   const term = q.trim().slice(0, 100)
 
   if (term) {
-    query = /^SUP-\d{4}-\d+$/i.test(term) ? query.eq('ticket_number', term.toUpperCase()) : query.textSearch('search_vector', term, { type: 'websearch', config: 'english' })
+    query = TICKET_NUMBER.test(term) ? query.or(numberIs(term)) : query.textSearch('search_vector', term, { type: 'websearch', config: 'english' })
   }
 
   const { data, error } = await query
@@ -128,7 +132,7 @@ export const getCustomerTicketDetail = async (access: HelpdeskCustomerAccess, id
   const [messages, events, attachments, csat, incidents, merged, settings] = await Promise.all([
     db()
       .from('forge_support_messages')
-      .select('id,author_user_id,author_kind,message_type,body,created_at')
+      .select('id,author_user_id,legacy_author_name,author_kind,message_type,body,created_at')
       .eq('ticket_id', id)
       .eq('organization_id', access.organizationId)
       .eq('visibility', 'public')
@@ -175,7 +179,7 @@ export const getCustomerTicketDetail = async (access: HelpdeskCustomerAccess, id
     ticket,
     messages: (messages.data || []).map((m: any) => ({
       ...m,
-      author_name: m.author_kind === 'forge' ? (authors.get(m.author_user_id)?.name || 'Forge Support') + ' (Forge Support)' : m.author_kind === 'system' ? 'Forge' : authors.get(m.author_user_id)?.name || 'Customer'
+      author_name: m.author_kind === 'forge' ? (authors.get(m.author_user_id)?.name || m.legacy_author_name || 'Forge Support') + ' (Forge Support)' : m.author_kind === 'system' ? 'Forge' : authors.get(m.author_user_id)?.name || m.legacy_author_name || 'Customer'
     })),
     events: events.data || [],
     attachments: attachments.data || [],
@@ -295,8 +299,8 @@ export const listConsoleTickets = async (staff: HelpdeskStaffAccess, filters: Co
   const term = (filters.q || '').trim().slice(0, 120)
 
   if (term) {
-    query = /^SUP-\d{4}-\d+$/i.test(term)
-      ? query.eq('ticket_number', term.toUpperCase())
+    query = TICKET_NUMBER.test(term)
+      ? query.or(numberIs(term))
       : query.textSearch('search_vector', term, { type: 'websearch', config: 'english' })
   }
 
@@ -403,10 +407,10 @@ export const getConsoleTicketDetail = async (id: string) => {
     mergedFrom
   ] = await Promise.all([
     d.from('forge_support_ticket_technical_context').select('*').eq('ticket_id', id).maybeSingle(),
-    d.from('forge_support_messages').select('id,author_user_id,author_kind,visibility,message_type,body,saved_reply_id,ai_suggestion_id,source_ticket_id,created_at').eq('ticket_id', id).is('deleted_at', null).order('created_at').limit(1000),
+    d.from('forge_support_messages').select('id,author_user_id,legacy_author_name,author_kind,visibility,message_type,body,saved_reply_id,ai_suggestion_id,source_ticket_id,created_at').eq('ticket_id', id).is('deleted_at', null).order('created_at').limit(1000),
     d.from('forge_support_message_mentions').select('message_id,mentioned_user_id').eq('ticket_id', id),
-    d.from('forge_support_events').select('id,actor_user_id,event_type,from_value,to_value,detail,visibility,metadata,created_at').eq('ticket_id', id).order('created_at').limit(1000),
-    d.from('forge_support_attachments').select('id,file_name,mime_type,byte_size,visibility,uploaded_by,scan_status,scan_provider,sha256,created_at').eq('ticket_id', id).is('deleted_at', null).order('created_at'),
+    d.from('forge_support_events').select('id,actor_user_id,legacy_actor_name,event_type,from_value,to_value,detail,visibility,metadata,created_at').eq('ticket_id', id).order('created_at').limit(1000),
+    d.from('forge_support_attachments').select('id,file_name,mime_type,byte_size,visibility,uploaded_by,legacy_uploader_name,scan_status,scan_provider,sha256,created_at').eq('ticket_id', id).is('deleted_at', null).order('created_at'),
     d.from('forge_support_ticket_status_history').select('from_status,to_status,changed_by,actor_type,reason,created_at').eq('ticket_id', id).order('created_at'),
     d.from('forge_support_ticket_priority_history').select('from_priority,to_priority,changed_by,reason,created_at').eq('ticket_id', id).order('created_at'),
     d.from('forge_support_ticket_assignments').select('from_user_id,to_user_id,from_team_id,to_team_id,assigned_by,reason,created_at').eq('ticket_id', id).order('created_at'),
@@ -451,11 +455,11 @@ export const getConsoleTicketDetail = async (id: string) => {
     technicalContext: context.data || null,
     messages: (messages.data || []).map((m: any) => ({
       ...m,
-      author_name: m.author_kind === 'system' ? 'Forge' : nameOf(m.author_user_id),
+      author_name: m.author_kind === 'system' ? 'Forge' : m.author_user_id ? nameOf(m.author_user_id) : m.legacy_author_name || 'Unknown user',
       mentions: (mentions.data || []).filter((x: any) => x.message_id === m.id).map((x: any) => nameOf(x.mentioned_user_id))
     })),
-    events: (events.data || []).map((e: any) => ({ ...e, actor_name: nameOf(e.actor_user_id) })),
-    attachments: (attachments.data || []).map((a: any) => ({ ...a, uploaded_by_name: nameOf(a.uploaded_by) })),
+    events: (events.data || []).map((e: any) => ({ ...e, actor_name: e.actor_user_id ? nameOf(e.actor_user_id) : e.legacy_actor_name || nameOf(null) })),
+    attachments: (attachments.data || []).map((a: any) => ({ ...a, uploaded_by_name: a.uploaded_by ? nameOf(a.uploaded_by) : a.legacy_uploader_name || nameOf(null) })),
     statusHistory: statusHistory.data || [],
     priorityHistory: priorityHistory.data || [],
     assignments: assignments.data || [],

@@ -19,7 +19,7 @@
  *   --out <dir>         Where reports, SQL and the draft mapping go. Default: .legacy-migration/ (git-ignored)
  *                       Both may be s3://bucket/prefix/ locations (an ECS task's own disk doesn't outlive it).
  *   --operator <name>   Who is running it, recorded on each run (apply, verify, switch).
- *   --module <name>     For switch: structure, users, personnel, incidents, osha, corrective_actions, forms, supplies, training, equipment, loto, scan, discipline, sanitation, printing, calendar, workers_comp, inspections, observations, jsas, fleet, dot, documents, emergency_alerts, messaging or tasks.
+ *   --module <name>     For switch: structure, users, personnel, incidents, osha, corrective_actions, forms, supplies, training, equipment, loto, scan, discipline, sanitation, printing, calendar, workers_comp, inspections, observations, jsas, fleet, dot, documents, emergency_alerts, messaging, help_desk or tasks.
  *   --accept-changed yes  For verify: accept records changed in 1.0 since they were copied (after bringing the changes across).
  *   --source-db <name>  Local only: the 1.0 database inside the local Supabase container (e.g. forge1x_source).
  *   --evidence-store <location>  Where apply uploads photos 1.0 kept inside records (FORGE_2X_EVIDENCE_STORE; on Aurora
@@ -55,7 +55,7 @@ const formSchema = require('../../apps/web/src/lib/forgeFormRules.ts')
 // 2.0's own count of days away and restricted, to compare with the days 1.0 had typed in.
 const wcRules = require('../../apps/web/src/lib/forgeWorkersCompRules.ts')
 
-const MODULES = ['structure', 'users', 'personnel', 'incidents', 'osha', 'corrective_actions', 'forms', 'supplies', 'training', 'equipment', 'loto', 'scan', 'discipline', 'sanitation', 'printing', 'calendar', 'workers_comp', 'inspections', 'observations', 'jsas', 'fleet', 'dot', 'documents', 'emergency_alerts', 'messaging', 'tasks', 'forklifts', 'cranes', 'machines', 'hot_work', 'confined_space', 'heights', 'electrical', 'chemicals', 'warehouse', 'manufacturing', 'contractors', 'process_safety', 'environmental', 'emergency_response']
+const MODULES = ['structure', 'users', 'personnel', 'incidents', 'osha', 'corrective_actions', 'forms', 'supplies', 'training', 'equipment', 'loto', 'scan', 'discipline', 'sanitation', 'printing', 'calendar', 'workers_comp', 'inspections', 'observations', 'jsas', 'fleet', 'dot', 'documents', 'emergency_alerts', 'messaging', 'help_desk', 'tasks', 'forklifts', 'cranes', 'machines', 'hot_work', 'confined_space', 'heights', 'electrical', 'chemicals', 'warehouse', 'manufacturing', 'contractors', 'process_safety', 'environmental', 'emergency_response']
 
 /**
  * Counted apart in reports. Files belong to the incidents module when it's switched, photos (kept inside 1.0's
@@ -227,6 +227,8 @@ const loadSource = (db, tenantId) => {
   const emergency = loadAlertSource(db, t)
   // Conversations (port slice 42), with the names of people in them who aren't the company's users.
   const messaging = loadMessagingSource(db, t)
+  // Help Desk tickets (port slice 48), with the emails of the Forge staff who worked them.
+  const helpDesk = loadHelpDeskSource(db, t)
 
   // Stored files records point at: incident attachments, training certificates, and photos kept as a document or a
   // storage key inside corrective actions, form answers and supply inspections (looked up for their size and state).
@@ -245,6 +247,7 @@ const loadSource = (db, tenantId) => {
       ...disciplinaryActions.flatMap(row => map.disciplineAttachments(row).map(file => file.documentId)),
       ...fleetDrivers.flatMap(row => map.companyDriverFiles(map.unwrapPayload(row.source_payload)).map(file => file.documentId).filter(Boolean)),
       ...messaging.messagingAttachments.map(row => row.document_id).filter(Boolean),
+      ...helpDesk.helpAttachments.filter(row => !row.deleted_at).map(row => row.document_id),
       ...controlled.companyDocuments.filter(row => !row.archived_at).map(row => row.document_id),
       ...dotRecords.filter(row => map.dotKind(row) === 'dqf').flatMap(row => map.dqfFiles(row).map(file => file.documentId).filter(Boolean))
     ])
@@ -292,6 +295,7 @@ const loadSource = (db, tenantId) => {
     ...controlled,
     ...emergency,
     ...messaging,
+    ...helpDesk,
     trainingKioskOn: map.unwrapPayload(kioskSetting?.value_json).portalEnabled !== false,
     ...supplies,
     // Equipment, when this 1.0 has it.
@@ -582,6 +586,33 @@ const loadMessagingSource = (db, t) => {
   return {
     ...Object.fromEntries(Object.entries(MESSAGING_SOURCE).map(([key, table]) => [key, db.rows(`select to_jsonb(x) as row from ${table} x where tenant_id = ${t} order by created_at, id`).map(item => item.row)])),
     messagingUsers: db.rows(`select u.id, coalesce(nullif(p.display_name, ''), nullif(concat_ws(' ', p.first_name, p.last_name), ''), u.username, u.primary_email::text) as name from users u left join persons p on p.id = u.person_id where u.id in (select user_id from industrial_messaging_thread_members where tenant_id = ${t} union select sender_user_id from industrial_messaging_messages where tenant_id = ${t})`)
+  }
+}
+
+/** Help Desk tickets (port slice 48), when this 1.0 has them. Tags and watchers have no id of their own. */
+const HELP_SOURCE = { helpTickets: 'support_tickets', helpMessages: 'support_ticket_messages', helpEvents: 'support_ticket_events', helpAttachments: 'support_ticket_attachments' }
+/** What the copy's records keep of a ticket: nothing it says, nobody's address, nothing about their device. */
+const HELP_SNAPSHOT = ['id', 'ticket_number', 'product_code', 'module_code', 'request_type', 'product_area', 'category_id', 'status', 'priority', 'disposition', 'source', 'assigned_team', 'assigned_user_id', 'requester_user_id', 'location_id', 'division_id', 'related_entity_type', 'related_entity_id', 'merged_into_ticket_id', 'record_version', 'created_at', 'updated_at']
+
+const loadHelpDeskSource = (db, t) => {
+  const none = { ...Object.fromEntries(Object.keys(HELP_SOURCE).map(key => [key, []])), helpTicketTags: [], helpWatchers: [], helpPeople: [] }
+
+  if (!db.rows(`select 1 as here where to_regclass('public.support_tickets') is not null`).length) return none
+
+  return {
+    ...Object.fromEntries(Object.entries(HELP_SOURCE).map(([key, table]) => [key, db.rows(`select to_jsonb(x) as row from ${table} x where tenant_id = ${t} order by created_at, id`).map(item => item.row)])),
+    helpTicketTags: db.rows(`select x.ticket_id, x.added_by_user_id, x.created_at, g.slug, g.label from support_ticket_tags x join support_tags g on g.id = x.tag_id where x.tenant_id = ${t} order by x.created_at, g.slug`),
+    helpWatchers: db.rows(`select ticket_id, user_id, added_by_user_id, created_at from support_ticket_watchers where tenant_id = ${t} order by created_at, user_id`),
+    // Forge staff who worked the tickets aren't the company's users.
+    helpPeople: db.rows(`select u.id, u.primary_email::text as email from users u where u.id in (
+      select assigned_user_id from support_tickets where tenant_id = ${t}
+      union select requester_user_id from support_tickets where tenant_id = ${t}
+      union select author_user_id from support_ticket_messages where tenant_id = ${t}
+      union select actor_user_id from support_ticket_events where tenant_id = ${t}
+      union select uploaded_by_user_id from support_ticket_attachments where tenant_id = ${t}
+      union select user_id from support_ticket_watchers where tenant_id = ${t}
+      union select added_by_user_id from support_ticket_watchers where tenant_id = ${t}
+      union select added_by_user_id from support_ticket_tags where tenant_id = ${t})`)
   }
 }
 
@@ -924,6 +955,19 @@ const loadTarget = (db, organizationId) => {
     messagingMembers: db.rows(`select thread_id, user_id, left_at from forge_msg_members where organization_id = ${o} and thread_id in (select target_id from forge_legacy_links where organization_id = ${o} and source_table = 'industrial_messaging_threads')`),
     messagingFiles: db.rows(`select storage_path from forge_msg_attachments where organization_id = ${o} and storage_bucket = 'forge-1x-documents'`).map(row => row.storage_path),
     messagingSwitched: db.rows(`select 1 as here from forge_legacy_module_cutover where organization_id = ${o} and module = 'messaging'`).length > 0,
+    // Help Desk tickets: numbers and files 2.0 already uses (numbers are across companies), its lists and Forge's staff.
+    helpNumbers: db.rows("select ticket_number from forge_support_tickets where ticket_number like 'SUP-%'").map(row => row.ticket_number),
+    helpFiles: db.rows(`select storage_path from forge_support_attachments where organization_id = ${o} and storage_bucket = 'forge-1x-documents'`).map(row => row.storage_path),
+    helpTickets: db.rows(`select id, row_version from forge_support_tickets where organization_id = ${o} and id in (select target_id from forge_legacy_links where organization_id = ${o} and source_table = 'support_tickets')`),
+    helpCatalog: {
+      products: db.rows('select id, product_key from forge_support_products'),
+      categories: db.rows('select id, category_key from forge_support_categories'),
+      areas: db.rows('select id, product_id, area_key from forge_support_product_areas'),
+      teams: db.rows('select id, team_key, name from forge_support_teams where is_active')
+    },
+    helpTags: db.rows(`select id, slug from forge_support_tags where organization_id is null or organization_id = ${o} order by organization_id nulls last`),
+    helpStaff: db.rows('select p.user_id, u.email from forge_platform_users p join auth.users u on u.id = p.user_id where p.is_active'),
+    helpSwitched: db.rows(`select 1 as here from forge_legacy_module_cutover where organization_id = ${o} and module = 'help_desk'`).length > 0,
     // Emergency alerts: names and numbers 2.0 uses, and whether it sends texts.
     alertGroupNames: db.rows(`select name from forge_msg_groups where organization_id = ${o} and archived_at is null`).map(row => row.name),
     alertTemplateNames: db.rows(`select name from forge_emergency_alert_templates where organization_id = ${o}`).map(row => row.name),
@@ -1100,6 +1144,8 @@ const buildPlan = ({ source, target, mapping, runId, operator, today }) => {
   const problems = []
   const counts = Object.fromEntries(COUNTED.map(module => [module, { source: 0, copied: 0, toCopy: 0, skipped: 0 }]))
   const newLinks = []
+  // 1.0 rows changed since they were copied that apply brings up to date itself.
+  const refreshing = new Set()
   const linked = new Map(target.links.map(row => [`${row.source_table}|${row.source_id}|${row.target_table}`, row.target_id]))
 
   const problem = (module, sourceTable, sourceId, message, extra = {}) => problems.push({ module, source_table: sourceTable, source_id: sourceId, message, ...extra })
@@ -6867,6 +6913,302 @@ const buildPlan = ({ source, target, mapping, runId, operator, today }) => {
     if (titled) note('industrial_messaging_attachments', null, `${titled} link(s) had their own title in 1.0. 2.0 shows the address; the titles are kept in the copy's records.`)
   }
 
+  // ---- help_desk (port slice 48): tickets, their conversation, history, files, tags and watchers ------------------
+  // Nobody is notified, and no response-time (SLA) clock starts: a clock counted from 1.0's dates would be overdue at
+  // once and alert Forge staff. People go on using 1.0's Help Desk until the switch, so until then each apply adds what is
+  // new on a ticket and brings its status up to date, unless somebody has worked it in 2.0. Notes give the ticket's
+  // number, never what it says or a file name, and the links to 1.0's rows leave that out too.
+  {
+    const count = counts.help_desk
+    const note = (table, id, message) => problem('help_desk', table, id, message)
+    const loginOf = userId => userTarget.get(String(userId)) || null
+    const emailOf = new Map(source.helpPeople.map(row => [String(row.id), map.text(row.email).toLowerCase()]))
+    const staffByEmail = new Map(target.helpStaff.map(row => [map.text(row.email).toLowerCase(), row.user_id]))
+    // Forge staff aren't the company's users: they are who they are in 2.0's own staff list, by email.
+    const staffOf = userId => {
+      const id = userId ? staffByEmail.get(emailOf.get(String(userId)) || '') : null
+
+      return id ? lit(id) : null
+    }
+    const personOf = (userId, staffFirst) => (!userId ? null : (staffFirst ? staffOf(userId) || loginOf(userId) : loginOf(userId) || staffOf(userId)) || null)
+    const byTicket = rows => {
+      const lists = new Map()
+
+      for (const row of rows) lists.set(String(row.ticket_id), [...(lists.get(String(row.ticket_id)) || []), row])
+
+      return id => lists.get(String(id)) || []
+    }
+    const rowsInsert = (table, rows, suffix = '') => {
+      for (let start = 0; start < rows.length; start += 500) {
+        const keys = Object.keys(rows[0])
+
+        sql.push(`insert into ${table} (${keys.join(', ')}) values ${rows.slice(start, start + 500).map(row => `(${keys.map(key => lit(row[key])).join(', ')})`).join(',\n')}${suffix};`)
+      }
+    }
+    const [messagesOf, eventsOf, filesOf, tagsOf, watchersOf] = [source.helpMessages, source.helpEvents, source.helpAttachments, source.helpTicketTags, source.helpWatchers].map(byTicket)
+    const copied = new Map(target.helpTickets.map(row => [row.id, row]))
+    const linkedAt = new Map(target.links.filter(row => row.source_table === HELP_SOURCE.helpTickets && row.target_table === 'forge_support_tickets').map(row => [row.source_id, row.source_updated_at]))
+    const taken = new Set(target.helpNumbers)
+    const usedPaths = new Set(target.helpFiles)
+    const { products, categories, areas, teams } = target.helpCatalog
+    const productIds = new Map(products.map(row => [row.product_key, row.id]))
+    const categoryIds = new Map(categories.map(row => [row.category_key, row.id]))
+    const areaIds = new Map(areas.map(row => [`${row.product_id}|${row.area_key}`, row.id]))
+    const teamIds = new Map(teams.flatMap(row => [[map.nameKey(row.team_key), row.id], [map.nameKey(row.name), row.id]]))
+    const tagIds = new Map(target.helpTags.map(row => [row.slug, row.id]))
+    const statements = []
+    const ids = new Map()
+    const highest = new Map()
+    const lostTeams = new Set()
+    const live = source.helpTickets.filter(row => !row.deleted_at || existing(HELP_SOURCE.helpTickets, row.id, 'forge_support_tickets'))
+    let [unassigned, noRequester, unwatched, running, askForge, silent] = [0, 0, 0, 0, 0, 0]
+
+    // A ticket keeps its number unless 2.0 gave that one to another ticket. The counters move past the copied ones first.
+    const numbers = new Map()
+
+    for (const row of live) {
+      if (existing(HELP_SOURCE.helpTickets, row.id, 'forge_support_tickets')) continue
+      const parts = map.ticketNumberParts(row.ticket_number)
+
+      if (!parts || taken.has(parts.number)) continue
+      taken.add(parts.number)
+      numbers.set(String(row.id), parts.number)
+      highest.set(parts.year, Math.max(highest.get(parts.year) || 0, parts.sequence))
+    }
+    for (const [year, sequence] of [...highest].sort((a, b) => a[0] - b[0])) {
+      sql.push(
+        `insert into public.forge_support_number_sequences (sequence_key, sequence_year, next_value) values ('ticket', ${year}, ${sequence + 1})` +
+          ' on conflict (sequence_key, sequence_year) do update set next_value = greatest(public.forge_support_number_sequences.next_value, excluded.next_value);'
+      )
+    }
+
+    const deleted = source.helpTickets.length - live.length
+
+    count.source += source.helpTickets.length
+    count.skipped += deleted
+    if (deleted) note(HELP_SOURCE.helpTickets, null, `${deleted} ticket(s) deleted in 1.0 aren't copied.`)
+
+    for (const row of live) {
+      const done = existing(HELP_SOURCE.helpTickets, row.id, 'forge_support_tickets')
+      const id = done || crypto.randomUUID()
+      const label = map.text(row.ticket_number)
+      const mapped = map.mapTicket(row)
+      const now = done ? copied.get(done) : null
+      const changed = done && linkedAt.get(String(row.id)) && Date.parse(row.updated_at) > Date.parse(linkedAt.get(String(row.id)))
+      // Nobody has worked it in 2.0 (each change there moves its row_version), and the company still uses 1.0's.
+      const following = Boolean(changed && now && Number(now.row_version) === 1 && !target.helpSwitched)
+
+      ids.set(String(row.id), id)
+      if (done && !following) count.copied += 1
+      else count.toCopy += 1
+
+      if (!done || following) {
+        const productId = productIds.get(mapped.productKey) || productIds.get('forge_industrial_safety')
+        const assignee = staffOf(row.assigned_user_id)
+        const team = map.nameKey(row.assigned_team)
+        const fields = {
+          ...mapped.ticket,
+          assigned_user_id: assignee ? raw(assignee) : null,
+          assigned_team_id: team ? teamIds.get(team) || null : null,
+          reopen_count: eventsOf(row.id).filter(event => map.text(event.event_type).toUpperCase() === 'REOPENED').length
+        }
+
+        if (!categoryIds.has(mapped.categoryKey)) mapped.notes.push(`its 1.0 request type "${map.text(row.request_type)}" isn't one 2.0 has; it is under Other`)
+        if (mapped.areaKey && !areaIds.has(`${productId}|${mapped.areaKey}`)) mapped.notes.push(`its 1.0 product area "${map.text(row.product_area)}" isn't one 2.0 has for that product; left empty`)
+        for (const message of mapped.notes) note(HELP_SOURCE.helpTickets, row.id, `Ticket ${label}: ${message}.`)
+        if (row.assigned_user_id && !assignee) unassigned += 1
+        if (team && !teamIds.has(team)) lostTeams.add(map.cleanName(row.assigned_team))
+
+        const snapshot = Object.fromEntries(HELP_SNAPSHOT.map(key => [key, row[key] ?? null]))
+
+        if (following) {
+          refreshing.add(`${HELP_SOURCE.helpTickets}|${row.id}`)
+          statements.push(
+            `update public.forge_support_tickets set ${Object.keys(fields).map(key => `${key} = ${lit(fields[key])}`).join(', ')} where id = ${lit(id)} and row_version = 1;`,
+            `update public.forge_legacy_links set source_updated_at = ${lit(row.updated_at)}, snapshot = ${lit(snapshot)} where organization_id = ${lit(org)} and source_table = ${lit(HELP_SOURCE.helpTickets)} and source_id = ${lit(String(row.id))} and target_table = 'forge_support_tickets';`,
+            // Tags and watchers are lists 1.0 keeps no history of here: as they are in 1.0 now.
+            `delete from public.forge_support_ticket_tags where ticket_id = ${lit(id)};`,
+            `delete from public.forge_support_ticket_watchers where ticket_id = ${lit(id)};`
+          )
+        } else {
+          const number = numbers.get(String(row.id))
+          const requester = personOf(row.requester_user_id, false)
+
+          if (!requester) noRequester += 1
+          if (mapped.ticket.sla_state !== 'completed') running += 1
+          if (!number) note(HELP_SOURCE.helpTickets, row.id, `Ticket ${label}: 2.0 already has a ticket with that number, so it gets the next one. Searching for ${label} in 2.0 finds both.`)
+          statements.push(
+            insert('public.forge_support_tickets', {
+              id,
+              organization_id: org,
+              ticket_number: number || raw("public.forge_support_next_number('ticket')"),
+              legacy_ticket_number: number ? null : label || null,
+              ...fields,
+              requester_user_id: requester ? raw(requester) : null,
+              product_id: productId,
+              module_id: (mapped.areaKey && areaIds.get(`${productId}|${mapped.areaKey}`)) || null,
+              category_id: categoryIds.get(mapped.categoryKey) || categoryIds.get('other'),
+              location_id: (row.location_id && siteLocation.get(row.location_id)) || null
+            })
+          )
+          const context = map.mapTicketContext(row)
+
+          if (context) statements.push(insert('public.forge_support_ticket_technical_context', { ticket_id: id, organization_id: org, product_key: mapped.productKey, ...context }))
+          if (Object.keys(map.record(row.ask_forge_context) || {}).length) {
+            askForge += 1
+            statements.push(insert('public.forge_support_events', { organization_id: org, ticket_id: id, event_type: 'ask_forge_context', detail: 'Sent from Ask Forge in Forge 1.0', visibility: 'internal', metadata: { forge_1x: row.ask_forge_context }, created_at: row.created_at }))
+          }
+          link(HELP_SOURCE.helpTickets, row, 'forge_support_tickets', id)
+          newLinks[newLinks.length - 1].snapshot = snapshot
+        }
+
+        // ---- its tags and watchers
+        for (const tagged of tagsOf(row.id)) {
+          const tag = map.mapTicketTag(tagged)
+
+          if (!tag) continue
+          if (!tagIds.has(tag.slug)) {
+            tagIds.set(tag.slug, crypto.randomUUID())
+            statements.push(insert('public.forge_support_tags', { id: tagIds.get(tag.slug), organization_id: org, ...tag }))
+          }
+          const by = personOf(tagged.added_by_user_id, true)
+
+          statements.push(insert('public.forge_support_ticket_tags', { organization_id: org, ticket_id: id, tag_id: tagIds.get(tag.slug), added_by: by ? raw(by) : null, created_at: tagged.created_at }, ' on conflict do nothing'))
+        }
+        for (const watcher of watchersOf(row.id)) {
+          const [staff, by] = [staffOf(watcher.user_id), personOf(watcher.added_by_user_id, true)]
+          const user = staff || loginOf(watcher.user_id)
+
+          if (!user) unwatched += 1
+          else statements.push(insert('public.forge_support_ticket_watchers', { organization_id: org, ticket_id: id, user_id: raw(user), watcher_type: staff ? 'internal' : 'customer', added_by: by ? raw(by) : null, created_at: watcher.created_at }, ' on conflict do nothing'))
+        }
+      }
+
+      // ---- its messages
+      const messageIds = new Map()
+      const messages = []
+
+      for (const message of messagesOf(row.id)) {
+        const before = existing(HELP_SOURCE.helpMessages, message.id, 'forge_support_messages')
+        const written = message.deleted_at ? null : map.mapTicketMessage(message)
+
+        count.source += 1
+        if (before) {
+          messageIds.set(String(message.id), before)
+          count.copied += 1
+          continue
+        }
+        if (!written) {
+          silent += 1
+          count.skipped += 1
+          continue
+        }
+        const messageId = crypto.randomUUID()
+        const author = personOf(message.author_user_id, written.author_kind === 'forge')
+
+        messageIds.set(String(message.id), messageId)
+        messages.push({ id: messageId, organization_id: org, ticket_id: id, author_user_id: author ? raw(author) : null, legacy_author_name: author ? null : map.text(message.author_name) || 'Forge 1.0 user', ...written })
+        link(HELP_SOURCE.helpMessages, message, 'forge_support_messages', messageId, { untimed: true })
+        newLinks[newLinks.length - 1].snapshot = { id: message.id, ticket_id: message.ticket_id, author_user_id: message.author_user_id, message_type: message.message_type, created_at: message.created_at }
+        count.toCopy += 1
+      }
+
+      // ---- its files, read where 1.0 stored them
+      const files = []
+
+      for (const file of filesOf(row.id)) {
+        count.source += 1
+        if (existing(HELP_SOURCE.helpAttachments, file.id, 'forge_support_attachments')) {
+          count.copied += 1
+          continue
+        }
+        const document = documents.get(file.document_id)
+        const why = file.deleted_at
+          ? 'deleted in 1.0'
+          : documentProblem(document, map.MAX_FILE_BYTES) ||
+            (!map.text(document.object_key).startsWith(`tenants/${source.tenant.id}/`) ? "it isn't in this company's 1.0 storage" : usedPaths.has(document.object_key) ? 'that 1.0 file is already on a ticket' : null)
+
+        if (why) {
+          count.skipped += 1
+          note(HELP_SOURCE.helpAttachments, file.id, `Ticket ${label}: a file wasn't copied: ${why}.`)
+          continue
+        }
+        const fileId = crypto.randomUUID()
+        const uploader = personOf(file.uploaded_by_user_id, map.text(file.uploaded_by_type).toUpperCase() !== 'CUSTOMER')
+        const name = map.evidenceFileName(file.original_filename || document.original_filename)
+        const scanned = map.text(document.malware_scan_status).toUpperCase() === 'CLEAN'
+        // A file on a message the customer can't see is kept from them too.
+        const on = file.message_id ? messagesOf(row.id).find(message => String(message.id) === String(file.message_id)) : null
+        const hidden = file.is_internal === true || Boolean(on && map.mapTicketMessage(on)?.visibility === 'internal')
+
+        usedPaths.add(document.object_key)
+        files.push({
+          id: fileId,
+          organization_id: org,
+          ticket_id: id,
+          message_id: file.message_id ? messageIds.get(String(file.message_id)) || null : null,
+          uploaded_by: uploader ? raw(uploader) : null,
+          legacy_uploader_name: uploader ? null : map.text(file.uploaded_by_name) || 'Forge 1.0 user',
+          visibility: hidden ? 'internal' : 'public',
+          storage_bucket: LEGACY_DOCUMENTS_BUCKET,
+          storage_path: document.object_key,
+          file_name: name,
+          original_file_name: name,
+          mime_type: (map.text(document.mime_type) || map.text(file.mime_type) || 'application/octet-stream').toLowerCase().slice(0, 150),
+          byte_size: Number(document.file_size_bytes),
+          scan_status: scanned ? 'clean' : 'not_scanned',
+          scan_provider: scanned ? 'forge_1x' : null,
+          created_at: file.uploaded_at || file.created_at
+        })
+        link(HELP_SOURCE.helpAttachments, file, 'forge_support_attachments', fileId, { untimed: true })
+        newLinks[newLinks.length - 1].snapshot = { id: file.id, ticket_id: file.ticket_id, message_id: file.message_id, document_id: file.document_id }
+        count.toCopy += 1
+      }
+
+      // ---- its history (no id of its own to link to: it is linked to its ticket)
+      const [events, statuses, priorities] = [[], [], []]
+
+      for (const entry of eventsOf(row.id)) {
+        count.source += 1
+        if (existing(HELP_SOURCE.helpEvents, entry.id, 'forge_support_tickets.merged')) {
+          count.copied += 1
+          continue
+        }
+        const happened = map.mapTicketEvent(entry)
+        const actor = personOf(entry.actor_user_id, happened.actorType === 'staff')
+        const by = actor ? raw(actor) : null
+
+        events.push({ organization_id: org, ticket_id: id, actor_user_id: by, legacy_actor_name: actor ? null : map.text(entry.actor_name) || null, ...happened.event, metadata: { forge_1x_id: String(entry.id) } })
+        if (happened.status) statuses.push({ organization_id: org, ticket_id: id, from_status: happened.status.from, to_status: happened.status.to, changed_by: by, actor_type: happened.actorType, reason: null, created_at: entry.created_at })
+        if (happened.priority) priorities.push({ organization_id: org, ticket_id: id, from_priority: happened.priority.from, to_priority: happened.priority.to, changed_by: by, reason: null, created_at: entry.created_at })
+        link(HELP_SOURCE.helpEvents, entry, 'forge_support_tickets.merged', id, { untimed: true })
+        newLinks[newLinks.length - 1].snapshot = { id: entry.id, ticket_id: entry.ticket_id, event_type: entry.event_type, created_at: entry.created_at }
+        count.toCopy += 1
+      }
+
+      sql.push(...statements.splice(0))
+      rowsInsert('public.forge_support_messages', messages)
+      rowsInsert('public.forge_support_attachments', files)
+      rowsInsert('public.forge_support_events', events)
+      rowsInsert('public.forge_support_ticket_status_history', statuses)
+      rowsInsert('public.forge_support_ticket_priority_history', priorities)
+    }
+
+    for (const row of live) {
+      const into = row.merged_into_ticket_id ? ids.get(String(row.merged_into_ticket_id)) : null
+
+      if (into && into !== ids.get(String(row.id))) sql.push(`update public.forge_support_tickets set merged_into_ticket_id = ${lit(into)} where id = ${lit(ids.get(String(row.id)))} and merged_into_ticket_id is null and row_version = 1;`)
+    }
+
+    if (running) note(HELP_SOURCE.helpTickets, null, `${running} ticket(s) are still open. They have no response-time (SLA) clock in 2.0, so nobody is alerted about them: Forge staff should look through the open list.`)
+    if (unassigned) note(HELP_SOURCE.helpTickets, null, `${unassigned} ticket(s) were assigned to somebody who isn't on 2.0's Forge staff list: they are unassigned. Add the person there first to keep it.`)
+    if (lostTeams.size) note(HELP_SOURCE.helpTickets, null, `2.0 has no support team named ${[...lostTeams].map(name => `"${name}"`).join(', ')}: their tickets have no team.`)
+    if (noRequester) note(HELP_SOURCE.helpTickets, null, `${noRequester} ticket(s) were asked by somebody with no 2.0 login. Their name stays on it; people who may see the whole company's tickets can open it.`)
+    if (unwatched) note(HELP_SOURCE.helpTickets, null, `${unwatched} watcher(s) have no 2.0 login and aren't copied.`)
+    if (askForge) note(HELP_SOURCE.helpTickets, null, `${askForge} ticket(s) came from Ask Forge: what it had said is kept with the ticket's internal history.`)
+    if (silent) note(HELP_SOURCE.helpMessages, null, `${silent} message(s) deleted in 1.0 or with nothing in them aren't copied.`)
+  }
+
   // ---- scan: QR codes, their scan log, equipment status changes and issue reports --------------------------------
   // A 1.0 sticker keeps working in 2.0: the copy keeps the hash of its token (legacy_token_hash), and 2.0's scan page
   // sends a 1.0 token to the copied QR (forgeScanContext findQrTokenForLegacyToken).
@@ -9928,7 +10270,7 @@ const buildPlan = ({ source, target, mapping, runId, operator, today }) => {
 
   const footer = [`update public.forge_legacy_migration_runs set status = 'succeeded', finished_at = now(), counts = ${lit(counts)}, problems = ${lit(problems)} where id = ${lit(runId)};`, 'commit;']
 
-  return { sql: [...header, ...sql, ...footer].join('\n') + '\n', counts, problems, inserts: newLinks.length, form300A: new Map(summaries.map(summary => [summary.sourceId, summary.meta])), uploads }
+  return { sql: [...header, ...sql, ...footer].join('\n') + '\n', counts, problems, inserts: newLinks.length, refreshing, form300A: new Map(summaries.map(summary => [summary.sourceId, summary.meta])), uploads }
 }
 
 // ---------------------------------------------------------------------------
@@ -10044,6 +10386,11 @@ const TARGET_TABLES = {
   'forge_msg_threads.merged': 'public.forge_msg_threads',
   forge_msg_messages: 'public.forge_msg_messages',
   forge_msg_attachments: 'public.forge_msg_attachments',
+  forge_support_tickets: 'public.forge_support_tickets',
+  // A ticket's history has no id of its own to link to.
+  'forge_support_tickets.merged': 'public.forge_support_tickets',
+  forge_support_messages: 'public.forge_support_messages',
+  forge_support_attachments: 'public.forge_support_attachments',
   forge_document_folders: 'public.forge_document_folders',
   'forge_document_folders.merged': 'public.forge_document_folders',
   forge_documents: 'public.forge_documents',
@@ -10065,7 +10412,7 @@ const TARGET_TABLES = {
   )
 }
 
-const MODULE_OF = { ...Object.fromEntries(Object.entries(RECORD_SOURCE).map(([module, table]) => [table, module])), ...Object.fromEntries(Object.values(TASK_SOURCE).map(table => [table, 'tasks'])), ...Object.fromEntries(Object.values(MESSAGING_SOURCE).map(table => [table, 'messaging'])), ...Object.fromEntries(Object.values(ALERT_SOURCE).map(table => [table, 'emergency_alerts'])), ...Object.fromEntries(Object.values(DOCUMENT_SOURCE).map(table => [table, 'documents'])), industrial_sites: 'structure', industrial_departments: 'structure', industrial_positions: 'structure', users: 'users', industrial_personnel: 'personnel', industrial_incidents: 'incidents', industrial_osha_cases: 'osha', osha_form300a: 'osha', forge_documents: 'files', industrial_corrective_actions: 'corrective_actions', industrial_form_definitions: 'forms', industrial_form_submissions: 'forms', inline_photos: 'photos', industrial_attachments: 'workers_comp', training_course_name: 'training', training_employee_number: 'training_people', industrial_personnel_disciplinary_actions: 'discipline', ...Object.fromEntries(Object.values(SUPPLY_SOURCE).map(table => [table, 'supplies'])), ...Object.fromEntries(Object.values(TRAINING_SOURCE).map(table => [table, 'training'])), ...Object.fromEntries(Object.values(SCAN_SOURCE).map(table => [table, 'scan'])), qr_issue_reports: 'scan', industrial_equipment: 'equipment', industrial_equipment_document_links: 'equipment', ...Object.fromEntries([...Object.values(LOTO_SOURCE), ...LOTO_RECORDS, 'loto_equipment'].map(table => [table, 'loto'])), ...Object.fromEntries(Object.values(SANITATION_SOURCE).map(table => [table, 'sanitation'])), ...Object.fromEntries(Object.values(PRINT_SOURCE).map(table => [table, 'printing'])), ...Object.fromEntries(Object.values(CALENDAR_SOURCE).map(table => [table, 'calendar'])), ...Object.fromEntries(Object.values(WORKERS_COMP_SOURCE).map(table => [table, 'workers_comp'])), industrial_personnel_sms_consents: 'text_consents', industrial_personnel_sms_state: 'text_consents', industrial_inspections: 'inspections', platform_ehs_audit_templates: 'inspections', industrial_observations: 'observations', industrial_jsas: 'jsas', industrial_fleet_vehicles: 'fleet', industrial_fleet_mileage_history: 'fleet', industrial_fleet_engine_hours_history: 'fleet', industrial_fleet_assignment_history: 'fleet', industrial_fleet_maintenance: 'fleet', industrial_fleet_documents: 'fleet', industrial_fleet_drivers: 'fleet', industrial_dot_compliance_records: 'fleet', inline_driver_files: 'fleet' }
+const MODULE_OF = { ...Object.fromEntries(Object.entries(RECORD_SOURCE).map(([module, table]) => [table, module])), ...Object.fromEntries(Object.values(TASK_SOURCE).map(table => [table, 'tasks'])), ...Object.fromEntries(Object.values(MESSAGING_SOURCE).map(table => [table, 'messaging'])), ...Object.fromEntries(Object.values(HELP_SOURCE).map(table => [table, 'help_desk'])), ...Object.fromEntries(Object.values(ALERT_SOURCE).map(table => [table, 'emergency_alerts'])), ...Object.fromEntries(Object.values(DOCUMENT_SOURCE).map(table => [table, 'documents'])), industrial_sites: 'structure', industrial_departments: 'structure', industrial_positions: 'structure', users: 'users', industrial_personnel: 'personnel', industrial_incidents: 'incidents', industrial_osha_cases: 'osha', osha_form300a: 'osha', forge_documents: 'files', industrial_corrective_actions: 'corrective_actions', industrial_form_definitions: 'forms', industrial_form_submissions: 'forms', inline_photos: 'photos', industrial_attachments: 'workers_comp', training_course_name: 'training', training_employee_number: 'training_people', industrial_personnel_disciplinary_actions: 'discipline', ...Object.fromEntries(Object.values(SUPPLY_SOURCE).map(table => [table, 'supplies'])), ...Object.fromEntries(Object.values(TRAINING_SOURCE).map(table => [table, 'training'])), ...Object.fromEntries(Object.values(SCAN_SOURCE).map(table => [table, 'scan'])), qr_issue_reports: 'scan', industrial_equipment: 'equipment', industrial_equipment_document_links: 'equipment', ...Object.fromEntries([...Object.values(LOTO_SOURCE), ...LOTO_RECORDS, 'loto_equipment'].map(table => [table, 'loto'])), ...Object.fromEntries(Object.values(SANITATION_SOURCE).map(table => [table, 'sanitation'])), ...Object.fromEntries(Object.values(PRINT_SOURCE).map(table => [table, 'printing'])), ...Object.fromEntries(Object.values(CALENDAR_SOURCE).map(table => [table, 'calendar'])), ...Object.fromEntries(Object.values(WORKERS_COMP_SOURCE).map(table => [table, 'workers_comp'])), industrial_personnel_sms_consents: 'text_consents', industrial_personnel_sms_state: 'text_consents', industrial_inspections: 'inspections', platform_ehs_audit_templates: 'inspections', industrial_observations: 'observations', industrial_jsas: 'jsas', industrial_fleet_vehicles: 'fleet', industrial_fleet_mileage_history: 'fleet', industrial_fleet_engine_hours_history: 'fleet', industrial_fleet_assignment_history: 'fleet', industrial_fleet_maintenance: 'fleet', industrial_fleet_documents: 'fleet', industrial_fleet_drivers: 'fleet', industrial_dot_compliance_records: 'fleet', inline_driver_files: 'fleet' }
 
 /** The module a link counts in: its 1.0 table's, except 1.0's one DOT table, which two modules copy, and course content. */
 const moduleOfLink = (sourceTable, targetTable) =>
@@ -10152,7 +10499,7 @@ const verify = async ({ source, targetDb, organizationId, plan, acceptChanged, e
 
   const current = new Map()
 
-  for (const [table, rows] of [...Object.entries(RECORD_SOURCE).map(([module, table]) => [table, source[`${module}Records`]]), [MESSAGING_SOURCE.messagingMessages, source.messagingMessages], ...['tasks', 'taskSubtasks', 'taskChecklist'].map(key => [TASK_SOURCE[key], source[key]]), ...['alerts', 'alertVersions', 'alertTemplates', 'alertGroups'].map(key => [ALERT_SOURCE[key], source[key]]), ...['documentFolders', 'controlledDocuments', 'documentVersions', 'companyDocuments', 'equipmentDocumentLinks'].map(key => [DOCUMENT_SOURCE[key], source[key]]), ...['trainingVersions', 'trainingSections', 'trainingQuestions', 'trainingMaterials', 'trainingFolders', 'trainingGroups'].map(key => [TRAINING_SOURCE[key], source[key]]), ['industrial_sites', source.sites], ['industrial_departments', source.departments], ['industrial_positions', source.positions], ['industrial_personnel', source.personnel], ['industrial_incidents', source.incidents], ['industrial_osha_cases', source.oshaCases], ['users', source.users], ['forge_documents', source.documents], ['industrial_corrective_actions', source.correctiveActions], ['industrial_form_definitions', source.formDefinitions], ['industrial_form_submissions', source.formSubmissions], ...Object.entries(SUPPLY_SOURCE).map(([key, table]) => [table, source[key]]), ...Object.entries(TRAINING_SOURCE).map(([key, table]) => [table, source[key]]), ...Object.entries(EQUIPMENT_SOURCE).map(([key, table]) => [table, source[key]]), [LOTO_SOURCE.lotoProcedures, source.lotoProcedures], ...Object.entries(SCAN_SOURCE).map(([key, table]) => [table, source[key]]), ...Object.entries(SANITATION_SOURCE).map(([key, table]) => [table, source[key]]), ['industrial_loto_records', source.lotoLockouts], ['industrial_inspections', source.inspections], ['platform_ehs_audit_templates', source.ehsTemplates], ['industrial_observations', source.observations], ['industrial_jsas', source.jsas], ['industrial_fleet_vehicles', source.fleetVehicles], ['industrial_fleet_maintenance', source.fleetMaintenance], ['industrial_fleet_documents', source.fleetDocuments], ['industrial_fleet_drivers', source.fleetDrivers], ['industrial_dot_compliance_records', [...source.dvirs, ...source.dotRecords]], ...Object.entries(PRINT_SOURCE).map(([key, table]) => [table, source[key]]), ...Object.entries(CALENDAR_SOURCE).map(([key, table]) => [table, source[key]]), ...Object.entries(WORKERS_COMP_SOURCE).map(([key, table]) => [table, source[key]])]) {
+  for (const [table, rows] of [...Object.entries(RECORD_SOURCE).map(([module, table]) => [table, source[`${module}Records`]]), [MESSAGING_SOURCE.messagingMessages, source.messagingMessages], [HELP_SOURCE.helpTickets, source.helpTickets], ...['tasks', 'taskSubtasks', 'taskChecklist'].map(key => [TASK_SOURCE[key], source[key]]), ...['alerts', 'alertVersions', 'alertTemplates', 'alertGroups'].map(key => [ALERT_SOURCE[key], source[key]]), ...['documentFolders', 'controlledDocuments', 'documentVersions', 'companyDocuments', 'equipmentDocumentLinks'].map(key => [DOCUMENT_SOURCE[key], source[key]]), ...['trainingVersions', 'trainingSections', 'trainingQuestions', 'trainingMaterials', 'trainingFolders', 'trainingGroups'].map(key => [TRAINING_SOURCE[key], source[key]]), ['industrial_sites', source.sites], ['industrial_departments', source.departments], ['industrial_positions', source.positions], ['industrial_personnel', source.personnel], ['industrial_incidents', source.incidents], ['industrial_osha_cases', source.oshaCases], ['users', source.users], ['forge_documents', source.documents], ['industrial_corrective_actions', source.correctiveActions], ['industrial_form_definitions', source.formDefinitions], ['industrial_form_submissions', source.formSubmissions], ...Object.entries(SUPPLY_SOURCE).map(([key, table]) => [table, source[key]]), ...Object.entries(TRAINING_SOURCE).map(([key, table]) => [table, source[key]]), ...Object.entries(EQUIPMENT_SOURCE).map(([key, table]) => [table, source[key]]), [LOTO_SOURCE.lotoProcedures, source.lotoProcedures], ...Object.entries(SCAN_SOURCE).map(([key, table]) => [table, source[key]]), ...Object.entries(SANITATION_SOURCE).map(([key, table]) => [table, source[key]]), ['industrial_loto_records', source.lotoLockouts], ['industrial_inspections', source.inspections], ['platform_ehs_audit_templates', source.ehsTemplates], ['industrial_observations', source.observations], ['industrial_jsas', source.jsas], ['industrial_fleet_vehicles', source.fleetVehicles], ['industrial_fleet_maintenance', source.fleetMaintenance], ['industrial_fleet_documents', source.fleetDocuments], ['industrial_fleet_drivers', source.fleetDrivers], ['industrial_dot_compliance_records', [...source.dvirs, ...source.dotRecords]], ...Object.entries(PRINT_SOURCE).map(([key, table]) => [table, source[key]]), ...Object.entries(CALENDAR_SOURCE).map(([key, table]) => [table, source[key]]), ...Object.entries(WORKERS_COMP_SOURCE).map(([key, table]) => [table, source[key]])]) {
     for (const row of rows) current.set(`${table}|${row.id}`, row.updated_at)
   }
 
@@ -10167,7 +10514,8 @@ const verify = async ({ source, targetDb, organizationId, plan, acceptChanged, e
   for (const row of links) {
     const now = current.get(`${row.source_table}|${row.source_id}`)
 
-    if (now && Date.parse(now) > Date.parse(row.source_updated_at)) changed(row)
+    // One the next apply brings up to date is already counted as still to copy.
+    if (now && Date.parse(now) > Date.parse(row.source_updated_at) && !plan.refreshing.has(`${row.source_table}|${row.source_id}`)) changed(row)
   }
 
   // Some changes leave no timestamp: a role revoked or removed (the membership's updated_at doesn't move), and Form 300A

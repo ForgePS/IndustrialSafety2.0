@@ -2624,3 +2624,72 @@ test('personnel: the company\'s shared address is nobody\'s email', () => {
   assert.deepEqual([...sharedEmails], ['info@mill.test'])
   assert.deepEqual(people.map(person => map.mapPersonnel(person, refs).personnel.email), [null, 'b@home.test', 'c@mill.test', 'd@mill.test'])
 })
+
+// ---- Help Desk tickets (port slice 48) ------------------------------------------------------------------------------
+const TICKET = {
+  ticket_number: 'SUP-2026-000123', product_code: 'FORGE_RMS', product_area: 'QR_CODES', request_type: 'HOW_DO_I', subject: 'Scanner stuck', description: 'It never finishes loading.',
+  requester_name: 'Dana', requester_email: 'dana@mill.test', priority: 'P2_HIGH', status: 'IN_PROGRESS', source: 'MOBILE', customer_reported_severity: 'P1_CRITICAL',
+  created_at: '2026-03-01T10:00:00+00:00', updated_at: '2026-03-02T10:00:00+00:00', resolved_at: '2026-03-01T12:00:00+00:00', closed_at: null
+}
+
+test('tickets: codes, dates and what a finished one needs', () => {
+  const open = map.mapTicket(TICKET)
+
+  assert.deepEqual([open.productKey, open.categoryKey, open.areaKey, open.notes], ['forge_responder', 'how_do_i', 'qr_codes', []])
+  assert.deepEqual([open.ticket.priority, open.ticket.status, open.ticket.source, open.ticket.customer_reported_severity], ['p2_high', 'in_progress', 'mobile', 'p1_critical'])
+  assert.deepEqual([open.ticket.resolved_at, open.ticket.closed_at, open.ticket.resolution_summary, open.ticket.sla_state], [null, null, null, 'on_track'], 'an open ticket keeps no old resolved date')
+
+  const closed = map.mapTicket({ ...TICKET, status: 'CLOSED', disposition: 'BUG_CONFIRMED', resolved_at: null }).ticket
+
+  assert.deepEqual([closed.closed_at, closed.resolved_at, closed.disposition, closed.sla_state], ['2026-03-02T10:00:00.000Z', '2026-03-02T10:00:00.000Z', 'bug_confirmed', 'completed'])
+  assert.match(closed.resolution_summary, /^Closed in Forge 1\.0/)
+  assert.doesNotMatch(closed.resolution_summary, /bug/i, "1.0 didn't show customers the disposition")
+
+  const odd = map.mapTicket({ ...TICKET, status: 'PARKED', disposition: 'LOST', priority: 'P9', related_entity_type: 'incident', subject: 'x'.repeat(300), description: 'y'.repeat(20000) })
+
+  assert.deepEqual([odd.ticket.status, odd.ticket.disposition, odd.ticket.priority, odd.ticket.subject.length, odd.ticket.description.length, odd.notes.length], ['new', null, 'p3_normal', 300, 20000, 3])
+  assert.doesNotMatch(odd.notes.join(), /xxx|yyy/)
+})
+
+test('tickets: numbers both versions could have given', () => {
+  assert.deepEqual(map.ticketNumberParts('SUP-2026-000123'), { number: 'SUP-2026-000123', year: 2026, sequence: 123 })
+  assert.deepEqual(['SUP-26-1', 'TCK-2026-000001', '', null].map(map.ticketNumberParts), [null, null, null, null])
+})
+
+test('tickets: the browser it came from, without what an address can carry', () => {
+  const context = map.mapTicketContext({ ...TICKET, technical_context: { url: 'https://x.test/scan?token=abc#id', route: '/scan?code=1', os: 'iOS', osVersion: '17', deviceType: 'Phone', viewportWidth: 390, viewportHeight: -1, isMobile: true, clientTimestamp: 'never' } })
+
+  assert.deepEqual([context.page_url, context.route, context.os_name, context.device_type], ['https://x.test/scan', '/scan', 'iOS 17', 'unknown'])
+  assert.deepEqual([context.viewport_width, context.viewport_height, context.is_mobile, context.client_timestamp], [390, null, true, null])
+  assert.equal(map.mapTicketContext({ ...TICKET, technical_context: {} }), null)
+})
+
+test('tickets: nothing 1.0 kept from the customer becomes public', () => {
+  const read = (message_type, author_type, is_internal) => {
+    const mapped = map.mapTicketMessage({ body: 'Words', message_type, author_type, is_internal, created_at: TICKET.created_at })
+
+    return [mapped.author_kind, mapped.visibility, mapped.message_type].join('|')
+  }
+
+  assert.equal(read('CUSTOMER_MESSAGE', 'CUSTOMER', false), 'customer|public|customer_message')
+  assert.equal(read('SUPPORT_REPLY', 'SUPPORT', false), 'forge|public|support_reply')
+  assert.equal(read('INTERNAL_NOTE', 'SUPPORT', true), 'forge|internal|internal_note')
+  assert.equal(read('INTERNAL_NOTE', 'SUPPORT', false), 'forge|internal|internal_note')
+  assert.equal(read('AI_DRAFT', 'SYSTEM', false), 'forge|internal|ai_draft')
+  assert.equal(read('SUPPORT_REPLY', 'SUPPORT', true), 'forge|internal|internal_note')
+  assert.equal(read('SYSTEM_EVENT', 'SYSTEM', false), 'forge|internal|internal_note')
+  assert.equal(map.mapTicketMessage({ body: ' ', message_type: 'SUPPORT_REPLY' }), null)
+})
+
+test('tickets: history and tags', () => {
+  const event = (event_type, from_value, to_value, more = {}) => map.mapTicketEvent({ event_type, from_value, to_value, actor_type: 'SUPPORT', is_internal: false, created_at: TICKET.created_at, ...more })
+  const resolved = event('RESOLVED', 'IN_PROGRESS', 'RESOLVED')
+
+  assert.deepEqual([resolved.event.event_type, resolved.event.to_value, resolved.status, resolved.actorType], ['status_changed', 'resolved', { from: 'in_progress', to: 'resolved' }, 'staff'])
+  assert.deepEqual(event('PRIORITY_CHANGED', 'P3_NORMAL', 'P1_CRITICAL', { is_internal: true }).priority, { from: 'p3_normal', to: 'p1_critical' })
+  const assigned = event('REASSIGNED', 'Ann', 'Bo', { is_internal: true })
+
+  assert.deepEqual([assigned.event.detail, assigned.event.from_value, assigned.event.visibility, assigned.status], ['Ann → Bo', null, 'internal', null])
+  assert.deepEqual(map.mapTicketTag({ slug: 'Known Issue!', label: 'Known issue' }), { slug: 'known-issue', label: 'Known issue' })
+  assert.equal(map.mapTicketTag({ slug: '!!', label: '?' }), null)
+})
