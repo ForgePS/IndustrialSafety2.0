@@ -4,7 +4,7 @@ import { revalidatePath } from 'next/cache'
 import { createServiceRoleClient } from '@repo/supabase/server'
 
 import { getEffectiveForm } from '@/lib/forgeForms'
-import { getScopedLotoAssets } from '@/lib/forgeLoto'
+import { getScopedLotoAssets, lotoToday } from '@/lib/forgeLoto'
 import { nextLotoReviewDate, oneYearAfter } from '@/lib/forgeLotoRules'
 import { audit, requireProcedureInScope, storeRevisionSnapshot } from '@/lib/forgeLotoServer'
 import { requireTenantPermission } from '@/lib/forgeTenantAuth'
@@ -622,13 +622,14 @@ export const approveLotoProcedure = async (procedureId: string) => {
   }
 
   const now = new Date().toISOString()
+  const today = await lotoToday(organizationId)
 
   const { data: after, error } = await supabase
     .from('forge_loto_procedures')
     .update({
       status: 'approved',
-      effective_date: before.effective_date || now.slice(0, 10),
-      next_review_date: before.next_review_date || oneYearAfter(now.slice(0, 10)),
+      effective_date: before.effective_date || today,
+      next_review_date: before.next_review_date || oneYearAfter(today),
       approved_at: now,
       approved_by: context.user.id,
       updated_by: context.user.id,
@@ -762,7 +763,7 @@ export const recordLotoReview = async ({
     entered: enteredReviewDate,
     result: reviewResult,
     current: before.next_review_date,
-    todayIso: new Date().toISOString().slice(0, 10)
+    todayIso: await lotoToday(organizationId)
   })
 
   const { data: review, error } = await supabase

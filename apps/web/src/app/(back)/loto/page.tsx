@@ -6,7 +6,7 @@ import LotoList from './LotoList'
 import type { LotoListItem } from './LotoList'
 import LotoTabs from './LotoTabs'
 import { selectInChunks } from '@/lib/forgeInChunks'
-import { getScopedLotoProcedures } from '@/lib/forgeLoto'
+import { getScopedLotoProcedures, lotoToday } from '@/lib/forgeLoto'
 import { distinctOptions, filterLotoRows, lotoListStats, paginate, parseLotoListParams, sortLotoRows } from '@/lib/forgeLotoList'
 import { isOpenLockout } from '@/lib/forgeLotoRules'
 import { getEffectiveLookup } from '@/lib/forgeLookups'
@@ -22,14 +22,15 @@ const LotoPage = async ({ searchParams }: { searchParams: Promise<Record<string,
   const params = parseLotoListParams(await searchParams)
 
   // Retired procedures are loaded too so they can be shown on request; the default view hides them.
-  const [records, statusLookup] = await Promise.all([
+  const [records, statusLookup, today] = await Promise.all([
     getScopedLotoProcedures({
       organizationId,
       userId: context.user.id,
       permission: context.permission,
       includeRetired: true
     }),
-    getEffectiveLookup({ organizationId, lookupKey: 'loto.status' })
+    getEffectiveLookup({ organizationId, lookupKey: 'loto.status' }),
+    lotoToday(organizationId)
   ])
 
   const ids = records.map((record: any) => record.id)
@@ -95,6 +96,7 @@ const LotoPage = async ({ searchParams }: { searchParams: Promise<Record<string,
       procedures={paged.rows}
       paging={{ page: paged.page, pageCount: paged.pageCount, total: paged.total, from: paged.from, to: paged.to }}
       params={{ ...params, page: paged.page }}
+      today={today}
       stats={lotoListStats(procedures, openRows.length)}
       locationOptions={distinctOptions(current.map(item => ({ id: item.locationId, name: item.locationName })))}
       divisionOptions={distinctOptions(current.map(item => ({ id: item.divisionId, name: item.divisionName })))}
