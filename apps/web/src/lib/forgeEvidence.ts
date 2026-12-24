@@ -39,6 +39,8 @@ export type RecordEvidence = {
   uploaded_by: string | null
   uploaded_at: string
   archived_at: string | null
+  /** A permission a person needs besides seeing the record: medical, for workers' comp files copied from 1.0 (port slice 47). */
+  view_permission?: string | null
 }
 
 const ALLOWED_MIME = new Set([
@@ -51,6 +53,19 @@ const ALLOWED_MIME = new Set([
 ])
 
 const MAX_BYTES = 10485760
+
+/** Whether the person has the further permission a file asks for (view_permission), where its record is. */
+const mayOpen = async (viewPermission: string | null | undefined, auth: Extract<Awaited<ReturnType<typeof requireForgeResourceView>>, { ok: true }>) =>
+  !viewPermission ||
+  (
+    await requireForgePermissionForResource({
+      permissionKey: viewPermission,
+      resource: auth.resource,
+      access: auth.access,
+      organizationId: auth.context.activeOrganization.id,
+      userId: auth.context.user.id
+    })
+  ).ok
 
 export const listRecordEvidence = async ({
   organizationId,
@@ -81,7 +96,7 @@ export const listRecordEvidence = async ({
   const { data, error } = await supabase
     .from('forge_record_evidence')
     .select(
-      'id, organization_id, resource_type, resource_id, file_name, content_type, size_bytes, evidence_type, description, uploaded_by, uploaded_at, archived_at'
+      'id, organization_id, resource_type, resource_id, file_name, content_type, size_bytes, evidence_type, description, uploaded_by, uploaded_at, archived_at, view_permission'
     )
     .eq('organization_id', organizationId)
     .eq('resource_type', resourceType)
@@ -90,7 +105,11 @@ export const listRecordEvidence = async ({
     .order('uploaded_at', { ascending: false })
 
   if (error) throw new Error(error.message)
-  return (data || []) as Omit<RecordEvidence, 'storage_path'>[]
+  const rows = (data || []) as Omit<RecordEvidence, 'storage_path'>[]
+  const asked = [...new Set(rows.map(row => row.view_permission).filter(Boolean))] as string[]
+  const refused = new Set((await Promise.all(asked.map(async key => ((await mayOpen(key, auth)) ? '' : key)))).filter(Boolean))
+
+  return rows.filter(row => !row.view_permission || !refused.has(row.view_permission))
 }
 
 export const createEvidenceMetadata = async ({
@@ -231,7 +250,7 @@ export const archiveRecordEvidence = async ({ evidenceId }: { evidenceId: string
     organizationId: parentAuth.context.activeOrganization.id,
     userId: parentAuth.context.user.id
   })
-  if (!evidencePerm.ok) return { error: 'Not found.' }
+  if (!evidencePerm.ok || !(await mayOpen(before.view_permission, parentAuth))) return { error: 'Not found.' }
 
   const now = new Date().toISOString()
   const { data, error } = await supabase
@@ -304,7 +323,7 @@ export const getEvidenceDownloadUrl = async ({
     organizationId: auth.context.activeOrganization.id,
     userId: auth.context.user.id
   })
-  if (!evidencePerm.ok) {
+  if (!evidencePerm.ok || !(await mayOpen(evidence.view_permission, auth))) {
     return { error: 'Not found.' }
   }
 

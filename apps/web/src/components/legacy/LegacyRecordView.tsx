@@ -5,14 +5,20 @@ import { notFound } from 'next/navigation'
 import { Card, CardContent, CardHeader, CardTitle } from '@repo/ui/components/ui/card'
 
 import { formatDate } from '@/components/permits/format'
+import { appPath } from '@/lib/appPath'
+import { listLegacyFiles } from '@/lib/forgeLegacyFiles'
 import type { LegacyGrant, LegacyModule } from '@/lib/forgeLegacyRecords'
 import { getLegacyRecord, legacyPerson, legacyPlace, legacyRecordsPath } from '@/lib/forgeLegacyRecords'
 
-/** Port slice 44: one 1.0 record with every field that was copied. */
+const fileSize = (bytes: number) => (bytes < 1048576 ? `${Math.max(1, Math.round(bytes / 1024))} KB` : `${(bytes / 1048576).toFixed(1)} MB`)
+
+/** Port slice 44: one 1.0 record with every field that was copied, and its files (port slice 47). */
 const LegacyRecordView = async ({ module, organizationId, grant, id, tabs }: { module: LegacyModule; organizationId: string; grant: LegacyGrant; id: string; tabs: ReactNode }) => {
   const record = await getLegacyRecord(organizationId, module, grant, id)
 
   if (!record) notFound()
+
+  const files = await listLegacyFiles(organizationId, record)
 
   const fields = [
     { label: 'Category', value: record.category },
@@ -56,6 +62,25 @@ const LegacyRecordView = async ({ module, organizationId, grant, id, tabs }: { m
           </Card>
         ) : null
       )}
+      {files.length ? (
+        <Card data-legacy-section='Files'>
+          <CardHeader>
+            <CardTitle className='text-lg'>Files</CardTitle>
+          </CardHeader>
+          <CardContent>
+            <ul className='flex flex-col divide-y text-sm'>
+              {files.map(file => (
+                <li key={file.id} className='flex min-w-0 flex-col gap-1 py-3' data-legacy-file={file.file_name}>
+                  <a href={appPath('/api/legacy-records/files/' + file.id)} className='text-primary font-medium break-words hover:underline'>
+                    {file.file_name}
+                  </a>
+                  <span className='text-textSecondary break-words'>{[file.description, fileSize(file.size_bytes)].filter(Boolean).join(' · ')}</span>
+                </li>
+              ))}
+            </ul>
+          </CardContent>
+        </Card>
+      ) : null}
     </div>
   )
 }

@@ -1022,6 +1022,39 @@ const WC = Object.fromEntries(
   ['CAR_ACME', 'CAR_ACME_AGAIN', 'CAR_OLD', 'PAT', 'PAT_AGAIN', 'SAM', 'NOBODY', 'P_OFF', 'P_DELETED', 'P_NOCHANGE', 'P_RESTRICTED', 'P_INSIDE', 'RESTRICTION', 'VISIT', 'VISIT_DELETED', 'WEEK', 'WEEK_AGAIN', 'WEEK_BLANK', 'F_ACK', 'F_HIPAA'].map(key => [key, id()])
 )
 
+// Files of cases in 1.0's attachments table (port slice 47): one that names its case by its Firebase id, one whose size only
+// the mapping file has, one with no size, one with no case and a deleted one. And a certificate image and an inspection
+// photo, which aren't a case's.
+const ATT = Object.fromEntries(['CASE', 'LISTED', 'NO_SIZE', 'NO_CASE', 'DELETED', 'IMAGE', 'PHOTO'].map(key => [key, id()]))
+
+const seedAttachments = () =>
+  source(`
+    update industrial_workers_comp_cases set source_document_id = 'fb-claim-1' where id = ${q(WC.PAT)};
+    insert into industrial_attachments (id, tenant_id, entity_type, entity_id, original_filename, content_type, size_bytes, storage_bucket, storage_key, status, source_collection, source_payload, created_at, archived_at) values
+      (${q(ATT.CASE)}, ${q(T)}, 'attachment', null, 'SECRETSURGERY.pdf', 'application/pdf', 5000, null, 'tenants/${T}/claims/a.pdf', 'ACTIVE', 'workersCompDocuments', ${json({ caseId: 'fb-claim-1', description: 'SECRETDOC' })}, '2025-08-01 12:00+00', null),
+      (${q(ATT.LISTED)}, ${q(T)}, 'attachment', ${q(WC.SAM)}, 'Letter.pdf', null, 0, null, ${q(firebaseKey('claim-listed.pdf'))}, 'ACTIVE', 'workersCompDocuments', '{}'::jsonb, '2025-08-01 12:00+00', null),
+      (${q(ATT.NO_SIZE)}, ${q(T)}, 'attachment', ${q(WC.SAM)}, 'SECRETSCAN.jpg', null, 0, null, 'tenants/${T}/claims/b.jpg', 'ACTIVE', 'workersCompDocuments', '{}'::jsonb, '2025-08-01 12:00+00', null),
+      (${q(ATT.NO_CASE)}, ${q(T)}, 'attachment', null, 'SECRETLOST.pdf', 'application/pdf', 10, null, 'tenants/${T}/claims/c.pdf', 'ACTIVE', 'workersCompDocuments', '{}'::jsonb, '2025-08-01 12:00+00', null),
+      (${q(ATT.DELETED)}, ${q(T)}, 'attachment', ${q(WC.SAM)}, 'x.pdf', 'application/pdf', 10, null, 'tenants/${T}/claims/d.pdf', 'ACTIVE', 'workersCompDocuments', '{}'::jsonb, '2025-08-01 12:00+00', now()),
+      (${q(ATT.IMAGE)}, ${q(T)}, 'attachment', null, 'seal.png', 'image/png', 10, null, 'tenants/${T}/certificates/seal.png', 'ACTIVE', 'certificate_image_library', '{}'::jsonb, '2025-08-01 12:00+00', null),
+      (${q(ATT.PHOTO)}, ${q(T)}, 'INSPECTION_ITEM', null, 'photo.jpg', 'image/jpeg', 10, 'inline', 'inline:x', 'ACTIVE', null, ${json({ dataUrl: PNG_URL })}, '2025-08-01 12:00+00', null);
+  `)
+
+const checkAttachments = report => {
+  const kept = key =>
+    one(`select concat_ws('|', e.resource_type, e.resource_id = ${q('CASE_ID')}, e.file_name, e.storage_bucket, e.storage_path, e.content_type, e.size_bytes, e.evidence_type, e.view_permission) from forge_record_evidence e where e.id = ${q(linkOf('industrial_attachments', ATT[key]))}`.replace('CASE_ID', linkOf('industrial_workers_comp_cases', key === 'CASE' ? WC.PAT : WC.SAM)))
+  const about = report.problems.filter(item => item.source_table === 'industrial_attachments')
+  const said = about.map(item => `[${item.module}] ${item.message}`).join('\n')
+
+  assert.equal(kept('CASE'), `workers_comp_case|t|SECRETSURGERY.pdf|forge-1x-documents|tenants/${T}/claims/a.pdf|application/pdf|5000|document|workers_comp.medical.view`)
+  assert.equal(kept('LISTED'), `workers_comp_case|t|Letter.pdf|forge-1x-documents|${firebaseKey('claim-listed.pdf')}|application/pdf|2048|document|workers_comp.medical.view`)
+  for (const left of ['NO_SIZE', 'NO_CASE', 'DELETED', 'IMAGE', 'PHOTO']) assert.equal(linkOf('industrial_attachments', ATT[left]), '')
+  assert.deepEqual(about.filter(item => item.needs_decision).map(item => item.source_id), [ATT.NO_SIZE])
+  for (const expected of [/recorded no size for it/, /says which case it is on/, /Not copied: deleted in 1\.0/, /\[files\] 1 file\(s\) under "Certificate image library"/, /\[inspections\] 1 photo\(s\) 1\.0's field app kept/]) assert.match(said, expected)
+  assert.doesNotMatch(JSON.stringify(report.problems), /SECRET(SURGERY|DOC|SCAN|LOST)/, 'a file of a claim is never named in the report')
+  assert.equal(one(`select count(*) from forge_legacy_links where organization_id = ${q(ORG)} and source_table = 'industrial_attachments' and snapshot::text ~ 'SECRET'`), '0')
+}
+
 const seedWorkersComp = () =>
   source(`
     insert into industrial_workers_comp_carriers (id, tenant_id, name, status, contact, archived_at) values
@@ -1228,7 +1261,7 @@ const firebaseKey = file => `tenants/${T}/dot-compliance/${T}/drivers/${file}`
 const D_FB_DELETED = id()
 const FIREBASE_FILES = {
   business: FB_BUSINESS,
-  files: Object.fromEntries([['consent 1.pdf', 'application/pdf'], ['mec.jpg', 'image/jpg'], ['deleted.pdf', 'application/pdf'], ['notes.gif', 'image/gif']].map(([file, contentType]) => [firebaseKey(file), { size: 2048, contentType }]))
+  files: Object.fromEntries([['consent 1.pdf', 'application/pdf'], ['mec.jpg', 'image/jpg'], ['deleted.pdf', 'application/pdf'], ['notes.gif', 'image/gif'], ['lift.pdf', 'application/pdf'], ['claim-listed.pdf', 'application/pdf']].map(([file, contentType]) => [firebaseKey(file), { size: 2048, contentType }]))
 }
 const SIG_JPG = `data:image/jpeg;base64,${Buffer.from('jpeg-signature-'.repeat(20)).toString('base64')}`
 const dvirItems = defect => [
@@ -1697,7 +1730,7 @@ const RECORD_TABLES = ['industrial_forklift_records', 'industrial_cranes_rigging
 const seedRecords = () =>
   source(`
     insert into industrial_forklift_records (id, tenant_id, site_id, personnel_id, title, status, record_date, source_payload, created_at, updated_at, archived_at) values
-      (${q(REC.LIFT)}, ${q(T)}, ${q(SITE_MILL)}, (select id from industrial_personnel where tenant_id = ${q(T)} and archived_at is null order by created_at, id limit 1), 'Operator evaluation', 'DRAFT', '2026-05-04', ${json({ title: 'Operator evaluation', category: 'operators', locationText: 'Dock 3', truckClass: 'IV', medicalNotes: 'private-medical', photo: 'data:image/png;base64,' + 'A'.repeat(80), details: { score: 92 } })}, '2026-05-04 10:00+00', '2026-05-05 10:00+00', null),
+      (${q(REC.LIFT)}, ${q(T)}, ${q(SITE_MILL)}, (select id from industrial_personnel where tenant_id = ${q(T)} and archived_at is null order by created_at, id limit 1), 'Operator evaluation', 'DRAFT', '2026-05-04', ${json({ title: 'Operator evaluation', category: 'operators', locationText: 'Dock 3', truckClass: 'IV', medicalNotes: 'private-medical', photo: PNG_URL, attachments: [{ fileName: 'evaluation.pdf', dataUrl: PDF_URL }, { fileName: 'Lift plan.pdf', url: firebaseUrl('lift.pdf') }, { fileName: 'unlisted.pdf', url: firebaseUrl('unlisted.pdf') }, { fileName: 'bad.png', dataUrl: 'data:image/png;base64,' + 'A'.repeat(80) }], details: { score: 92 } })}, '2026-05-04 10:00+00', '2026-05-05 10:00+00', null),
       (${q(REC.PLAIN)}, ${q(T)}, null, null, 'Truck 9', 'ACTIVE', null, '{}'::jsonb, '2026-05-06 10:00+00', '2026-05-06 10:00+00', null),
       (${q(REC.DELETED)}, ${q(T)}, null, null, 'Mistake', 'ARCHIVED', null, '{}'::jsonb, '2026-05-06 10:00+00', '2026-05-07 10:00+00', '2026-05-07 10:00+00');
     insert into industrial_cranes_rigging_records (id, tenant_id, title, status, source_system, source_payload, created_at, updated_at) values
@@ -1725,8 +1758,13 @@ const checkRecords = report => {
   )
   assert.equal(one(`select concat_ws('|', module, title, category, status, record_date) from forge_legacy_records where id = ${q(linkOf('industrial_emergency_response_records', REC.RESPONSE))}`), 'emergency_response|Ammonia leak|Spill|Closed|2026-05-09')
   assert.equal(one(`select count(*) from forge_legacy_records where organization_id = ${q(ORG)} and to_jsonb(forge_legacy_records)::text like '%private-tax%'`), '0')
-  for (const expected of [/"Mistake": not copied: deleted in 1\.0/, /"Operator evaluation": 1 file\(s\)/, /"Operator evaluation": 1 private field\(s\)/]) assert.match(said, expected)
-  assert.doesNotMatch(said, /private-medical/)
+  // Its files (port slice 47): a photo and a PDF kept in the record, and one linked to in Firebase that the mapping file lists.
+  assert.deepEqual(
+    rows(`select concat_ws('|', file_name, description, storage_bucket, content_type, evidence_type, view_permission is null) from forge_record_evidence where resource_type = 'legacy_record' and resource_id = ${q(lift)} order by description`),
+    ['evaluation.pdf|Attachments 1|forge-evidence|application/pdf|document|t', 'Lift plan.pdf|Attachments 2|forge-1x-documents|application/pdf|document|t', 'photo.png|Photo|forge-evidence|image/png|photo|t']
+  )
+  for (const expected of [/"Mistake": not copied: deleted in 1\.0/, /A file on industrial_forklift_records .* not copied: it is a link to a file outside 1\.0 .*firebaseFiles/, /A file on industrial_forklift_records .* not copied: its bytes aren't a image\/png image/, /"Operator evaluation": 1 private field\(s\)/]) assert.match(said, expected)
+  assert.doesNotMatch(said, /private-medical|unlisted\.pdf|bad\.png/)
 }
 
 /** After a first copy: a record added since is copied, and each module can be switched. */
@@ -1825,7 +1863,7 @@ const cleanup = () => {
       ${['acknowledgments', 'deliveries', 'recipients', 'channels', 'versions', 'group_members', 'groups', 'templates', 'cap_feeds', 'settings'].map(name => `delete from industrial_emergency_alert_${name} where tenant_id = ${q(T)};`).join('\n')}
       delete from industrial_emergency_alerts where tenant_id = ${q(T)};
       ${['attachments', 'messages', 'thread_members', 'threads'].map(name => `delete from industrial_messaging_${name} where tenant_id = ${q(T)};`).join('\n')}
-      ${RECORD_TABLES.map(table => `delete from ${table} where tenant_id = ${q(T)};`).join('\n')}
+      ${[...RECORD_TABLES, 'industrial_attachments'].map(table => `delete from ${table} where tenant_id = ${q(T)};`).join('\n')}
       ${['industrial_equipment_document_links', 'platform_document_acknowledgments', 'platform_document_ack_requirements', 'platform_document_distributions', 'platform_document_versions', 'platform_documents', 'platform_document_folders', 'platform_company_documents', 'industrial_training_access_links', 'industrial_training_acknowledgements', 'industrial_training_progress', 'industrial_training_source_groups', 'industrial_training_group_members', 'industrial_training_groups', 'industrial_training_materials', 'industrial_training_source_folders', 'industrial_training_questions', 'industrial_training_course_sections', 'industrial_training_course_versions', 'industrial_dot_compliance_records', 'industrial_fleet_driver_settings', 'industrial_fleet_drivers', 'industrial_fleet_documents', 'industrial_fleet_maintenance', 'industrial_fleet_mileage_history', 'industrial_fleet_engine_hours_history', 'industrial_fleet_assignment_history', 'industrial_fleet_vehicles', 'industrial_jsas', 'industrial_observations', 'industrial_inspections', 'platform_ehs_audit_templates', 'industrial_print_job_events', 'industrial_print_jobs', 'industrial_print_batches', 'industrial_print_supplies', 'industrial_print_routing_rules', 'industrial_printer_group_members', 'industrial_printer_groups', 'industrial_printer_profiles', 'industrial_printers', 'industrial_printer_bridges', 'industrial_label_template_fields', 'industrial_label_template_versions', 'industrial_label_templates', 'industrial_printer_media_profiles', 'industrial_workers_comp_forms', 'industrial_workers_comp_weekly_updates', 'industrial_workers_comp_medical_encounters', 'industrial_workers_comp_restrictions', 'industrial_workers_comp_work_status_periods', 'industrial_workers_comp_cases', 'industrial_workers_comp_carriers', 'industrial_reminders', 'industrial_calendar_events', 'industrial_calendar_categories', 'industrial_tasks', 'industrial_sanitation_concern_reports', 'industrial_sanitation_compressed_air_requests', 'industrial_sanitation_environmental_samples', 'industrial_sanitation_pest_findings', 'industrial_sanitation_pest_devices', 'industrial_sanitation_spills', 'industrial_sanitation_verifications', 'industrial_sanitation_cleaning_tasks', 'industrial_sanitation_master_schedule', 'industrial_sanitation_chemicals', 'industrial_sanitation_dust_measurements', 'industrial_sanitation_findings', 'industrial_sanitation_inspections', 'industrial_sanitation_templates', 'industrial_sanitation_locations', 'industrial_sanitation_zones', 'industrial_sanitation_facility_profiles', 'industrial_qr_link_audit_events', 'industrial_qr_link_scan_events', 'qr_link_versions', 'qr_links', 'industrial_scan_qr_codes', 'industrial_loto_records', 'industrial_loto_procedure_revisions', 'industrial_loto_steps', 'industrial_loto_isolation_points', 'industrial_loto_energy_sources', 'industrial_loto_procedures', 'industrial_equipment', 'industrial_personnel_disciplinary_actions', 'industrial_training_completions', 'industrial_training_attempts', 'industrial_training_quizzes', 'industrial_training_assignment_assignees', 'industrial_training_assignments', 'industrial_training_sources', 'industrial_training_records', 'industrial_supply_audit_log', 'industrial_supply_recall_events', 'industrial_supply_settings', 'industrial_supply_inspections', 'industrial_supply_kit_items', 'industrial_supply_kits', 'industrial_supply_request_events', 'industrial_supply_request_items', 'industrial_supply_requests', 'industrial_supply_count_items', 'industrial_supply_counts', 'industrial_supply_receipts', 'industrial_supply_purchase_order_items', 'industrial_supply_purchase_orders', 'industrial_supply_transfers', 'industrial_supply_transactions', 'industrial_supply_employee_assignments', 'industrial_supply_serials', 'industrial_supply_lots', 'industrial_supply_location_inventory', 'industrial_supply_item_variants', 'industrial_supply_items', 'industrial_supply_vendors', 'industrial_supply_locations', 'industrial_supply_categories', 'industrial_form_submissions', 'industrial_form_definitions', 'industrial_corrective_actions', 'forge_documents', 'industrial_osha_cases', 'industrial_incidents', 'industrial_personnel', 'industrial_positions', 'industrial_employment_types', 'industrial_departments', 'industrial_sites', 'membership_role_assignments', 'roles', 'user_tenant_memberships', 'authentication_identities', 'users', 'persons', 'tenant_settings']
         .map(table => `delete from ${table} where tenant_id in (${q(T)}, ${q(OTHER_T)});`)
         .join('\n')}
@@ -1858,6 +1896,7 @@ const main = () => {
   seedPrinting()
   seedCalendar()
   seedWorkersComp()
+  seedAttachments()
   seedInspections()
   seedObservations()
   seedJsas()
@@ -2065,6 +2104,7 @@ const main = () => {
   checkMessaging(report)
   checkTasks(report)
   checkRecords(report)
+  checkAttachments(report)
   assert.deepEqual(report.counts.users, { source: 3, copied: 0, toCopy: 1, skipped: 2 })
   assert.deepEqual(report.counts.incidents, { source: 4, copied: 0, toCopy: 4, skipped: 1 })
   assert.deepEqual(report.counts.files, { source: 7, copied: 0, toCopy: 3, skipped: 4 })
@@ -2138,7 +2178,7 @@ const main = () => {
 
   // workers' comp: carriers matched by name, claims with their people, dates and numbers, one work status a day, days
   // and OSHA links that leave the log alone, visits, one note a week, and signed forms with their signature as a file.
-  assert.deepEqual(report.counts.workers_comp, { source: 20, copied: 0, toCopy: 15, skipped: 5 })
+  assert.deepEqual(report.counts.workers_comp, { source: 25, copied: 0, toCopy: 17, skipped: 8 }, 'five of them files')
   const wcNotes = report.problems.filter(item => item.module === 'workers_comp').map(item => item.message).join('\n')
 
   for (const expected of [
@@ -2827,7 +2867,7 @@ const main = () => {
   assert.match(plan, new RegExp(`NEEDS A DECISION before switching osha: 1 recordable OSHA case\\(s\\)[^]*industrial_osha_cases ${C_UNPLACED_RECORDABLE}`))
 
   // inline photos: stored as evidence on the CAPA and the submission; uploaded ones are in 2.0's storage
-  assert.deepEqual(report.counts.photos, { source: 16, copied: 0, toCopy: 14, skipped: 2 }, 'the close-out repeat of a photo counts once; an inspection photo and signature; an observation photo, after photo and signature; a crew sign-off')
+  assert.deepEqual(report.counts.photos, { source: 22, copied: 0, toCopy: 18, skipped: 4 }, 'the close-out repeat of a photo counts once; five files on a forklift record and one on a lockout; an inspection photo and signature; an observation photo, after photo and signature; a crew sign-off')
   const inspectionCapa = linkOf('industrial_corrective_actions', CA_INSPECTION)
   const photoRows = rows(`select concat_ws('|', file_name, storage_bucket, content_type, size_bytes, evidence_type, description, uploaded_by is null, source_system, storage_path) from forge_record_evidence where resource_type = 'corrective_action' and resource_id = ${q(inspectionCapa)} order by file_name`)
 
@@ -3024,6 +3064,7 @@ const main = () => {
   ])
   assert.equal(one(`select concat_ws('|', status, person_name, location_id is null) from forge_legacy_records where id = ${q(linkOf('industrial_loto_records', LK_IMPORTED))}`), 'Open|Lee|t')
   for (const left of [LK_OPEN, LK_DELETED]) assert.equal(linkOf('industrial_loto_records', left), '')
+  assert.equal(one(`select concat_ws('|', file_name, description, content_type) from forge_record_evidence where resource_type = 'legacy_record' and resource_id = ${q(linkOf('industrial_loto_records', LK_CLOSED))}`), 'photo.png|Photo|image/png', 'its photo')
   assert.equal(one(`select count(*) from forge_legacy_links where organization_id = ${q(ORG)} and source_table = 'industrial_loto_records' and snapshot::text ~ 'private-lockout|base64|source_payload'`), '0')
   assert.deepEqual(report.problems.filter(item => item.needs_decision && item.module === 'loto').map(item => item.source_id), [LK_OPEN])
   assert.match(plan, new RegExp(`NEEDS A DECISION before switching loto: 1 lockout\\(s\\) are still open[^]*industrial_loto_records ${LK_OPEN}`))
@@ -3071,8 +3112,7 @@ const main = () => {
     /"Mixer 2 LOTO": no equipment record in 1\.0; put on a new 2\.0 asset "Mixer 2" \(AST-000003\)/,
     /"Mixer 2 LOTO": it has no energy sources in 1\.0/,
     /Lockout "Seal swap": not copied: it is still open in 1\.0\. Close it there, then apply again/,
-    /Lockout "LOTO-7 lockout": 1 file\(s\) or photo\(s\) on it aren't copied/,
-    /Lockout "LOTO-7 lockout": 1 private field\(s\) aren't copied/,
+    /Lockout "LOTO-7 lockout": 1 private field\(s\) or file\(s\) aren't copied/,
     /Lockout "Old import": it has no site in 1\.0; only people who see the whole company/,
     /Lockout "Old import": 1\.0 still has it as "Open", which 1\.0 can't close/,
     /Lockout "Mistake": not copied: deleted in 1\.0/,
@@ -3379,7 +3419,7 @@ const main = () => {
   assert.match(again, /training_activity\s+12\s+10\s+0\s+2/, 'so are quizzes, progress and kiosks')
   assert.match(again, /training_people\s+1\s+1\s+0\s+0/, 'the person added for training records is not added twice')
   // An inspection, observation or JSA copied before is passed over whole, so its photos and signatures aren't counted again.
-  assert.match(again, /photos\s+10\s+8\s+0\s+2/)
+  assert.match(again, /photos\s+16\s+12\s+0\s+4/)
   assert.match(again, /certificates\s+3\s+2\s+0\s+1/)
   assert.equal(one(`select jsonb_array_length(answers->'photos') from forge_form_submissions where id = ${q(linkOf('industrial_form_submissions', S_SIGN))}`), '1', 'the photo answer is not added twice')
 
@@ -3389,7 +3429,7 @@ const main = () => {
   assert.match(again, /sanitation\s+26\s+22\s+0\s+4/)
   assert.match(again, /printing\s+23\s+19\s+0\s+4/)
   assert.equal(one(`select count(*) || '|' || (select count(*) from forge_print_job_events where organization_id = ${q(ORG)}) from forge_print_jobs where organization_id = ${q(ORG)}`), '4|3', 'print history is copied once')
-  assert.match(again, /workers_comp\s+20\s+15\s+0\s+5/)
+  assert.match(again, /workers_comp\s+25\s+17\s+0\s+8/)
   assert.match(again, /inspections\s+9\s+6\s+0\s+3/)
   assert.match(again, /observations\s+9\s+7\s+0\s+2/)
   assert.match(again, /jsas\s+4\s+3\s+0\s+1/)
@@ -3468,9 +3508,10 @@ const main = () => {
   assert.match(cli(['switch', '--module', 'dot', '--operator', 'Test Operator']), /moved to 2\.0/)
   // A signed form with no company PDF in 2.0 blocks switching workers' comp. Once the PDF is there, the next apply copies
   // the form, voided as it was, onto its case, which is archived.
-  assert.match(cli(['switch', '--module', 'workers_comp', '--operator', 'Test Operator'], { fail: true }), /workers_comp can't be switched: 1 signed workers' comp form/)
+  assert.match(cli(['switch', '--module', 'workers_comp', '--operator', 'Test Operator'], { fail: true }), /workers_comp can't be switched: 2 thing\(s\) to settle: signed workers' comp forms/)
+  source(`update industrial_attachments set size_bytes = 77 where id = ${q(ATT.NO_SIZE)}`)
   target(wcTemplate('hipaa_authorization'))
-  assert.match(cli(['apply', '--operator', 'Test Operator']), /workers_comp\s+20\s+15\s+1\s+4/)
+  assert.match(cli(['apply', '--operator', 'Test Operator']), /workers_comp\s+25\s+17\s+2\s+6/)
   const hipaa = wcLink('forms', 'F_HIPAA')
 
   assert.equal(
