@@ -5,6 +5,7 @@
 //   GET  /login?next=...                      sign-in form (any email; no password)
 //   POST /login                               sets the forge-session cookie, as 1.0 does on localhost
 //   POST /api/v1/auth/session/refresh         forge-session cookie -> Cognito-shaped access token
+//                                             (?ttl=-60 gives an already expired one, for the specs)
 //   GET  /api/v1/auth/profile                 Bearer token -> { email, displayName }
 //   POST /api/v1/auth/session/logout          ends the session and clears the cookie
 //   GET  /local-pool/.well-known/jwks.json    the signing key, as Cognito publishes it
@@ -162,6 +163,7 @@ const server = http.createServer(async (req, res) => {
 
     const now = Math.floor(Date.now() / 1000)
     const person = people.get(session.sub)
+    const lifetime = url.searchParams.has('ttl') ? Number(url.searchParams.get('ttl')) : ttl
 
     const accessToken = sign({
       sub: session.sub,
@@ -173,12 +175,12 @@ const server = http.createServer(async (req, res) => {
       scope: 'aws.cognito.signin.user.admin',
       auth_time: now,
       iat: now,
-      exp: now + ttl,
+      exp: now + lifetime,
       jti: crypto.randomUUID(),
       username: person.email
     })
 
-    return send(res, 200, { data: { accessToken, expiresIn: ttl, csrfToken: crypto.randomBytes(16).toString('hex') } })
+    return send(res, 200, { data: { accessToken, expiresIn: lifetime, csrfToken: crypto.randomBytes(16).toString('hex') } })
   }
 
   if (req.method === 'GET' && url.pathname === '/api/v1/auth/profile') {
