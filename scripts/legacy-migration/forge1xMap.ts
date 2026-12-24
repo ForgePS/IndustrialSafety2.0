@@ -7228,13 +7228,37 @@ const firestoreTime = (value: Row) => {
   return typeof seconds === 'number' && Object.keys(value).every(key => /^_?(nano)?seconds$/.test(key)) ? new Date(seconds * 1000).toISOString() : null
 }
 
+/** A file on a record: where it was on it, and 1.0's entry for it (readInlinePhoto reads one). */
+export type RecordFile = { label: string; entry: unknown }
+
+/** Where a file entry keeps its file, and what else says only which file it is. */
+const RECORD_FILE_AT = ['dataUrl', 'dataURL', 'url', 'src', 'uri', 'downloadUrl', 'downloadURL', 'fileUrl']
+const RECORD_FILE_KEYS = [...RECORD_FILE_AT, ...OBJECT_KEY_FIELDS, 'documentId', 'id', 'fileName', 'originalFilename', 'name', 'contentType', 'mimeType', 'type', 'size', 'sizeBytes', 'fileSizeBytes']
+
+/** Whether an object in a payload is a file: one kept in it, linked to, or stored in 1.0's own storage. */
+const isFileEntry = (item: Row) =>
+  RECORD_FILE_AT.some(key => RECORD_FILE.test(text(item[key]))) ||
+  OBJECT_KEY_FIELDS.some(key => /^tenants\//.test(text(item[key]))) ||
+  (UUID_PATTERN.test(text(item.documentId)) && Boolean(firstText(item, ['fileName', 'originalFilename', 'contentType', 'mimeType'])))
+
+/** The web address of a file entry that only links to one. A gs:// address is written as Firebase's own link to it. */
+export const recordFileAddress = (entry: unknown) => {
+  const item = record(entry)
+  const address = (item ? RECORD_FILE_AT.map(key => text(item[key])) : [text(entry)]).find(value => /^(https?|gs):\/\//i.test(value)) || ''
+  const stored = /^gs:\/\/([^/]+)\/(.+)$/i.exec(address)
+
+  return stored ? `https://firebasestorage.googleapis.com/v0/b/${stored[1]}/o/${encodeURIComponent(stored[2])}` : address
+}
+
 /**
- * A 1.0 payload's fields as labelled lines. Files, and what is secret or private, are left out and only counted: the
- * page is open to everyone who can see the module.
+ * A 1.0 payload's fields as labelled lines, and the files among them. What is secret or private is left out and only
+ * counted, files with it: the page is open to everyone who can see the module.
  */
 export const recordDetails = (payload: Row) => {
   const details: { label: string; value: string }[] = []
-  const left = { files: 0, private: 0, cut: 0 }
+  const files: RecordFile[] = []
+  const left = { private: 0, cut: 0 }
+  const isPrivate = (name: string) => RECORD_SECRET.test(snakeKey(name)) || RECORD_PRIVATE.test(snakeKey(name))
 
   const add = (label: string, value: unknown, depth: number) => {
     if (value === null || value === undefined || value === '') return
@@ -7248,17 +7272,24 @@ export const recordDetails = (payload: Row) => {
         return
       }
       if (Array.isArray(value) && value.every(item => item === null || typeof item !== 'object')) {
-        const files = value.filter(item => typeof item === 'string' && RECORD_FILE.test(item.trim())).length
-
-        left.files += files
+        for (const item of value) if (typeof item === 'string' && RECORD_FILE.test(item.trim())) files.push({ label, entry: item.trim() })
 
         return add(label, value.filter(item => text(item) && !RECORD_FILE.test(text(item))).map(text).join(', '), depth)
       }
+      if (depth && !Array.isArray(value) && isFileEntry(value as Row)) {
+        if (isPrivate(firstText(value as Row, ['fileName', 'originalFilename', 'name']))) {
+          left.private += 1
+
+          return
+        }
+        files.push({ label, entry: value })
+        value = Object.fromEntries(Object.entries(value).filter(([key]) => !RECORD_FILE_KEYS.includes(key)))
+      }
       // By name: 1.0's database didn't keep the order the fields were in.
-      const entries = Array.isArray(value) ? Object.entries(value) : Object.entries(value).sort(([a], [b]) => (keyLabel(a) < keyLabel(b) ? -1 : 1))
+      const entries: [string, unknown][] = Array.isArray(value) ? Object.entries(value) : Object.entries(value as Row).sort(([a], [b]) => (keyLabel(a) < keyLabel(b) ? -1 : 1))
 
       for (const [key, item] of entries) {
-        if (!Array.isArray(value) && (RECORD_SECRET.test(snakeKey(key)) || RECORD_PRIVATE.test(snakeKey(key)))) {
+        if (!Array.isArray(value) && isPrivate(key)) {
           if (item !== null && item !== '' && JSON.stringify(item) !== '{}' && JSON.stringify(item) !== '[]') left.private += 1
           continue
         }
@@ -7274,7 +7305,7 @@ export const recordDetails = (payload: Row) => {
 
     if (!words) return
     if (RECORD_FILE.test(words)) {
-      left.files += 1
+      files.push({ label, entry: words })
 
       return
     }
@@ -7289,13 +7320,12 @@ export const recordDetails = (payload: Row) => {
 
   add('', payload, 0)
 
-  return { details, left }
+  return { details, files, left }
 }
 
-const leftOutNotes = (left: { files: number; private: number; cut: number }) =>
+const leftOutNotes = (left: { private: number; cut: number }) =>
   [
-    left.files ? `${left.files} file(s) or photo(s) on it aren't copied.` : '',
-    left.private ? `${left.private} private field(s) aren't copied (such as medical details, birth dates, licence, tax and bank numbers, and passwords).` : '',
+    left.private ? `${left.private} private field(s) or file(s) aren't copied (such as medical details, birth dates, licence, tax and bank numbers, and passwords).` : '',
     left.cut ? `${left.cut} detail(s) were too long or too many to copy whole.` : ''
   ].filter(Boolean)
 
@@ -7308,7 +7338,7 @@ const recordSearchText = (fields: Row, details: { value: string }[]) =>
  */
 export const mapSafetyRecord = (row: Row, timeZone: string) => {
   const payload = unwrapPayload(row.source_payload)
-  const { details, left } = recordDetails(payload)
+  const { details, files, left } = recordDetails(payload)
   const type = codeWords(row.response_type, 200)
   const category = codeWords(payload.category, 200) || type
 
@@ -7329,10 +7359,98 @@ export const mapSafetyRecord = (row: Row, timeZone: string) => {
     deleted: Boolean(row.archived_at) || text(row.status).toUpperCase() === 'ARCHIVED',
     fields,
     details,
+    files,
     notes: leftOutNotes(left),
     searchText: recordSearchText(fields, details)
   }
 }
+
+/** A copied file's name: its own, or for one 1.0 kept without a name, "File" (or the stored file's name) with its type. */
+export const recordFileName = (photo: InlinePhoto, stored: { path: string; contentType: string; bucket: string }) => {
+  const extension = photoExtension(stored.contentType) || (stored.contentType === 'application/pdf' ? 'pdf' : '')
+
+  if (!/^photo\.\w+$/.test(photo.fileName)) return photo.fileName
+  if (stored.bucket === 'forge-1x-documents') return evidenceFileName(stored.path)
+
+  return `${stored.contentType.startsWith('image/') ? 'photo' : 'file'}${extension ? `.${extension}` : ''}`
+}
+
+/**
+ * The bytes of a file kept inside a record: a photo as decodePhotoDataUrl reads one, or a PDF.
+ */
+export const decodeRecordFile = (value: unknown): { contentType: string; bytes: Uint8Array } | { error: string } => {
+  const match = /^data:application\/pdf(?:;[^;,]*)*;base64,(.*)$/is.exec(text(value))
+
+  if (!match) return decodePhotoDataUrl(value)
+  const bytes = new Uint8Array(Buffer.from(match[1].replace(/\s+/g, ''), 'base64'))
+
+  if (bytes.length > MAX_INLINE_PHOTO_BYTES) return { error: `it is ${bytes.length} bytes, over 2.0's 10 MB` }
+  if (sniffFleetDocument(bytes) !== 'application/pdf') return { error: "its bytes aren't a PDF" }
+
+  return { contentType: 'application/pdf', bytes }
+}
+
+// ---------------------------------------------------------------------------
+// 1.0's attachments table (port slice 47)
+// ---------------------------------------------------------------------------
+//
+// industrial_attachments holds files 1.0's Firebase import brought in (files of workers' comp cases, certificate
+// images), which 1.0 never showed, and photos its field app also keeps on the inspection itself.
+
+const ATTACHMENT_CASE_KEYS = ['caseId', 'workersCompCaseId', 'workersCompId', 'claimId', 'parentEntityId', 'parentId', 'entityId', 'sourceId']
+
+export const attachmentGone = (row: Row) => Boolean(row.archived_at) || /^(ARCHIVED|DELETED)$/i.test(text(row.status))
+export const attachmentInline = (row: Row) => text(row.storage_bucket) === 'inline' || /^inline:/.test(text(row.storage_key))
+
+/** What a file belongs to, in words. */
+export const attachmentKind = (row: Row) => keyLabel(text(row.source_collection) || text(row.entity_type) || 'attachment')
+
+/** Whether it came from 1.0's workers' comp files. */
+export const isCaseAttachment = (row: Row) => /workers_?comp/i.test(`${text(row.source_collection)} ${text(row.entity_type)} ${text(row.source_path)}`)
+
+/** The 1.0 case each id means: its own, and the ones it had in Firebase. An id two cases share means neither. */
+export const caseReferences = (cases: Row[]) => {
+  const found = new Map<string, string | null>()
+
+  for (const row of cases) {
+    for (const id of new Set([row.id, row.source_document_id, unwrapPayload(row.source_payload).id].map(text).filter(Boolean))) {
+      found.set(id, found.has(id) && found.get(id) !== String(row.id) ? null : String(row.id))
+    }
+  }
+
+  return found
+}
+
+/** The 1.0 case a file is on: named on it, or a folder of where it was kept. */
+export const attachmentCase = (row: Row, references: Map<string, string | null>) => {
+  const payload = unwrapPayload(row.source_payload)
+  const named = [row.entity_id, ...ATTACHMENT_CASE_KEYS.map(key => payload[key])].map(text)
+  const folders = [row.source_path, row.storage_key].flatMap(path => text(path).split('/').slice(0, -1))
+
+  for (const id of [...named, ...folders]) {
+    const found = id ? references.get(id) : null
+
+    if (found) return found
+  }
+
+  return null
+}
+
+const FILE_EXTENSION_TYPES: Record<string, string> = { pdf: 'application/pdf', jpg: 'image/jpeg', jpeg: 'image/jpeg', png: 'image/png', webp: 'image/webp', gif: 'image/gif', heic: 'image/heic', heif: 'image/heif' }
+
+/** A stored file: its key, name, type and size (null when 1.0 recorded none), or what the mapping file lists for it. */
+export const attachmentFile = (row: Row, listed?: { size: number; contentType: string } | null) => {
+  const payload = unwrapPayload(row.source_payload)
+  const key = text(row.storage_key)
+  const fileName = evidenceFileName(text(row.original_filename) || firstText(payload, ['fileName', 'originalFilename', 'name']) || key.split('/').pop())
+  const type = [row.content_type, listed?.contentType, payload.contentType, payload.mimeType].map(value => text(value).toLowerCase()).find(value => /^[\w.+-]+\/[\w.+-]+$/.test(value) && value !== 'application/octet-stream')
+  const size = [row.size_bytes, listed?.size, payload.sizeBytes, payload.byteSize, payload.fileSize, payload.size].map(Number).find(value => Number.isInteger(value) && value >= 1)
+
+  return { key, fileName, contentType: type || FILE_EXTENSION_TYPES[fileName.split('.').pop()!.toLowerCase()] || 'application/octet-stream', size: size ?? null }
+}
+
+/** What the link keeps of the row: not its name or payload, which can say what the claim is about. */
+export const attachmentSnapshot = (row: Row) => ({ id: row.id, entity_type: row.entity_type, entity_id: row.entity_id, source_collection: row.source_collection, storage_key: row.storage_key, created_at: row.created_at, left_out: "The file's name and details are only in the 2.0 record." })
 
 /** What the link keeps of the row: not its payload, which may hold what was left out. */
 export const safetyRecordSnapshot = ({ source_payload: _payload, ...row }: Row) => row
@@ -7361,7 +7479,8 @@ export const mapLotoLockout = (row: Row, { timeZone, procedure, equipment, userN
   const payload = { ...unwrapPayload(row.source_payload) }
   const inner = record(payload.details) ? { ...(payload.details as Row) } : {}
   const details: { label: string; value: string }[] = []
-  const left = { files: 0, private: 0, cut: 0 }
+  const files: RecordFile[] = []
+  const left = { private: 0, cut: 0 }
 
   if (record(payload.details)) payload.details = inner
 
@@ -7386,7 +7505,8 @@ export const mapLotoLockout = (row: Row, { timeZone, procedure, equipment, userN
   const add = (label: string, value: unknown) => {
     const read = recordDetails({ value: value === 'true' ? true : value === 'false' ? false : value })
 
-    for (const key of ['files', 'private', 'cut'] as const) left[key] += read.left[key]
+    for (const key of ['private', 'cut'] as const) left[key] += read.left[key]
+    for (const file of read.files) files.push({ label, entry: file.entry })
     for (const item of read.details) details.push({ label, value: item.value })
   }
 
@@ -7448,7 +7568,7 @@ export const mapLotoLockout = (row: Row, { timeZone, procedure, equipment, userN
   for (const source of [payload, inner]) for (const key of Object.keys(source)) if (/^(user|procedure|equipment|machine)Id$|UserId$/.test(key)) delete source[key]
   const rest = recordDetails(payload)
 
-  for (const key of ['files', 'private', 'cut'] as const) left[key] += rest.left[key]
+  for (const key of ['private', 'cut'] as const) left[key] += rest.left[key]
   if (details.length + rest.details.length > RECORD_MAX_DETAILS) left.cut += details.length + rest.details.length - RECORD_MAX_DETAILS
   const all = [...details, ...rest.details].slice(0, RECORD_MAX_DETAILS)
 
@@ -7466,6 +7586,7 @@ export const mapLotoLockout = (row: Row, { timeZone, procedure, equipment, userN
   return {
     fields,
     details: all,
+    files: [...files, ...rest.files],
     notes: [
       LOCKOUT_LEFT_OPEN.includes(text(row.status).toUpperCase()) ? `1.0 still has it as "${codeWords(row.status, 100)}", which 1.0 can't close. It is copied to read, and 2.0 doesn't show the equipment as locked out: check it.` : '',
       ...leftOutNotes(left)

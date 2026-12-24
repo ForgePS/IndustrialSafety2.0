@@ -2527,17 +2527,53 @@ test("who was hurt, and a contractor's tax and bank numbers, are left out", () =
   assert.deepEqual([details, left.private], [[{ label: 'Embankment', value: 'North' }, { label: 'Protein', value: 'soy' }, { label: 'Routing', value: 'Gate 2' }], 7])
 })
 
-test("a safety program record's files, secrets and private fields are counted, never copied or named", () => {
+test("a safety program record's files are listed apart; its secrets and private fields are counted, never copied or named", () => {
   const mapped = map.mapSafetyRecord({
     title: 'T', status: 'OPEN',
     source_payload: { photo: 'data:image/png;base64,AAAA', files: ['https://firebasestorage.googleapis.com/x?token=t', 'https://example.com/manual'], accessToken: 'tok-9', dateOfBirth: '1980-01-01', driverLicenseNumber: 'D1', medicalNotes: 'asthma', sensitive: {}, pinCode: '1234', spinningParts: 'Yes', licensePlate: 'ABC', shippingPin: null }
   }, 'UTC')
 
   assert.deepEqual(mapped.details, [{ label: 'Files', value: 'https://example.com/manual' }, { label: 'License plate', value: 'ABC' }, { label: 'Spinning parts', value: 'Yes' }])
-  assert.deepEqual(mapped.notes.map(note => note.slice(0, 9)), ['2 file(s)', '5 private'])
+  assert.deepEqual(mapped.notes.map(note => note.slice(0, 9)), ['5 private'])
+  assert.deepEqual(mapped.files, [{ label: 'Files', entry: 'https://firebasestorage.googleapis.com/x?token=t' }, { label: 'Photo', entry: 'data:image/png;base64,AAAA' }])
   assert.doesNotMatch(JSON.stringify(mapped), /asthma|1980|D1|1234|tok-9/)
   assert.deepEqual(map.safetyRecordSnapshot({ id: 'a', source_payload: { medicalNotes: 'x' } }), { id: 'a' })
   assert.equal(map.recordDetails({ long: 'x'.repeat(5000) }).left.cut, 1)
+})
+
+test("a record's file entries: found where they are, their other fields kept, and one with a private name left out", () => {
+  const id = '11111111-1111-4111-8111-111111111111'
+  const { details, files, left } = map.recordDetails({
+    attachments: [
+      { id: 'a', fileName: 'plan.pdf', contentType: 'application/pdf', dataUrl: 'data:application/pdf;base64,AAAA', caption: 'Rigging' },
+      { fileName: 'stored.pdf', objectKey: 'tenants/t/x.pdf', sizeBytes: 9 },
+      { documentId: id, fileName: 'doc.pdf' },
+      { fileName: 'Patient list.pdf', url: 'gs://b/x.pdf' },
+      { documentId: id, note: 'Only a number' },
+      { key: 'Bay', value: '2' }
+    ],
+    medicalFile: { dataUrl: 'data:image/png;base64,AAAA' }
+  })
+
+  assert.deepEqual(files.map(file => [file.label, file.entry.fileName]), [['Attachments 1', 'plan.pdf'], ['Attachments 2', 'stored.pdf'], ['Attachments 3', 'doc.pdf']])
+  assert.deepEqual([details.map(item => `${item.label}: ${item.value}`), left], [['Attachments 1: Caption: Rigging', `Attachments 5: Document id: ${id}`, 'Attachments 5: Note: Only a number', 'Attachments 6: Key: Bay', 'Attachments 6: Value: 2'], { private: 2, cut: 0 }])
+  assert.equal(map.recordFileAddress({ url: 'gs://app/business-1/a b.pdf' }), 'https://firebasestorage.googleapis.com/v0/b/app/o/business-1%2Fa%20b.pdf')
+  assert.deepEqual(map.firebaseFile(map.recordFileAddress('gs://app/files/business-1/a b.pdf'), 't'), { business: 'business-1', key: 'tenants/t/files/t/a b.pdf' })
+  assert.equal(map.decodeRecordFile('data:application/pdf;base64,' + Buffer.from('%PDF-1.4').toString('base64')).contentType, 'application/pdf')
+  assert.match(map.decodeRecordFile('data:application/pdf;base64,AAAA').error, /aren't a PDF/)
+  assert.match(map.decodeRecordFile('data:text/html;base64,AAAA').error, /isn't an image type/)
+})
+
+test("1.0's attachments: the case a file is on, and its name, type and size", () => {
+  const cases = [{ id: 'c1', source_document_id: 'fb1' }, { id: 'c2', source_payload: { id: 'fb2' } }, { id: 'c3', source_document_id: 'same' }, { id: 'c4', source_document_id: 'same' }]
+  const references = map.caseReferences(cases)
+  const on = row => map.attachmentCase(row, references)
+
+  assert.deepEqual([on({ entity_id: 'c1' }), on({ source_payload: { caseId: 'fb2' } }), on({ storage_key: 'tenants/t/claims/fb1/x.pdf' }), on({ source_payload: { caseId: 'same' } }), on({ storage_key: 'tenants/t/fb1' })], ['c1', 'c2', 'c1', null, null])
+  assert.deepEqual([map.isCaseAttachment({ source_collection: 'workersCompDocuments' }), map.isCaseAttachment({ source_collection: 'certificate_image_library' })], [true, false])
+  assert.deepEqual(map.attachmentFile({ storage_key: 'tenants/t/a/scan.PDF', size_bytes: 0 }), { key: 'tenants/t/a/scan.PDF', fileName: 'scan.PDF', contentType: 'application/pdf', size: null })
+  assert.deepEqual(map.attachmentFile({ storage_key: 'k', original_filename: 'x', content_type: 'pdf', size_bytes: 0 }, { size: 12, contentType: 'image/png' }), { key: 'k', fileName: 'x', contentType: 'image/png', size: 12 })
+  assert.doesNotMatch(JSON.stringify(map.attachmentSnapshot({ id: 'a', original_filename: 'surgery.pdf', source_payload: { note: 'surgery' } })), /surgery/)
 })
 
 test('a lockout: who, what and when, in the order it happened, with its steps', () => {

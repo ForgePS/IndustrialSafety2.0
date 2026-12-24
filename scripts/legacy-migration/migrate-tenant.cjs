@@ -263,6 +263,15 @@ const loadSource = (db, tenantId) => {
   return {
     tenant,
     settings,
+    // Files on titled records and lockouts (port slice 47): looked up as each record is read.
+    storedDocuments: (ids, keys) => [
+      ...inBatches(ids, list => db.rows(`select * from forge_documents where tenant_id = ${t} and id in (${list.map(lit).join(', ')})`)),
+      ...inBatches(keys, list => db.rows(`select * from forge_documents where tenant_id = ${t} and object_key in (${list.map(lit).join(', ')})`))
+    ],
+    // 1.0's attachments table (port slice 47), without the photos kept inside it.
+    attachments: db.rows("select to_regclass('public.industrial_attachments') is not null as ok")[0]?.ok
+      ? db.rows(`select to_jsonb(x) || jsonb_build_object('source_payload', case when jsonb_typeof(x.source_payload) = 'object' then x.source_payload - 'dataUrl' else x.source_payload end) as row from industrial_attachments x where tenant_id = ${t} order by created_at, id`).map(item => item.row)
+      : [],
     sites: db.rows(`select * from industrial_sites where tenant_id = ${t} order by created_at, id`),
     departments: db.rows(`select * from industrial_departments where tenant_id = ${t} order by created_at, id`),
     positions: db.rows(`select * from industrial_positions where tenant_id = ${t} order by created_at, id`),
@@ -602,6 +611,9 @@ const loadAlertSource = (db, t) => {
   )
 }
 
+/** 1.0's attachments table (port slice 47): files of workers' comp cases, and a few nothing in 1.0 showed. */
+const ATTACHMENTS = 'industrial_attachments'
+
 /** Workers' comp (port slice 34): 1.0's carriers and cases, and what hangs off a case. */
 const WORKERS_COMP_SOURCE = {
   wcCarriers: 'industrial_workers_comp_carriers',
@@ -695,7 +707,7 @@ const LOTO_SOURCE = {
 const LOTO_RECORDS = ['industrial_loto_records', 'industrial_loto_procedure_revisions']
 
 /** Lockouts whose payloads are read together: an imported one can hold photos too. */
-const LOCKOUT_BATCH = 200
+const LOCKOUT_BATCH = 50
 
 /** Procedures whose whole rows lotoDetail reads together (one query a table per batch). */
 const LOTO_BATCH = Number(process.env.FORGE_COPY_LOTO_BATCH) || 10
@@ -1720,6 +1732,26 @@ const buildPlan = ({ source, target, mapping, runId, operator, today }) => {
 
     return { key: found.key, contentType, size, why }
   }
+  /** What the mapping file says of a file in the company's 1.0 storage. */
+  const listedFile = key => (mapping.firebaseFiles && Object.hasOwn(mapping.firebaseFiles.files, key) ? mapping.firebaseFiles.files[key] : null)
+  /** The stored file an entry on a titled record links to in Firebase, when the mapping file lists it. */
+  const linkedFile = entry => {
+    const found = mapping.firebaseFiles && map.firebaseFile(map.recordFileAddress(entry), source.tenant.id)
+    const listed = found && found.business === mapping.firebaseFiles.business ? listedFile(found.key) : null
+
+    return listed ? { key: found.key, size: Number(listed.size), contentType: map.text(listed.contentType).toLowerCase().replace('image/jpg', 'image/jpeg') } : null
+  }
+  /** Reads the stored documents a record's files name, unless they are held already. */
+  const findDocuments = photos => {
+    const ids = photos.filter(photo => photo.kind === 'document' && !documents.has(photo.documentId)).map(photo => photo.documentId)
+    const keys = photos.filter(photo => photo.kind === 'object' && !documentsByKey.has(photo.objectKey)).map(photo => photo.objectKey)
+
+    if (!ids.length && !keys.length) return
+    for (const row of source.storedDocuments(ids, keys)) {
+      documents.set(String(row.id).toLowerCase(), row)
+      if (row.object_key) documentsByKey.set(row.object_key, row)
+    }
+  }
   /** Records an imported file on its driver or DQF, once a document. Returns why it can't be, or null. */
   const placeImported = ({ imported, file, parent, createdAt, linkTable, linkId, targetTable, snapshot }) => {
     const [parentId] = Object.values(parent)
@@ -1751,44 +1783,58 @@ const buildPlan = ({ source, target, mapping, runId, operator, today }) => {
 
   /**
    * Records the photos `values` of a copied 1.0 record as evidence on its 2.0 record. Returns the new evidence ids,
-   * for form photo answers (2.0 keeps a photo answer as evidence ids).
+   * for form photo answers (2.0 keeps a photo answer as evidence ids). `files`: the files of a titled record or lockout
+   * (map.recordDetails) instead: PDFs too, and ones only linked to in Firebase that the mapping file lists. Their names
+   * aren't in the notes.
    */
-  const copyPhotos = ({ module, resourceType, resourceId, sourceTable, row, values, label, evidenceType = 'photo' }) => {
+  const copyPhotos = ({ module, resourceType, resourceId, sourceTable, row, values, label, evidenceType = 'photo', files: recordFiles = null }) => {
     const added = []
 
-    for (const value of values) {
+    if (recordFiles) {
+      values = recordFiles.map(file => file.entry)
+      findDocuments(values.map(map.readInlinePhoto))
+    }
+
+    for (const [index, value] of values.entries()) {
       const photo = map.readInlinePhoto(value)
-      const what = `Photo "${photo.fileName}" on ${sourceTable} ${row.id}`
+      const what = recordFiles ? `A file on ${sourceTable} ${row.id}` : `Photo "${photo.fileName}" on ${sourceTable} ${row.id}`
       let identity = null
       let stored = null
       let why = null
 
       if (photo.kind === 'data') {
-        const decoded = map.decodePhotoDataUrl(photo.dataUrl)
+        const decoded = recordFiles ? map.decodeRecordFile(photo.dataUrl) : map.decodePhotoDataUrl(photo.dataUrl)
 
         if ('error' in decoded) why = decoded.error
         else {
           identity = crypto.createHash('sha256').update(decoded.bytes).digest('hex').slice(0, 40)
-          stored = { bucket: 'forge-evidence', path: `${org}/${resourceType}/legacy-1x/${row.id}/${identity}.${map.photoExtension(decoded.contentType)}`, contentType: decoded.contentType, size: decoded.bytes.length, bytes: decoded.bytes }
+          stored = { bucket: 'forge-evidence', path: `${org}/${resourceType}/legacy-1x/${row.id}/${identity}.${map.photoExtension(decoded.contentType) || 'pdf'}`, contentType: decoded.contentType, size: decoded.bytes.length, bytes: decoded.bytes }
         }
       } else if (photo.kind === 'object') {
         const document = documentsByKey.get(photo.objectKey)
-        const size = photo.sizeBytes > 0 ? photo.sizeBytes : document ? Number(document.file_size_bytes) : null
+        const listed = recordFiles ? listedFile(photo.objectKey) : null
+        const size = photo.sizeBytes > 0 ? photo.sizeBytes : document ? Number(document.file_size_bytes) : listed ? Number(listed.size) : null
 
         identity = photo.objectKey
         if (!photo.objectKey.startsWith(tenantPrefix)) why = "its storage key isn't in this company's 1.0 storage"
         else if (document && documentProblem(document, map.MAX_FILE_BYTES)) why = documentProblem(document, map.MAX_FILE_BYTES)
         else if (!(size >= 1 && size <= map.MAX_FILE_BYTES)) why = size ? `its size (${size} bytes) is over 25 MB` : "1.0 recorded no size for it, and it isn't a stored document"
-        else stored = { bucket: LEGACY_DOCUMENTS_BUCKET, path: photo.objectKey, contentType: map.text(document?.mime_type) || photo.contentType, size }
+        else stored = { bucket: LEGACY_DOCUMENTS_BUCKET, path: photo.objectKey, contentType: map.text(document?.mime_type || listed?.contentType) || photo.contentType, size }
       } else if (photo.kind === 'document') {
         const document = documents.get(photo.documentId)
 
         identity = photo.documentId
         why = documentProblem(document, map.MAX_FILE_BYTES)
         if (!why) stored = { bucket: LEGACY_DOCUMENTS_BUCKET, path: document.object_key, contentType: map.text(document.mime_type) || photo.contentType, size: Number(document.file_size_bytes) }
-      } else why = photo.kind === 'link' ? 'it is a link to a file outside 1.0 (older imports kept only the link)' : 'it holds no image or stored file'
+      } else if (recordFiles && linkedFile(value)) {
+        const { key, size, contentType } = linkedFile(value)
 
-      const sourceId = `${sourceTable}:${row.id}:${identity || `#${values.indexOf(value)}`}`
+        identity = key
+        why = documentsByKey.has(key) ? documentProblem(documentsByKey.get(key), map.MAX_FILE_BYTES) : size > map.MAX_FILE_BYTES ? `its size (${size} bytes) is over 25 MB` : null
+        if (!why) stored = { bucket: LEGACY_DOCUMENTS_BUCKET, path: key, contentType, size }
+      } else why = photo.kind === 'link' ? `it is a link to a file outside 1.0 (older imports kept only the link)${recordFiles ? ". If 1.0's storage has the file, list it under firebaseFiles in the mapping file" : ''}` : 'it holds no image or stored file'
+
+      const sourceId = `${sourceTable}:${row.id}:${identity || `#${recordFiles ? index : values.indexOf(value)}`}`
 
       // The same photo twice on one record (1.0 copies an inspection photo into the close-out) is one photo.
       if (photoSeen.has(sourceId)) continue
@@ -1809,8 +1855,10 @@ const buildPlan = ({ source, target, mapping, runId, operator, today }) => {
       }
 
       const id = crypto.randomUUID()
+      // A linked file is named by its key; one with no name by where it was on the record.
+      const fileName = recordFiles ? map.recordFileName(photo, stored) : photo.fileName
 
-      if (stored.bytes) uploads.push({ path: stored.path, bytes: stored.bytes, contentType: stored.contentType })
+      if (stored.bytes) uploads.push({ path: stored.path, ...(recordFiles ? { file: spool(stored.bytes) } : { bytes: stored.bytes }), contentType: stored.contentType })
       else legacyPaths.add(stored.path)
       sql.push(
         insert('public.forge_record_evidence', {
@@ -1818,20 +1866,20 @@ const buildPlan = ({ source, target, mapping, runId, operator, today }) => {
           organization_id: org,
           resource_type: resourceType,
           resource_id: resourceId,
-          file_name: photo.fileName,
+          file_name: fileName,
           storage_bucket: stored.bucket,
           storage_path: stored.path,
           content_type: stored.contentType,
           size_bytes: stored.size,
-          evidence_type: evidenceType,
-          description: label,
+          evidence_type: recordFiles ? map.evidenceType(stored.contentType) : evidenceType,
+          description: recordFiles ? recordFiles[index].label.slice(0, 500) || null : label,
           uploaded_by: null,
           uploaded_at: new Date(String(row.updated_at || row.created_at)).toISOString(),
           source_system: 'forge_1x'
         })
       )
       link('inline_photos', { id: sourceId, updated_at: null }, 'forge_record_evidence', id)
-      newLinks[newLinks.length - 1].snapshot = { source_table: sourceTable, source_id: String(row.id), kind: photo.kind, file_name: photo.fileName, bucket: stored.bucket, path: stored.path, size: stored.size }
+      newLinks[newLinks.length - 1].snapshot = { source_table: sourceTable, source_id: String(row.id), kind: photo.kind, ...(recordFiles ? {} : { file_name: photo.fileName }), bucket: stored.bucket, path: stored.path, size: stored.size }
       added.push(id)
       counts.photos.toCopy += 1
     }
@@ -5121,12 +5169,19 @@ const buildPlan = ({ source, target, mapping, runId, operator, today }) => {
   const lockoutProcedures = new Map(source.lotoProcedures.map(row => [String(row.id), row]))
   const lockoutUserNames = new Map(source.users.map(user => [String(user.id), map.text(user.name) || map.text(user.email)]))
   const lockoutPayloads = source.lotoLockoutPayloads(
-    source.lotoLockouts.filter(row => !row.archived_at && !map.lockoutOpen(row) && !existing('industrial_loto_records', row.id, 'forge_legacy_records')).map(row => row.id)
+    source.lotoLockouts.filter(row => !row.archived_at && map.text(row.status).toUpperCase() !== 'ARCHIVED' && !map.lockoutOpen(row)).map(row => row.id)
   )
+  const readLockout = (listed, procedure, equipment) =>
+    map.mapLotoLockout({ ...listed, source_payload: lockoutPayloads.get(listed.id) }, { timeZone, procedure, equipment, userName: userId => lockoutUserNames.get(userId) })
+  const lockoutFiles = (id, row, files) => copyPhotos({ module: 'loto', resourceType: 'legacy_record', resourceId: id, sourceTable: 'industrial_loto_records', row, files })
 
   for (const listed of source.lotoLockouts) {
     counts.loto.source += 1
-    if (existing('industrial_loto_records', listed.id, 'forge_legacy_records')) {
+    const done = existing('industrial_loto_records', listed.id, 'forge_legacy_records')
+
+    if (done) {
+      // Its files too, when it was copied before they were.
+      if (lockoutPayloads.get(listed.id)) lockoutFiles(done, listed, readLockout(listed, null, null).files)
       counts.loto.copied += 1
       continue
     }
@@ -5145,7 +5200,7 @@ const buildPlan = ({ source, target, mapping, runId, operator, today }) => {
     }
     const procedure = listed.procedure_id ? lockoutProcedures.get(String(listed.procedure_id)) || null : null
     const equipment = equipmentById.get(String(listed.equipment_id || procedure?.equipment_id || '')) || null
-    const mapped = map.mapLotoLockout({ ...listed, source_payload: lockoutPayloads.get(listed.id) }, { timeZone, procedure, equipment, userName: userId => lockoutUserNames.get(userId) })
+    const mapped = readLockout(listed, procedure, equipment)
     const siteId = listed.site_id || procedure?.site_id || equipment?.site_id || null
     const locationId = siteId ? siteLocation.get(siteId) || null : null
     const id = crypto.randomUUID()
@@ -5156,6 +5211,7 @@ const buildPlan = ({ source, target, mapping, runId, operator, today }) => {
       insert('public.forge_legacy_records', { id, organization_id: org, module: 'loto', ...mapped.fields, location_id: locationId, personnel_id: null, details: mapped.details, search_text: mapped.searchText })
     )
     link('industrial_loto_records', listed, 'forge_legacy_records', id)
+    lockoutFiles(id, listed, mapped.files)
     counts.loto.toCopy += 1
   }
   if (source.lotoRevisions) problem('loto', 'industrial_loto_procedure_revisions', null, `${source.lotoRevisions} revision record(s) of 1.0 LOTO procedures (from the Firebase import) aren't copied; each copied procedure keeps its whole 1.0 record.`)
@@ -8445,12 +8501,17 @@ const buildPlan = ({ source, target, mapping, runId, operator, today }) => {
     for (const row of source[`${module}Records`]) {
       const count = counts[module]
 
+      const done = existing(table, row.id, 'forge_legacy_records')
+      const mapped = map.mapSafetyRecord(row, timeZone)
+      const filesOf = resourceId => copyPhotos({ module, resourceType: 'legacy_record', resourceId, sourceTable: table, row, files: mapped.files })
+
       count.source += 1
-      if (existing(table, row.id, 'forge_legacy_records')) {
+      if (done) {
+        // Its files too, when it was copied before they were.
+        if (!mapped.deleted) filesOf(done)
         count.copied += 1
         continue
       }
-      const mapped = map.mapSafetyRecord(row, timeZone)
       const note = message => problem(module, table, row.id, `"${mapped.fields.title.slice(0, 80)}": ${message}`)
 
       if (mapped.deleted) {
@@ -8478,6 +8539,7 @@ const buildPlan = ({ source, target, mapping, runId, operator, today }) => {
         })
       )
       link(table, map.safetyRecordSnapshot(row), 'forge_legacy_records', id)
+      filesOf(id)
       count.toCopy += 1
     }
   }
@@ -9296,6 +9358,86 @@ const buildPlan = ({ source, target, mapping, runId, operator, today }) => {
       count.toCopy += 1
     }
 
+    // Files of cases (port slice 47). 1.0 kept them without showing them, or saying which are medical, so in 2.0 they
+    // need the medical permission too. The notes never name one: a name can say what the claim is about.
+    const caseReferences = map.caseReferences(source.wcCases)
+
+    for (const row of source.attachments) {
+      const caseId = map.attachmentInline(row) ? null : map.attachmentCase(row, caseReferences)
+
+      if (!caseId && !map.isCaseAttachment(row)) continue
+      count.source += 1
+      if (existing(ATTACHMENTS, row.id, 'forge_record_evidence')) {
+        count.copied += 1
+        continue
+      }
+      const into = caseId ? caseIds.get(caseId) : null
+      const listed = listedFile(map.text(row.storage_key))
+      const file = map.attachmentFile(row, listed)
+      const document = documentsByKey.get(file.key)
+      const why = map.attachmentGone(row)
+        ? 'deleted in 1.0.'
+        : !caseId
+          ? "nothing on it says which case it is on. It stays in 1.0's storage; add it to its case by hand."
+          : !into
+            ? "its case isn't in 2.0."
+            : !file.key.startsWith(tenantPrefix)
+              ? "its storage key isn't in this company's 1.0 storage."
+              : document && documentProblem(document, map.MAX_FILE_BYTES)
+                ? `${documentProblem(document, map.MAX_FILE_BYTES)}.`
+                : file.size > map.MAX_FILE_BYTES
+                  ? `its size (${file.size} bytes) is over 25 MB.`
+                  : legacyPaths.has(file.key)
+                    ? 'that 1.0 file is already recorded on another 2.0 record.'
+                    : null
+
+      if (why) {
+        skip(ATTACHMENTS, row, why)
+        continue
+      }
+      if (!file.size) {
+        skip(ATTACHMENTS, row, '1.0 recorded no size for it. List it under firebaseFiles in the mapping file, then apply again.', { needs_decision: true })
+        continue
+      }
+      const id = crypto.randomUUID()
+
+      legacyPaths.add(file.key)
+      sql.push(
+        insert('public.forge_record_evidence', {
+          id,
+          organization_id: org,
+          resource_type: 'workers_comp_case',
+          resource_id: into.id,
+          file_name: file.fileName,
+          storage_bucket: LEGACY_DOCUMENTS_BUCKET,
+          storage_path: file.key,
+          content_type: file.contentType,
+          size_bytes: file.size,
+          evidence_type: map.evidenceType(file.contentType),
+          description: 'From Forge 1.0. Only people who may see medical records see this file.',
+          uploaded_by: null,
+          uploaded_at: row.created_at,
+          source_system: 'forge_1x',
+          view_permission: 'workers_comp.medical.view'
+        })
+      )
+      link(ATTACHMENTS, row, 'forge_record_evidence', id, { untimed: true })
+      newLinks[newLinks.length - 1].snapshot = map.attachmentSnapshot(row)
+      count.toCopy += 1
+    }
+
+    // The rest of the table has no place of its own in 2.0: said, not dropped silently.
+    const others = new Map()
+    let inspectionPhotos = 0
+
+    for (const row of source.attachments) {
+      if (map.attachmentGone(row)) continue
+      if (map.attachmentInline(row)) inspectionPhotos += 1
+      else if (!map.isCaseAttachment(row) && !map.attachmentCase(row, caseReferences)) others.set(map.attachmentKind(row), [...(others.get(map.attachmentKind(row)) || []), row.id])
+    }
+    if (inspectionPhotos) problem('inspections', ATTACHMENTS, null, `${inspectionPhotos} photo(s) 1.0's field app kept a second time aren't copied from there: each is copied with its inspection.`)
+    for (const [kind, ids] of others) problem('files', ATTACHMENTS, ids[0], `${ids.length} file(s) under "${kind}" in 1.0's attachments aren't copied: 1.0 never showed them, and 2.0 has no record they belong to. They stay in 1.0's storage. Ids: ${ids.slice(0, 20).join(', ')}${ids.length > 20 ? ' and more' : ''}.`)
+
     const weeklyEmail = map.record(source.settings['workers_comp.weekly_status']) || {}
 
     if (map.asBool(weeklyEmail.enabled) === true) {
@@ -9923,7 +10065,7 @@ const TARGET_TABLES = {
   )
 }
 
-const MODULE_OF = { ...Object.fromEntries(Object.entries(RECORD_SOURCE).map(([module, table]) => [table, module])), ...Object.fromEntries(Object.values(TASK_SOURCE).map(table => [table, 'tasks'])), ...Object.fromEntries(Object.values(MESSAGING_SOURCE).map(table => [table, 'messaging'])), ...Object.fromEntries(Object.values(ALERT_SOURCE).map(table => [table, 'emergency_alerts'])), ...Object.fromEntries(Object.values(DOCUMENT_SOURCE).map(table => [table, 'documents'])), industrial_sites: 'structure', industrial_departments: 'structure', industrial_positions: 'structure', users: 'users', industrial_personnel: 'personnel', industrial_incidents: 'incidents', industrial_osha_cases: 'osha', osha_form300a: 'osha', forge_documents: 'files', industrial_corrective_actions: 'corrective_actions', industrial_form_definitions: 'forms', industrial_form_submissions: 'forms', inline_photos: 'photos', training_course_name: 'training', training_employee_number: 'training_people', industrial_personnel_disciplinary_actions: 'discipline', ...Object.fromEntries(Object.values(SUPPLY_SOURCE).map(table => [table, 'supplies'])), ...Object.fromEntries(Object.values(TRAINING_SOURCE).map(table => [table, 'training'])), ...Object.fromEntries(Object.values(SCAN_SOURCE).map(table => [table, 'scan'])), qr_issue_reports: 'scan', industrial_equipment: 'equipment', industrial_equipment_document_links: 'equipment', ...Object.fromEntries([...Object.values(LOTO_SOURCE), ...LOTO_RECORDS, 'loto_equipment'].map(table => [table, 'loto'])), ...Object.fromEntries(Object.values(SANITATION_SOURCE).map(table => [table, 'sanitation'])), ...Object.fromEntries(Object.values(PRINT_SOURCE).map(table => [table, 'printing'])), ...Object.fromEntries(Object.values(CALENDAR_SOURCE).map(table => [table, 'calendar'])), ...Object.fromEntries(Object.values(WORKERS_COMP_SOURCE).map(table => [table, 'workers_comp'])), industrial_personnel_sms_consents: 'text_consents', industrial_personnel_sms_state: 'text_consents', industrial_inspections: 'inspections', platform_ehs_audit_templates: 'inspections', industrial_observations: 'observations', industrial_jsas: 'jsas', industrial_fleet_vehicles: 'fleet', industrial_fleet_mileage_history: 'fleet', industrial_fleet_engine_hours_history: 'fleet', industrial_fleet_assignment_history: 'fleet', industrial_fleet_maintenance: 'fleet', industrial_fleet_documents: 'fleet', industrial_fleet_drivers: 'fleet', industrial_dot_compliance_records: 'fleet', inline_driver_files: 'fleet' }
+const MODULE_OF = { ...Object.fromEntries(Object.entries(RECORD_SOURCE).map(([module, table]) => [table, module])), ...Object.fromEntries(Object.values(TASK_SOURCE).map(table => [table, 'tasks'])), ...Object.fromEntries(Object.values(MESSAGING_SOURCE).map(table => [table, 'messaging'])), ...Object.fromEntries(Object.values(ALERT_SOURCE).map(table => [table, 'emergency_alerts'])), ...Object.fromEntries(Object.values(DOCUMENT_SOURCE).map(table => [table, 'documents'])), industrial_sites: 'structure', industrial_departments: 'structure', industrial_positions: 'structure', users: 'users', industrial_personnel: 'personnel', industrial_incidents: 'incidents', industrial_osha_cases: 'osha', osha_form300a: 'osha', forge_documents: 'files', industrial_corrective_actions: 'corrective_actions', industrial_form_definitions: 'forms', industrial_form_submissions: 'forms', inline_photos: 'photos', industrial_attachments: 'workers_comp', training_course_name: 'training', training_employee_number: 'training_people', industrial_personnel_disciplinary_actions: 'discipline', ...Object.fromEntries(Object.values(SUPPLY_SOURCE).map(table => [table, 'supplies'])), ...Object.fromEntries(Object.values(TRAINING_SOURCE).map(table => [table, 'training'])), ...Object.fromEntries(Object.values(SCAN_SOURCE).map(table => [table, 'scan'])), qr_issue_reports: 'scan', industrial_equipment: 'equipment', industrial_equipment_document_links: 'equipment', ...Object.fromEntries([...Object.values(LOTO_SOURCE), ...LOTO_RECORDS, 'loto_equipment'].map(table => [table, 'loto'])), ...Object.fromEntries(Object.values(SANITATION_SOURCE).map(table => [table, 'sanitation'])), ...Object.fromEntries(Object.values(PRINT_SOURCE).map(table => [table, 'printing'])), ...Object.fromEntries(Object.values(CALENDAR_SOURCE).map(table => [table, 'calendar'])), ...Object.fromEntries(Object.values(WORKERS_COMP_SOURCE).map(table => [table, 'workers_comp'])), industrial_personnel_sms_consents: 'text_consents', industrial_personnel_sms_state: 'text_consents', industrial_inspections: 'inspections', platform_ehs_audit_templates: 'inspections', industrial_observations: 'observations', industrial_jsas: 'jsas', industrial_fleet_vehicles: 'fleet', industrial_fleet_mileage_history: 'fleet', industrial_fleet_engine_hours_history: 'fleet', industrial_fleet_assignment_history: 'fleet', industrial_fleet_maintenance: 'fleet', industrial_fleet_documents: 'fleet', industrial_fleet_drivers: 'fleet', industrial_dot_compliance_records: 'fleet', inline_driver_files: 'fleet' }
 
 /** The module a link counts in: its 1.0 table's, except 1.0's one DOT table, which two modules copy, and course content. */
 const moduleOfLink = (sourceTable, targetTable) =>
@@ -9938,15 +10080,15 @@ const moduleOfLink = (sourceTable, targetTable) =>
 /**
  * Things only the company can decide, which block switching a module until they're decided (problems marked
  * needs_decision): recordable OSHA cases with no location, lockouts still open in 1.0, alerts still active in 1.0 and the signs that show them, active
- * 1.0 QR codes 2.0 has no place for yet, and signed
- * workers' comp forms whose PDF the company hasn't uploaded to 2.0.
+ * 1.0 QR codes 2.0 has no place for yet, signed
+ * workers' comp forms whose PDF the company hasn't uploaded to 2.0, and case files 1.0 recorded no size for.
  */
 const DECISIONS = {
   loto: n => `${n} lockout(s) are still open in 1.0 (close them there, then apply again)`,
   osha: n => `${n} recordable OSHA case(s) have no 2.0 location (set oshaUnplaced.recordable in the mapping file)`,
   emergency_alerts: n => `${n} thing(s) to settle: alerts still active in 1.0 (give the all-clear there, then apply again), and digital signs that read 1.0's address (alertSignFeeds in the mapping file)`,
   scan: n => `${n} active 1.0 QR code(s) have no place in 2.0 yet (copy what they point at first, or set scanUnplaced in the mapping file)`,
-  workers_comp: n => `${n} signed workers' comp form(s) wait for the company's form PDF (upload it in 2.0, then apply again)`
+  workers_comp: n => `${n} thing(s) to settle: signed workers' comp forms waiting for the company's form PDF (upload it in 2.0, then apply again), and case files 1.0 recorded no size for (list them under firebaseFiles in the mapping file)`
 }
 
 const printDecisions = (problems, prefix) => {

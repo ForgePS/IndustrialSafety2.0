@@ -1,5 +1,5 @@
 /**
- * Port slices 44 to 46 (1.0's records kept to read): database contract checks. A record belongs to its
+ * Port slices 44 to 47 (1.0's records kept to read, and their files): database contract checks. A record belongs to its
  * company, never changes, and only the server reaches it. The copy itself is checked end to end by
  * scripts/legacy-migration/legacy-migration-db.cjs.
  * Run: node apps/web/tests/port-s44-legacy-records-db.cjs   (needs Docker for the local database)
@@ -39,4 +39,9 @@ assert.throws(() => sql(`${PLACES} ${add({ location: 'null' })} update public.fo
 assert.equal(sql(`${PLACES} ${add()} delete from public.locations where id = '${LOCATION}'; select location_id is null from public.forge_legacy_records where id = '${RECORD}';`), 't', 'a deleted location only clears the link')
 for (const role of ['anon', 'authenticated']) assert.throws(() => sql(`set local role ${role}; select * from public.forge_legacy_records;`), /permission denied/)
 assert.equal(sql(`select bool_and(pg_get_constraintdef(oid) ~ m) from pg_constraint, unnest(array[${[...MODULES, 'tasks', 'messaging', 'emergency_alerts'].map(module => `'${module}'`).join(', ')}]) m where conname = 'forge_legacy_module_cutover_module_check';`), 't')
+// Port slice 47: the further permission a copied file can ask for.
+const file = permission => `insert into public.forge_record_evidence (organization_id, resource_type, resource_id, file_name, storage_path, storage_bucket, content_type, size_bytes, view_permission) values ('${ORG}', 'workers_comp_case', '${RECORD}', 'a.pdf', 's47/${RECORD}', 'forge-1x-documents', 'application/pdf', 1, '${permission}') returning view_permission;`
+
+assert.equal(sql(file('workers_comp.medical.view')), 'workers_comp.medical.view')
+assert.throws(() => sql(file('anything')), /view_permission_check/)
 console.log('port-s44 records from 1.0: database checks passed')

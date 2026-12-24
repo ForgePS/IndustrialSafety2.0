@@ -143,7 +143,7 @@ test('case manager runs a claim end to end and syncs it to the OSHA log', async 
   await page.locator('#wc-r-lifting_level').selectOption('light')
   await restrictions.getByLabel('No ladders').check()
   await page.getByRole('button', { name: 'Record Restrictions' }).click()
-  await expect(page.getByText('Restrictions recorded.')).toBeVisible({ timeout: 30000 })
+  await expect(page.getByText('Restrictions recorded.', { exact: true })).toBeVisible({ timeout: 30000 })
   await page.goto(caseUrl)
   await page.waitForLoadState('networkidle')
   await expect(page.getByTestId('wc-restrictions')).toContainText('Lifting: light', { timeout: 30000 })

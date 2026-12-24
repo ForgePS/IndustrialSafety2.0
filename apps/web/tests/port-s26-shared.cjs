@@ -67,11 +67,11 @@ const phones = []
 // Requests and SQL
 // ---------------------------------------------------------------------------
 
-const request = async (pathname, { method = 'GET', body, token } = {}) => {
+const request = async (pathname, { method = 'GET', body, token, raw, contentType = 'application/json' } = {}) => {
   const response = await fetch(API_URL + pathname, {
     method,
-    headers: { apikey: token ? ANON_KEY : SERVICE_KEY, Authorization: 'Bearer ' + (token || SERVICE_KEY), 'Content-Type': 'application/json', Prefer: 'return=representation' },
-    body: body ? JSON.stringify(body) : undefined
+    headers: { apikey: token ? ANON_KEY : SERVICE_KEY, Authorization: 'Bearer ' + (token || SERVICE_KEY), 'Content-Type': contentType, Prefer: 'return=representation' },
+    body: raw || (body ? JSON.stringify(body) : undefined)
   })
   const text = await response.text()
   let data = null
