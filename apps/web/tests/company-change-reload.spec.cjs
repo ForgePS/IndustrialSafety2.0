@@ -367,7 +367,7 @@ test.describe('an address that names a record', () => {
   test.describe.configure({ mode: 'serial' })
 
   test.beforeAll(() => {
-    allow(['field.access', 'inspections.view', 'inspections.create', 'inspections.edit', 'inspections.submit'])
+    allow(['forms.view', 'forms.submit', 'field.access', 'inspections.view', 'inspections.create', 'inspections.edit', 'inspections.submit'])
 
     const location = one(`insert into public.locations (organization_id, name, code, country_code) values ('${OUTSIDE_ORG}', '${TAG} yard', '${TAG.slice(-8)}', 'US') returning id;`)
     const template = one(`insert into public.forge_inspection_templates (organization_id, name, inspection_type, is_active, created_by) values ('${OUTSIDE_ORG}', '${TAG} daily', 'general', true, '${EMPLOYEE}') returning id;`)
