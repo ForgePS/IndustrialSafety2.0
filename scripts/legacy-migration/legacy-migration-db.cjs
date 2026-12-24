@@ -1848,7 +1848,8 @@ const checkTasksLater = () => {
 
 // Forklift, crane and machine safety records (port slice 44): a forklift one about Pat at the mill with private fields and
 // a photo, one with nothing but a title, a deleted one, a Firebase lift plan, and a machine added later.
-const REC = Object.fromEntries(['LIFT', 'PLAIN', 'DELETED', 'PLAN', 'MACHINE', 'RESPONSE'].map(key => [key, id()]))
+const REC = Object.fromEntries(['LIFT', 'PLAIN', 'DELETED', 'PLAN', 'MACHINE', 'RESPONSE', 'USED'].map(key => [key, id()]))
+const STARTER = { category: 'jsas', reportedBy: 'JSA Library Seed', notes: 'Seed v1', requiredPpe: ['Gloves'] }
 // The other modules' (port slice 45): one record each, all alike but emergency response, which has a type and a time.
 const OTHER_RECORDS = { hot_work: 'industrial_hot_work_records', confined_space: 'industrial_confined_space_records', heights: 'industrial_working_at_heights_records', electrical: 'industrial_electrical_safety_records', chemicals: 'industrial_chemical_safety_records', warehouse: 'industrial_warehouse_safety_records', manufacturing: 'industrial_manufacturing_safety_records', contractors: 'industrial_contractor_safety_records', process_safety: 'industrial_process_safety_records', environmental: 'industrial_environmental_safety_records' }
 const RECORD_TABLES = ['industrial_forklift_records', 'industrial_cranes_rigging_records', 'industrial_machine_safety_records', ...Object.values(OTHER_RECORDS), 'industrial_emergency_response_records']
@@ -1863,6 +1864,13 @@ const seedRecords = () =>
       (${q(REC.PLAN)}, ${q(T)}, 'Lift the boiler', 'APPROVED', 'FIREBASE', ${json({ category: 'liftPlans', loadWeight: "4,000 lb (Smith's scale)" })}, '2026-05-08 10:00+00', '2026-05-08 10:00+00');
     ${Object.entries(OTHER_RECORDS).map(([module, table]) => `insert into ${table} (id, tenant_id, site_id, title, status, record_date, source_payload) values (${q(id())}, ${q(T)}, ${q(SITE_MILL)}, ${q('1.0 ' + module)}, 'OPEN', '2026-05-09', ${json({ note: module, taxId: 'private-tax' })});`).join('\n')}
     insert into industrial_emergency_response_records (id, tenant_id, site_id, title, status, response_type, activated_at) values (${q(REC.RESPONSE)}, ${q(T)}, ${q(SITE_MILL)}, 'Ammonia leak', 'CLOSED', 'SPILL', '2026-05-10 03:00+00');
+    -- 1.0's starter library: two untouched, one the company put at the mill, and one it changed.
+    insert into industrial_confined_space_records (id, tenant_id, site_id, title, status, source_payload) values
+      (${q(id())}, ${q(T)}, null, 'Starter tank entry', 'COMPLIANT', ${json(STARTER)}),
+      (${q(id())}, ${q(T)}, null, 'Starter pit entry', 'COMPLIANT', ${json(STARTER)}),
+      (${q(REC.USED)}, ${q(T)}, ${q(SITE_MILL)}, 'Starter bin entry', 'COMPLIANT', ${json(STARTER)});
+    insert into industrial_confined_space_records (id, tenant_id, title, status, source_payload, created_at, updated_at) values
+      (${q(id())}, ${q(T)}, 'Starter silo entry', 'OPEN', ${json(STARTER)}, '2026-05-08 10:00+00', '2026-05-09 10:00+00');
   `)
 
 const checkRecords = report => {
@@ -1877,7 +1885,10 @@ const checkRecords = report => {
   assert.equal(one(`select concat_ws('|', module, category, status, details->0->>'value', location_id is null) from forge_legacy_records where id = ${q(linkOf('industrial_cranes_rigging_records', REC.PLAN))}`), "cranes|Lift plans|Approved|4,000 lb (Smith's scale)|t")
   assert.equal(one(`select count(*) from forge_legacy_links where organization_id = ${q(ORG)} and source_table = any(array[${RECORD_TABLES.map(q).join(', ')}]) and (snapshot ? 'source_payload' or snapshot::text like '%private-medical%')`), '0')
   assert.equal(one(`select count(*) from forge_forklifts where organization_id = ${q(ORG)}`), '0', 'none becomes a truck')
-  assert.deepEqual([...Object.keys(OTHER_RECORDS), 'emergency_response'].filter(module => JSON.stringify(report.counts[module]) !== JSON.stringify({ source: 1, copied: 0, toCopy: 1, skipped: 0 })), [])
+  assert.deepEqual(report.counts.confined_space, { source: 5, copied: 0, toCopy: 3, skipped: 2 }, 'not the starter library')
+  assert.equal(one(`select string_agg(title, ',' order by title) from forge_legacy_records where organization_id = ${q(ORG)} and title like 'Starter %'`), 'Starter bin entry,Starter silo entry', 'but the ones the company used')
+  assert.ok(report.problems.some(item => item.module === 'confined_space' && /^2 starter record\(s\) not copied/.test(item.message)))
+  assert.deepEqual([...Object.keys(OTHER_RECORDS), 'emergency_response'].filter(module => module !== 'confined_space' && JSON.stringify(report.counts[module]) !== JSON.stringify({ source: 1, copied: 0, toCopy: 1, skipped: 0 })), [])
   assert.equal(
     one(`select string_agg(concat_ws('|', r.module, r.title, r.status, r.record_date, l.name, r.details->0->>'value'), ',' order by r.module) from forge_legacy_records r join locations l on l.id = r.location_id where r.organization_id = ${q(ORG)} and r.title like '1.0 %'`),
     Object.keys(OTHER_RECORDS).sort().map(module => `${module}|1.0 ${module}|Open|2026-05-09|Main Mill|${module}`).join(',')

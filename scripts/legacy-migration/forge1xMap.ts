@@ -7333,6 +7333,19 @@ const recordSearchText = (fields: Row, details: { value: string }[]) =>
   [fields.title, fields.category, fields.status, fields.location_text, fields.person_name, ...details.map(item => item.value)].filter(Boolean).join(' ').toLowerCase().slice(0, 20000)
 
 /**
+ * Whether a titled record is one of 1.0's starter job safety analyses, loaded in bulk ("JSA Library Seed", "Seed v1")
+ * and marked compliant though nobody did the work. One the company has since changed, or that has a place or a person,
+ * is its own.
+ */
+export const isStarterRecord = (row: Row) => {
+  const payload = unwrapPayload(row.source_payload)
+  const used = [row.site_id, row.personnel_id, payload.siteId, payload.locationText, payload.personnelId, payload.workerName].some(value => text(value))
+  const changed = Date.parse(text(row.updated_at)) > Date.parse(text(row.created_at))
+
+  return !used && !changed && text(payload.reportedBy) === 'JSA Library Seed' && text(payload.notes) === 'Seed v1'
+}
+
+/**
  * A 1.0 module's titled record as 2.0 shows it. Deleted ones aren't copied. Emergency response records have a type and
  * the time it was activated where the others have a date.
  */
