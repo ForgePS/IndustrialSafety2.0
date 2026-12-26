@@ -40,6 +40,68 @@ test('appPath puts the build-time base path in front', () => {
   }
 })
 
+/** lib/forgeNotifications.ts with its database client replaced, compiled here because Node can't strip its constructor(private x). */
+const loadNotifications = () => {
+  const ts = require('typescript')
+  const source = fs.readFileSync(path.join(SRC, 'lib/forgeNotifications.ts'), 'utf8')
+  const { outputText } = ts.transpileModule(source, { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } })
+  const loaded = { exports: {} }
+
+  const load = name => {
+    if (name === '@repo/supabase/server') return { createServiceRoleClient: () => assert.fail('no database in this test') }
+
+    return require(name.startsWith('@/') ? path.join(SRC, name.slice(2) + '.ts') : name)
+  }
+
+  new Function('require', 'module', 'exports', outputText)(load, loaded, loaded.exports)
+
+  return loaded.exports
+}
+
+test('the link in a notification email has the base path once, whatever the configured address ends with', () => {
+  const { renderNotificationEmail } = loadNotifications()
+  const names = ['BASEPATH', 'NEXT_PUBLIC_FORGE_BASEPATH', 'NEXT_PUBLIC_APP_URL', 'NEXT_PUBLIC_SITE_URL']
+  const before = { ...process.env }
+  const notice = { title: 'Ticket updated', body: 'A reply', link_path: '/help-desk/tickets/1?tab=a' }
+
+  try {
+    for (const [base, app, site, expected] of [
+      ['/v2', 'https://app.example.test/v2', '', 'https://app.example.test/v2'],
+      ['/v2', 'https://app.example.test/v2/', '', 'https://app.example.test/v2'],
+      ['/v2', 'https://app.example.test', '', 'https://app.example.test/v2'],
+      ['', 'https://app.example.test', '', 'https://app.example.test'],
+      ['', 'https://app.example.test/', '', 'https://app.example.test'],
+      ['/v2', 'https://app.example.test/v2', 'https://site.example.test', 'https://app.example.test/v2'],
+      ['/v2', '', 'https://site.example.test/v2', 'https://site.example.test/v2'],
+      ['/v2', '', 'https://site.example.test', 'https://site.example.test/v2'],
+      ['', '', 'https://site.example.test', 'https://site.example.test']
+    ]) {
+      Object.assign(process.env, { BASEPATH: base, NEXT_PUBLIC_FORGE_BASEPATH: base, NEXT_PUBLIC_APP_URL: app, NEXT_PUBLIC_SITE_URL: site })
+      const { text, html } = renderNotificationEmail(notice)
+      const label = JSON.stringify({ base, app, site })
+
+      assert.equal(text.match(/Open in Forge: (.*)$/)?.[1], expected + notice.link_path, label)
+      assert.equal(html.match(/<a href="([^"]*)">Open in Forge<\/a>/)?.[1], expected + notice.link_path, label)
+    }
+
+    const linkless = { ...notice, link_path: null }
+
+    assert.doesNotMatch(renderNotificationEmail(linkless).html, /Open in Forge/, 'a notice without a page has no link')
+    for (const name of ['NEXT_PUBLIC_APP_URL', 'NEXT_PUBLIC_SITE_URL']) delete process.env[name]
+    for (const base of ['', '/v2']) {
+      Object.assign(process.env, { BASEPATH: base, NEXT_PUBLIC_FORGE_BASEPATH: base })
+      const { text, html } = renderNotificationEmail(notice)
+
+      assert.doesNotMatch(text + html, /Open in Forge/, `no address is configured, so no link (base path "${base}")`)
+    }
+  } finally {
+    for (const name of names) {
+      if (before[name] === undefined) delete process.env[name]
+      else process.env[name] = before[name]
+    }
+  }
+})
+
 test('no fetch of a root-relative app URL without appPath', () => {
   const offenders = sourceFiles(SRC).flatMap(file =>
     fs
