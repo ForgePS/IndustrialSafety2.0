@@ -484,14 +484,19 @@ jobs:
       - name: Start Cognito stand-in and Forge web app
         run: node scripts/portability/aurora-stack.cjs start
 
-      # A cross-section: 1.0 sign-in, tenant isolation, REST writes, S3 uploads and signed downloads,
-      # psql-prepared fixtures, the auth admin stand-in, and cron routes. The whole suite also passes
-      # here (see the plan doc); it takes over an hour, so CI runs this set.
+      # A cross-section: 1.0 sign-in, tenant isolation, changing company with unsaved work or during a save,
+      # REST writes, S3 uploads and signed downloads, psql-prepared fixtures, the auth admin stand-in, and
+      # cron routes. The whole suite also passes here (see the plan doc); it takes over an hour, so CI runs
+      # this set. Playwright runs the files in alphabetical order, not in this one.
       - name: Run browser suites off Supabase
         run: >-
           node scripts/portability/aurora-stack.cjs test
           apps/web/tests/cognito-signin.spec.cjs
           apps/web/tests/access-add-user.spec.cjs
+          apps/web/tests/company-change-reload.spec.cjs
+          apps/web/tests/company-switch-confirm.spec.cjs
+          apps/web/tests/company-switch-offline.spec.cjs
+          apps/web/tests/company-write-guard.spec.cjs
           apps/web/tests/company-write-guard-cognito.spec.cjs
           apps/web/tests/support-smoke.spec.cjs
           apps/web/tests/fis-hd-helpdesk.spec.cjs

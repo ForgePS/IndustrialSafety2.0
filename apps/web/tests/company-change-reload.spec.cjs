@@ -455,6 +455,32 @@ test.describe('an address that names a record', () => {
   }
 })
 
+/**
+ * How many sanitation photos a company has in this folder: rows in Supabase Storage, or objects in S3 off Supabase
+ * (FORGE_STORAGE_PROVIDER=s3, keys <prefix><bucket>/<path>).
+ */
+const storedPhotos = async (organization, folder) => {
+  const path = `${organization}/${folder}/`
+
+  if (process.env.FORGE_STORAGE_PROVIDER !== 's3') {
+    return Number(psql(`select count(*) from storage.objects where bucket_id = 'forge-sanitation' and name like '${path}%';`))
+  }
+
+  const { S3Client, ListObjectsV2Command } = require('@aws-sdk/client-s3')
+  const client = new S3Client({ region: process.env.AWS_REGION || 'us-east-1', endpoint: process.env.FORGE_S3_ENDPOINT || undefined, forcePathStyle: Boolean(process.env.FORGE_S3_ENDPOINT) })
+
+  try {
+    const listed = await client.send(new ListObjectsV2Command({ Bucket: process.env.FORGE_S3_BUCKET, Prefix: `${process.env.FORGE_S3_KEY_PREFIX || ''}forge-sanitation/${path}` }))
+
+    // One page holds 1,000. Past that a new photo wouldn't change the count.
+    expect(listed.IsTruncated, 'too many photos to count').toBe(false)
+
+    return listed.KeyCount
+  } finally {
+    client.destroy()
+  }
+}
+
 test.describe('photos that name no saved record', () => {
   test.beforeAll(() => allow(['sanitation.view', 'sanitation.inspect', 'sanitation.clean']))
 
@@ -463,8 +489,8 @@ test.describe('photos that name no saved record', () => {
     ['a sanitation report', '/sanitation/concerns/new', 'input[name="concern_photo"]', 'reports', 'textarea[name="description"]']
   ]) {
     test(`${what}: on a page redrawn for the other company, the photo isn’t stored there`, async ({ page }) => {
-      const stored = organization => Number(psql(`select count(*) from storage.objects where name like '${organization}/${folder}/%';`))
-      const before = [stored(HOME_ORG), stored(OUTSIDE_ORG)]
+      const stored = organization => storedPhotos(organization, folder)
+      const before = [await stored(HOME_ORG), await stored(OUTSIDE_ORG)]
 
       await signIn(page)
       await visit(page, path)
@@ -477,10 +503,10 @@ test.describe('photos that name no saved record', () => {
 
       await page.locator(input).setInputFiles(files(1))
       expect((await answered).status()).toBe(409)
-      expect([stored(HOME_ORG), stored(OUTSIDE_ORG)], 'stored in neither company').toEqual(before)
+      expect([await stored(HOME_ORG), await stored(OUTSIDE_ORG)], 'stored in neither company').toEqual(before)
       await dialogOf(page).getByRole('button', { name: /^Go back to .* and save$/ }).click()
       await expect.poll(() => stored(HOME_ORG), { timeout: 45000 }).toBe(before[0] + 1)
-      expect(stored(OUTSIDE_ORG)).toBe(before[1])
+      expect(await stored(OUTSIDE_ORG)).toBe(before[1])
     })
   }
 })
