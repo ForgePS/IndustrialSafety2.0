@@ -336,8 +336,8 @@ async function main() {
     // -----------------------------------------------------------------------------------------------------------------
 
     await check('the email opens the record under /v2', async () => {
-      process.env.NEXT_PUBLIC_APP_URL = 'https://app.example.test'
-      process.env.BASEPATH = '/v2'
+      process.env.NEXT_PUBLIC_APP_URL = 'https://app.example.test/v2'
+      process.env.NEXT_PUBLIC_FORGE_BASEPATH = '/v2'
       const { renderNotificationEmail } = await load('lib/forgeNotifications.ts')
       const [row] = await select('forge_notification_deliveries', `organization_id=eq.${org.id}&channel=eq.email&link_path=like./sanitation/findings/*&limit=1`)
 

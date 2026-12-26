@@ -1,4 +1,6 @@
 import { createServiceRoleClient } from '@repo/supabase/server'
+
+import { appUrl } from '@/lib/appPath'
 import { chunk, selectInChunks } from '@/lib/forgeInChunks'
 
 // Platform notification service. Domain modules (Help Desk today) write events and
@@ -49,6 +51,7 @@ export const unreadCount = async (userId: string) => {
 
 export const markNotificationsRead = async (userId: string, ids: string[] | 'all') => {
   const db = createServiceRoleClient() as any
+
   const markRead = () =>
     db
       .from('forge_notification_deliveries')
@@ -174,10 +177,15 @@ export const getEmailAdapter = (): EmailAdapter | null => {
 const escapeHtml = (value: string) =>
   value.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;').replaceAll('"', '&quot;')
 
-const appUrl = () => (process.env.NEXT_PUBLIC_APP_URL || process.env.NEXT_PUBLIC_SITE_URL || '').replace(/\/$/, '') + (process.env.BASEPATH || '')
+/** The full address of a notice's page, or null when the deployment has no address configured. */
+const noticeUrl = (path: string) => {
+  const siteUrl = process.env.NEXT_PUBLIC_SITE_URL || ''
+
+  return process.env.NEXT_PUBLIC_APP_URL || siteUrl ? appUrl(path, siteUrl) : null
+}
 
 export const renderNotificationEmail = (delivery: { title: string; body: string | null; link_path: string | null }) => {
-  const link = delivery.link_path && appUrl() ? appUrl() + delivery.link_path : null
+  const link = delivery.link_path ? noticeUrl(delivery.link_path) : null
   const text = [delivery.title, '', delivery.body || '', link ? '\nOpen in Forge: ' + link : ''].join('\n').trim()
 
   const html =
