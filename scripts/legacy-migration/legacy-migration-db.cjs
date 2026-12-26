@@ -871,10 +871,10 @@ const seedSanitation = () => {
     insert into industrial_sanitation_zones (id, tenant_id, site_id, code, name, is_food_contact, created_at) values
       (${q(SAN.Z_MILL)}, ${q(T)}, ${q(SITE_MILL)}, 'Z1', 'Zone 1', true, '2025-01-01 12:00+00'),
       (${q(SAN.Z_CO)}, ${q(T)}, null, 'CO', 'Company zone', false, '2025-01-01 12:01+00');
-    insert into industrial_sanitation_locations (id, tenant_id, site_id, zone_id, building, area, name, location_type, is_priority_housekeeping, priority_reason, created_at) values
-      (${q(SAN.A_LEG)}, ${q(T)}, ${q(SITE_MILL)}, ${q(SAN.Z_CO)}, 'Mill', 'Head house', 'Leg 1', 'BIN', true, 'Within 35 ft of the leg', '2025-01-02 12:00+00'),
-      (${q(SAN.A_DOCK)}, ${q(T)}, ${q(SITE_YARD)}, ${q(SAN.Z_MILL)}, null, null, 'Dock', 'LOADING_DOCK', false, null, '2025-01-02 12:01+00'),
-      (${q(SAN.A_NOSITE)}, ${q(T)}, null, null, null, null, 'Somewhere', 'AREA', false, null, '2025-01-02 12:02+00');
+    insert into industrial_sanitation_locations (id, tenant_id, site_id, zone_id, building, area, name, location_type, is_priority_housekeeping, priority_reason, created_at, qr_token) values
+      (${q(SAN.A_LEG)}, ${q(T)}, ${q(SITE_MILL)}, ${q(SAN.Z_CO)}, 'Mill', 'Head house', 'Leg 1', 'BIN', true, 'Within 35 ft of the leg', '2025-01-02 12:00+00', ${q(TOKEN_AREA)}),
+      (${q(SAN.A_DOCK)}, ${q(T)}, ${q(SITE_YARD)}, ${q(SAN.Z_MILL)}, null, null, 'Dock', 'LOADING_DOCK', false, null, '2025-01-02 12:01+00', 'DOCK-1'),
+      (${q(SAN.A_NOSITE)}, ${q(T)}, null, null, null, null, 'Somewhere', 'AREA', false, null, '2025-01-02 12:02+00', ${q(TOKEN_AREA_NOSITE)});
     insert into industrial_sanitation_templates (id, tenant_id, ownership_scope, code, name, category, version_number, template_json, status, created_at) values
       (${q(SAN.TPL)}, ${q(T)}, 'TENANT', 'MY-PREOP', 'My pre-op', 'PRE_OP', 3, ${json(template)}, 'ACTIVE', '2025-01-03 12:00+00');
     insert into industrial_sanitation_inspections (id, tenant_id, site_id, location_id, template_id, template_version, inspection_number, title, status, inspector_user_id, started_at, completed_at, responses_json, signatures_json, created_at, updated_at) values
@@ -900,7 +900,7 @@ const seedSanitation = () => {
     insert into industrial_sanitation_spills (id, tenant_id, site_id, spill_number, building, area, product, status, photos_json, reported_by_user_id, reported_at, cleaned_at, verified_at, corrective_action_id, created_at, updated_at) values
       (${q(SAN.SPILL)}, ${q(T)}, ${q(SITE_MILL)}, 'SPILL-2025-000001', 'Mill', 'Bay 2', 'Corn', 'CLOSED', ${json([REFUSAL_SIGNATURE])}, ${q(U_ADMIN)}, '2025-05-01 12:00+00', '2025-05-01 13:00+00', '2025-05-01 14:00+00', ${q(CA_MANUAL)}, '2025-05-01 12:00+00', '2025-05-01 15:00+00');
     insert into industrial_sanitation_pest_devices (id, tenant_id, site_id, device_number, qr_token, device_type, pest_type, building, area, service_frequency, status, created_at) values
-      (${q(SAN.PD)}, ${q(T)}, ${q(SITE_YARD)}, 'PD-0001', 'tok-${RUN}', 'BAIT', 'MICE', 'Warehouse', 'North wall', 'WEEKLY', 'ACTIVE', '2025-01-06 12:00+00');
+      (${q(SAN.PD)}, ${q(T)}, ${q(SITE_YARD)}, 'PD-0001', ${q(TOKEN_DEVICE)}, 'BAIT', 'MICE', 'Warehouse', 'North wall', 'WEEKLY', 'ACTIVE', '2025-01-06 12:00+00');
     insert into industrial_sanitation_pest_findings (id, tenant_id, site_id, device_id, activity_level, number_observed, droppings, observed_at, reported_by_user_id, created_at) values
       (${q(SAN.PC)}, ${q(T)}, ${q(SITE_YARD)}, ${q(SAN.PD)}, 'MEDIUM', 2, true, '2025-04-15 12:00+00', ${q(U_ADMIN)}, '2025-04-15 12:00+00');
     insert into industrial_sanitation_environmental_samples (id, tenant_id, site_id, sample_number, sample_point, sample_type, collected_at, collected_by_user_id, result, pass_fail, status, created_at, updated_at) values
@@ -1202,6 +1202,15 @@ const VEH = Object.fromEntries(['TRUCK', 'MATCHED', 'UNIT', 'SOLD', 'ARCHIVED', 
 const QR_TRUCK = id()
 const VIN_TRUCK = '1M2AX04C7KM012345'
 const VIN_MATCHED = '1FTFW1E50NFA00001'
+// Tokens on 1.0's DVIR stickers and sanitation labels, as 1.0 makes them.
+const stickerToken = () => crypto.randomBytes(24).toString('base64url')
+const TOKEN_DVIR = stickerToken()
+const TOKEN_DVIR_NEW = stickerToken()
+const TOKEN_DVIR_MATCHED = stickerToken()
+const TOKEN_DVIR_ARCHIVED = stickerToken()
+const TOKEN_AREA = stickerToken()
+const TOKEN_AREA_NOSITE = stickerToken()
+const TOKEN_DEVICE = stickerToken()
 const PDF_URL = `data:application/pdf;base64,${Buffer.from('%PDF-1.4 title').toString('base64')}`
 
 const seedFleet = () =>
@@ -1211,17 +1220,17 @@ const seedFleet = () =>
                                            out_of_service, out_of_service_reason, dot_regulated, dvir_public_token_hash, disposition_status, disposition_date, status, source_system, source_payload, created_at, updated_at, archived_at) values
       (${q(VEH.TRUCK)}, ${q(T)}, ${q(SITE_MILL)}, 'T-4', 'DUMP_TRUCK', 2019, 'Mack', 'Granite', ${q(VIN_TRUCK)}, 'ABC123', 'TX', '2026-03-31', 3,
        'North yard', ${q(P_PAT)}, 'Pat Lee', true, '$12,000', 120500, '2025-06-01 12:00+00', 300, '2025-06-01 12:00+00',
-       true, 'Brakes', true, 'SECRETDVIRHASH${RUN}', null, null, 'OUT_OF_SERVICE', 'FORGE',
-       ${json({ insuranceCompany: 'Acme Mutual', insurancePolicyNumber: 'P-1', insuranceExpirationDate: '2026-01-01', dvirPublicToken: 'SECRETDVIRTOKEN', outOfService: true, outOfServiceReason: 'Brakes', outOfServiceAt: '2025-08-07T12:00:00Z', outOfServiceByName: 'Sam Ortiz' })},
+       true, 'Brakes', true, ${q(sha256(TOKEN_DVIR))}, null, null, 'OUT_OF_SERVICE', 'FORGE',
+       ${json({ insuranceCompany: 'Acme Mutual', insurancePolicyNumber: 'P-1', insuranceExpirationDate: '2026-01-01', dvirPublicToken: TOKEN_DVIR, outOfService: true, outOfServiceReason: 'Brakes', outOfServiceAt: '2025-08-07T12:00:00Z', outOfServiceByName: 'Sam Ortiz' })},
        '2024-01-02 12:00+00', '2025-08-07 12:00+00', null),
       (${q(VEH.MATCHED)}, ${q(T)}, null, 'P-1', 'PASSENGER_VEHICLE', 2022, 'Ford', 'F-150', ${q(VIN_MATCHED)}, null, null, null, null, null, null, null, null, null, 51000, '2025-07-01 12:00+00', null, null,
-       false, null, false, null, null, null, 'ACTIVE', 'FORGE', '{}'::jsonb, '2024-02-01 12:00+00', '2025-07-01 12:00+00', null),
+       false, null, true, ${q(sha256(TOKEN_DVIR_MATCHED))}, null, null, 'ACTIVE', 'FORGE', '{}'::jsonb, '2024-02-01 12:00+00', '2025-07-01 12:00+00', null),
       (${q(VEH.UNIT)}, ${q(T)}, null, 'T-9', 'BOB_TRUCK', 2015, 'Isuzu', 'NPR', null, null, null, null, null, null, null, 'Lee Gone', null, null, null, null, null, null,
        false, null, false, null, null, null, 'INACTIVE', 'FORGE', '{}'::jsonb, '2024-03-01 12:00+00', '2024-03-01 12:00+00', null),
       (${q(VEH.SOLD)}, ${q(T)}, null, 'TR-2', 'TRAILER', 2010, 'Wabash', null, null, 'TRL1', 'Texas', null, null, null, null, null, null, null, null, null, null, null,
        false, null, false, null, 'SOLD', '2025-04-15', 'SOLD', 'FORGE', '{}'::jsonb, '2024-04-01 12:00+00', '2025-04-15 12:00+00', null),
       (${q(VEH.ARCHIVED)}, ${q(T)}, null, 'OLD-1', 'FLEET_VEHICLE', null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null,
-       false, null, false, null, null, null, 'ARCHIVED', 'FORGE', '{}'::jsonb, '2024-05-01 12:00+00', '2024-06-01 12:00+00', '2024-06-01 12:00+00'),
+       false, null, true, ${q(sha256(TOKEN_DVIR_ARCHIVED))}, null, null, 'ARCHIVED', 'FORGE', '{}'::jsonb, '2024-05-01 12:00+00', '2024-06-01 12:00+00', '2024-06-01 12:00+00'),
       (${q(VEH.DEMO)}, ${q(T)}, null, 'DEMO-1', 'FLEET_VEHICLE', null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null,
        false, null, false, null, null, null, 'ACTIVE', 'FORGE_DEMO', '{}'::jsonb, '2024-05-01 12:00+00', '2024-05-01 12:00+00', null);
     insert into industrial_fleet_mileage_history (id, tenant_id, vehicle_id, mileage, recorded_at, notes) values
@@ -2024,6 +2033,50 @@ const cleanup = () => {
 const linkOf = (table, sourceId, targetTable = null) =>
   one(`select target_id from forge_legacy_links where organization_id = ${q(ORG)} and source_table = ${q(table)} and source_id = ${q(sourceId)}${targetTable ? ` and target_table = ${q(targetTable)}` : ''}`)
 
+/** The 2.0 QR code a 1.0 token opens (forgeScanContext findQrTokenForLegacyToken): "<target type>|<target id>|<access>", or ''. */
+const opens = token =>
+  one(`select concat_ws('|', target_type, target_id, access_mode) from forge_qr_codes where legacy_token_hash = ${q(sha256(token))} and status = 'active' and archived_at is null`)
+
+/** 1.0's DVIR stickers and sanitation labels: a 2.0 QR code each, on the copied record. */
+const checkStickers = report => {
+  assert.equal(opens(TOKEN_DVIR), `vehicle|${linkOf('industrial_fleet_vehicles', VEH.TRUCK)}|employee_number`)
+  assert.equal(opens(TOKEN_DVIR_MATCHED), `vehicle|${linkOf('industrial_fleet_vehicles', VEH.MATCHED)}|employee_number`, "on 2.0's own vehicle, which the 1.0 one became")
+  assert.equal(opens(TOKEN_AREA), `sanitation_area|${linkOf('industrial_sanitation_locations', SAN.A_LEG)}|signed_in`)
+  assert.equal(opens(TOKEN_DEVICE), `pest_device|${linkOf('industrial_sanitation_pest_devices', SAN.PD)}|signed_in`)
+  for (const token of [TOKEN_DVIR_ARCHIVED, TOKEN_DVIR_NEW, TOKEN_AREA_NOSITE, 'DOCK-1', stickerToken()]) assert.equal(opens(token), '', 'opens nothing')
+  assert.equal(one(`select string_agg(name, ', ' order by name) from forge_qr_codes where organization_id = ${q(ORG)} and (name like 'DVIR:%' or name like 'Sanitation:%')`), 'DVIR: P-1, DVIR: T-4, Sanitation: Leg 1, Sanitation: Pest device PD-0001')
+
+  const notes = report.problems.filter(item => item.module === 'scan')
+  const about = pattern => notes.filter(item => pattern.test(item.message))
+
+  assert.equal(about(/label of sanitation area "Somewhere" not copied/)[0]?.needs_decision, true, 'a label that works in 1.0 and has no place in 2.0')
+  assert.equal(about(/label of sanitation area "Dock" can't be used in 2\.0: its code isn't one 1\.0 made/).length, 1)
+  assert.equal(about(/DVIR sticker of vehicle P-1: its vehicle isn't DOT-regulated in 2\.0/).length, 1)
+  assert.equal(about(/DVIR sticker of vehicle T-4/).length, 0)
+
+  // Neither the notes nor the links keep a token.
+  const kept = one(`select coalesce(string_agg(snapshot::text, ' '), '') from forge_legacy_links where organization_id = ${q(ORG)} and source_table ~ 'sticker|label$|sanitation|fleet'`) + JSON.stringify(report.problems)
+
+  for (const token of [TOKEN_DVIR, TOKEN_DVIR_MATCHED, TOKEN_AREA, TOKEN_DEVICE]) assert.ok(!kept.includes(token) && !kept.includes(sha256(token)), 'no token kept')
+}
+
+const stickerQrs = () => rows(`select concat_ws('|', id, target_type, target_id) from forge_qr_codes where organization_id = ${q(ORG)} and (name like 'DVIR:%' or name like 'Sanitation:%') order by id`)
+
+/** A sticker replaced or turned off in 1.0 after the copy: verify asks for another apply, which brings its QR code up to date. */
+const checkStickersLater = () => {
+  const before = stickerQrs()
+
+  source(`update industrial_fleet_vehicles set dvir_public_token_hash = ${q(sha256(TOKEN_DVIR_NEW))} where id = ${q(VEH.TRUCK)};
+    update industrial_fleet_vehicles set dvir_public_token_hash = null where id = ${q(VEH.MATCHED)};`)
+  assert.match(cli(['verify', '--operator', 'Test Operator', '--accept-changed', 'yes'], { fail: true }), /\[scan\] 2 record\(s\) still to copy/)
+  assert.match(cli(['apply', '--operator', 'Test Operator']), /scan\s+29\s+24\s+2\s+3/)
+  assert.equal(opens(TOKEN_DVIR_NEW), `vehicle|${linkOf('industrial_fleet_vehicles', VEH.TRUCK)}|employee_number`)
+  assert.equal(opens(TOKEN_DVIR), '', 'the replaced sticker')
+  assert.equal(opens(TOKEN_DVIR_MATCHED), '', 'the one turned off')
+  assert.deepEqual(stickerQrs(), before, 'the same QR codes, none added')
+  assert.match(cli(['verify', '--operator', 'Test Operator', '--accept-changed', 'yes']), /Verified/)
+}
+
 const main = () => {
   if (URLS) assert.equal(source("select to_regclass('public.tenants') is not null"), 't', 'FORGE_1X_DATABASE_URL has no 1.0 tables')
   else if (!sourceDb.exists()) {
@@ -2634,7 +2687,7 @@ const main = () => {
   assert.equal(vehicleRow('SOLD', `vehicle_number, status, vehicle_type, license_state is null, disposition_date`), 'VEH-000011|sold|trailer|t|2025-04-15')
   assert.equal(linkOf('industrial_fleet_vehicles', VEH.DEMO), '', "1.0's demo data isn't copied")
   assert.deepEqual(rows(`select concat_ws('|', kind, year, next_value) from forge_fleet_sequences where organization_id = ${q(ORG)} and kind <> 'dvir' order by kind, year`), ['maintenance|2024|2', 'maintenance|2025|3', 'vehicle|0|12'])
-  assert.equal(one(`select count(*) from forge_legacy_links where organization_id = ${q(ORG)} and source_table like 'industrial_fleet%' and snapshot::text ~ 'SECRETDVIR|base64'`), '0', 'the links keep no DVIR sticker token or document file')
+  assert.equal(one(`select count(*) from forge_legacy_links where organization_id = ${q(ORG)} and source_table like 'industrial_fleet%' and (snapshot::text ~ 'base64' or ${[TOKEN_DVIR, sha256(TOKEN_DVIR)].map(secret => `position(${q(secret)} in snapshot::text) > 0`).join(' or ')})`), '0', 'the links keep no DVIR sticker token or document file')
 
   // company drivers: Pat on 2.0's roster with her MVR dates, sample and audit, her MVR report read where 1.0 stored it and
   // her license front uploaded; the license back (only a web address) noted; the removed driver stays removed; the
@@ -3266,7 +3319,9 @@ const main = () => {
 
   // scan: the Packing QR with its scan log and Sam's issue report. The pump's QR waits for its equipment, the LOTO
   // procedure's for the procedure, the training board's for a decision; the retired kit QR and the deleted one are noted.
-  assert.deepEqual(report.counts.scan, { source: 22, copied: 0, toCopy: 14, skipped: 8 }, '14 QRs (one on a vehicle), 5 scans, 2 status changes, 1 issue')
+  // And 1.0's other stickers: 2 DVIR stickers and 2 sanitation labels copied; a label whose place isn't, and one 1.0 didn't make.
+  assert.deepEqual(report.counts.scan, { source: 28, copied: 0, toCopy: 18, skipped: 10 }, '14 QRs (one on a vehicle), 5 scans, 2 status changes, 1 issue, 6 stickers')
+  checkStickers(report)
 
   // The emergency text sign-up sticker opens 2.0's sign-up page, on the company itself, found by the 1.0 sticker's token.
   assert.equal(
@@ -3321,7 +3376,7 @@ const main = () => {
   assert.equal(issuePhoto, one(`select storage_path from forge_record_evidence where resource_id = ${q(leakCapa)} and file_name = 'leak.png'`))
   assert.ok(fs.existsSync(path.join(EVIDENCE, 'forge-evidence', ...issuePhoto.split('/'))), 'the photo is in storage')
   for (const qr of [QR_PUMP, QR_LOTO, QR_KIT, QR_GONE, QR_TRAIN]) assert.equal(linkOf('qr_links', qr), '')
-  assert.deepEqual(report.problems.filter(item => item.needs_decision && item.module === 'scan').map(item => item.source_id).sort(), [QR_PUMP, QR_LOTO, QR_TRAIN].sort(), 'active stickers 2.0 has no place for')
+  assert.deepEqual(report.problems.filter(item => item.needs_decision && item.module === 'scan').map(item => item.source_id).sort(), [QR_PUMP, QR_LOTO, QR_TRAIN, SAN.A_NOSITE].sort(), 'active stickers 2.0 has no place for')
   for (const expected of [
     /QR "Pump 3" not copied: its equipment record was deleted \(archived\) in 1\.0\. Its sticker still scans in 1\.0/,
     /QR "Pump 3 lockout" not copied: its LOTO procedure isn't copied \(see the loto notes\)\. Its sticker still scans in 1\.0/,
@@ -3338,7 +3393,7 @@ const main = () => {
   ]) {
     assert.match(notes, expected)
   }
-  assert.match(plan, new RegExp(`NEEDS A DECISION before switching scan: 3 active 1\\.0 QR code\\(s\\)[^]*qr_links ${QR_PUMP}`))
+  assert.match(plan, new RegExp(`NEEDS A DECISION before switching scan: 4 active 1\\.0 QR code\\(s\\)[^]*qr_links ${QR_PUMP}`))
 
   // The stickers 2.0 once had no place for, each opening in 2.0 what it opens in 1.0.
   // A LOTO procedure deleted in 1.0 (its equipment too) whose sticker still opens it: retired in 2.0, on a retired asset
@@ -3449,7 +3504,11 @@ const main = () => {
   target(`update forge_qr_codes set target_type = 'asset', target_id = (select asset_id from forge_loto_procedures where id = ${q(pressLoto)}), access_mode = 'employee_number' where id = ${q(namedQr)}`)
 
   // apply again: only what's new
+  const stickersBefore = stickerQrs()
   const again = cli(['apply', '--operator', 'Test Operator'])
+
+  assert.equal(stickersBefore.length, 4)
+  assert.deepEqual(stickerQrs(), stickersBefore, '1.0 stickers and labels are copied once')
 
   assert.equal(namedPlace(), 'loto_procedure|t|public_report', 'a draft LOTO sticker copied before is put right')
 
@@ -3472,20 +3531,20 @@ const main = () => {
   assert.match(again, /loto\s+9\s+5\s+2\s+2/, "the pump's procedure and its lockout")
   assert.doesNotMatch(again, /before switching loto/)
   assert.equal(one(`select title || '|' || status from forge_legacy_records where id = ${q(linkOf('industrial_loto_records', LK_OPEN))}`), 'Seal swap|Closed')
-  assert.match(again, /scan\s+22\s+14\s+5\s+3/, "the pump's QR and its procedure's, their scans and the status change")
+  assert.match(again, /scan\s+28\s+18\s+5\s+5/, "the pump's QR and its procedure's, their scans and the status change")
   assert.match(again, /text_consents\s+2\s+2\s+0\s+0/, 'text consents are copied once')
   const pump = linkOf('industrial_equipment', EQ_PUMP)
 
   assert.equal(one(`select concat_ws('|', asset_number, status, location_id = ${q(northYard)}, description) from forge_assets where id = ${q(pump)}`), 'P-3|out_of_service|t|Out of service in 1.0: Leaking seal')
   const pumpQr = linkOf('qr_links', QR_PUMP)
 
-  assert.equal(one(`select concat_ws('|', qr_number, target_type, target_id = ${q(pump)}, access_mode, legacy_token_hash = ${q(sha256(TOKEN_PUMP))}) from forge_qr_codes where id = ${q(pumpQr)}`), 'QR-000002|asset|t|public_report|t', 'QR-000001 is taken in 2.0')
+  assert.equal(one(`select concat_ws('|', qr_number, target_type, target_id = ${q(pump)}, access_mode, legacy_token_hash = ${q(sha256(TOKEN_PUMP))}) from forge_qr_codes where id = ${q(pumpQr)}`), 'QR-000006|asset|t|public_report|t', 'QR-000001 is taken in 2.0, and four are on the stickers copied before')
   assert.equal(one(`select action from forge_qr_scans where qr_code_id = ${q(pumpQr)}`), 'out_of_service')
   assert.equal(
     one(`select concat_ws('|', from_status, to_status, reason, source, actor_personnel_id = ${q(sam)}, actor_name, changed_at at time zone 'UTC') from forge_asset_status_history where asset_id = ${q(pump)} and qr_code_id = ${q(pumpQr)}`),
     'active|out_of_service|Leaking seal|qr_scan|t|Sam Ortiz|2025-08-05 12:00:00'
   )
-  assert.equal(one(`select next_value from forge_qr_sequences where organization_id = ${q(ORG)}`), '3', "2.0's numbering carries on after QR-000002")
+  assert.equal(one(`select next_value from forge_qr_sequences where organization_id = ${q(ORG)}`), '7', "2.0's numbering carries on after QR-000006")
 
   // The pump's LOTO procedure, from 1.0's child rows: on the pump's asset, approved, with its precautions, print text,
   // sequences, restoration check, steps and photos. 2.0 already has LOTO-7.
@@ -3704,9 +3763,9 @@ const main = () => {
 
   // An active 1.0 sticker 2.0 has no place for blocks switching scan until the company decides. Here: onto its site's
   // location (the training board is at North Yard). The retired kit QR goes on its site too, disabled.
-  assert.match(cli(['switch', '--module', 'scan', '--operator', 'Test Operator'], { fail: true }), /scan can't be switched: 1 active 1\.0 QR code/)
+  assert.match(cli(['switch', '--module', 'scan', '--operator', 'Test Operator'], { fail: true }), /scan can't be switched: 2 active 1\.0 QR code/)
   fs.writeFileSync(mapPath, JSON.stringify({ ...JSON.parse(fs.readFileSync(mapPath, 'utf8')), scanUnplaced: 'location' }, null, 2))
-  assert.match(cli(['apply', '--operator', 'Test Operator']), /scan\s+22\s+19\s+2\s+1/)
+  assert.match(cli(['apply', '--operator', 'Test Operator']), /scan\s+28\s+23\s+2\s+3/)
   assert.equal(one(`select concat_ws('|', target_type, target_id = ${q(northYard)}, status, default_action) from forge_qr_codes where id = ${q(linkOf('qr_links', QR_TRAIN))}`), 'location|t|active|scan_menu')
   assert.equal(one(`select concat_ws('|', target_id = ${q(mill)}, status) from forge_qr_codes where id = ${q(linkOf('qr_links', QR_KIT))}`), 't|disabled')
   assert.doesNotMatch(cli(['verify', '--operator', 'Test Operator']), /before switching scan/)
@@ -3737,7 +3796,7 @@ const main = () => {
 
   assert.match(scanned, /\[scan\] 1 record\(s\) still to copy/)
   assert.doesNotMatch(scanned, /changed in 1\.0/, 'a scan is not a change to the QR')
-  assert.match(cli(['apply', '--operator', 'Test Operator']), /scan\s+23\s+21\s+1\s+1/)
+  assert.match(cli(['apply', '--operator', 'Test Operator']), /scan\s+29\s+25\s+1\s+3/)
   assert.equal(one(`select scan_count || '|' || (last_scanned_at at time zone 'UTC') from forge_qr_codes where id = ${q(packing)}`), '4|2025-09-01 12:00:00')
   assert.match(cli(['verify', '--operator', 'Test Operator']), /Verified/)
 
@@ -3767,6 +3826,7 @@ const main = () => {
   assert.equal(one(`select evidence_type || '|' || size_bytes from forge_record_evidence where id = ${q(linkOf('forge_documents', D_LATER))}`), 'document|30000')
   assert.match(cli(['verify', '--operator', 'Test Operator', '--accept-changed', 'yes']), /Verified/)
 
+  checkStickersLater()
   checkMessagingLater()
   checkHelpDeskLater()
   checkTasksLater()

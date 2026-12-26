@@ -32,6 +32,13 @@ const ScanMenuPage = async ({ params, searchParams }: { params: Promise<{ token:
     // A sticker printed by 1.0 carries 1.0's token: open the QR copied from it.
     const copied = await findQrTokenForLegacyToken(token)
 
+    // A 1.0 sanitation label opened nothing for somebody signed in at another company, and still doesn't.
+    if (copied) {
+      const label = await loadScanMenuContext(copied)
+
+      if (label && (label.target.type === 'sanitation_area' || label.target.type === 'pest_device') && label.viewer.kind === 'anonymous' && (await optionalUserId())) redirect('/q/unavailable')
+    }
+
     // A 1.0 supply request station sticker (/safety-supplies/request/q/<token>) arrives with ?next=supply-request.
     redirect(copied ? (next && SCAN_NEXT_PATHS[next] ? scanNextPath(copied, next) : scanPath(copied)) : '/q/unavailable')
   }

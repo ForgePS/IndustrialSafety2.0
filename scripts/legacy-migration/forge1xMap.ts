@@ -9,6 +9,8 @@
  * - OSHA cases and 300A: legacy/forge-platform/apps/platform-api/src/modules/industrial/osha-helpers.ts
  */
 
+import { createHash } from 'node:crypto'
+
 import { DOT_CREDENTIAL_LABELS, DOT_DEFAULT_HIDDEN_DOCUMENTS, DOT_DOCUMENTS, type DotCredentialSlot } from '../../apps/web/src/lib/forgeDotRules.ts'
 import { DVIR_ITEMS } from '../../apps/web/src/lib/forgeFleetRules.ts'
 import {
@@ -6062,6 +6064,44 @@ export const vehicleSnapshot = (row: Row) => {
   void dvir_public_token_hash
 
   return { ...rest, source_payload: payload }
+}
+
+/**
+ * The sha256 of the token on a 1.0 vehicle's DVIR sticker (<1.0 app>/dvir/<token>), as 2.0 keeps it on the QR code it
+ * becomes. 1.0 keeps the hash itself, and takes the sticker only while the vehicle isn't deleted. `problem` says why a
+ * live sticker's hash can't be used.
+ */
+export const dvirStickerHash = (row: Row): { hash: string | null; problem?: string } => {
+  const stored = text(row.dvir_public_token_hash).toLowerCase()
+
+  if (!stored || row.archived_at) return { hash: null }
+
+  return /^[0-9a-f]{64}$/.test(stored) ? { hash: stored } : { hash: null, problem: "what 1.0 keeps of its token isn't a sha256" }
+}
+
+/** A label token as 1.0 makes them (24 random bytes, base64url). 2.0's scanner takes a bare code only in this form. */
+const SANITATION_LABEL_TOKEN = /^[A-Za-z0-9_-]{32}$/
+
+/**
+ * The sha256 of the token on a 1.0 sanitation location's or pest device's label. The label's QR code holds the bare
+ * token, and 1.0 keeps the token itself (qr_token). A token typed in through 1.0's API can be any text, and the same in
+ * two companies, so only one 1.0 made is copied.
+ */
+export const sanitationLabelHash = (row: Row): { hash: string | null; problem?: string } => {
+  const token = text(row.qr_token)
+
+  if (!token || row.archived_at) return { hash: null }
+
+  return SANITATION_LABEL_TOKEN.test(token) ? { hash: createHash('sha256').update(token).digest('hex') } : { hash: null, problem: "its code isn't one 1.0 made, so 2.0 can't tell it from other text" }
+}
+
+/** The 1.0 sanitation location or pest device a link keeps: without its label's token (a credential). */
+export const sanitationLabelSnapshot = (row: Row) => {
+  const { qr_token, ...rest } = row
+
+  void qr_token
+
+  return rest
 }
 
 /** The 1.0 document a link keeps: without its file (copied to 2.0's storage). */

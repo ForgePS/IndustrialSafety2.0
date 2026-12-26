@@ -8,7 +8,7 @@ import { Button } from '@repo/ui/components/ui/button'
 import { Input } from '@repo/ui/components/ui/input'
 import { Label } from '@repo/ui/components/ui/label'
 
-import { extractTokenFromQrText, scanPath } from '@/lib/forgeScanRules'
+import { extractTokenFromQrText, scanPathFromQrText } from '@/lib/forgeScanRules'
 
 /**
  * Port slice 10: in-app QR scanner (Industrial 1.0 qr-camera-scanner). Uses the browser's own
@@ -57,11 +57,17 @@ const QrCameraScanner = ({ onFound }: { onFound?: (token: string) => void }) => 
   }, [])
 
   const go = useCallback(
-    (token: string) => {
+    (text: string) => {
+      const token = extractTokenFromQrText(text)
+      const path = scanPathFromQrText(text)
+
+      if (!token || !path) return false
       foundRef.current = true
       stop()
       if (onFound) onFound(token)
-      else router.push(scanPath(token))
+      else router.push(path)
+
+      return true
     },
     [router, stop, onFound]
   )
@@ -146,13 +152,7 @@ const QrCameraScanner = ({ onFound }: { onFound?: (token: string) => void }) => 
           const codes = await detector.detect(videoRef.current)
 
           for (const code of codes) {
-            const token = extractTokenFromQrText(code.rawValue)
-
-            if (token) {
-              go(token)
-
-              return
-            }
+            if (go(code.rawValue)) return
           }
 
           if (codes.length) setMessage('That QR code is not a Forge equipment code.')
@@ -194,16 +194,9 @@ const QrCameraScanner = ({ onFound }: { onFound?: (token: string) => void }) => 
 
   const submitManual = (event: React.FormEvent) => {
     event.preventDefault()
-    const token = extractTokenFromQrText(manual)
 
-    if (!token) {
-      setManualError('Enter the full QR link or the 48-character code printed under the QR code.')
-
-      return
-    }
-
-    setManualError(null)
-    go(token)
+    if (go(manual)) setManualError(null)
+    else setManualError('Enter the full QR link or the code printed under the QR code.')
   }
 
   const notice =
@@ -278,7 +271,7 @@ const QrCameraScanner = ({ onFound }: { onFound?: (token: string) => void }) => 
           autoComplete='off'
           autoCapitalize='off'
           spellCheck={false}
-          placeholder='QR link or 48-character code'
+          placeholder='QR link or code'
           value={manual}
           onChange={event => setManual(event.target.value)}
         />
