@@ -4,13 +4,16 @@ import { notFound } from 'next/navigation'
 import { Button } from '@repo/ui/components/ui/button'
 
 import JsaBuilder from '@/components/jsa/JsaBuilder'
+import JsaRiskMatrix from '@/components/jsa/JsaRiskMatrix'
 import { FieldUseBanner, JsaStatusBadge } from '@/components/jsa/JsaBadges'
 import RecordEvidencePanel from '@/components/workflow/RecordEvidencePanel'
 import { listRecordEvidence } from '@/lib/forgeEvidence'
 import { can } from '@/lib/forgeJsaAccess'
 import { CONTROL_TYPE_OPTIONS, JSA_PERMIT_TYPES, loadJsaWorkspace } from '@/lib/forgeJsaManagement'
 import { loadJsaOptions, requireJsaPageActor } from '@/lib/forgeJsaPageData'
+import { riskMatrixGridFrom } from '@/lib/forgeJsaRiskRules'
 import { REVIEW_STAGE_PERMISSION, documentBanner, type ReviewStage } from '@/lib/forgeJsaWorkflowRules'
+import { getRiskMatrix } from '@/lib/forgeRiskMatrix'
 
 export const metadata: Metadata = { title: 'JSA builder' }
 
@@ -22,9 +25,10 @@ const JsaManagePage = async ({ params }: { params: Promise<{ id: string }> }) =>
   if (!workspace.ok) notFound()
   const jsa = workspace.jsa
 
-  const [options, evidence] = await Promise.all([
+  const [options, evidence, matrix] = await Promise.all([
     loadJsaOptions(actor.organizationId),
-    listRecordEvidence({ organizationId: actor.organizationId, resourceType: 'jsa', resourceId: jsa.id })
+    listRecordEvidence({ organizationId: actor.organizationId, resourceType: 'jsa', resourceId: jsa.id }),
+    jsa.risk_matrix_id ? getRiskMatrix(jsa.risk_matrix_id) : null
   ])
 
   const stagePermission = REVIEW_STAGE_PERMISSION[jsa.status as ReviewStage]
@@ -69,6 +73,7 @@ const JsaManagePage = async ({ params }: { params: Promise<{ id: string }> }) =>
           archive: can(actor, 'jsa_jha.archive'),
           exportPdf: can(actor, 'jsa_jha.export')
         }}
+        riskMatrix={<JsaRiskMatrix hazards={workspace.hazards} grid={riskMatrixGridFrom(matrix)} />}
         attachments={
           <RecordEvidencePanel resourceType='jsa' resourceId={jsa.id} evidence={evidence} canUpload={can(actor, 'records.evidence.upload')} />
         }

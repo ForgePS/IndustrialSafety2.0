@@ -13,7 +13,7 @@ notifications, evidence, PDF (pdf-lib) and Excel (`writeXlsx`) are all reused.
 | Services and REST API | Implemented (`apps/web/src/lib/forgeJsa*.ts`, `apps/web/src/app/api/jsas`, `apps/web/src/app/api/jsa`) |
 | UI (12 pages plus builder, field view and briefing workspace) | Implemented (`apps/web/src/app/(back)/jsas/**`, `apps/web/src/components/jsa`) |
 | Template engine and package importer | Implemented (`forgeJsaTemplateImport.ts`, `scripts/jsa/import-template-package.mjs`) |
-| Rice processing package (70 templates, 283 steps) | Transcribed and validated. Not yet imported into any environment |
+| Rice processing package (70 templates, 283 steps) | Transcribed, and checked word for word against the seed package. Each shared environment needs the import below |
 
 ### Rice processing package
 
@@ -28,7 +28,8 @@ approved until site validation brings every step below 10.
 
 The schema is `apps/web/supabase/migrations/20270201100000_jsa_management_module.sql`, with the
 guard follow-ups `20270201110000_jsa_lifecycle_guard_hardening.sql` and
-`20270202100000_jsa_activation_requires_approved.sql`. All are idempotent, follow the portability
+`20270202100000_jsa_activation_requires_approved.sql`. `20270531100000_jsa_review_schedule.sql` sets the review date when
+a revision is published (see Review dates). All are idempotent, follow the portability
 guard and are translated for Aurora.
 
 **New tables (18).** Every tenant table carries `organization_id`, and a tenant-reference guard
@@ -108,6 +109,10 @@ ignores any score the client sends. A hazard without ratings has no score (null)
 
 Missing mandatory safeguards or permits block approval regardless of score.
 
+**Risk matrix:** the builder's Steps & hazards and Site validation sections show the 5x5 matrix with the revision's hazards
+counted per cell, for the initial, provisional residual or validated rating, in the company matrix's own bands. Unrated
+hazards are counted apart and never placed.
+
 ## Workflow
 
 ```
@@ -120,6 +125,10 @@ DRAFT → SITE VALIDATION → SUPERVISOR REVIEW → SAFETY MANAGER REVIEW → [a
   approval.
 - **Revisions:** activating a revision supersedes the previous one. Acknowledgments are tied to the
   revision the employee saw, so a new active revision makes earlier acknowledgments outstanding.
+- **Review dates:** publishing a revision sets its next review to the effective date plus its review frequency (else the
+  company setting, else 365 days). A later date set on that revision by hand is kept; a date copied from the previous
+  revision is not. Lifting a suspension keeps the date. JSAs published before migration `20270531100000` keep whatever
+  date they had, which may be none.
 - **Field use:** the field view and briefings show a JSA as authorized only when
   `authorized_for_field_use` is true. Drafts and unvalidated JSAs carry the banner
   "DRAFT - NOT APPROVED FOR OPERATIONAL USE" on screen and on every PDF page.
@@ -203,6 +212,7 @@ All routes are Next.js route handlers.
 | GET | `/api/jsa/analytics?…filters` | Dashboard metrics, all counts from live queries |
 | GET | `/api/jsa/export?type=manual\|department\|register` | Facility or department manual PDF / Excel master register |
 | GET / PUT | `/api/jsa/settings` | Tenant JSA settings |
+| GET / POST | `/api/jsa/cron` | Daily review reminders (scheduler only: `Authorization: Bearer $FORGE_CRON_SECRET`) |
 
 ## UI
 
@@ -224,7 +234,13 @@ The menu group "JSA Management" contains:
 Each JSA also has:
 
 - `/jsas/{id}/manage`: the 10-section builder and review page
-- `/jsas/{id}/field`: the mobile field view
+- `/jsas/{id}/field`: the mobile field view (facility, effective date and status at the top)
+
+The Field app's JSA run (`/field/jsa/{executionId}`) also shows the revision, effective date, permits, stop-work criteria
+and emergency procedures.
+
+The PDFs carry the company logo (Company Settings), the electronic acknowledgments of that revision and, for a revision in
+effect only, blank lines to sign on paper.
 
 ## Notifications
 
@@ -237,6 +253,10 @@ for the next stage; the actor is never notified. Events:
 - assignments
 - activation and suspension
 - stop-work reports
+- corrective actions assigned from a JSA (through the Corrective Actions notice)
+- review due and review overdue: the daily job `/api/jsa/cron` tells the owner (or author), the responsible supervisor
+  and the people who can give final approval in scope, once per JSA, review date and kind. It is in
+  `scripts/forge-cron-jobs.json`, so it runs only where the scheduled jobs are turned on.
 
 ## Regulatory library
 

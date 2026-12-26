@@ -8,12 +8,14 @@ import FieldStopWork from '@/components/field/FieldStopWork'
 import { fieldPage } from '@/lib/forgeField'
 import { loadFieldJsaRun, requireFieldModule } from '@/lib/forgeFieldSafety'
 import { fieldJsaRunActions, JSA_RUN_STATUS_LABELS } from '@/lib/forgeFieldSafetyRules'
+import { JSA_PERMIT_TYPES } from '@/lib/forgeJsaManagement'
+import { documentBanner, statusLabel } from '@/lib/forgeJsaWorkflowRules'
 
 export const metadata: Metadata = { title: 'JSA' }
 
 const when = (value: string | null) => (value ? new Date(value).toLocaleString('en-US', { dateStyle: 'medium', timeStyle: 'short' }) : '')
 
-const BAND_TONE: Record<string, string> = { low: 'bg-green-100 text-green-900', medium: 'bg-amber-100 text-amber-900', high: 'bg-orange-100 text-orange-900', extreme: 'bg-red-100 text-red-900', critical: 'bg-red-100 text-red-900' }
+const BAND_TONE: Record<string, string> = { low: 'bg-green-100 text-green-900', moderate: 'bg-yellow-100 text-yellow-900', medium: 'bg-amber-100 text-amber-900', high: 'bg-orange-100 text-orange-900', extreme: 'bg-red-100 text-red-900', critical: 'bg-red-100 text-red-900' }
 
 /**
  * Field slice F4: one JSA run on a phone. The steps with their hazards and controls, the PPE, the crew and who has
@@ -34,12 +36,14 @@ const FieldJsaRun = async ({ params }: { params: Promise<{ id: string }> }) => {
   const hazardsFor = (stepId: string | null) => jsa.hazards.filter(hazard => (hazard.step_id || null) === stepId)
   const controlsFor = (hazardId: string) => jsa.controls.filter(control => control.hazard_id === hazardId)
   const loose = hazardsFor(null)
+  const banner = documentBanner(jsa.jsa)
+  const lines = (text: unknown) => String(text || '').split('\n').map(line => line.replace(/^\s*-\s+/, '').trim()).filter(Boolean)
 
   const hazardList = (hazards: typeof jsa.hazards) =>
     hazards.length ? (
       <ul className='mt-2 flex flex-col gap-2'>
         {hazards.map(hazard => {
-          const band = String(hazard.residual_band_key || hazard.risk_band_key || '')
+          const band = String(hazard.validated_band_key || hazard.residual_band_key || hazard.risk_band_key || '')
 
           return (
             <li key={hazard.id} className='rounded-md border border-amber-500/40 bg-amber-50 p-2 text-amber-950'>
@@ -73,7 +77,16 @@ const FieldJsaRun = async ({ params }: { params: Promise<{ id: string }> }) => {
         <p className='text-textSecondary text-sm'>
           {[run.execution_number, JSA_RUN_STATUS_LABELS[run.status] || run.status, (run as any).locations?.name, jsa.jsa.jsa_number].filter(Boolean).join(' · ')}
         </p>
+        <p className='text-textSecondary text-sm' data-testid='field-jsa-revision'>
+          {['Revision ' + jsa.jsa.revision_label, statusLabel(jsa.jsa.status), jsa.jsa.effective_at ? 'Effective ' + String(jsa.jsa.effective_at).slice(0, 10) : 'Not in effect'].join(' · ')}
+        </p>
       </div>
+
+      {banner ? (
+        <p role='alert' className='rounded-lg border-2 border-red-600 bg-red-50 p-3 text-center text-sm font-bold uppercase text-red-700'>
+          {banner}
+        </p>
+      ) : null}
 
       {run.status === 'stopped' ? (
         <p role='alert' className='flex items-start gap-3 rounded-lg bg-red-600 p-4 font-semibold text-white' data-testid='field-jsa-stopped'>
@@ -95,6 +108,24 @@ const FieldJsaRun = async ({ params }: { params: Promise<{ id: string }> }) => {
               </li>
             ))}
           </ul>
+        </section>
+      ) : null}
+
+      {data.permits.length ? (
+        <section aria-labelledby='field-jsa-permits' className='bg-backgroundPaper border-divider rounded-lg border p-4 text-sm'>
+          <h2 id='field-jsa-permits' className='text-textPrimary mb-1 text-lg font-bold'>
+            Permits
+          </h2>
+          <ul className='flex flex-col gap-2'>
+            {data.permits.map(permit => (
+              <li key={permit.id}>
+                <span className='text-textPrimary font-semibold'>{JSA_PERMIT_TYPES.find(type => type.key === permit.permit_type_key)?.label || permit.permit_type_key.replace(/_/g, ' ')}</span>
+                {permit.required ? ' (required)' : ' (when: ' + (permit.conditional_requirement || 'conditions call for it') + ')'}
+                {permit.verification_requirements ? <p className='text-textSecondary'>{permit.verification_requirements}</p> : null}
+              </li>
+            ))}
+          </ul>
+          <p className='text-textSecondary mt-2'>This JSA does not replace a permit. Don&apos;t start until each required permit is issued.</p>
         </section>
       ) : null}
 
@@ -120,6 +151,28 @@ const FieldJsaRun = async ({ params }: { params: Promise<{ id: string }> }) => {
           </div>
         ) : null}
       </section>
+
+      {lines(jsa.jsa.stop_work_criteria).length ? (
+        <section aria-labelledby='field-jsa-stop' className='rounded-lg border-2 border-red-600 bg-red-50 p-4 text-sm text-red-950'>
+          <h2 id='field-jsa-stop' className='mb-1 text-lg font-bold'>
+            Stop work if
+          </h2>
+          <ul className='list-disc pl-5'>
+            {lines(jsa.jsa.stop_work_criteria).map((line, index) => (
+              <li key={index}>{line}</li>
+            ))}
+          </ul>
+        </section>
+      ) : null}
+
+      {lines(jsa.jsa.emergency_procedures).length ? (
+        <section aria-labelledby='field-jsa-emergency' className='bg-backgroundPaper border-divider rounded-lg border p-4 text-sm'>
+          <h2 id='field-jsa-emergency' className='text-textPrimary mb-1 text-lg font-bold'>
+            In an emergency
+          </h2>
+          <p className='text-textPrimary whitespace-pre-line'>{lines(jsa.jsa.emergency_procedures).join('\n')}</p>
+        </section>
+      ) : null}
 
       <section aria-labelledby='field-jsa-crew'>
         <h2 id='field-jsa-crew' className='text-textPrimary mb-2 text-lg font-bold'>

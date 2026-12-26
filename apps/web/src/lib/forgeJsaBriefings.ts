@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto'
 
 import { createCapaForSource } from '@/lib/forgeCapaCreate'
+import { notifyCapaAssigned } from '@/lib/forgeCapaNotify'
 import { createExecution } from '@/lib/forgeJsa'
 import {
   actorPersonnel,
@@ -676,6 +677,7 @@ export const createJsaCorrectiveAction = async (
   })
 
   if (error && (error as any).code !== '23505') return fail(error.message, 400)
+  if (assignee && !created.existing) await notifyCapaAssigned({ organizationId: actor.organizationId, correctiveActionId: created.id, actorUserId: actor.userId })
   
 return { ok: true as const, correctiveActionId: created.id, actionNumber: created.actionNumber, existing: created.existing }
 }

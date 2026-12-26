@@ -432,6 +432,130 @@ test('rice package: initial and residual scores calculate for every hazard', { s
   }
 })
 
+test('rice package: the templates carry the seed package word for word, with the same scores', () => {
+  const source = JSON.parse(fs.readFileSync(path.join(RICE_DIR, 'Forge_Rice_JSA_Seed_Package.json'), 'utf8'))
+  const plain = value => String(value).toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim()
+  const byCode = new Map(riceTemplates.map(t => [t.code, t]))
+  const categoryName = new Map(manifest.categories.map(c => [c.key, plain(c.name)]))
+  const counts = { steps: 0, hazards: 0, controls: 0 }
+
+  assert.equal(source.templates.length, 70)
+  assert.equal(new Set(source.templates.map(t => t.template_id)).size, 70)
+
+  for (const from of source.templates) {
+    const code = from.template_code
+    const to = byCode.get(code)
+    const text = plain(JSON.stringify(to))
+
+    // Still a draft nobody may work from.
+    assert.deepEqual([from.status, from.validation_status, from.authorized_for_field_use], ['draft', 'not_validated', false], code)
+    assert.equal(plain(from.title).startsWith(plain(to.title)), true, code + ' title')
+    assert.equal(categoryName.get(to.category), plain(from.category_name), code + ' category')
+    for (const key of ['authorized_personnel_and_training_requirements', 'emergency_procedures', 'stop_work_criteria']) {
+      assert.ok(text.includes(plain(from[key])), code + ' ' + key)
+    }
+    assert.equal(to.steps.length, from.steps.length, code + ' steps')
+
+    let initialMax = 0
+    let residualMax = 0
+    from.steps.forEach((step, i) => {
+      counts.steps++
+      assert.equal(plain(to.steps[i].title), plain(step.step_title), step.step_id)
+      assert.equal(to.steps[i].hazards.length, step.hazards.length, step.step_id)
+      step.hazards.forEach((hazard, h) => {
+        const mine = to.steps[i].hazards[h]
+        counts.hazards++
+        counts.controls += hazard.controls.length
+        assert.equal(plain(mine.description), plain(hazard.description), hazard.hazard_id)
+        // The source has one control paragraph per hazard; the template splits it at its semicolons.
+        assert.equal(plain(mine.controls.map(c => c.description).join(' ')), plain(hazard.controls.map(c => c.description).join(' ')), hazard.hazard_id)
+        for (const [sourceKey, key] of [['initial_risk', 'initial'], ['provisional_residual_risk', 'residual']]) {
+          const rating = hazard[sourceKey]
+          assert.deepEqual(mine[key], { likelihood: rating.likelihood, severity: rating.severity }, hazard.hazard_id + ' ' + key)
+          const score = risk.calculateRiskScore(mine[key].likelihood, mine[key].severity)
+          assert.equal(score, rating.score, hazard.hazard_id + ' ' + key)
+          assert.equal(risk.classifyRiskScore(score).band, rating.level, hazard.hazard_id + ' ' + key)
+        }
+        assert.equal(hazard.validated_residual_risk, null)
+        initialMax = Math.max(initialMax, hazard.initial_risk.score)
+        residualMax = Math.max(residualMax, hazard.provisional_residual_risk.score)
+      })
+    })
+    assert.equal(initialMax, from.risk_summary.initial_max_score, code)
+    assert.equal(residualMax, from.risk_summary.provisional_residual_max_score, code)
+  }
+
+  assert.deepEqual(counts, { steps: 283, hazards: 283, controls: 283 })
+})
+
+// ----------------------------------------------------------------------------- matrix view, reminders, document
+test('the matrix counts hazards in their cells and never places an unrated one', () => {
+  const grid = risk.buildRiskMatrixGrid()
+  const hazards = [
+    { likelihood_key: 'likely', severity_key: 'catastrophic', residual_likelihood_key: 'rare', residual_severity_key: 'catastrophic' },
+    { likelihood_key: 'likely', severity_key: 'catastrophic', residual_likelihood_key: null, residual_severity_key: null },
+    { likelihood_key: 'rare', severity_key: 'minor' }
+  ]
+  const initial = risk.countHazardsByCell(hazards, 'initial', grid)
+  assert.deepEqual([...initial.counts], [['4x5', 2], ['1x2', 1]])
+  assert.equal(initial.unrated, 0)
+  assert.equal(initial.highest.band, 'critical')
+  const residual = risk.countHazardsByCell(hazards, 'residual', grid)
+  assert.equal(residual.unrated, 2)
+  assert.equal(residual.highest.score, 5)
+  const validated = risk.countHazardsByCell(hazards, 'validated', grid)
+  assert.equal(validated.unrated, 3)
+  assert.equal(validated.highest, null)
+})
+
+test("the matrix shows the company's own bands, and the default for cells it does not have", () => {
+  const level = n => ({ id: 'l' + n, numeric_value: n })
+  const matrix = {
+    likelihoodLevels: [level(1), level(2)],
+    severityLevels: [level(1), level(2)],
+    bands: [{ id: 'b', band_key: 'critical' }, { id: 'x', band_key: 'mystery' }],
+    cells: [
+      { likelihood_level_id: 'l1', severity_level_id: 'l1', score: 1, risk_band_id: 'b' },
+      { likelihood_level_id: 'l2', severity_level_id: 'l2', score: 4, risk_band_id: 'x' }
+    ]
+  }
+  const cell = (l, s) => risk.riskMatrixGridFrom(matrix).flat().find(c => c.likelihood === l && c.severity === s)
+  assert.equal(cell(1, 1).band, 'critical')
+  assert.equal(cell(2, 2).band, 'low')
+  assert.equal(cell(5, 5).band, 'critical')
+  assert.deepEqual(risk.riskMatrixGridFrom(null), risk.buildRiskMatrixGrid())
+})
+
+test('review reminders: due soon, overdue, and once per review date', () => {
+  const now = new Date('2027-01-10T12:00:00Z')
+  const jsa = { id: 'j1', jsa_number: 'JSA-9', title: 'Bin entry', revision_label: '01', review_due_at: '2027-01-20T00:00:00Z' }
+  const soon = flow.jsaReviewNotice(jsa, now, 30)
+  assert.equal(soon.kind, 'jsa_review_due')
+  assert.equal(flow.jsaReviewNotice(jsa, new Date('2027-01-11T12:00:00Z'), 30).dedupeKey, soon.dedupeKey)
+  assert.equal(flow.jsaReviewNotice(jsa, now, 5), null)
+  assert.equal(flow.jsaReviewNotice({ ...jsa, review_due_at: null }, now, 30), null)
+  const late = flow.jsaReviewNotice(jsa, new Date('2027-01-21T00:00:00Z'), 30)
+  assert.equal(late.kind, 'jsa_review_overdue')
+  assert.notEqual(late.dedupeKey, soon.dedupeKey)
+  assert.notEqual(flow.jsaReviewNotice({ ...jsa, review_due_at: '2027-02-01T00:00:00Z' }, now, 30).dedupeKey, soon.dedupeKey)
+})
+
+test('the PDF renders acknowledgments, sign-off lines and a logo, and survives an unreadable logo', async () => {
+  const { renderJsaPdf } = require(path.join(__dirname, '../src/lib/forgeJsaPdf.ts'))
+  const { PDFDocument } = require('pdf-lib')
+  const doc = {
+    number: 'JSA-9', title: 'Bin entry', revision: '01', status: 'Active', banner: null, facts: [], sections: [], steps: [], ppe: [], permits: [], references: [], approvals: [],
+    acknowledgments: { statement: 'I have reviewed this revision.', signed: Array.from({ length: 60 }, (_, i) => ({ name: 'Person ' + i, detail: 'signed' })), blankLines: 8 }
+  }
+  const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==', 'base64')
+  const render = logo => renderJsaPdf({ company: 'Test Mill', documents: [doc], generatedAt: 'now', logo })
+  const plainPdf = await render(null)
+  const withLogo = await render({ bytes: png, type: 'image/png' })
+  const badLogo = await render({ bytes: Buffer.from('not an image'), type: 'image/png' })
+  assert.ok(withLogo.length > plainPdf.length)
+  for (const bytes of [plainPdf, withLogo, badLogo]) assert.ok((await PDFDocument.load(bytes)).getPageCount() >= 2)
+})
+
 // ----------------------------------------------------------------------------- import planning and importer
 test('import planning: create, unchanged (duplicate content), revise with retirement, invalid', () => {
   const a = goodTemplate()

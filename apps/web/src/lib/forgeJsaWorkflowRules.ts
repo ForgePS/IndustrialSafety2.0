@@ -362,6 +362,25 @@ export const reviewState = (
   return 'current'
 }
 
+export type JsaReviewRow = { id: string; jsa_number: string; title: string; revision_label: string | null; review_due_at: string | null }
+
+/** The review reminder an active JSA needs now, or null. The dedupe key changes with the review date and the kind. */
+export const jsaReviewNotice = (jsa: JsaReviewRow, now: Date, dueSoonDays: number) => {
+  const state = reviewState(jsa.review_due_at, now, dueSoonDays)
+
+  if (state !== 'due_soon' && state !== 'overdue') return null
+
+  const due = new Date(jsa.review_due_at as string).toISOString().slice(0, 10)
+  const label = jsa.jsa_number + ' ' + jsa.title + ' (Rev ' + (jsa.revision_label ?? '') + ')'
+
+  return {
+    kind: state === 'overdue' ? ('jsa_review_overdue' as const) : ('jsa_review_due' as const),
+    dedupeKey: 'jsa-review:' + jsa.id + ':' + due + ':' + state,
+    title: (state === 'overdue' ? 'JSA review overdue: ' : 'JSA review due: ') + jsa.jsa_number,
+    body: state === 'overdue' ? label + ' was due for review on ' + due + '. Review it against current site conditions.' : label + ' is due for review by ' + due + '.'
+  }
+}
+
 // ---------------------------------------------------------------------------
 // Pre-job briefing verification.
 // ---------------------------------------------------------------------------

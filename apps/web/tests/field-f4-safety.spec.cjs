@@ -102,7 +102,8 @@ test.beforeAll(async () => {
   state.jsaId = draft.id
   await flow.seedContent(state.jsaId, { stepTitle: 'Drain the tank', hazard: 'Chemical splash' })
   psql(`update public.forge_jsa_steps set description = 'Open the bottom valve to the sump.' where jsa_id = '${state.jsaId}' and step_number = 1;
-    insert into public.forge_jsa_ppe_items (organization_id, jsa_id, label, required, sort_order) values ('${ORG}', '${state.jsaId}', 'Chemical gloves', true, 1);`)
+    insert into public.forge_jsa_ppe_items (organization_id, jsa_id, label, required, sort_order) values ('${ORG}', '${state.jsaId}', 'Chemical gloves', true, 1);
+    insert into public.forge_jsa_permit_requirements (organization_id, jsa_id, permit_type_key, required, verification_requirements, sort_order) values ('${ORG}', '${state.jsaId}', 'confined_space', true, 'Check the posted entry permit', 1);`)
   await flow.driveToActive(state.jsaId)
   state.executionId = psql(`insert into public.forge_jsa_executions (organization_id, jsa_id, execution_number, status, location_id, created_by) values ('${ORG}', '${state.jsaId}', 'PWF4-${RUN}', 'briefing', '${LOCATION}', '${ADMIN}') returning id;`)
   psql(`insert into public.forge_jsa_execution_participants (organization_id, execution_id, personnel_id, user_id, role, requires_acknowledgement) values ('${ORG}', '${state.executionId}', '${mePersonnel}', '${USER}', 'crew', true);
@@ -149,6 +150,7 @@ test.afterAll(() => {
     delete from public.forge_jsa_executions where jsa_id = '${state.jsaId}';
     delete from public.forge_jsa_steps where jsa_id = '${state.jsaId}';
     delete from public.forge_jsa_ppe_items where jsa_id = '${state.jsaId}';
+    delete from public.forge_jsa_permit_requirements where jsa_id = '${state.jsaId}';
     delete from public.forge_jsas where id = '${state.jsaId}';
     delete from public.forge_permit_entries where permit_id = '${state.permitId}';
     delete from public.forge_permit_gas_tests where permit_id = '${state.permitId}';
@@ -244,6 +246,10 @@ test('JSA: the employee signs the run they are on, then stops the work', async (
   await expect(page.getByRole('heading', { level: 1, name: `${TAG} Tank cleaning` })).toBeVisible()
   await expect(page.locator('[data-field-jsa-step="1"]')).toContainText('Drain the tank')
   await expect(page.getByText('Chemical gloves')).toBeVisible()
+  await expect(page.getByTestId('field-jsa-revision')).toContainText(/Revision 00 · Active.* · Effective \d{4}-\d{2}-\d{2}/)
+  await expect(page.locator('section[aria-labelledby="field-jsa-permits"]')).toContainText('Check the posted entry permit')
+  await expect(page.locator('section[aria-labelledby="field-jsa-stop"]')).toContainText('Guarding missing or energy not isolated')
+  await expect(page.locator('section[aria-labelledby="field-jsa-emergency"]')).toContainText('call the emergency coordinator')
 
   const block = page.locator('[data-field-sign="jsa"]')
 

@@ -1,5 +1,6 @@
 import { writeForgeAudit } from '@/lib/forgeAudit'
-import { selectInChunks } from '@/lib/forgeInChunks'
+import { loadCompanyLogo } from '@/lib/forgeCompanyLogo'
+import { selectAllPages, selectInChunks } from '@/lib/forgeInChunks'
 import { jsaScopeFilter, can, db, fail, isUuid, type JsaActor } from '@/lib/forgeJsaAccess'
 import { loadJsaWorkspace } from '@/lib/forgeJsaManagement'
 import { renderJsaPdf, type JsaPdfDocument } from '@/lib/forgeJsaPdf'
@@ -15,6 +16,9 @@ import { writeXlsx, type XlsxCell } from '@/lib/forgeXlsxWrite'
 
 const MAX_MANUAL_JSAS = 150
 
+/** Blank sign-off lines printed on a revision in effect. */
+const BLANK_ACKNOWLEDGMENT_LINES = 8
+
 const levelLabel = (levels: readonly { key: string; label: string }[], key: string | null) => levels.find(l => l.key === key)?.label ?? null
 const band = (score: number | null, bandKey: string | null) => (score ? score + ' ' + (bandKey ? bandKey[0].toUpperCase() + bandKey.slice(1) : '') : null)
 
@@ -25,7 +29,45 @@ const companyName = async (organizationId: string) => {
 return (data?.name as string) || 'Organization'
 }
 
-const toPdfDocument = (w: Extract<Awaited<ReturnType<typeof loadJsaWorkspace>>, { ok: true }>, names: Map<string, string>): JsaPdfDocument => {
+type SignedAcknowledgment = JsaPdfDocument['acknowledgments']['signed'][number]
+
+/** Electronic acknowledgments per JSA revision id, oldest first. */
+const loadAcknowledgments = async (organizationId: string, jsaIds: string[]) => {
+  const byJsa = new Map<string, SignedAcknowledgment[]>()
+
+  for (const jsaId of jsaIds) {
+    const { data, error } = await selectAllPages<any>((from, to) =>
+      db()
+        .from('forge_jsa_acknowledgments')
+        .select('id, acknowledged_at, signature_name, signature_reference, forge_personnel(first_name, last_name, employee_number)')
+        .eq('organization_id', organizationId)
+        .eq('jsa_id', jsaId)
+        .order('acknowledged_at')
+        .order('id')
+        .range(from, to)
+    )
+
+    // Leaving signatures off a safety record without saying so is worse than no document.
+    if (error) throw new Error('Unable to load JSA acknowledgments: ' + error.message)
+
+    byJsa.set(
+      jsaId,
+      (data || []).map((row: any) => {
+        const person = row.forge_personnel
+        const name = [person?.first_name, person?.last_name].filter(Boolean).join(' ') || row.signature_name
+
+        return {
+          name: name + (person?.employee_number ? ' (' + person.employee_number + ')' : ''),
+          detail: 'signed electronically as ' + row.signature_name + ' on ' + String(row.acknowledged_at).slice(0, 10) + ', ref ' + String(row.signature_reference).replace('sha256:', '').slice(0, 12)
+        }
+      })
+    )
+  }
+
+  return byJsa
+}
+
+const toPdfDocument = (w: Extract<Awaited<ReturnType<typeof loadJsaWorkspace>>, { ok: true }>, names: Map<string, string>, signed: SignedAcknowledgment[]): JsaPdfDocument => {
   const { jsa } = w
   const checklist = jsa.site_validation_checklist || {}
 
@@ -84,7 +126,8 @@ return {
     approvals: w.approvals.map(
       (a: any) =>
         String(a.created_at).slice(0, 10) + ' ' + a.approval_stage.replace(/_/g, ' ') + ': ' + a.decision.replace(/_/g, ' ') + (a.signature_name ? ' - signed ' + a.signature_name : '') + (a.comments ? ' - ' + a.comments : '')
-    )
+    ),
+    acknowledgments: { statement: w.settings.acknowledgment_statement, signed, blankLines: jsa.authorized_for_field_use ? BLANK_ACKNOWLEDGMENT_LINES : 0 }
   }
 }
 
@@ -114,8 +157,16 @@ export const exportJsaPdf = async (actor: JsaActor, jsaId: string) => {
   const w = await loadJsaWorkspace(actor, jsaId)
 
   if (!w.ok) return w
-  const doc = toPdfDocument(w, await nameMap(actor.organizationId, [w.jsa]))
-  const bytes = await renderJsaPdf({ company: await companyName(actor.organizationId), documents: [doc], generatedAt: new Date().toISOString().slice(0, 16).replace('T', ' ') + ' UTC' })
+
+  const [names, acknowledgments, company, logo] = await Promise.all([
+    nameMap(actor.organizationId, [w.jsa]),
+    loadAcknowledgments(actor.organizationId, [w.jsa.id]),
+    companyName(actor.organizationId),
+    loadCompanyLogo(actor.organizationId)
+  ])
+
+  const doc = toPdfDocument(w, names, acknowledgments.get(w.jsa.id) || [])
+  const bytes = await renderJsaPdf({ company, logo, documents: [doc], generatedAt: new Date().toISOString().slice(0, 16).replace('T', ' ') + ' UTC' })
 
   await writeForgeAudit({
     actorUserId: actor.userId,
@@ -162,13 +213,15 @@ export const exportJsaManualPdf = async (actor: JsaActor, filters: ExportFilters
   }
 
   const names = await nameMap(actor.organizationId, workspaces.map(w => w.jsa))
-  const company = await companyName(actor.organizationId)
+  const acknowledgments = await loadAcknowledgments(actor.organizationId, workspaces.map(w => w.jsa.id))
+  const [company, logo] = await Promise.all([companyName(actor.organizationId), loadCompanyLogo(actor.organizationId)])
   const title = filters.departmentId ? 'Department JSA export' : 'Facility JSA manual'
 
   const bytes = await renderJsaPdf({
     company,
+    logo,
     title,
-    documents: workspaces.map(w => toPdfDocument(w, names)),
+    documents: workspaces.map(w => toPdfDocument(w, names, acknowledgments.get(w.jsa.id) || [])),
     generatedAt: new Date().toISOString().slice(0, 16).replace('T', ' ') + ' UTC'
   })
 

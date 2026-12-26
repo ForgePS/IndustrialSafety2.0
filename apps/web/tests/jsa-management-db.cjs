@@ -24,6 +24,12 @@ const DATABASE = process.env.JSA_DB_DATABASE || undefined
 
 const uuid = () => crypto.randomUUID()
 
+// Supabase copies each new login into public.users, which needs an email; the Aurora layout keeps only the id.
+const USERS = ids =>
+  AUTH === 'auth'
+    ? `insert into ${AUTH}.users (id, email) values ${ids.map(id => `('${id}', '${id}@jsa.test')`).join(', ')};`
+    : `insert into ${AUTH}.users (id) values ${ids.map(id => `('${id}')`).join(', ')};`
+
 const fixture = () => {
   const ids = {
     uA: uuid(), uA2: uuid(), uB: uuid(), orgA: uuid(), orgB: uuid(), locA: uuid(), locB: uuid(),
@@ -66,7 +72,7 @@ const fixture = () => {
 
   const sql = `
 set local search_path = ${SCHEMA};
-insert into ${AUTH}.users (id) values ('${ids.uA}'), ('${ids.uA2}'), ('${ids.uB}');
+${USERS([ids.uA, ids.uA2, ids.uB])}
 insert into organizations (id, name, slug, created_by) values
   ('${ids.orgA}', 'JSA Test A', 'jsa-test-a-${suffix}', '${ids.uA}'),
   ('${ids.orgB}', 'JSA Test B', 'jsa-test-b-${suffix}', '${ids.uB}');
@@ -406,6 +412,46 @@ begin
   perform pg_temp.assert((select status from forge_jsas where id = v_jsa) = 'superseded', 'prior superseded');
   perform pg_temp.assert((select superseded_at is not null and authorized_for_field_use = false from forge_jsas where id = v_jsa), 'superseded stamped, not field-authorized');
   perform pg_temp.assert((select active_version_id from forge_jsas where id = v_jsa) = v_rev, 'lineage points at rev 01');
+end $t$;`
+  ))
+
+test('publishing schedules the next review; a revision does not inherit the old date; lifting a suspension does not extend it', () =>
+  ok(
+    ids => `
+do $t$
+declare
+  v_jsa uuid := pg_temp.new_jsa('${ids.orgA}', '${ids.tplA}', '${ids.uA}');
+  v_own uuid := pg_temp.new_jsa('${ids.orgA}', '${ids.tplA}', '${ids.uA}');
+  v_past uuid := pg_temp.new_jsa('${ids.orgA}', '${ids.tplA}', '${ids.uA}');
+  v_rev uuid; v jsonb; v_due timestamptz;
+begin
+  update forge_jsas set review_frequency_days = 90 where id = v_jsa;
+  perform pg_temp.drive_to_active('${ids.orgA}', v_jsa, '${ids.uA}');
+  select review_due_at into v_due from forge_jsas where id = v_jsa;
+  perform pg_temp.assert((select v_due = effective_at + interval '90 days' from forge_jsas where id = v_jsa), 'review follows the frequency');
+
+  update forge_jsas set review_due_at = now() + interval '10 days' where id = v_own;
+  perform pg_temp.drive_to_active('${ids.orgA}', v_own, '${ids.uA}');
+  perform pg_temp.assert((select review_due_at = now() + interval '10 days' from forge_jsas where id = v_own), 'a later date set on the revision is kept');
+
+  update forge_jsas set review_due_at = now() - interval '10 days', review_frequency_days = 30 where id = v_past;
+  perform pg_temp.drive_to_active('${ids.orgA}', v_past, '${ids.uA}');
+  perform pg_temp.assert((select review_due_at = effective_at + interval '30 days' from forge_jsas where id = v_past), 'a past date is replaced');
+
+  update forge_jsas set review_due_at = now() + interval '3 days' where id = v_jsa;
+  v := pg_temp.transition('${ids.orgA}', v_jsa, 'suspended', 'suspend', '${ids.uA}');
+  perform pg_temp.assert((v->>'ok')::boolean, 'suspend: ' || coalesce(v->>'error', ''));
+  v := pg_temp.transition('${ids.orgA}', v_jsa, 'approved', 'reinstate', '${ids.uA}');
+  perform pg_temp.assert((v->>'ok')::boolean, 'reinstate: ' || coalesce(v->>'error', ''));
+  v := forge_activate_jsa_revision('${ids.orgA}', v_jsa, '${ids.uA}', 'again', '{}'::jsonb, null, (select row_version from forge_jsas where id = v_jsa), false);
+  perform pg_temp.assert((v->>'ok')::boolean, 'reactivate: ' || coalesce(v->>'error', ''));
+  perform pg_temp.assert((select review_due_at = now() + interval '3 days' from forge_jsas where id = v_jsa), 'reinstating keeps the date');
+
+  v := forge_create_jsa_revision('${ids.orgA}', v_jsa, '${ids.uA}', 'Review', null, null);
+  v_rev := (v->>'jsa_id')::uuid;
+  perform pg_temp.assert((select review_due_at = now() + interval '3 days' from forge_jsas where id = v_rev), 'the copy starts with the old date');
+  perform pg_temp.drive_to_active('${ids.orgA}', v_rev, '${ids.uA}');
+  perform pg_temp.assert((select review_due_at = effective_at + interval '90 days' from forge_jsas where id = v_rev), 'publishing the revision schedules a new review');
 end $t$;`
   ))
 
