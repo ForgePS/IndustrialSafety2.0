@@ -245,7 +245,29 @@ test('1.0 sticker tokens: kept as printed, so the scan page can find the QR copi
   assert.equal(rules.extractTokenFromQrText(`https://producersrice.forgeindustrialsafety.com/scan/${legacy}`), legacy, 'case kept')
   assert.equal(rules.extractTokenFromQrText(`https://producersrice.forgeindustrialsafety.com/scan/${legacy}?src=sticker`), legacy)
   assert.equal(rules.extractTokenFromQrText(`https://producersrice.forgeindustrialsafety.com/q/${legacy}`), null, '1.0 printed /scan/ only')
-  assert.equal(rules.extractTokenFromQrText(legacy), null, 'a bare word is too ambiguous to be a 1.0 token')
+  assert.equal(rules.extractTokenFromQrText('Forklift-inspection'), null, 'a bare word is too ambiguous to be a 1.0 token')
+})
+
+test('1.0 sanitation labels and DVIR stickers: a bare token opens its menu, a DVIR link its DVIR', () => {
+  const legacy = 'Ab3_x-9QzLm2Pq7Rs1Tu4Vw6Xy8Za0Bc'
+  const app = 'https://company.example.com'
+
+  assert.equal(rules.extractTokenFromQrText(` ${legacy}\n`), legacy, 'a sanitation label holds the bare token')
+  assert.equal(rules.scanPathFromQrText(legacy), `/scan/${legacy}`)
+  assert.equal(rules.extractTokenFromQrText(legacy.slice(1)), null, 'not the length 1.0 makes')
+  assert.equal(rules.extractTokenFromQrText(legacy + 'x'), null)
+  for (const kind of ['location', 'pest-device']) assert.equal(rules.scanPathFromQrText(`${app}/scan/sanitation-${kind}/${legacy}/`), `/scan/${legacy}`)
+  assert.equal(rules.scanPathFromQrText(`${app}/scan/?token=${legacy}`), `/scan/${legacy}`)
+
+  for (const link of [`/dvir/${legacy}`, `/dvir/${legacy}/`, `/dvir/?token=${legacy}`, `/dvir?a=1&token=${legacy}`, `/dvir/${legacy}?trip=PRE_TRIP`]) {
+    assert.equal(rules.scanPathFromQrText(app + link), `/scan/${legacy}?next=dvir-pre_trip`, link)
+  }
+  for (const link of [`/dvir/${legacy}?tripType=POST_TRIP`, `/dvir/?token=${legacy}&trip=post`]) assert.equal(rules.scanPathFromQrText(app + link), `/scan/${legacy}?next=dvir-post_trip`, link)
+
+  assert.equal(rules.extractTokenFromQrText(`${app}/dvir/20000000-0000-4000-8000-000000000001`), null, "1.0's Field app opens a vehicle by id there, not a sticker")
+  assert.equal(rules.extractTokenFromQrText(`${app}/other/${legacy}`), null)
+  assert.equal(rules.scanPathFromQrText('hello'), null)
+  assert.equal(rules.scanPathFromQrText(`${app}/scan/${TOKEN}/dvir/post_trip`), `/scan/${TOKEN}`, "2.0's own link is its menu, as before")
 })
 
 test('1.0 stickers copied from 1.0: one LOTO procedure, or nothing', () => {

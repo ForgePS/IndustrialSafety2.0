@@ -836,6 +836,9 @@ const SCAN_COUNTED = {
   industrial_scan_audit_logs: 'scan audit entries from the Firebase import'
 }
 
+/** 1.0's stickers that aren't QR codes there: the link names of the QR codes the copy makes for them (by the record's id). */
+const STICKER_SOURCE = { vehicle: 'fleet_dvir_sticker', area: 'sanitation_area_label', device: 'sanitation_device_label' }
+
 /** 1.0 tables a QR can point at that no module copies yet: read for where they are (site) and whether they still exist. */
 const SCAN_TARGET_SOURCES = ['industrial_equipment', 'industrial_fleet_vehicles', 'industrial_loto_procedures']
 
@@ -947,7 +950,7 @@ const loadTarget = (db, organizationId) => {
     // Scan: QR numbers 2.0 uses, the QR codes copied before (for their scan log and issues), and where copied assets are.
     qrNumbers: db.rows(`select qr_number from forge_qr_codes where organization_id = ${o}`).map(row => row.qr_number),
     qrSequence: Number(db.rows(`select next_value from forge_qr_sequences where organization_id = ${o}`)[0]?.next_value || 1),
-    qrCodes: db.rows(`select id, target_type, target_id, access_mode from forge_qr_codes where organization_id = ${o} and id in (select target_id from forge_legacy_links where organization_id = ${o} and target_table = 'forge_qr_codes')`),
+    qrCodes: db.rows(`select id, target_type, target_id, access_mode, legacy_token_hash from forge_qr_codes where organization_id = ${o} and id in (select target_id from forge_legacy_links where organization_id = ${o} and target_table = 'forge_qr_codes')`),
     scanSwitched: db.rows(`select 1 as here from forge_legacy_module_cutover where organization_id = ${o} and module = 'scan'`).length > 0,
     assetLocations: db.rows(`select id, location_id from forge_assets where organization_id = ${o} and id in (select target_id from forge_legacy_links where organization_id = ${o} and target_table = 'forge_assets')`),
     // Conversations already copied, as they are in 2.0 now, and whether the company has moved to them.
@@ -1034,7 +1037,7 @@ const loadTarget = (db, organizationId) => {
     riskMatrix: db.rows(`select id, version from forge_risk_matrices where is_active and (organization_id = ${o} or organization_id is null) order by (organization_id is null), is_default desc, version desc limit 1`)[0] || null,
     // Fleet: the vehicles 2.0 has (a 1.0 vehicle with the same VIN is that vehicle; unit numbers are one per company),
     // the numbers already used, and the 1.0 vehicle inspections already in a vehicle's activity.
-    fleetVehicles: db.rows(`select id, vehicle_number, vin, unit_number, archived_at, mileage, mileage_updated_at, engine_hours, engine_hours_updated_at from forge_fleet_vehicles where organization_id = ${o}`),
+    fleetVehicles: db.rows(`select id, vehicle_number, vin, unit_number, archived_at, dot_regulated, mileage, mileage_updated_at, engine_hours, engine_hours_updated_at from forge_fleet_vehicles where organization_id = ${o}`),
     fleetSequences: db.rows(`select kind, year, next_value from forge_fleet_sequences where organization_id = ${o}`),
     fleetMaintenanceNumbers: db.rows(`select maintenance_number from forge_fleet_maintenance where organization_id = ${o}`).map(row => row.maintenance_number),
     fleetInspectionActivity: db.rows(`select metadata->>'forge_1x_id' as id from forge_fleet_activity where organization_id = ${o} and activity_type = 'inspection_1x' and metadata ? 'forge_1x_id'`).map(row => row.id),
@@ -7214,6 +7217,7 @@ const buildPlan = ({ source, target, mapping, runId, operator, today }) => {
   // sends a 1.0 token to the copied QR (forgeScanContext findQrTokenForLegacyToken).
   const scanUnplaced = mapping.scanUnplaced || 'wait'
   const qrIds = new Map(target.links.filter(row => row.source_table === 'qr_links' && row.target_table === 'forge_qr_codes').map(row => [row.source_id, row.target_id]))
+  const qrsBeforeRun = qrIds.size
   const qrTargets = new Map(target.qrCodes.map(row => [row.id, { type: row.target_type, id: row.target_id, accessMode: row.access_mode }]))
   const usedQrNumbers = new Set(target.qrNumbers.map(number => number.toUpperCase()))
   const qrSites = new Map()
@@ -7655,12 +7659,13 @@ const buildPlan = ({ source, target, mapping, runId, operator, today }) => {
   if (issuesLeft) problem('scan', 'qr_issue_reports', null, `${issuesLeft} issue report(s) from a scan ${issuesLeft === 1 ? "isn't" : "aren't"} listed under a QR code in 2.0: its QR code or corrective action isn't copied.`)
 
   // QR numbers copied from 1.0 (QR-000123) mustn't be handed out again by 2.0.
-  if (qrIds.size > target.qrCodes.length) {
+  const keepQrNumbers = () =>
     sql.push(
       `insert into public.forge_qr_sequences (organization_id, next_value) select ${lit(org)}, coalesce(max((substring(qr_number from '^QR-(\\d{1,9})$'))::integer), 0) + 1 from public.forge_qr_codes where organization_id = ${lit(org)}` +
         ' on conflict (organization_id) do update set next_value = greatest(public.forge_qr_sequences.next_value, excluded.next_value);'
     )
-  }
+
+  if (qrIds.size > qrsBeforeRun) keepQrNumbers()
 
   // ---- sanitation (port slice 30): set-up, checklists, inspections, findings, dust, cleaning, field reports ----------
   // 1.0's sites are 2.0's locations and 1.0's sanitation "locations" its areas. Every record needs a 2.0 location: its
@@ -7848,6 +7853,7 @@ const buildPlan = ({ source, target, mapping, runId, operator, today }) => {
 
       sql.push(insert('public.forge_sanitation_areas', { id, organization_id: org, location_id: location, zone_id: sameLocation(zone, location), ...map.mapSanitationArea(row), created_by: actor(row.created_by_user_id) }))
       added('locations', row, 'forge_sanitation_areas', id, location)
+      newLinks[newLinks.length - 1].snapshot = map.sanitationLabelSnapshot(row)
     }
 
     // Checklists: the company's own are copied; 1.0's built-in ones are 2.0's built-ins of the same code.
@@ -8233,6 +8239,7 @@ const buildPlan = ({ source, target, mapping, runId, operator, today }) => {
       fields.device_number = sanNumber('device', 'pest_devices', row, fields.device_number, 'PD').slice(0, 40)
       sql.push(insert('public.forge_sanitation_pest_devices', { id, organization_id: org, location_id: location, zone_id: sameLocation(zone, location), area_id: fromPlace.area, ...fields, created_by: actor(row.created_by_user_id) }))
       added('pest_devices', row, 'forge_sanitation_pest_devices', id, location)
+      newLinks[newLinks.length - 1].snapshot = map.sanitationLabelSnapshot(row)
     }
 
     for (const row of source.sanPestChecks) {
@@ -8361,6 +8368,114 @@ const buildPlan = ({ source, target, mapping, runId, operator, today }) => {
       )
     }
 
+  }
+
+  // ---- scan: 1.0's DVIR stickers and sanitation labels ------------------------------------------------------------
+  // They aren't 1.0 QR codes (qr_links): their token is on the vehicle, sanitation location or pest device itself. Each
+  // becomes a 2.0 QR code on the copied record, with the token's hash, so 2.0's scan page finds it as it finds 1.0's
+  // other stickers. After fleet and sanitation, whose copied records they point at. Copied records from an earlier run
+  // get theirs too, and a sticker replaced or turned off in 1.0 since is brought up to date.
+  {
+    const hashBefore = new Map(target.qrCodes.map(row => [row.id, row.legacy_token_hash || null]))
+    const dotRegulated = new Map(target.fleetVehicles.map(row => [row.id, row.dot_regulated === true]))
+    const stickers = [
+      ...source.fleetVehicles.map(row => {
+        const name = map.cleanName(row.asset_number) || map.text(row.vin) || String(row.id)
+
+        return {
+          row,
+          table: STICKER_SOURCE.vehicle,
+          what: `The DVIR sticker of vehicle ${name}`,
+          name: `DVIR: ${name}`,
+          ...map.dvirStickerHash(row),
+          type: 'vehicle',
+          targetId: existing('industrial_fleet_vehicles', row.id, 'forge_fleet_vehicles'),
+          // Anyone could file a DVIR from the sticker in 1.0. 2.0 always asks who the driver is.
+          accessMode: 'employee_number',
+          config: { reportIssue: true, history: true }
+        }
+      }),
+      ...[
+        [source.sanAreas, STICKER_SOURCE.area, 'sanitation_area', 'industrial_sanitation_locations', 'forge_sanitation_areas', row => map.mapSanitationArea(row).name, 'area'],
+        [source.sanPestDevices, STICKER_SOURCE.device, 'pest_device', 'industrial_sanitation_pest_devices', 'forge_sanitation_pest_devices', row => `Pest device ${map.mapSanitationPestDevice(row).device_number || row.id}`, 'pest device']
+      ].flatMap(([list, table, type, sourceTable, targetTable, nameOf, kind]) =>
+        list.map(row => ({
+          row,
+          table,
+          what: `The label of sanitation ${kind} "${nameOf(row)}"`,
+          name: `Sanitation: ${nameOf(row)}`,
+          ...map.sanitationLabelHash(row),
+          type,
+          targetId: existing(sourceTable, row.id, targetTable),
+          // As in 1.0, and as 2.0's own sanitation stickers.
+          accessMode: 'signed_in',
+          config: { reportIssue: false, history: false }
+        }))
+      )
+    ]
+    let made = 0
+
+    for (const sticker of stickers) {
+      const { row, table, what, hash } = sticker
+      const done = existing(table, row.id, 'forge_qr_codes')
+
+      if (!hash && !sticker.problem && !done) continue
+      counts.scan.source += 1
+      if (sticker.problem) problem('scan', table, row.id, `${what} can't be used in 2.0: ${sticker.problem}. Print a new one from 2.0.`)
+
+      if (done) {
+        // One deleted in 2.0 is reported by verify.
+        if (!hashBefore.has(done) || hashBefore.get(done) === hash) {
+          counts.scan.copied += 1
+          continue
+        }
+
+        sql.push(`update public.forge_qr_codes set legacy_token_hash = ${lit(hash)}, updated_at = now() where id = ${lit(done)};`)
+        problem('scan', table, row.id, `${what} was ${hash ? 'replaced' : 'turned off'} in 1.0 after it was copied: ${hash ? 'the new one opens in 2.0, and the old one no longer does' : 'it no longer opens in 2.0'}.`)
+        counts.scan.toCopy += 1
+        continue
+      }
+
+      if (!hash) {
+        counts.scan.skipped += 1
+        continue
+      }
+
+      if (!sticker.targetId) {
+        problem('scan', table, row.id, `${what} not copied: ${sticker.type === 'vehicle' ? "its vehicle isn't copied (see the fleet notes)" : "what it's on isn't copied (see the sanitation notes)"}. It still works in 1.0.`, scanUnplaced === 'wait' ? { needs_decision: true } : {})
+        counts.scan.skipped += 1
+        continue
+      }
+
+      if (sticker.type === 'vehicle' && !(dotRegulated.has(sticker.targetId) ? dotRegulated.get(sticker.targetId) : map.asBool(row.dot_regulated) === true)) {
+        problem('scan', table, row.id, `${what}: its vehicle isn't DOT-regulated in 2.0, which offers DVIRs only on those. Mark it DOT-regulated in 2.0 for its sticker to open the DVIR.`)
+      }
+
+      const id = crypto.randomUUID()
+
+      sql.push(
+        insert('public.forge_qr_codes', {
+          id,
+          organization_id: org,
+          qr_number: nextQrNumber(),
+          name: sticker.name.slice(0, 200),
+          status: 'active',
+          target_type: sticker.type,
+          target_id: sticker.targetId,
+          default_action: 'scan_menu',
+          access_mode: sticker.accessMode,
+          action_config: { ...sticker.config, markOutOfService: false, returnToService: false, lotoView: false },
+          legacy_token_hash: hash
+        })
+      )
+      link(table, row, 'forge_qr_codes', id, { untimed: true })
+      // The record's own link keeps the 1.0 row. This one keeps neither the token nor its hash.
+      newLinks[newLinks.length - 1].snapshot = { id: row.id }
+      counts.scan.toCopy += 1
+      made += 1
+    }
+
+    if (made) keepQrNumbers()
   }
 
   // ---- printing (port slice 32e): label media and templates, bridges, printers, groups, routing, supplies, history ----
@@ -10421,7 +10536,7 @@ const TARGET_TABLES = {
   )
 }
 
-const MODULE_OF = { ...Object.fromEntries(Object.entries(RECORD_SOURCE).map(([module, table]) => [table, module])), ...Object.fromEntries(Object.values(TASK_SOURCE).map(table => [table, 'tasks'])), ...Object.fromEntries(Object.values(MESSAGING_SOURCE).map(table => [table, 'messaging'])), ...Object.fromEntries(Object.values(HELP_SOURCE).map(table => [table, 'help_desk'])), ...Object.fromEntries(Object.values(ALERT_SOURCE).map(table => [table, 'emergency_alerts'])), ...Object.fromEntries(Object.values(DOCUMENT_SOURCE).map(table => [table, 'documents'])), industrial_sites: 'structure', industrial_departments: 'structure', industrial_positions: 'structure', users: 'users', industrial_personnel: 'personnel', industrial_incidents: 'incidents', industrial_osha_cases: 'osha', osha_form300a: 'osha', forge_documents: 'files', industrial_corrective_actions: 'corrective_actions', industrial_form_definitions: 'forms', industrial_form_submissions: 'forms', inline_photos: 'photos', industrial_attachments: 'workers_comp', training_course_name: 'training', training_employee_number: 'training_people', industrial_personnel_disciplinary_actions: 'discipline', ...Object.fromEntries(Object.values(SUPPLY_SOURCE).map(table => [table, 'supplies'])), ...Object.fromEntries(Object.values(TRAINING_SOURCE).map(table => [table, 'training'])), ...Object.fromEntries(Object.values(SCAN_SOURCE).map(table => [table, 'scan'])), qr_issue_reports: 'scan', industrial_equipment: 'equipment', industrial_equipment_document_links: 'equipment', ...Object.fromEntries([...Object.values(LOTO_SOURCE), ...LOTO_RECORDS, 'loto_equipment'].map(table => [table, 'loto'])), ...Object.fromEntries(Object.values(SANITATION_SOURCE).map(table => [table, 'sanitation'])), ...Object.fromEntries(Object.values(PRINT_SOURCE).map(table => [table, 'printing'])), ...Object.fromEntries(Object.values(CALENDAR_SOURCE).map(table => [table, 'calendar'])), ...Object.fromEntries(Object.values(WORKERS_COMP_SOURCE).map(table => [table, 'workers_comp'])), industrial_personnel_sms_consents: 'text_consents', industrial_personnel_sms_state: 'text_consents', industrial_inspections: 'inspections', platform_ehs_audit_templates: 'inspections', industrial_observations: 'observations', industrial_jsas: 'jsas', industrial_fleet_vehicles: 'fleet', industrial_fleet_mileage_history: 'fleet', industrial_fleet_engine_hours_history: 'fleet', industrial_fleet_assignment_history: 'fleet', industrial_fleet_maintenance: 'fleet', industrial_fleet_documents: 'fleet', industrial_fleet_drivers: 'fleet', industrial_dot_compliance_records: 'fleet', inline_driver_files: 'fleet' }
+const MODULE_OF = { ...Object.fromEntries(Object.entries(RECORD_SOURCE).map(([module, table]) => [table, module])), ...Object.fromEntries(Object.values(TASK_SOURCE).map(table => [table, 'tasks'])), ...Object.fromEntries(Object.values(MESSAGING_SOURCE).map(table => [table, 'messaging'])), ...Object.fromEntries(Object.values(HELP_SOURCE).map(table => [table, 'help_desk'])), ...Object.fromEntries(Object.values(ALERT_SOURCE).map(table => [table, 'emergency_alerts'])), ...Object.fromEntries(Object.values(DOCUMENT_SOURCE).map(table => [table, 'documents'])), industrial_sites: 'structure', industrial_departments: 'structure', industrial_positions: 'structure', users: 'users', industrial_personnel: 'personnel', industrial_incidents: 'incidents', industrial_osha_cases: 'osha', osha_form300a: 'osha', forge_documents: 'files', industrial_corrective_actions: 'corrective_actions', industrial_form_definitions: 'forms', industrial_form_submissions: 'forms', inline_photos: 'photos', industrial_attachments: 'workers_comp', training_course_name: 'training', training_employee_number: 'training_people', industrial_personnel_disciplinary_actions: 'discipline', ...Object.fromEntries(Object.values(SUPPLY_SOURCE).map(table => [table, 'supplies'])), ...Object.fromEntries(Object.values(TRAINING_SOURCE).map(table => [table, 'training'])), ...Object.fromEntries(Object.values(SCAN_SOURCE).map(table => [table, 'scan'])), qr_issue_reports: 'scan', ...Object.fromEntries(Object.values(STICKER_SOURCE).map(table => [table, 'scan'])), industrial_equipment: 'equipment', industrial_equipment_document_links: 'equipment', ...Object.fromEntries([...Object.values(LOTO_SOURCE), ...LOTO_RECORDS, 'loto_equipment'].map(table => [table, 'loto'])), ...Object.fromEntries(Object.values(SANITATION_SOURCE).map(table => [table, 'sanitation'])), ...Object.fromEntries(Object.values(PRINT_SOURCE).map(table => [table, 'printing'])), ...Object.fromEntries(Object.values(CALENDAR_SOURCE).map(table => [table, 'calendar'])), ...Object.fromEntries(Object.values(WORKERS_COMP_SOURCE).map(table => [table, 'workers_comp'])), industrial_personnel_sms_consents: 'text_consents', industrial_personnel_sms_state: 'text_consents', industrial_inspections: 'inspections', platform_ehs_audit_templates: 'inspections', industrial_observations: 'observations', industrial_jsas: 'jsas', industrial_fleet_vehicles: 'fleet', industrial_fleet_mileage_history: 'fleet', industrial_fleet_engine_hours_history: 'fleet', industrial_fleet_assignment_history: 'fleet', industrial_fleet_maintenance: 'fleet', industrial_fleet_documents: 'fleet', industrial_fleet_drivers: 'fleet', industrial_dot_compliance_records: 'fleet', inline_driver_files: 'fleet' }
 
 /** The module a link counts in: its 1.0 table's, except 1.0's one DOT table, which two modules copy, and course content. */
 const moduleOfLink = (sourceTable, targetTable) =>
@@ -10443,7 +10558,7 @@ const DECISIONS = {
   loto: n => `${n} lockout(s) are still open in 1.0 (close them there, then apply again)`,
   osha: n => `${n} recordable OSHA case(s) have no 2.0 location (set oshaUnplaced.recordable in the mapping file)`,
   emergency_alerts: n => `${n} thing(s) to settle: alerts still active in 1.0 (give the all-clear there, then apply again), and digital signs that read 1.0's address (alertSignFeeds in the mapping file)`,
-  scan: n => `${n} active 1.0 QR code(s) have no place in 2.0 yet (copy what they point at first, or set scanUnplaced in the mapping file)`,
+  scan: n => `${n} active 1.0 QR code(s), DVIR stickers or sanitation labels have no place in 2.0 yet (copy what they point at first, or set scanUnplaced in the mapping file)`,
   workers_comp: n => `${n} thing(s) to settle: signed workers' comp forms waiting for the company's form PDF (upload it in 2.0, then apply again), and case files 1.0 recorded no size for (list them under firebaseFiles in the mapping file)`
 }
 

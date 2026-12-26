@@ -1873,6 +1873,22 @@ test('JSAs: lists, sign-offs, and a draft for review whatever 1.0 said', () => {
   assert.match(snapshot, /typed:Sam/)
 })
 
+test('DVIR stickers and sanitation labels: the sha256 of a live token, and never the token', () => {
+  const token = 'Ab3_x-9QzLm2Pq7Rs1Tu4Vw6Xy8Za0Bc'
+  const hash = require('crypto').createHash('sha256').update(token).digest('hex')
+
+  assert.deepEqual(map.dvirStickerHash({ dvir_public_token_hash: hash.toUpperCase() }), { hash })
+  assert.deepEqual(map.dvirStickerHash({ dvir_public_token_hash: null }), { hash: null })
+  assert.deepEqual(map.dvirStickerHash({ dvir_public_token_hash: hash, archived_at: '2025-01-01' }), { hash: null }, '1.0 refuses the sticker of a deleted vehicle')
+  assert.match(map.dvirStickerHash({ dvir_public_token_hash: 'nope' }).problem, /sha256/)
+
+  assert.deepEqual(map.sanitationLabelHash({ qr_token: token }), { hash })
+  assert.deepEqual(map.sanitationLabelHash({}), { hash: null })
+  assert.deepEqual(map.sanitationLabelHash({ qr_token: token, archived_at: '2025-01-01' }), { hash: null })
+  assert.match(map.sanitationLabelHash({ qr_token: 'DOCK-1' }).problem, /isn't one 1\.0 made/)
+  assert.deepEqual(map.sanitationLabelSnapshot({ id: 'a', qr_token: token, name: 'Dock' }), { id: 'a', name: 'Dock' })
+})
+
 test('fleet vehicles: status, type, insurance from the payload, what 2.0 has no field for in the notes', () => {
   assert.equal(map.vehicleStatus({ status: 'ACTIVE' }), 'active')
   assert.equal(map.vehicleStatus({ status: 'ACTIVE', out_of_service: true }), 'out_of_service')
