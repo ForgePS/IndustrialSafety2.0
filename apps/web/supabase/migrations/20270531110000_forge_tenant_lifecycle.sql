@@ -518,11 +518,19 @@ begin
     'forge_tenant_create(uuid, jsonb, text)', 'forge_tenant_record_export(uuid, uuid, text, jsonb)', 'forge_tenant_export_tables()',
     'forge_tenant_recent_export(uuid)', 'forge_tenant_deletion_view(uuid)', 'forge_tenant_deletion_status(uuid, uuid)',
     'forge_tenant_deletion_request(uuid, uuid, text)', 'forge_tenant_deletion_approve(uuid, uuid)',
-    'forge_tenant_deletion_cancel(uuid, uuid, text)', 'forge_tenant_deletion_execute(uuid, uuid, text)',
-    'forge_tenant_storage_objects(uuid, uuid)'
+    'forge_tenant_deletion_cancel(uuid, uuid, text)', 'forge_tenant_deletion_execute(uuid, uuid, text)'
   ] loop
     execute format('revoke all on function public.%s from public, anon, authenticated', f);
     execute format('grant execute on function public.%s to service_role', f);
   end loop;
+end;
+$$;
+
+do $$
+begin
+  if to_regprocedure('public.forge_tenant_storage_objects(uuid, uuid)') is not null then
+    revoke all on function public.forge_tenant_storage_objects(uuid, uuid) from public, anon, authenticated;
+    grant execute on function public.forge_tenant_storage_objects(uuid, uuid) to service_role;
+  end if;
 end;
 $$;

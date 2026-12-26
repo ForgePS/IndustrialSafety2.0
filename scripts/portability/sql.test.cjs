@@ -1,6 +1,8 @@
 // Unit tests for the Supabase -> Aurora migration translator. Run: node --test scripts/portability/sql.test.cjs
 const test = require('node:test')
 const assert = require('node:assert/strict')
+const fs = require('node:fs')
+const path = require('node:path')
 const { translateMigration, statements } = require('./sql.cjs')
 
 const t = sql => translateMigration(sql).sql
@@ -39,6 +41,17 @@ test('Supabase-only statements are dropped, with the reason recorded', () => {
     ['Supabase Storage (files move to S3)', 'Supabase internal role']
   )
   assert.match(sql, /create table forge2\.a \(id int\);/)
+})
+
+test('tenant lifecycle storage grants tolerate the function being dropped on Aurora', () => {
+  const migration = fs.readFileSync(path.join(__dirname, '../../apps/web/supabase/migrations/20270531110000_forge_tenant_lifecycle.sql'), 'utf8')
+  const { sql } = translateMigration(migration)
+
+  assert.doesNotMatch(sql, /create or replace function forge2\.forge_tenant_storage_objects/)
+  assert.doesNotMatch(sql, /'forge_tenant_storage_objects\(uuid, uuid\)'/)
+  assert.match(sql, /if to_regprocedure\('forge2\.forge_tenant_storage_objects\(uuid, uuid\)'\) is not null then/)
+  assert.match(sql, /revoke all on function forge2\.forge_tenant_storage_objects\(uuid, uuid\) from public, forge2_anon, forge2_authenticated;/)
+  assert.match(sql, /grant execute on function forge2\.forge_tenant_storage_objects\(uuid, uuid\) to forge2_service;/)
 })
 
 test('statement splitting ignores semicolons in strings, comments and dollar bodies', () => {
