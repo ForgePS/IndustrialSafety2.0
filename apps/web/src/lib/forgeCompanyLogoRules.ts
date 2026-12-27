@@ -14,6 +14,13 @@ export const COMPANY_LOGO_TYPE_MESSAGE = 'Choose a PNG or JPEG image for the log
 
 export type CompanyLogoType = 'image/png' | 'image/jpeg'
 
+/** The main logo, or the optional one shown instead of it in dark mode. */
+export type CompanyLogoVariant = 'main' | 'dark'
+
+export const companyLogoVariant = (value: unknown): CompanyLogoVariant => (value === 'dark' ? 'dark' : 'main')
+
+export const COMPANY_LOGO_COLUMN = { main: 'logo_path', dark: 'logo_dark_path' } as const satisfies Record<CompanyLogoVariant, string>
+
 export type CompanyLogo = { bytes: Uint8Array; type: CompanyLogoType }
 
 /** PNG or JPEG from the first bytes, or null. */

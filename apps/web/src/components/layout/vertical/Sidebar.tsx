@@ -207,6 +207,7 @@ const AppSidebar = ({
   tenantNavigation = [],
   activeOrganizationName,
   companyLogoSrc = null,
+  companyLogoDarkSrc = null,
   helpdeskConsole = false
 }: {
   roles?: string[]
@@ -215,6 +216,7 @@ const AppSidebar = ({
   tenantNavigation?: TenantNavigationItem[]
   activeOrganizationName?: string | null
   companyLogoSrc?: string | null
+  companyLogoDarkSrc?: string | null
   helpdeskConsole?: boolean
 }) => {
   const { isImpersonating } = useAuthContext()
@@ -234,7 +236,7 @@ const AppSidebar = ({
           })}
         >
           <Link href='/dashboard' className={cn({ 'is-full': companyLogoSrc && (isMobile || state !== 'collapsed') })}>
-            <Logo companyLogoSrc={companyLogoSrc} companyName={activeOrganizationName} />
+            <Logo companyLogoSrc={companyLogoSrc} companyLogoDarkSrc={companyLogoDarkSrc} companyName={activeOrganizationName} />
           </Link>
         </div>
       </SidebarHeader>
