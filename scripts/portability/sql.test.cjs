@@ -2,7 +2,9 @@
 const test = require('node:test')
 const assert = require('node:assert/strict')
 const fs = require('node:fs')
+const os = require('node:os')
 const path = require('node:path')
+const { spawnSync } = require('node:child_process')
 const { translateMigration, statements } = require('./sql.cjs')
 
 const t = sql => translateMigration(sql).sql
@@ -52,6 +54,46 @@ test('tenant lifecycle storage grants tolerate the function being dropped on Aur
   assert.match(sql, /if to_regprocedure\('forge2\.forge_tenant_storage_objects\(uuid, uuid\)'\) is not null then/)
   assert.match(sql, /revoke all on function forge2\.forge_tenant_storage_objects\(uuid, uuid\) from public, forge2_anon, forge2_authenticated;/)
   assert.match(sql, /grant execute on function forge2\.forge_tenant_storage_objects\(uuid, uuid\) to forge2_service;/)
+})
+
+test('tenant export discovers the schema from the organizations table on both platforms', () => {
+  const migration = fs.readFileSync(path.join(__dirname, '../../apps/web/supabase/migrations/20270621110000_forge_tenant_export_schema.sql'), 'utf8')
+  const { sql, dropped } = translateMigration(migration)
+
+  assert.match(migration, /where r\.oid = 'public\.organizations'::regclass/)
+  assert.match(sql, /where r\.oid = 'forge2\.organizations'::regclass/)
+  assert.match(sql, /c\.table_schema = \(\s*select n\.nspname/)
+  assert.deepEqual(dropped, [])
+})
+
+test('portability exceptions apply only to the unchanged historical statements', () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'forge-portability-'))
+
+  try {
+    const scripts = path.join(root, 'scripts/portability')
+    const migrations = path.join(root, 'apps/web/supabase/migrations')
+
+    fs.mkdirSync(scripts, { recursive: true })
+    fs.mkdirSync(migrations, { recursive: true })
+    for (const file of ['check-portability.cjs', 'sql.cjs', 'baseline.json']) fs.copyFileSync(path.join(__dirname, file), path.join(scripts, file))
+
+    const file = '20270531110000_forge_tenant_lifecycle.sql'
+    const original = fs.readFileSync(path.join(__dirname, '../../apps/web/supabase/migrations', file), 'utf8')
+    const fixture = path.join(migrations, file)
+    const check = () => spawnSync(process.execPath, [path.join(scripts, 'check-portability.cjs')], { encoding: 'utf8' })
+
+    fs.writeFileSync(fixture, original)
+    assert.equal(check().status, 0)
+    fs.writeFileSync(fixture, original.replace('limit 5000;', 'limit 4999;'))
+    assert.match(check().stderr, /\[storage-objects\][\s\S]*\[translate\]/)
+    fs.writeFileSync(fixture, original.replace("c.table_schema = 'public'", "c.table_schema = 'public'::text"))
+    assert.match(check().stderr, /\[schema-lookup\]/)
+    fs.writeFileSync(fixture, original)
+    fs.writeFileSync(path.join(migrations, '20270621120000_new_storage.sql'), statements(original)[20])
+    assert.match(check().stderr, /20270621120000_new_storage\.sql[\s\S]*\[storage-objects\]/)
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true })
+  }
 })
 
 test('statement splitting ignores semicolons in strings, comments and dollar bodies', () => {
