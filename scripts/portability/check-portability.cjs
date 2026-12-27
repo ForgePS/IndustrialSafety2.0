@@ -10,6 +10,7 @@
 // only go down.
 const fs = require('fs')
 const path = require('path')
+const crypto = require('crypto')
 const { SHIM_REASON, statements, codeOnly, translateMigration } = require('./sql.cjs')
 
 const root = path.resolve(__dirname, '..', '..')
@@ -29,6 +30,19 @@ const ALLOWED_EXTENSIONS = new Set(['pgcrypto', 'vector', 'btree_gist'])
 // These look tables or functions up by the schema name 'public', which matches nothing on Aurora. They are applied, so
 // they stay as they are: 20270307100000 repeats the step the two messaging ones missed.
 const SCHEMA_LOOKUP_KNOWN = new Set(['20261130120000', '20261203110000', '20261205100000', '20261205110000', '20261217100000'])
+
+// Applied tenant lifecycle statements: the schema lookup is replaced by a later migration;
+// the Supabase-only storage function is deliberately dropped on Aurora.
+const TENANT_LIFECYCLE_EXCEPTIONS = {
+  '9fd7a41eb2dec2c1e6ce8f57f1c56c36d00f2fedc725ddf2ea8f8708af58ce16': ['schema-lookup'],
+  'f17c9af38005e0f6d036966b464fd14340f7a09052b9e81089ea11487e00e027': ['storage-objects', 'translate']
+}
+const knownExceptions = (version, statement) => {
+  if (version !== '20270531110000') return []
+  const hash = crypto.createHash('sha256').update(statement.trim().replace(/\r\n/g, '\n')).digest('hex')
+
+  return TENANT_LIFECYCLE_EXCEPTIONS[hash] || []
+}
 
 const SQL_RULES = [
   {
@@ -114,7 +128,7 @@ for (const file of migrationFiles) {
     const code = codeOnly(statement)
 
     for (const rule of SQL_RULES) {
-      if (rule.test(code, statement, version)) {
+      if (rule.test(code, statement, version) && !knownExceptions(version, statement).includes(rule.id)) {
         const line = source.slice(0, source.indexOf(statement.trim())).split('\n').length
 
         failures.push(`${file}:${line} [${rule.id}] statement ${index + 1} ${rule.message}`)
@@ -125,7 +139,7 @@ for (const file of migrationFiles) {
   const { dropped } = translateMigration(source)
 
   for (const item of dropped) {
-    if (!/^(--[^\n]*\n\s*)*insert\s+into\s+storage\s*\.\s*buckets\b/i.test(item.statement)) {
+    if (!/^(--[^\n]*\n\s*)*insert\s+into\s+storage\s*\.\s*buckets\b/i.test(item.statement) && !knownExceptions(version, item.statement).includes('translate')) {
       failures.push(`${file} [translate] the Aurora translation would drop: ${item.statement.replace(/\s+/g, ' ').slice(0, 120)}`)
     }
   }

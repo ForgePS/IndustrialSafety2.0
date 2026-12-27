@@ -2074,6 +2074,14 @@ const checkStickersLater = () => {
   assert.equal(opens(TOKEN_DVIR), '', 'the replaced sticker')
   assert.equal(opens(TOKEN_DVIR_MATCHED), '', 'the one turned off')
   assert.deepEqual(stickerQrs(), before, 'the same QR codes, none added')
+
+  // Its token rotated in 2.0, as qr/actions.ts does: the 1.0 sticker stops working, and no later copy brings it back.
+  const rotated = linkOf('fleet_dvir_sticker', VEH.TRUCK)
+
+  target(`update public.forge_qr_codes set token = left(md5(random()::text) || md5(random()::text), 48), legacy_token_hash = null where id = ${q(rotated)};
+    insert into public.forge_creator_audit_log (organization_id, action, entity_type, entity_id) values (${q(ORG)}, 'qr.token_rotated', 'managed_qr_code', ${q(rotated)});`)
+  assert.match(cli(['apply', '--operator', 'Test Operator']), /scan\s+29\s+26\s+0\s+3/)
+  assert.equal(opens(TOKEN_DVIR_NEW), '', 'the sticker replaced in 2.0')
   assert.match(cli(['verify', '--operator', 'Test Operator', '--accept-changed', 'yes']), /Verified/)
 }
 

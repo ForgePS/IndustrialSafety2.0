@@ -264,6 +264,11 @@ test('1.0 sanitation labels and DVIR stickers: a bare token opens its menu, a DV
   }
   for (const link of [`/dvir/${legacy}?tripType=POST_TRIP`, `/dvir/?token=${legacy}&trip=post`]) assert.equal(rules.scanPathFromQrText(app + link), `/scan/${legacy}?next=dvir-post_trip`, link)
 
+  // A supply request station's sticker opens its request form, as the redirect from 1.0 does.
+  for (const end of ['', '/', '?src=sticker']) assert.equal(rules.scanPathFromQrText(`${app}/safety-supplies/request/q/${legacy}${end}`), `/scan/${legacy}?next=supply-request`)
+  assert.equal(rules.extractTokenFromQrText(`${app}/safety-supplies/request/status/${legacy}`), null, "a request's status link isn't a sticker")
+  for (const link of [`/scan/${legacy}/`, `/scan/equipment/${legacy}`]) assert.equal(rules.scanPathFromQrText(app + link), `/scan/${legacy}`, link)
+
   assert.equal(rules.extractTokenFromQrText(`${app}/dvir/20000000-0000-4000-8000-000000000001`), null, "1.0's Field app opens a vehicle by id there, not a sticker")
   assert.equal(rules.extractTokenFromQrText(`${app}/other/${legacy}`), null)
   assert.equal(rules.scanPathFromQrText('hello'), null)

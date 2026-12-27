@@ -7,6 +7,8 @@
  * - /scan/<token>?next=dvir-pre_trip asks for the employee number, then opens that vehicle's DVIR.
  * - A sanitation label's bare token, typed in the scanner, opens its area or device.
  * - A label of another company, a sticker turned off and an unknown token open nothing.
+ * - An equipment problem written without a connection, from a scanned 1.0 sticker, is filed when the phone sends it.
+ * - A QR code whose token is rotated in 2.0 no longer opens from its 1.0 sticker.
  *
  * Run from the repository root: SMOKE_BASE_URL=http://localhost:3000 pnpm exec playwright test apps/web/tests/legacy-stickers.spec.cjs --workers=1
  */
@@ -29,6 +31,7 @@ const API_URL = process.env.API_URL || process.env.NEXT_PUBLIC_SUPABASE_URL
 const SERVICE_ROLE_KEY = process.env.SERVICE_ROLE_KEY || process.env.SUPABASE_SERVICE_ROLE_KEY
 const ORG = '20000000-0000-4000-8000-000000000100'
 const RUN = Date.now().toString().slice(-7) + crypto.randomBytes(2).toString('hex')
+const ADMIN = '20000000-0000-4000-8000-000000000001'
 const OTHER_ORG = crypto.randomUUID()
 
 test.describe.configure({ mode: 'serial' })
@@ -110,7 +113,7 @@ test.beforeAll(async () => {
   await sticker('device', ORG, 'pest_device', made.device.id, 'signed_in')
 
   // Another company, which admin@forge2.local isn't in.
-  await insert('organizations', { id: OTHER_ORG, name: `Sticker company ${RUN}`, slug: `sticker-${RUN}`, created_by: '20000000-0000-4000-8000-000000000001' })
+  await insert('organizations', { id: OTHER_ORG, name: `Sticker company ${RUN}`, slug: `sticker-${RUN}`, created_by: ADMIN })
   await rest(`organization_memberships?organization_id=eq.${OTHER_ORG}`, { method: 'DELETE' })
   const otherLocation = await insert('locations', { organization_id: OTHER_ORG, name: 'Elsewhere' })
   const otherArea = crypto.randomUUID()
@@ -124,6 +127,11 @@ test.afterAll(async () => {
     // Sanitation records can't be deleted, even by the service role: triggers off, for exactly the rows made here.
     psql(
       `begin; set local session_replication_role = replica;
+      create temp table s_reports on commit drop as select id, corrective_action_id from public.forge_qr_issue_reports where qr_code_id in (select id from public.forge_qr_codes where name like 'Sticker % ${RUN}');
+      delete from public.forge_record_links where source_resource_id in (select corrective_action_id from s_reports);
+      delete from public.forge_corrective_action_activity where corrective_action_id in (select corrective_action_id from s_reports);
+      delete from public.forge_corrective_actions where id in (select corrective_action_id from s_reports);
+      delete from public.forge_qr_issue_reports where id in (select id from s_reports);
       delete from public.forge_qr_scan_sessions where qr_code_id in (select id from public.forge_qr_codes where name like 'Sticker % ${RUN}');
       delete from public.forge_qr_scans where qr_code_id in (select id from public.forge_qr_codes where name like 'Sticker % ${RUN}');
       delete from public.forge_qr_scan_rate_limits where qr_code_id in (select id from public.forge_qr_codes where name like 'Sticker % ${RUN}');
@@ -184,4 +192,52 @@ test("another company's label, a sticker turned off and an unknown token open no
     await page.waitForURL(url => url.pathname === '/q/unavailable')
     await expect(page.getByText(RUN)).toHaveCount(0)
   }
+})
+
+test('an equipment problem kept on the phone from a 1.0 sticker is filed on its record', async ({ page }) => {
+  await signIn(page)
+
+  // What the Field app sends for a code scanned without a connection: the token as printed.
+  const send = code =>
+    page.evaluate(
+      async ([organizationId, userId, scanned]) => {
+        const payload = { reportId: crypto.randomUUID(), code: scanned, values: { description: 'Mirror cracked', priority: 'medium' }, photoCount: 0 }
+        const response = await fetch('/field/offline/sync', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ v: 1, id: crypto.randomUUID(), organizationId, userId, kind: 'equipment.problem', payload, createdAt: Date.now() - 1000, sentAt: Date.now() }) })
+
+        return { reportId: payload.reportId, ...(await response.json()) }
+      },
+      [ORG, ADMIN, code]
+    )
+
+  const sent = await send(tokens.dvir)
+
+  expect(sent.status, JSON.stringify(sent)).toBe('done')
+  const [report] = await rest(`forge_qr_issue_reports?id=eq.${sent.reportId}&select=qr_code_id,target_id`)
+
+  expect(report).toEqual({ qr_code_id: made.qr.dvir.id, target_id: made.vehicle.id })
+
+  for (const token of [tokens.other, tokens.off, legacyToken()]) expect((await send(token)).status).toBe('rejected')
+})
+
+test('rotating a QR code in 2.0 also stops the sticker 1.0 printed for it', async ({ page }) => {
+  await signIn(page)
+  await page.goto(`${baseURL}/qr/${made.qr.dvir.id}`)
+  page.on('dialog', dialog => dialog.accept())
+
+  // The page reloads itself with the new code.
+  await expect(async () => {
+    if (await page.getByText(made.qr.dvir.token).count()) await page.getByRole('button', { name: 'Rotate Token' }).click({ timeout: 5000 })
+    await expect(page.getByText(made.qr.dvir.token)).toHaveCount(0, { timeout: 10000 })
+    await expect(page.getByRole('button', { name: 'Rotate Token' })).toBeVisible({ timeout: 10000 })
+  }).toPass({ timeout: 60000 })
+
+  await page.goto(`${baseURL}/scan/${tokens.dvir}`)
+  await page.waitForURL(url => url.pathname === '/q/unavailable')
+
+  // Its new code works.
+  const [{ token }] = await rest(`forge_qr_codes?id=eq.${made.qr.dvir.id}&select=token`)
+
+  expect(token).not.toBe(made.qr.dvir.token)
+  await page.goto(`${baseURL}/scan/${token}`)
+  await expect(page.getByTestId('scan-target-name')).toContainText(`STK${RUN}`)
 })

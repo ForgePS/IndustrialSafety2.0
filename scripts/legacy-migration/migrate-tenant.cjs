@@ -950,7 +950,8 @@ const loadTarget = (db, organizationId) => {
     // Scan: QR numbers 2.0 uses, the QR codes copied before (for their scan log and issues), and where copied assets are.
     qrNumbers: db.rows(`select qr_number from forge_qr_codes where organization_id = ${o}`).map(row => row.qr_number),
     qrSequence: Number(db.rows(`select next_value from forge_qr_sequences where organization_id = ${o}`)[0]?.next_value || 1),
-    qrCodes: db.rows(`select id, target_type, target_id, access_mode, legacy_token_hash from forge_qr_codes where organization_id = ${o} and id in (select target_id from forge_legacy_links where organization_id = ${o} and target_table = 'forge_qr_codes')`),
+    // `rotated`: its token was replaced in 2.0 (qr/actions.ts rotateManagedQrToken), which also stops its 1.0 sticker.
+    qrCodes: db.rows(`select id, target_type, target_id, access_mode, legacy_token_hash, legacy_token_hash is null and id::text in (select entity_id from forge_creator_audit_log where organization_id = ${o} and action = 'qr.token_rotated') as rotated from forge_qr_codes where organization_id = ${o} and id in (select target_id from forge_legacy_links where organization_id = ${o} and target_table = 'forge_qr_codes')`),
     scanSwitched: db.rows(`select 1 as here from forge_legacy_module_cutover where organization_id = ${o} and module = 'scan'`).length > 0,
     assetLocations: db.rows(`select id, location_id from forge_assets where organization_id = ${o} and id in (select target_id from forge_legacy_links where organization_id = ${o} and target_table = 'forge_assets')`),
     // Conversations already copied, as they are in 2.0 now, and whether the company has moved to them.
@@ -8377,6 +8378,7 @@ const buildPlan = ({ source, target, mapping, runId, operator, today }) => {
   // get theirs too, and a sticker replaced or turned off in 1.0 since is brought up to date.
   {
     const hashBefore = new Map(target.qrCodes.map(row => [row.id, row.legacy_token_hash || null]))
+    const rotated = new Set(target.qrCodes.filter(row => row.rotated === true).map(row => row.id))
     const dotRegulated = new Map(target.fleetVehicles.map(row => [row.id, row.dot_regulated === true]))
     const stickers = [
       ...source.fleetVehicles.map(row => {
@@ -8426,6 +8428,13 @@ const buildPlan = ({ source, target, mapping, runId, operator, today }) => {
       if (done) {
         // One deleted in 2.0 is reported by verify.
         if (!hashBefore.has(done) || hashBefore.get(done) === hash) {
+          counts.scan.copied += 1
+          continue
+        }
+
+        // Replaced in 2.0, so its 1.0 sticker (maybe a lost one) must not work again.
+        if (rotated.has(done)) {
+          problem('scan', table, row.id, `${what} was replaced in 2.0, so the one from 1.0 no longer opens there.`)
           counts.scan.copied += 1
           continue
         }
