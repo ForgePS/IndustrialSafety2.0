@@ -713,15 +713,19 @@ const LEGACY_QR_TOKEN_PATTERN = /^[A-Za-z0-9_-]{16,256}$/
 /** A token as 1.0 makes them (24 random bytes, base64url). A bare code or a DVIR link counts only in this form. */
 const LEGACY_MADE_TOKEN = /^[A-Za-z0-9_-]{32}$/
 
-/** 1.0's other sticker links: /dvir/<token>, /dvir/?token=, /scan/?token= and its Field app's sanitation links. */
-const LEGACY_LINK = /\/(?:dvir\/|(?:dvir|scan)\/?\?(?:[^#]*&)?token=|scan\/sanitation-(?:location|pest-device)\/)([A-Za-z0-9_-]{32})(?=$|[/?#&])/
+/**
+ * 1.0's other sticker links: /scan/<token>/, /dvir/<token>, /dvir/?token=, /scan/?token=, a supply request station's
+ * /safety-supplies/request/q/<token>, and its Field app's equipment and sanitation links.
+ */
+const LEGACY_LINK = /\/(?:dvir\/|(?:dvir|scan)\/?\?(?:[^#]*&)?token=|safety-supplies\/request\/q\/|scan\/(?:equipment\/|sanitation-(?:location|pest-device)\/)?)([A-Za-z0-9_-]{32})(?=$|[/?#&])/
 
 export const isLegacyQrToken = (token: string) => !QR_TOKEN_PATTERN.test(token || '') && LEGACY_QR_TOKEN_PATTERN.test(token || '')
 
 /**
  * Pulls a QR token out of whatever a camera or a person typed: a full /q/<token> or /scan/<token> URL,
  * a path, or the bare 48-character token. A sticker printed by 1.0 gives its token as printed: a /scan/<token> or
- * /dvir/<token> link (or the same with ?token=), or a sanitation label, which holds the bare token.
+ * /dvir/<token> link (or the same with ?token=), a supply request station's link, or a sanitation label, which holds
+ * the bare token.
  * Returns null when nothing usable is found.
  */
 export const extractTokenFromQrText = (text: string): string | null => {
@@ -744,13 +748,15 @@ export const extractTokenFromQrText = (text: string): string | null => {
 
 /**
  * Where a scanned or typed code goes: its scan menu, or for a DVIR sticker printed by 1.0 straight to the DVIR, as in
- * 1.0 (the pre-trip one, unless its link says post-trip).
+ * 1.0 (the pre-trip one, unless its link says post-trip), and for a supply request station's to its request form.
  */
 export const scanPathFromQrText = (text: string): string | null => {
   const token = extractTokenFromQrText(text)
 
   if (!token) return null
-  if (QR_TOKEN_PATTERN.test(token) || !/\/dvir[/?]/.test(text)) return scanPath(token)
+  if (QR_TOKEN_PATTERN.test(token)) return scanPath(token)
+  if (/\/safety-supplies\/request\/q\//.test(text)) return `${scanPath(token)}?next=supply-request`
+  if (!/\/dvir[/?]/.test(text)) return scanPath(token)
 
   return `${scanPath(token)}?next=${/[?&](?:trip|tripType)=post/i.test(text) ? 'dvir-post_trip' : 'dvir-pre_trip'}`
 }

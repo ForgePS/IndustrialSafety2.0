@@ -182,6 +182,7 @@ Each step needs your go-ahead before it touches AWS.
    - `migrate-tenant` runs plan → apply → verify;
    - spot-check in 2.0;
    - `switch` each module (people, incidents, OSHA, corrective actions, forms, …) in a maintenance window you choose.
+   - **`scan`, `fleet` and `dot` go together** for a company with DVIR stickers. Once scan is switched its stickers file DVIRs in 2.0, so the office and mechanics must be working in 2.0 too, or they'd go on looking in 1.0. For the same reason, switch `supplies` with scan if it has supply request stations, and `sanitation` if it has sanitation labels.
 5. **Rollback:**
    - Until a module is switched, removing the `/v2` behavior takes 2.0 offline with no effect on 1.0.
    - After a module is switched, switching it back points PRM at 1.0 again. Changes made in 2.0 since the switch stay in 2.0 only.

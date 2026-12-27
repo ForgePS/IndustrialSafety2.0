@@ -7,6 +7,7 @@ import type { FieldSession } from '@/lib/forgeField'
 import { equipmentScope } from '@/lib/forgeFieldPlaces'
 import { compareEquipment } from '@/lib/forgeFieldRules'
 import { fetchAllRows } from '@/lib/forgeFetchAll'
+import { findQrTokenForLegacyToken } from '@/lib/forgeScanContext'
 import { fileIssueReport, type IssueReportResult } from '@/lib/forgeScanIssueReport'
 import { ISSUE_PHOTO_MAX } from '@/lib/forgeScanIssues'
 import { parseQrActionConfig } from '@/lib/forgeScanRules'
@@ -31,7 +32,8 @@ export const problemContext = async (session: FieldSession, { assetId, code }: P
   let context: ReportContext | null = null
 
   if (code) {
-    context = await loadReportContext(String(code))
+    // Without a connection the phone keeps a 1.0 sticker's token as printed: find the QR copied from it.
+    context = await loadReportContext((await findQrTokenForLegacyToken(String(code))) || String(code))
     if (!context || context.qr.organizationId !== session.organizationId) return { error: NO_CODE }
   } else {
     const scope = isId(assetId) ? equipmentScope(session) : null

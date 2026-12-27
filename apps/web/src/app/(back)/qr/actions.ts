@@ -710,6 +710,9 @@ export const rotateManagedQrToken = async (qrCodeId: string) => {
     .from('forge_qr_codes')
     .update({
       token: nextToken,
+
+      // A sticker printed by 1.0 opens the QR by this hash: it stops working too.
+      legacy_token_hash: null,
       updated_by: context.user.id,
       updated_at: new Date().toISOString()
     })
