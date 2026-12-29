@@ -26,6 +26,7 @@ export type OfflineInspectionItem = {
   response_type: string
   is_required: boolean
   finding_on: string[]
+  code_note?: string | null
 } & { response_value: AnswerValue['value']; notes: AnswerValue['notes'] }
 
 export type OfflineInspection = {

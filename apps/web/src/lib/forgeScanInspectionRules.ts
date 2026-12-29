@@ -35,6 +35,9 @@ export type ScanChecklistItem = {
   response_type: string
   is_required: boolean
   finding_on: string[] | null
+
+  /** Brief description of the code behind the question; goes into the notes when the answer raises a finding. */
+  code_note?: string | null
 }
 
 export type ScanAnswer = { value: string | null; notes: string | null }
@@ -77,6 +80,41 @@ export const answerTriggersFinding = (item: Pick<ScanChecklistItem, 'finding_on'
 /** Notes are required when the answer raises a finding (1.0: "a NO needs notes"). */
 export const answerNeedsNotes = answerTriggersFinding
 
+type CodeNoted = Pick<ScanChecklistItem, 'code_note'>
+
+const squash = (text: string) => text.toLowerCase().replace(/[^a-z0-9]+/g, '')
+
+/**
+ * What the person wrote themselves: the notes without the code description on top. This is the reason a finding needs.
+ * A description with its end deleted is still only the description.
+ */
+export const answerReason = (item: CodeNoted, notes: string | null | undefined) => {
+  const code = (item.code_note || '').trim()
+
+  const text = (notes || '').trim()
+
+  if (!code) return text
+  if (text.startsWith(code)) return text.slice(code.length).trim()
+
+  return text.length > code.length / 2 && squash(code).startsWith(squash(text)) ? '' : text
+}
+
+/** The notes after choosing an answer: the code description on top when it raises a finding, taken out when it does not. */
+export const notesForAnswer = (item: CodeNoted & Pick<ScanChecklistItem, 'finding_on'>, value: string | null | undefined, notes: string | null | undefined) => {
+  const code = (item.code_note || '').trim()
+
+  if (!code) return notes ?? null
+
+  const reason = answerReason(item, notes)
+
+  if (!answerNeedsNotes(item, value)) return reason || null
+
+  const noted = `${code}\n\n${reason}`
+
+  // Never at the cost of the end of a long reason.
+  return noted.length > SCAN_NOTES_MAX ? reason : noted
+}
+
 /**
  * Checks every item before completing: required items answered, answers valid for their type, and a
  * note on every answer that raises a finding. Returns a message per item id; empty when all is well.
@@ -101,7 +139,7 @@ export const validateScanAnswers = (items: ScanChecklistItem[], answers: Record<
     const notes = (answer?.notes || '').trim()
 
     if (notes.length > SCAN_NOTES_MAX) errors[item.id] = `Keep the note under ${SCAN_NOTES_MAX} characters.`
-    else if (answerNeedsNotes(item, normalized.value) && !notes) errors[item.id] = 'Describe the problem in the notes.'
+    else if (answerNeedsNotes(item, normalized.value) && !answerReason(item, notes)) errors[item.id] = 'Describe the problem in the notes.'
   }
 
   return errors

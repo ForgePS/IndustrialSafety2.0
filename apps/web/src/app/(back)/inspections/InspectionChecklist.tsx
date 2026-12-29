@@ -9,6 +9,7 @@ import { Input } from '@repo/ui/components/ui/input'
 import { Label } from '@repo/ui/components/ui/label'
 import { Textarea } from '@repo/ui/components/ui/textarea'
 import { toast } from '@repo/ui/utils/toast'
+import { answerNeedsNotes, answerReason, notesForAnswer } from '@/lib/forgeScanInspectionRules'
 import { createInspectionFinding, saveInspectionItem } from './actions'
 
 type Item = {
@@ -21,6 +22,7 @@ type Item = {
   sort_order: number
   is_required: boolean
   finding_on: string[]
+  code_note: string | null
   response_value: string | null
   notes: string | null
 }
@@ -60,6 +62,12 @@ const InspectionChecklist = ({
 
   const saveItem = (item: Item) => {
     const draft = drafts[item.id]
+
+    if (answerNeedsNotes(item, draft.response) && !answerReason(item, draft.notes)) {
+      toast('error', 'Enter the reason before saving a ' + draft.response.toUpperCase() + ' answer.')
+      return
+    }
+
     startTransition(async () => {
       const result = await saveInspectionItem({
         inspectionId,
@@ -124,7 +132,7 @@ const InspectionChecklist = ({
               disabled={!editable || pending}
               onClick={() => setDrafts(current => ({
                 ...current,
-                [item.id]: { ...current[item.id], response: value }
+                [item.id]: { response: value, notes: notesForAnswer(item, value, current[item.id].notes) || '' }
               }))}
             >
               {label}
@@ -171,7 +179,7 @@ const InspectionChecklist = ({
           <CardContent className='divide-y'>
             {section.items.map((item, index) => {
               const draft = drafts[item.id]
-              const responseRequiresFinding = item.finding_on?.includes(draft.response)
+              const responseRequiresFinding = answerNeedsNotes(item, draft.response)
 
               return (
                 <div key={item.id} className='py-5 first:pt-0 last:pb-0'>
@@ -198,12 +206,16 @@ const InspectionChecklist = ({
                       <div className='mt-2'>{renderResponse(item)}</div>
                     </div>
                     <div>
-                      <Label>Notes</Label>
-                      <Input
+                      <Label htmlFor={'inspection-notes-' + item.id}>{responseRequiresFinding ? 'Reason (required)' : 'Notes'}</Label>
+                      <Textarea
+                        id={'inspection-notes-' + item.id}
                         className='mt-2'
+                        rows={responseRequiresFinding ? 5 : 2}
+                        maxLength={2000}
                         value={draft.notes}
+                        aria-required={responseRequiresFinding}
                         disabled={!editable || pending}
-                        placeholder='Optional notes...'
+                        placeholder={responseRequiresFinding ? 'Why is the answer ' + draft.response.toUpperCase() + '?' : 'Optional notes...'}
                         onChange={event => setDrafts(current => ({
                           ...current,
                           [item.id]: { ...current[item.id], notes: event.target.value }

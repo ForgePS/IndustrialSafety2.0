@@ -19,6 +19,7 @@ type TemplateItem = {
   section_label: string
   prompt: string
   guidance: string | null
+  code_note: string | null
   response_type: 'pass_fail_na' | 'yes_no_na' | 'text' | 'number'
   sort_order: number
   is_required: boolean
@@ -67,6 +68,7 @@ const TemplateManager = ({
         sectionLabel: item.section_label,
         prompt: item.prompt,
         guidance: item.guidance || '',
+        codeNote: item.code_note || '',
         responseType: item.response_type,
         sortOrder: item.sort_order,
         isRequired: item.is_required,
@@ -88,6 +90,7 @@ const TemplateManager = ({
     sectionLabel: 'General',
     prompt: '',
     guidance: '',
+    codeNote: '',
     responseType: 'pass_fail_na' as 'pass_fail_na' | 'yes_no_na' | 'text' | 'number',
     sortOrder: 10,
     isRequired: true,
@@ -159,6 +162,7 @@ const TemplateManager = ({
         sectionLabel: draft.sectionLabel,
         prompt: draft.prompt,
         guidance: draft.guidance,
+        codeNote: draft.codeNote,
         responseType: draft.responseType,
         sortOrder: Number(draft.sortOrder),
         isRequired: Boolean(draft.isRequired),
@@ -186,6 +190,7 @@ const TemplateManager = ({
         sectionLabel: newItemDraft.sectionLabel,
         prompt: newItemDraft.prompt,
         guidance: newItemDraft.guidance,
+        codeNote: newItemDraft.codeNote,
         responseType: newItemDraft.responseType,
         sortOrder: Number(newItemDraft.sortOrder),
         isRequired: Boolean(newItemDraft.isRequired),
@@ -355,6 +360,10 @@ const TemplateManager = ({
                       <Label>Guidance</Label>
                       <Textarea className='mt-2' rows={2} value={newItemDraft.guidance} onChange={event => setNewItemDraft(current => ({ ...current, guidance: event.target.value }))} />
                     </div>
+                    <div className='md:col-span-2'>
+                      <Label>Code Description (added to the notes on No or Fail)</Label>
+                      <Textarea className='mt-2' rows={2} maxLength={1000} value={newItemDraft.codeNote} onChange={event => setNewItemDraft(current => ({ ...current, codeNote: event.target.value }))} />
+                    </div>
                     <div>
                       <Label>Response Type</Label>
                       <select className='border-input bg-card text-textSecondary mt-2 h-[38px] w-full rounded-md border px-3' value={newItemDraft.responseType} onChange={event => setNewItemDraft(current => ({ ...current, responseType: event.target.value as any }))}>
@@ -410,6 +419,10 @@ const TemplateManager = ({
                       <div className='md:col-span-2'>
                         <Label>Guidance</Label>
                         <Textarea className='mt-2' rows={2} value={draft.guidance} onChange={event => setItemDrafts(current => ({ ...current, [item.id]: { ...current[item.id], guidance: event.target.value } }))} />
+                      </div>
+                      <div className='md:col-span-2'>
+                        <Label>Code Description (added to the notes on No or Fail)</Label>
+                        <Textarea className='mt-2' rows={2} maxLength={1000} value={draft.codeNote} onChange={event => setItemDrafts(current => ({ ...current, [item.id]: { ...current[item.id], codeNote: event.target.value } }))} />
                       </div>
                       <div>
                         <Label>Response Type</Label>

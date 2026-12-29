@@ -253,7 +253,8 @@ export const startScanInspection = async ({
         response_type: item.response_type,
         sort_order: item.sort_order,
         is_required: item.is_required,
-        finding_on: item.finding_on
+        finding_on: item.finding_on,
+        code_note: item.code_note
       }))
     )
 
@@ -343,7 +344,7 @@ export const loadEmployeeScanInspection = async ({
       .maybeSingle(),
     supabase
       .from('forge_inspection_items')
-      .select('id, item_key, section_label, prompt, guidance, response_type, sort_order, is_required, finding_on, response_value, notes')
+      .select('id, item_key, section_label, prompt, guidance, response_type, sort_order, is_required, finding_on, code_note, response_value, notes')
       .eq('organization_id', qr.organizationId)
       .eq('inspection_id', inspectionId)
       .order('sort_order', { ascending: true })
