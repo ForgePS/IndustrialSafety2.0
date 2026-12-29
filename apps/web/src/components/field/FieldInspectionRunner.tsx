@@ -12,7 +12,7 @@ import { discard, photoItem, reopenCompletion, submitAnswers, submitWork, unsent
 import { overlayAnswers, scopeKey, type AnswerConflict, type AnswerValue, type QueueItem, type SentAnswer } from '@/lib/fieldOffline/rules'
 import { fieldInspectionPath } from '@/lib/forgeFieldRules'
 import type { ScanAnswer } from '@/lib/forgeScanInspectionRules'
-import { SCAN_CHOICE_OPTIONS, answerNeedsNotes, validateScanAnswers } from '@/lib/forgeScanInspectionRules'
+import { SCAN_CHOICE_OPTIONS, answerNeedsNotes, notesForAnswer, validateScanAnswers } from '@/lib/forgeScanInspectionRules'
 
 type RunnerItem = {
   id: string
@@ -22,6 +22,7 @@ type RunnerItem = {
   response_type: string
   is_required: boolean
   finding_on: string[]
+  code_note?: string | null
   response_value: string | null
   notes: string | null
 }
@@ -380,7 +381,7 @@ const FieldInspectionRunner = ({
                         role='radio'
                         aria-checked={answer.value === option.value}
                         className={'min-h-12 rounded-lg border-2 font-bold ' + choiceClass(answer.value === option.value, option.value)}
-                        onClick={() => setAnswer(item, { value: option.value })}
+                        onClick={() => setAnswer(item, { value: option.value, notes: notesForAnswer(item, option.value, answer.notes) })}
                       >
                         {option.label}
                       </button>
@@ -400,6 +401,7 @@ const FieldInspectionRunner = ({
                   <label className='flex flex-col gap-1 text-sm font-semibold'>
                     {finding ? 'What is wrong? (required)' : 'Notes'}
                     <textarea
+                      rows={item.code_note ? 6 : undefined}
                       className='border-divider bg-background min-h-20 rounded-lg border px-3 py-2 text-base font-normal'
                       value={answer.notes || ''}
                       maxLength={2000}

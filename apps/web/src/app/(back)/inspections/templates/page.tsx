@@ -3,6 +3,7 @@ import type { Metadata } from 'next'
 import { Button } from '@repo/ui/components/ui/button'
 import { createServiceRoleClient } from '@repo/supabase/server'
 import TemplateManager from './TemplateManager'
+import { selectAllPages } from '@/lib/forgeInChunks'
 import { getEffectiveLookup } from '@/lib/forgeLookups'
 import { requireTenantPermission } from '@/lib/forgeTenantAuth'
 
@@ -19,11 +20,9 @@ const InspectionTemplatesPage = async () => {
       .select('*')
       .eq('organization_id', organizationId)
       .order('name'),
-    supabase
-      .from('forge_inspection_template_items')
-      .select('*')
-      .eq('organization_id', organizationId)
-      .order('sort_order'),
+    selectAllPages<any>((from, to) =>
+      supabase.from('forge_inspection_template_items').select('*').eq('organization_id', organizationId).order('sort_order').order('id').range(from, to)
+    ),
     getEffectiveLookup({ organizationId, lookupKey: 'inspections.type' })
   ])
 

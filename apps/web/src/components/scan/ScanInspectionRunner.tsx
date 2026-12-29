@@ -8,7 +8,7 @@ import { Button } from '@repo/ui/components/ui/button'
 
 import { completeScanInspection, saveScanInspectionAnswer } from '@/app/scan/[token]/inspect/actions'
 import type { ScanAnswer } from '@/lib/forgeScanInspectionRules'
-import { SCAN_CHOICE_OPTIONS, answerNeedsNotes, validateScanAnswers } from '@/lib/forgeScanInspectionRules'
+import { SCAN_CHOICE_OPTIONS, answerNeedsNotes, notesForAnswer, validateScanAnswers } from '@/lib/forgeScanInspectionRules'
 
 type RunnerItem = {
   id: string
@@ -19,6 +19,7 @@ type RunnerItem = {
   response_type: string
   is_required: boolean
   finding_on: string[]
+  code_note?: string | null
   response_value: string | null
   notes: string | null
 }
@@ -163,7 +164,7 @@ const ScanInspectionRunner = ({
                         data-answer={option.value}
                         disabled={completing}
                         className={'min-h-12 rounded-lg px-2 py-3 text-base font-bold ' + choiceClass(selected, option.value)}
-                        onClick={() => update(item.id, { value: option.value }, true)}
+                        onClick={() => update(item.id, { value: option.value, notes: notesForAnswer(item, option.value, answer.notes) }, true)}
                       >
                         {option.label}
                       </button>
@@ -203,7 +204,7 @@ const ScanInspectionRunner = ({
                   </span>
                   <textarea
                     data-scan-notes={item.item_key}
-                    rows={3}
+                    rows={item.code_note ? 6 : 3}
                     maxLength={2000}
                     placeholder='Describe the problem'
                     className='bg-background text-textPrimary w-full rounded-lg border px-3 py-2 text-base'
