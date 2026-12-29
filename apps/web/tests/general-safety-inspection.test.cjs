@@ -30,10 +30,10 @@ const questions = [
 
 const choices = questions.filter(item => item.response_type === 'yes_no_na')
 
-test('46 Yes / No / N/A questions with an OSHA reference, then one optional comment', () => {
-  assert.equal(choices.length, 46)
-  assert.equal(questions.length, 47)
-  assert.equal(new Set(questions.map(item => item.id)).size, 47)
+test('117 Yes / No / N/A questions with an OSHA reference, then one optional comment', () => {
+  assert.equal(choices.length, 117)
+  assert.equal(questions.length, 118)
+  assert.equal(new Set(questions.map(item => item.id)).size, 118)
   assert.deepEqual(
     questions.map(item => item.sort_order),
     questions.map((_, index) => (index + 1) * 10)
@@ -45,7 +45,7 @@ test('46 Yes / No / N/A questions with an OSHA reference, then one optional comm
 test('No needs a reason; Yes and N/A do not', () => {
   const answer = (value, notes) => Object.fromEntries(choices.map(item => [item.id, { value, notes }]))
 
-  assert.equal(Object.keys(rules.validateScanAnswers(questions, answer('no', '  '))).length, 46)
+  assert.equal(Object.keys(rules.validateScanAnswers(questions, answer('no', '  '))).length, 117)
   assert.deepEqual(rules.validateScanAnswers(questions, answer('no', 'Pallet in the aisle')), {})
   assert.deepEqual(rules.validateScanAnswers(questions, answer('yes', null)), {})
   assert.deepEqual(rules.validateScanAnswers(questions, answer('na', null)), {})
