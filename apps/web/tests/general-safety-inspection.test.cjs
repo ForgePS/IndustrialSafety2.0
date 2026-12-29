@@ -78,6 +78,17 @@ test('No puts the code description in the notes, and the reason is still require
   assert.equal(rules.notesForAnswer(item, 'no', explained), explained)
   assert.equal(rules.notesForAnswer(item, 'yes', explained), 'Pallets stacked in the aisle')
   assert.equal(rules.notesForAnswer(item, 'na', no), null)
+
+  // The description with its end deleted is not a reason; a short reason that repeats its words is.
+  assert.equal(rules.answerReason(item, item.code_note.slice(0, -5)), '')
+  assert.equal(rules.answerReason(item, 'storerooms'), 'storerooms')
+  // Only the description on top is taken out, never the person's own words.
+  assert.equal(
+    rules.answerReason({ code_note: 'Use PPE' }, 'The sign saying Use PPE is missing.'),
+    'The sign saying Use PPE is missing.'
+  )
+  // A long reason is kept whole.
+  assert.equal(rules.notesForAnswer(item, 'no', 'x'.repeat(1950)), 'x'.repeat(1950))
 })
 
 test('questions without a code description keep their notes as they are', () => {

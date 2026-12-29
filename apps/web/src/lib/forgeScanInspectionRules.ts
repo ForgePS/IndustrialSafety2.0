@@ -82,11 +82,21 @@ export const answerNeedsNotes = answerTriggersFinding
 
 type CodeNoted = Pick<ScanChecklistItem, 'code_note'>
 
-/** What the person wrote themselves: the notes without the code description. This is the reason a finding needs. */
+const squash = (text: string) => text.toLowerCase().replace(/[^a-z0-9]+/g, '')
+
+/**
+ * What the person wrote themselves: the notes without the code description on top. This is the reason a finding needs.
+ * A description with its end deleted is still only the description.
+ */
 export const answerReason = (item: CodeNoted, notes: string | null | undefined) => {
   const code = (item.code_note || '').trim()
 
-  return (code ? (notes || '').replace(code, '') : notes || '').trim()
+  const text = (notes || '').trim()
+
+  if (!code) return text
+  if (text.startsWith(code)) return text.slice(code.length).trim()
+
+  return text.length > code.length / 2 && squash(code).startsWith(squash(text)) ? '' : text
 }
 
 /** The notes after choosing an answer: the code description on top when it raises a finding, taken out when it does not. */
@@ -97,7 +107,12 @@ export const notesForAnswer = (item: CodeNoted & Pick<ScanChecklistItem, 'findin
 
   const reason = answerReason(item, notes)
 
-  return answerNeedsNotes(item, value) ? `${code}\n\n${reason}` : reason || null
+  if (!answerNeedsNotes(item, value)) return reason || null
+
+  const noted = `${code}\n\n${reason}`
+
+  // Never at the cost of the end of a long reason.
+  return noted.length > SCAN_NOTES_MAX ? reason : noted
 }
 
 /**
