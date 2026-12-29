@@ -16,8 +16,8 @@ import appConfig from '@configs/appConfig'
 
 /**
  * Sidebar brand. Shows the active company's logo when it has one (Company Settings -> Company logo), otherwise the
- * Forge mark and app name. In dark mode it shows the company's dark mode logo with no
- * background; without one, the main logo sits on white so dark lettering stays readable.
+ * Forge mark and app name. The logo has no background. In dark mode the company's dark mode logo is
+ * shown instead; without one, the main logo sits on white there so dark lettering stays readable.
  */
 const Logo = ({
   logoId,
@@ -42,8 +42,8 @@ const Logo = ({
 
     return (
       <div
-        className={cn('flex items-center overflow-hidden rounded-md bg-white', {
-          'dark:bg-transparent': darkSrc,
+        className={cn('flex items-center overflow-hidden rounded-md', {
+          'dark:bg-white': !darkSrc,
           'bs-8 is-8 p-0.5': collapsed,
           'bs-16 is-full px-2 py-1': !collapsed
         })}
