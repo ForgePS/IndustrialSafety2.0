@@ -9,6 +9,7 @@ import { Input } from '@repo/ui/components/ui/input'
 import { Label } from '@repo/ui/components/ui/label'
 import { Textarea } from '@repo/ui/components/ui/textarea'
 import { toast } from '@repo/ui/utils/toast'
+import { answerNeedsNotes } from '@/lib/forgeScanInspectionRules'
 import { createInspectionFinding, saveInspectionItem } from './actions'
 
 type Item = {
@@ -60,6 +61,12 @@ const InspectionChecklist = ({
 
   const saveItem = (item: Item) => {
     const draft = drafts[item.id]
+
+    if (answerNeedsNotes(item, draft.response) && !draft.notes.trim()) {
+      toast('error', 'Enter the reason before saving a ' + draft.response.toUpperCase() + ' answer.')
+      return
+    }
+
     startTransition(async () => {
       const result = await saveInspectionItem({
         inspectionId,
@@ -171,7 +178,7 @@ const InspectionChecklist = ({
           <CardContent className='divide-y'>
             {section.items.map((item, index) => {
               const draft = drafts[item.id]
-              const responseRequiresFinding = item.finding_on?.includes(draft.response)
+              const responseRequiresFinding = answerNeedsNotes(item, draft.response)
 
               return (
                 <div key={item.id} className='py-5 first:pt-0 last:pb-0'>
@@ -198,12 +205,14 @@ const InspectionChecklist = ({
                       <div className='mt-2'>{renderResponse(item)}</div>
                     </div>
                     <div>
-                      <Label>Notes</Label>
+                      <Label htmlFor={'inspection-notes-' + item.id}>{responseRequiresFinding ? 'Reason (required)' : 'Notes'}</Label>
                       <Input
+                        id={'inspection-notes-' + item.id}
                         className='mt-2'
                         value={draft.notes}
+                        aria-required={responseRequiresFinding}
                         disabled={!editable || pending}
-                        placeholder='Optional notes...'
+                        placeholder={responseRequiresFinding ? 'Why is the answer ' + draft.response.toUpperCase() + '?' : 'Optional notes...'}
                         onChange={event => setDrafts(current => ({
                           ...current,
                           [item.id]: { ...current[item.id], notes: event.target.value }

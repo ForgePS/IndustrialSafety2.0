@@ -112,7 +112,6 @@ export const getInspectionDetailData = async ({
       .select('*')
       .eq('organization_id', organizationId)
       .eq('inspection_id', inspectionId)
-      .order('section_key')
       .order('sort_order'),
     supabase
       .from('forge_inspection_findings')
