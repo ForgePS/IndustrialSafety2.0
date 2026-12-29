@@ -24,6 +24,7 @@ This document is the working implementation ledger for Forge Industrial Safety 2
 | Module | Status | Major implemented capability |
 | --- | --- | --- |
 | Personnel | Built foundation | Scoped personnel records, profile, assignment metadata |
+| Human Resources | Built, not deployed | Hiring, onboarding and offboarding, time off, attendance, reviews, cases, pay and payroll file, My HR and My Team; see `docs/S49_HUMAN_RESOURCES.md` |
 | Training | Built foundation | Courses, assignments, completions, approvals |
 | My Training | Built | User-specific assignment/transcript view |
 | Incidents | Built foundation | Incident workflow, scope, activity, **scoped equipment links** (merged PR #3) |

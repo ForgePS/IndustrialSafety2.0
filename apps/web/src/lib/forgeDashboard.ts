@@ -14,6 +14,7 @@ import type { EffectivePermission } from '@/lib/forgeEffectiveAccess'
 import type { EffectiveExperienceElement } from '@/lib/forgeExperience'
 import { covers as forkliftCovers, forkliftRights, listOperators } from '@/lib/forgeForkliftAccess'
 import { matchesStanding, operatorStandings } from '@/lib/forgeForkliftOperators'
+import { hrDashboardCounts } from '@/lib/forgeHrDashboard'
 import { getScopedIncidents } from '@/lib/forgeIncidents'
 import { getScopedInspections } from '@/lib/forgeInspections'
 import { getLotoDashboardCounts } from '@/lib/forgeLoto'
@@ -146,6 +147,9 @@ export const getDashboardData = async ({
   const documentsToReadLoad = allowed(access, 'documents.view')
     ? quietly('documents to read', async () => (await pendingAcknowledgments(organizationId, userId)).length)
     : null
+
+  // Slice 49: time off to decide, the viewer's own onboarding steps and reviews, and new HR cases.
+  const hrCountsLoad = quietly('human resources', () => hrDashboardCounts({ organizationId, userId, access }))
 
   // Port slice 18: permits waiting for the viewer's approval, and open permits past their end time at the
   // locations they approve for.
@@ -391,6 +395,15 @@ export const getDashboardData = async ({
   const documentsToRead = await documentsToReadLoad
 
   if (documentsToRead !== null) attention.push({ key: 'documents-to-read', label: 'Documents to read', count: documentsToRead, href: '/documents/acknowledgments', tone: 'primary' })
+
+  const hrCounts = await hrCountsLoad
+
+  if (hrCounts) {
+    if (hrCounts.requests !== null) attention.push({ key: 'hr-time-off', label: 'Time off requests to decide', count: hrCounts.requests, href: hrCounts.requestsHref, tone: 'warning' })
+    if (hrCounts.mySteps !== null) attention.push({ key: 'hr-my-steps', label: 'Onboarding steps for you', count: hrCounts.mySteps, href: '/my-hr', tone: 'primary' })
+    if (hrCounts.reviews !== null) attention.push({ key: 'hr-my-reviews', label: 'Reviews waiting for you', count: hrCounts.reviews, href: hrCounts.reviewsHref, tone: 'primary' })
+    if (hrCounts.cases !== null) attention.push({ key: 'hr-cases', label: 'New HR cases', count: hrCounts.cases, href: '/hr/cases', tone: 'danger' })
+  }
 
   const permitCounts = await permitCountsLoad
 
