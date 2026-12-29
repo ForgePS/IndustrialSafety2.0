@@ -19,7 +19,8 @@ const CompanySettingsPage = async () => {
   const [
     { data: elements },
     { data: overrides },
-    logo
+    logo,
+    darkLogo
   ] = await Promise.all([
     supabase
       .from('forge_experience_elements')
@@ -31,7 +32,8 @@ const CompanySettingsPage = async () => {
       .from('forge_tenant_experience_overrides')
       .select('*')
       .eq('organization_id', context.activeOrganization.id),
-    loadCompanyLogo(context.activeOrganization.id)
+    loadCompanyLogo(context.activeOrganization.id),
+    loadCompanyLogo(context.activeOrganization.id, 'dark')
   ])
 
   const overrideByElement = new Map<string, any>((overrides || []).map((item: any) => [item.element_id, item]))
@@ -66,6 +68,7 @@ const CompanySettingsPage = async () => {
       </div>
 
       <CompanyLogoCard logo={logo ? companyLogoDataUrl(logo) : null} canManage={canManage} />
+      {logo || darkLogo ? <CompanyLogoCard variant='dark' logo={darkLogo ? companyLogoDataUrl(darkLogo) : null} canManage={canManage} /> : null}
 
       {companyWideGrant(context.access, 'tenant.settings.manage') ? (
         <section className='bg-card flex flex-wrap items-center justify-between gap-3 rounded-lg border p-5'>

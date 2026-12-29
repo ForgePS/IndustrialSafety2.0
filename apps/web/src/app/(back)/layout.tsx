@@ -23,7 +23,7 @@ import appConfig from '@configs/appConfig'
 // Lib Imports
 import { getForgePlatformRole } from '@/lib/forgeCreatorAuth'
 import { getTenantContext } from '@/lib/forgeTenantContext'
-import { companyLogoPathFor } from '@/lib/forgeCompanyLogo'
+import { companyLogoPathsFor } from '@/lib/forgeCompanyLogo'
 import { getEffectiveTenantAccess } from '@/lib/forgeEffectiveAccess'
 import { getEffectiveExperience } from '@/lib/forgeExperience'
 import { getHelpdeskStaffAccess } from '@/lib/forgeHelpdeskAccess'
@@ -58,8 +58,10 @@ const AdminLayout = async ({ children }: { children: ReactNode }) => {
   const helpdeskStaff = forgePlatformRole ? await getHelpdeskStaffAccess() : null
 
   // The sidebar shows the company's logo. Its stored file name changes on every upload, so it doubles as a cache key.
-  const companyLogoPath = tenantContext.activeOrganization ? await companyLogoPathFor(tenantContext.activeOrganization.id) : null
-  const companyLogoSrc = companyLogoPath ? `/company/logo?v=${encodeURIComponent(companyLogoPath.split('/').pop() || '')}` : null
+  const companyLogos = tenantContext.activeOrganization ? await companyLogoPathsFor(tenantContext.activeOrganization.id) : null
+  const logoVersion = (path: string) => encodeURIComponent(path.split('/').pop() || '')
+  const companyLogoSrc = companyLogos?.main ? `/company/logo?v=${logoVersion(companyLogos.main)}` : null
+  const companyLogoDarkSrc = companyLogos?.dark ? `/company/logo?variant=dark&v=${logoVersion(companyLogos.dark)}` : null
 
   const tenantNavigation =
     tenantContext.user && tenantContext.activeOrganization
@@ -102,6 +104,7 @@ const AdminLayout = async ({ children }: { children: ReactNode }) => {
             tenantNavigation={tenantNavigation.filter(item => item.routeLive)}
             activeOrganizationName={tenantContext.activeOrganization?.name || null}
             companyLogoSrc={companyLogoSrc}
+            companyLogoDarkSrc={companyLogoDarkSrc}
             helpdeskConsole={Boolean(helpdeskStaff?.has('helpdesk.support.view'))}
           />
         }

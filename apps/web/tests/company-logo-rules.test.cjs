@@ -30,6 +30,12 @@ test('path: a new name per upload under the company, and only paths of that comp
   assert.equal(logo.isCompanyLogoPath(ORG, ''), false)
 })
 
+test('variant: only "dark" is the dark mode logo, and each has its own column', () => {
+  assert.equal(logo.companyLogoVariant('dark'), 'dark')
+  for (const value of [null, undefined, '', 'main', 'logo_url']) assert.equal(logo.companyLogoVariant(value), 'main')
+  assert.deepEqual(logo.COMPANY_LOGO_COLUMN, { main: 'logo_path', dark: 'logo_dark_path' })
+})
+
 test('data URL: the bytes as base64 with their type', () => {
   assert.equal(logo.companyLogoDataUrl({ bytes: new Uint8Array([0xff, 0xd8, 0xff]), type: 'image/jpeg' }), 'data:image/jpeg;base64,/9j/')
 })
