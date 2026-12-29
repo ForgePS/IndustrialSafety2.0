@@ -94,7 +94,7 @@ export const loadFieldInspection = async (session: FieldSession, inspectionId: s
   const [{ data: items }, { data: findings }, evidence] = await Promise.all([
     db()
       .from('forge_inspection_items')
-      .select('id, item_key, section_label, prompt, guidance, response_type, sort_order, is_required, finding_on, response_value, notes')
+      .select('id, item_key, section_label, prompt, guidance, response_type, sort_order, is_required, finding_on, code_note, response_value, notes')
       .eq('organization_id', session.organizationId)
       .eq('inspection_id', inspectionId)
       .order('sort_order'),

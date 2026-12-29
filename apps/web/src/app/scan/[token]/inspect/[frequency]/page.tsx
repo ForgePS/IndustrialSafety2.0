@@ -144,6 +144,7 @@ const ScanInspectionPage = async ({
           response_type: item.response_type,
           is_required: item.is_required,
           finding_on: item.finding_on || [],
+          code_note: item.code_note,
           response_value: item.response_value,
           notes: item.notes
         }))

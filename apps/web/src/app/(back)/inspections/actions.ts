@@ -9,7 +9,7 @@ import { findingNeedsCapa } from '@/lib/forgeInspectionCapaRules'
 import { inspectionWithinScope } from '@/lib/forgeInspections'
 import { createRecordLink } from '@/lib/forgeRecordLinks'
 import { createRisk } from '@/lib/forgeRiskRegister'
-import { answerNeedsNotes } from '@/lib/forgeScanInspectionRules'
+import { answerNeedsNotes, answerReason } from '@/lib/forgeScanInspectionRules'
 import { personnelRecordWithinScope } from '@/lib/forgeScope'
 import { requireTenantPermission } from '@/lib/forgeTenantAuth'
 
@@ -254,7 +254,8 @@ export const createInspection = async (values: InspectionFormValues) => {
         response_type: item.response_type,
         sort_order: item.sort_order,
         is_required: item.is_required,
-        finding_on: item.finding_on
+        finding_on: item.finding_on,
+        code_note: item.code_note
       }))
     )
 
@@ -917,7 +918,7 @@ export const submitInspection = async (inspectionId: string) => {
   if (missing.length) return { error: String(missing.length) + ' required checklist item(s) still need a response.' }
 
   // Same rule as the Field app and QR scans: an answer that raises a finding needs its reason.
-  const unexplained = (items || []).filter((item: any) => answerNeedsNotes(item, item.response_value) && !item.notes?.trim())
+  const unexplained = (items || []).filter((item: any) => answerNeedsNotes(item, item.response_value) && !answerReason(item, item.notes))
   if (unexplained.length) return { error: String(unexplained.length) + ' checklist item(s) answered No or Fail still need a reason.' }
 
   const anyFail = (items || []).some((item: any) => item.response_value === 'fail' || item.response_value === 'no')

@@ -16,7 +16,12 @@ const sql = fs.readFileSync(
 const TEXT = "'((?:[^']|'')*)'"
 
 const questions = [
-  ...sql.matchAll(new RegExp(`^    \\(${Array(6).fill(TEXT).join(', ')}, (\\d+), (true|false), array\\[(.*?)\\]`, 'gm'))
+  ...sql.matchAll(
+    new RegExp(
+      `^    \\(${Array(6).fill(TEXT).join(', ')}, (\\d+), (true|false), array\\[(.*?)\\](?:::text\\[\\])?, (?:null|${TEXT})\\)`,
+      'gm'
+    )
+  )
 ].map(match => ({
   id: match[1],
   section: match[2],
@@ -25,7 +30,8 @@ const questions = [
   response_type: match[6],
   sort_order: Number(match[7]),
   is_required: match[8] === 'true',
-  finding_on: match[9] ? [match[9].replaceAll("'", '')] : []
+  finding_on: match[9] ? [match[9].replaceAll("'", '')] : [],
+  code_note: match[10] ? match[10].replaceAll("''", "'") : null
 }))
 
 const choices = questions.filter(item => item.response_type === 'yes_no_na')
@@ -50,4 +56,34 @@ test('No needs a reason; Yes and N/A do not', () => {
   assert.deepEqual(rules.validateScanAnswers(questions, answer('yes', null)), {})
   assert.deepEqual(rules.validateScanAnswers(questions, answer('na', null)), {})
   assert.equal(rules.scanInspectionResult(questions, answer('no', 'x')), 'fail')
+})
+
+test('No puts the code description in the notes, and the reason is still required', () => {
+  for (const item of choices) {
+    assert.ok(item.guidance.startsWith(item.code_note.split(': ')[0] + '.'), item.id)
+    assert.ok(item.code_note.length < 300, item.id)
+  }
+
+  const [item] = choices
+  const no = rules.notesForAnswer(item, 'no', null)
+
+  assert.equal(no, item.code_note + '\n\n')
+  assert.deepEqual(rules.validateScanAnswers([item], { [item.id]: { value: 'no', notes: no } }), {
+    [item.id]: 'Describe the problem in the notes.'
+  })
+
+  const explained = no + 'Pallets stacked in the aisle'
+
+  assert.deepEqual(rules.validateScanAnswers([item], { [item.id]: { value: 'no', notes: explained } }), {})
+  assert.equal(rules.notesForAnswer(item, 'no', explained), explained)
+  assert.equal(rules.notesForAnswer(item, 'yes', explained), 'Pallets stacked in the aisle')
+  assert.equal(rules.notesForAnswer(item, 'na', no), null)
+})
+
+test('questions without a code description keep their notes as they are', () => {
+  const item = { finding_on: ['fail'] }
+
+  assert.equal(rules.notesForAnswer(item, 'fail', null), null)
+  assert.equal(rules.notesForAnswer(item, 'pass', ' as typed '), ' as typed ')
+  assert.equal(rules.answerReason(item, ' Bent guard '), 'Bent guard')
 })
