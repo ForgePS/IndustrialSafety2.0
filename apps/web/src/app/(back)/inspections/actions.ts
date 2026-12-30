@@ -9,7 +9,7 @@ import { findingNeedsCapa } from '@/lib/forgeInspectionCapaRules'
 import { inspectionWithinScope } from '@/lib/forgeInspections'
 import { createRecordLink } from '@/lib/forgeRecordLinks'
 import { createRisk } from '@/lib/forgeRiskRegister'
-import { answerNeedsNotes, answerReason } from '@/lib/forgeScanInspectionRules'
+import { answerNeedsNotes, answerReason, scanFindingTitle, unraisedItems } from '@/lib/forgeScanInspectionRules'
 import { personnelRecordWithinScope } from '@/lib/forgeScope'
 import { requireTenantPermission } from '@/lib/forgeTenantAuth'
 
@@ -920,6 +920,59 @@ export const submitInspection = async (inspectionId: string) => {
   // Same rule as the Field app and QR scans: an answer that raises a finding needs its reason.
   const unexplained = (items || []).filter((item: any) => answerNeedsNotes(item, item.response_value) && !answerReason(item, item.notes))
   if (unexplained.length) return { error: String(unexplained.length) + ' checklist item(s) answered No or Fail still need a reason.' }
+
+  // A finding for each No or Fail that doesn't have one yet, as the Field app and QR scans do. Theirs, and any added by
+  // hand, are already there and are left alone.
+  const { data: existing, error: existingError } = await supabase
+    .from('forge_inspection_findings')
+    .select('inspection_item_id')
+    .eq('organization_id', organizationId)
+    .eq('inspection_id', inspectionId)
+  if (existingError) return { error: existingError.message }
+
+  const unraised = unraisedItems((items || []) as any[], (existing || []).map((row: any) => row.inspection_item_id))
+  if (unraised.length) {
+    const severities = (await getEffectiveLookup({ organizationId, lookupKey: 'inspections.finding_severity' })).options.map(option => option.key)
+
+    const { data: raised, error: raiseError } = await supabase
+      .from('forge_inspection_findings')
+      .insert(
+        unraised.map((item: any) => ({
+          organization_id: organizationId,
+          inspection_id: inspectionId,
+          inspection_item_id: item.id,
+          title: scanFindingTitle(item.prompt),
+          description: [item.notes?.trim(), 'Answer: ' + String(item.response_value).toUpperCase() + '.'].filter(Boolean).join('\n\n'),
+          severity: severities.includes('moderate') ? 'moderate' : severities[0] || 'moderate',
+          status: 'open',
+          created_by: context.user.id,
+          updated_by: context.user.id
+        }))
+      )
+      .select('*')
+    if (raiseError || !raised) return { error: raiseError?.message ?? 'Unable to create findings.' }
+
+    for (const finding of raised) {
+      await writeActivity({
+        supabase,
+        organizationId,
+        inspectionId,
+        actorUserId: context.user.id,
+        activityType: 'finding_created',
+        message: 'Finding created: ' + finding.title,
+        metadata: { finding_id: finding.id, severity: finding.severity }
+      })
+      await writeAudit({
+        supabase,
+        actorUserId: context.user.id,
+        organizationId,
+        action: 'inspection.finding_created',
+        entityType: 'inspection_finding',
+        entityId: finding.id,
+        after: finding
+      })
+    }
+  }
 
   const anyFail = (items || []).some((item: any) => item.response_value === 'fail' || item.response_value === 'no')
   const { count: openFindings } = await supabase
