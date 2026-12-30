@@ -217,7 +217,7 @@ async function main() {
       `select string_agg(distinct r.role_key, ',' order by r.role_key) from public.forge_tenant_role_permissions rp join public.forge_tenant_roles r on r.id = rp.role_id join public.forge_permission_registry p on p.id = rp.permission_id where p.permission_key = 'personnel.discipline.manage' and rp.allowed;`
     ).trim()
 
-    assert.equal(roles, 'company-administrator,company-owner')
+    assert.equal(roles, 'company-administrator,company-owner,hr-manager')
     console.log('ok - permissions and grants')
   } finally {
     psql(

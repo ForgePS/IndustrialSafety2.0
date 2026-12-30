@@ -136,5 +136,11 @@
     "path": "/api/calendar/cron",
     "cadence": "frequent",
     "secret": "FORGE_CRON_SECRET"
+  },
+  {
+    "name": "hr",
+    "path": "/api/hr/cron",
+    "cadence": "daily",
+    "secret": "FORGE_CRON_SECRET"
   }
 ]
