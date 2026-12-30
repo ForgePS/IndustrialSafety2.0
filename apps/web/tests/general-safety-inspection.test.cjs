@@ -98,3 +98,25 @@ test('questions without a code description keep their notes as they are', () => 
   assert.equal(rules.notesForAnswer(item, 'pass', ' as typed '), ' as typed ')
   assert.equal(rules.answerReason(item, ' Bent guard '), 'Bent guard')
 })
+
+test('submitting raises a finding for each No that has none yet, and only those', () => {
+  const saved = (id, response_value, finding_on = ['no']) => ({ id, response_value, finding_on })
+  const items = [
+    saved('a', 'no'),
+    saved('b', 'no'),
+    saved('c', 'yes'),
+    saved('d', 'na'),
+    saved('e', null),
+    saved('f', 'no', [])
+  ]
+
+  assert.deepEqual(
+    rules.unraisedItems(items, []).map(item => item.id),
+    ['a', 'b']
+  )
+  assert.deepEqual(
+    rules.unraisedItems(items, ['a', null]).map(item => item.id),
+    ['b']
+  )
+  assert.deepEqual(rules.unraisedItems(items, ['a', 'b']), [])
+})

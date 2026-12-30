@@ -153,6 +153,13 @@ export const findingItems = <T extends ScanChecklistItem>(items: T[], answers: R
     return 'value' in normalized && answerTriggersFinding(item, normalized.value)
   })
 
+/** Saved items whose answers raise a finding and don't have one yet. */
+export const unraisedItems = <T extends { id: string; finding_on: string[] | null; response_value: string | null }>(items: T[], raisedItemIds: (string | null)[]) => {
+  const raised = new Set(raisedItemIds)
+
+  return items.filter(item => answerTriggersFinding(item, item.response_value) && !raised.has(item.id))
+}
+
 /** The inspection result, as submitInspection computes it: any fail / no answer or finding → fail. */
 export const scanInspectionResult = (items: ScanChecklistItem[], answers: Record<string, ScanAnswer | undefined>): 'pass' | 'fail' => {
   const anyFail = items.some(item => {
