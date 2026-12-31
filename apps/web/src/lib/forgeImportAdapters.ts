@@ -13,6 +13,7 @@ import { mapCsvHeaders, mapCsvRow, VEHICLE_FIELD_BY_KEY } from '@/lib/forgeFleet
 import { companyWideGrant } from '@/lib/forgeImportAccess'
 import type { DuplicateMode, EmergencyContact, ImportType, MappedImportRow, ValueMaps, ValueMatchField } from '@/lib/forgeImportRules'
 import { changedSince, containerUnit, DOCK_IMPORT_KEYS, DOCK_UPDATE_KEYS, fieldsFor, importMatchKeys, IMPORT_TARGET_TABLE, mapsPersonalData, mergeContacts, PERSON_KEEP_CASE, PERSONAL_IMPORT_PERMISSION, personNameKeys, plainContact, ppeKeys, rowContacts, rowValueKey, sameContacts, SENSITIVE_IMPORT_KEYS, valueMatchFor, RACK_IMPORT_KEYS, RACK_UPDATE_KEYS, SUPPLY_ITEM_SAVE_KEYS, SUPPLY_ITEM_UPDATE_KEYS, supplyTracking, updatePatch, warehouseRecordProblems, withoutNameSuffix } from '@/lib/forgeImportRules'
+import { isTheirWorkEmail } from '@/lib/forgePersonnelEmail'
 import { getEffectiveLookup } from '@/lib/forgeLookups'
 import { personnelWriteErrorMessage, validatePersonnelStructure } from '@/lib/forgePersonnelStructure'
 import { companyTimeZone as supplyTimeZone, supplyRpc } from '@/lib/forgeSupplyAccess'
@@ -647,7 +648,7 @@ const positionsAdapter: Adapter = {
 // Personnel
 // ---------------------------------------------------------------------------
 
-type Person = { id: string; first_name: string; last_name: string; employee_number: string | null; email: string | null; auth_user_id: string | null }
+type Person = { id: string; first_name: string; last_name: string; employee_number: string | null; email: string | null; work_email: string | null; auth_user_id: string | null }
 
 const loadPeople = (ctx: AdapterContext) =>
   cached(ctx, 'people', () =>
@@ -655,7 +656,7 @@ const loadPeople = (ctx: AdapterContext) =>
       () =>
         db()
           .from('forge_personnel')
-          .select('id, first_name, last_name, employee_number, email, auth_user_id')
+          .select('id, first_name, last_name, employee_number, email, work_email, auth_user_id')
           .eq('organization_id', ctx.organizationId)
           .is('archived_at', null)
           .order('id'),
@@ -692,6 +693,7 @@ const peopleIndex = (people: Person[]) => {
 
   for (const person of people) {
     if (person.email) add('email:' + norm(person.email), person)
+    if (person.work_email) add('email:' + norm(person.work_email), person)
     const emp = employeeNumberKey(person.employee_number)
 
     if (emp) add('emp:' + emp, person)
@@ -709,6 +711,10 @@ const peopleIndex = (people: Person[]) => {
   return byKey
 }
 
+/** People by either of their email addresses; their own comes first when two people list the same one. */
+const emailIndex = (people: Person[]) =>
+  new Map([...people.filter(person => person.work_email).map(person => [norm(person.work_email), person] as const), ...people.filter(person => person.email).map(person => [norm(person.email), person] as const)])
+
 /** A supervisor by email, employee number or name ("Last, First M" or "First Last"); only an unambiguous match counts. */
 const findSupervisor = (index: Map<string, Person[]>, text: unknown): { person?: Person; warning?: string } => {
   const value = String(text ?? '').trim()
@@ -724,7 +730,7 @@ const findSupervisor = (index: Map<string, Person[]>, text: unknown): { person?:
   return { warning: `Supervisor "${value}" isn't in Personnel yet, so the supervisor is left blank. Once everyone is in, run the file again with "Update it" to fill it in.` }
 }
 
-const PERSONNEL_COLUMNS = ['first_name', 'middle_name', 'last_name', 'suffix', 'employee_number', 'email', 'secondary_email', 'phone', 'work_phone', 'job_title', 'employment_status', 'employment_type', 'hire_date', 'location_id', 'division_id', 'department_id', 'position_id', 'supervisor_personnel_id', 'supervisor_user_id']
+const PERSONNEL_COLUMNS = ['first_name', 'middle_name', 'last_name', 'suffix', 'employee_number', 'email', 'work_email', 'secondary_email', 'phone', 'work_phone', 'job_title', 'employment_status', 'employment_type', 'hire_date', 'location_id', 'division_id', 'department_id', 'position_id', 'supervisor_personnel_id', 'supervisor_user_id']
 
 const personnelValues = (mapped: Record<string, any>) => Object.fromEntries(PERSONNEL_COLUMNS.map(key => [key, present(mapped[key]) ? mapped[key] : undefined]))
 
@@ -882,10 +888,10 @@ const personnelAdapter: Adapter = {
 
     const index = matchIndex(
       'personnel',
-      people.map(person => ({ id: person.id, label: personName(person), shape: { employee_number: person.employee_number, email: person.email } }))
+      people.map(person => ({ id: person.id, label: personName(person), shape: { employee_number: person.employee_number, email: person.email, work_email: person.work_email } }))
     )
 
-    const byEmail = new Map(people.filter(person => person.email).map(person => [norm(person.email), person]))
+    const byEmail = emailIndex(people)
     const byPerson = peopleIndex(people)
 
     return rows.map(source => {
@@ -970,16 +976,22 @@ const personnelAdapter: Adapter = {
         const emp = present(mapped.employee_number) ? employeeNumberKey(String(mapped.employee_number)) : null
         const candidates: Person[] = []
 
-        for (const [column, value] of [['employee_number_key', emp], ['email', mapped.email]] as const) {
+        for (const [column, value] of [
+          ['employee_number_key', emp],
+          ['email', mapped.email],
+          ['work_email', mapped.email],
+          ['email', mapped.work_email],
+          ['work_email', mapped.work_email]
+        ] as const) {
           if (!present(value)) continue
 
           const query = db()
             .from('forge_personnel')
-            .select('id, first_name, last_name, employee_number, email, auth_user_id')
+            .select('id, first_name, last_name, employee_number, email, work_email, auth_user_id')
             .eq('organization_id', ctx.organizationId)
             .is('archived_at', null)
 
-          const { data, error } = await (column === 'email' ? query.ilike('email', like(value)) : query.eq('employee_number_key', value as string)).limit(5)
+          const { data, error } = await (column === 'employee_number_key' ? query.eq(column, value as string) : query.ilike(column, like(value))).limit(5)
 
           if (error) throw new Error('Unable to load personnel')
           candidates.push(...((data ?? []) as Person[]))
@@ -1015,6 +1027,7 @@ const personnelAdapter: Adapter = {
 
         // The shared address never replaces an email the person has (they may have got one since the file was checked).
         if (shared && present(existing.email) && norm(patch.email) === norm(shared)) delete patch.email
+        if (isTheirWorkEmail({ work_email: patch.work_email || existing.work_email }, patch.email)) delete patch.email
         await checkPersonnel(ctx, { ...existing, ...patch }, existing)
 
         const record = await updateRecord(
@@ -1142,6 +1155,7 @@ export const personnelChanges = async (ctx: AdapterContext, rows: StagedRow[], s
 
     delete patch.supervisor_user_id // shown as the supervisor
     if (shared && present(person.email) && norm(patch.email) === norm(shared)) delete patch.email
+    if (isTheirWorkEmail({ work_email: patch.work_email || person.work_email }, patch.email)) delete patch.email
     const changes = Object.entries(patch).map(([key, value]) => ({ key, label: CHANGE_LABELS[key] || labels.get(key) || key, from: text(key, person[key]), to: text(key, value) }))
 
     if (hasPrivate) {
@@ -1198,7 +1212,7 @@ const trainingAdapter: Adapter = {
     const [everyone, courses, shared] = await Promise.all([loadPeople(ctx), loadCourses(ctx), loadSharedEmail(ctx)])
     const people = everyone.map(person => withoutSharedEmail(person, shared))
     const byNumber = new Map(people.filter(person => employeeNumberKey(person.employee_number)).map(person => [employeeNumberKey(person.employee_number) as string, person]))
-    const byEmail = new Map(people.filter(person => person.email).map(person => [norm(person.email), person]))
+    const byEmail = emailIndex(people)
 
     const prepared = rows.map(source => {
       const row: PreparedRow = { ...source, mapped: { ...source.mapped }, problems: [...source.problems], warnings: [...source.warnings], existing: null }

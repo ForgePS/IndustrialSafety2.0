@@ -8,6 +8,7 @@ import { createServiceRoleClient } from '@repo/supabase/server'
 import { inChunks } from '@/lib/forgeFetchAll'
 import { writeForgeAudit } from '@/lib/forgeAudit'
 import { getEmailAdapter } from '@/lib/forgeNotifications'
+import { personnelSendEmail } from '@/lib/forgePersonnelEmail'
 import { loadInspection, rightsAt, sanitationRpc } from '@/lib/forgeSanitation'
 import { inspectionPdf } from '@/lib/forgeSanitationInspectionPdf'
 import { inspectionEmailContent, MAX_PDF_BYTES, pickRecipients, resolveRecipients } from '@/lib/forgeSanitationReportRules'
@@ -42,12 +43,12 @@ export const emailInspectionPdf = async ({ inspectionId, personIds, note }: { in
   for (const chunk of inChunks(picked.ids)) {
     const { data } = await db()
       .from('forge_personnel')
-      .select('id, first_name, last_name, preferred_name, email')
+      .select('id, first_name, last_name, preferred_name, email, work_email')
       .eq('organization_id', who.organizationId)
       .is('archived_at', null)
       .in('id', chunk)
 
-    for (const row of (data || []) as any[]) people.push({ id: row.id, name: personName(row), email: row.email })
+    for (const row of (data || []) as any[]) people.push({ id: row.id, name: personName(row), email: personnelSendEmail(row) })
   }
 
   const { send, skipped } = resolveRecipients(picked.ids, people)

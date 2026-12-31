@@ -2,6 +2,7 @@ import type { Metadata } from 'next'
 
 import PersonnelList from './PersonnelList'
 import type { PersonnelListItem } from './PersonnelList'
+import { personnelSendEmail } from '@/lib/forgePersonnelEmail'
 import { requireTenantPermission } from '@/lib/forgeTenantAuth'
 import { getScopedPersonnel } from '@/lib/forgePersonnel'
 import { getEffectiveLookup } from '@/lib/forgeLookups'
@@ -52,7 +53,7 @@ const PersonnelPage = async ({ searchParams }: { searchParams: Promise<Personnel
     job_title: record.position?.name || record.job_title,
     jobTitleText: record.job_title || null,
     positionName: record.position?.name || null,
-    email: record.email,
+    email: personnelSendEmail(record),
     locationId: record.location_id || null,
     locationName: record.locations?.name || null,
     divisionName: record.divisions?.name || null,

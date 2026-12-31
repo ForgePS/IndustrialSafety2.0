@@ -381,6 +381,13 @@ export const mapPersonnel = (person: Row, refs: PersonnelRefs) => {
   const last = cleanName(person.last_name) || split.last || 'Unknown'
   const archived = text(person.status).toUpperCase() === 'ARCHIVED'
 
+  /** The address, unless it is the company's shared one. */
+  const ownAddress = (value: unknown) => {
+    const email = text(value)
+
+    return email && !refs.sharedEmails?.has(email.toLowerCase()) ? email : null
+  }
+
   const contacts = [1, 2]
     .map(index => ({
       priority: index,
@@ -409,7 +416,8 @@ export const mapPersonnel = (person: Row, refs: PersonnelRefs) => {
       employee_number: text(person.employee_number) || null,
       employment_status: employmentStatus(person.status),
       job_title: cleanName(person.job_title) || null,
-      email: [text(person.email), text(person.company_email)].find(email => email && !refs.sharedEmails?.has(email.toLowerCase())) || null,
+      email: ownAddress(person.email),
+      work_email: ownAddress(person.company_email),
       phone: text(person.phone) || text(person.company_phone) || null,
       hire_date: asDate(person.hire_date),
       location_id: refs.locationId,

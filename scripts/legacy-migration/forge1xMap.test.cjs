@@ -2654,7 +2654,8 @@ test('personnel: the company\'s shared address is nobody\'s email', () => {
   const refs = { locationId: null, divisionId: null, departmentId: null, positionId: null, authUserId: null, sharedEmails }
 
   assert.deepEqual([...sharedEmails], ['info@mill.test'])
-  assert.deepEqual(people.map(person => map.mapPersonnel(person, refs).personnel.email), [null, 'b@home.test', 'c@mill.test', 'd@mill.test'])
+  assert.deepEqual(people.map(person => map.mapPersonnel(person, refs).personnel.email), [null, 'b@home.test', null, null])
+  assert.deepEqual(people.map(person => map.mapPersonnel(person, refs).personnel.work_email), [null, null, 'c@mill.test', 'd@mill.test'])
 })
 
 // ---- Help Desk tickets (port slice 48) ------------------------------------------------------------------------------

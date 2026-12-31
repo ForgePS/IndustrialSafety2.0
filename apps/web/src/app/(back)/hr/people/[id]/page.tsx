@@ -196,6 +196,7 @@ const Overview = async ({ session, person }: Props) => {
                 : null
             ],
             ['Supervisor', session.name(person.supervisor_id)],
+            ['Work email', person.work_email],
             ['Email', person.email],
             ['Phone', person.phone]
           ]}

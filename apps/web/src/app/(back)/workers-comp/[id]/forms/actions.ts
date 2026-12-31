@@ -5,6 +5,7 @@ import { createHash, randomUUID } from 'node:crypto'
 import { revalidatePath } from 'next/cache'
 import { createServiceRoleClient } from '@repo/supabase/server'
 
+import { personnelSendEmail } from '@/lib/forgePersonnelEmail'
 import { writeForgeAudit } from '@/lib/forgeAudit'
 import { getEmailAdapter } from '@/lib/forgeNotifications'
 import { requireTenantPermission } from '@/lib/forgeTenantAuth'
@@ -326,13 +327,15 @@ export const emailWcCaseForm = async ({
   const ids = [...new Set((personnelIds || []).filter(id => typeof id === 'string'))].slice(0, WC_FORM_EMAIL_MAX_TOTAL)
 
   // Staff addresses come from personnel records in this company, never from the browser.
-  const { data: staff } = ids.length
-    ? await db().from('forge_personnel').select('id, first_name, last_name, email').eq('organization_id', organizationId).in('id', ids).not('email', 'is', null)
+  const { data: chosen } = ids.length
+    ? await db().from('forge_personnel').select('id, first_name, last_name, email, work_email').eq('organization_id', organizationId).in('id', ids)
     : { data: [] }
 
-  if ((staff || []).length !== ids.length) return { error: 'Some chosen staff have no email address on file.' }
+  const staffEmails = ((chosen || []) as any[]).map(personnelSendEmail).filter((value): value is string => Boolean(value))
 
-  const recipients = [...new Set([...(staff || []).map((row: any) => String(row.email).trim().toLowerCase()), ...outside.valid])]
+  if (staffEmails.length !== ids.length) return { error: 'Some chosen staff have no email address on file.' }
+
+  const recipients = [...new Set([...staffEmails.map(value => value.toLowerCase()), ...outside.valid])]
 
   if (!recipients.length) return { error: 'Choose at least one recipient.' }
   if (recipients.length > WC_FORM_EMAIL_MAX_TOTAL) return { error: `Send to ${WC_FORM_EMAIL_MAX_TOTAL} recipients or fewer.` }

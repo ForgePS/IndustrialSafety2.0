@@ -88,6 +88,7 @@ export type Person = {
   employee_number: string | null
   job: string
   email: string | null
+  work_email: string | null
   phone: string | null
   employment_status: string
   employment_type: string | null
@@ -110,7 +111,7 @@ export const loadPeople = async (organizationId: string): Promise<Person[]> => {
       db()
         .from('forge_personnel')
         .select(
-          'id, first_name, last_name, preferred_name, employee_number, job_title, email, phone, employment_status, employment_type, hire_date, termination_date, location_id, division_id, department_id, supervisor_personnel_id, auth_user_id, archived_at, locations(name), department:forge_departments!forge_personnel_department_id_fkey(name), position:forge_positions!forge_personnel_position_id_fkey(name)'
+          'id, first_name, last_name, preferred_name, employee_number, job_title, email, work_email, phone, employment_status, employment_type, hire_date, termination_date, location_id, division_id, department_id, supervisor_personnel_id, auth_user_id, archived_at, locations(name), department:forge_departments!forge_personnel_department_id_fkey(name), position:forge_positions!forge_personnel_position_id_fkey(name)'
         )
         .eq('organization_id', organizationId)
         .order('last_name')
