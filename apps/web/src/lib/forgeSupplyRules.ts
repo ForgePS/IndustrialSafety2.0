@@ -390,6 +390,59 @@ export const numberText = (value: unknown) => {
   return number === null ? 'not a number' : String(number)
 }
 
+/** The item form's number fields, as forge_supply_items checks them. blankZero: 0 means "not set" (the table wants over 0). */
+export const ITEM_NUMBER_FIELDS = [
+  { key: 'package_quantity', label: 'Per package', whole: false, blankZero: true, limit: 1e10 },
+  { key: 'min_quantity', label: 'Minimum', whole: false, blankZero: false, limit: 1e10 },
+  { key: 'max_quantity', label: 'Maximum', whole: false, blankZero: false, limit: 1e10 },
+  { key: 'reorder_point', label: 'Reorder at', whole: false, blankZero: false, limit: 1e10 },
+  { key: 'reorder_quantity', label: 'Order quantity', whole: false, blankZero: false, limit: 1e10 },
+  { key: 'lead_time_days', label: 'Lead time (days)', whole: true, blankZero: false, limit: 2 ** 31 },
+  { key: 'standard_cost', label: 'Standard cost', whole: false, blankZero: false, limit: 1e12 },
+  { key: 'replace_after_days', label: 'Replace PPE after (days)', whole: true, blankZero: true, limit: 2 ** 31 },
+  { key: 'inspection_interval_days', label: 'Inspect units every (days)', whole: true, blankZero: true, limit: 2 ** 31 },
+  { key: 'max_per_request', label: 'Most per request', whole: false, blankZero: true, limit: 1e10 }
+] as const
+
+export type ItemNumberKey = (typeof ITEM_NUMBER_FIELDS)[number]['key']
+
+const PLAIN_NUMBER = /^-?(\d+\.?\d*|\.\d+)$/
+const GROUPED_NUMBER = /^-?\d{1,3}(,\d{3})+(\.\d*)?$/
+
+/**
+ * The item's number fields as the database takes them ('' for empty), and a problem naming each field it would refuse.
+ * "$12.50" and "1,000" are read as numbers.
+ */
+export const itemNumbers = (values: Record<string, unknown>) => {
+  const numbers = {} as Record<ItemNumberKey, string>
+  const problems: string[] = []
+
+  for (const { key, label, whole, blankZero, limit } of ITEM_NUMBER_FIELDS) {
+    const typed = String(values[key] ?? '').trim()
+    const bare = key === 'standard_cost' ? typed.replace(/^\$\s*/, '') : typed
+
+    numbers[key] = ''
+    if (!bare) continue
+
+    if (!PLAIN_NUMBER.test(bare) && !GROUPED_NUMBER.test(bare)) {
+      problems.push(`${label}: enter a number only, not "${typed.slice(0, 40)}".`)
+      continue
+    }
+
+    const number = Number(bare.replace(/,/g, ''))
+
+    if (number < 0) problems.push(`${label} can't be below zero.`)
+    else if (whole && !Number.isInteger(number)) problems.push(`${label} must be a whole number.`)
+    else if (number >= limit) problems.push(`${label} is too large.`)
+    else if (number !== 0 || !blankZero) numbers[key] = String(number)
+  }
+
+  if (numbers.min_quantity && numbers.max_quantity && Number(numbers.max_quantity) < Number(numbers.min_quantity))
+    problems.push("Maximum can't be less than Minimum.")
+
+  return { numbers, problems }
+}
+
 export const pick = <T extends string>(value: unknown, allowed: readonly T[], fallback: T): T =>
   allowed.includes(value as T) ? (value as T) : fallback
 
