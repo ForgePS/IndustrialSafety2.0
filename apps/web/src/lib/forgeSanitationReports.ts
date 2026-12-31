@@ -1,5 +1,6 @@
 import { createServiceRoleClient } from '@repo/supabase/server'
 
+import { personnelSendEmail } from '@/lib/forgePersonnelEmail'
 import { inChunks } from '@/lib/forgeFetchAll'
 import type { Grant } from '@/lib/forgeSanitation'
 import { companyTimeZone, covers, inScope, locationNames, userNameMap } from '@/lib/forgeSanitation'
@@ -461,18 +462,17 @@ export const emailRecipients = async (organizationId: string) => {
   const [{ data }, locations] = await Promise.all([
     db()
       .from('forge_personnel')
-      .select('id, first_name, last_name, preferred_name, location_id, email')
+      .select('id, first_name, last_name, preferred_name, location_id, email, work_email')
       .eq('organization_id', organizationId)
       .is('archived_at', null)
-      .not('email', 'is', null)
-      .neq('email', '')
+      .or('email.not.is.null,work_email.not.is.null')
       .order('last_name')
       .limit(5000),
     locationNames(organizationId)
   ])
 
   return ((data || []) as any[])
-    .filter(row => String(row.email || '').includes('@'))
+    .filter(row => personnelSendEmail(row))
     .map(row => ({
       id: row.id as string,
       name: `${row.preferred_name || row.first_name || ''} ${row.last_name || ''}`.trim() || 'Unnamed',

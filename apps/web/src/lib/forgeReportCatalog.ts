@@ -409,6 +409,7 @@ export const REPORTS: ReportDefinition[] = [
       { key: 'company_driver', label: 'Company driver', type: 'boolean' },
       { key: 'dot_driver', label: 'DOT driver', type: 'boolean' },
       { key: 'email', label: 'Email', type: 'text', sensitivePermission: 'personnel.view_sensitive' },
+      { key: 'work_email', label: 'Work email', type: 'text', sensitivePermission: 'personnel.view_sensitive' },
       { key: 'phone', label: 'Phone', type: 'text', sensitivePermission: 'personnel.view_sensitive' }
     ],
     dateLabel: 'Hire date',
@@ -435,6 +436,7 @@ export const REPORTS: ReportDefinition[] = [
             company_driver: Boolean(row.is_company_driver),
             dot_driver: Boolean(row.is_dot_driver),
             email: row.email,
+            work_email: row.work_email,
             phone: row.phone
           }
         })

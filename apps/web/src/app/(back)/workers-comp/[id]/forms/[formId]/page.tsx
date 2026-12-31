@@ -5,6 +5,7 @@ import { Button } from '@repo/ui/components/ui/button'
 import { createServiceRoleClient } from '@repo/supabase/server'
 
 import WcFormEditor from './WcFormEditor'
+import { personnelSendEmail } from '@/lib/forgePersonnelEmail'
 import { requireTenantPermission } from '@/lib/forgeTenantAuth'
 import { getWcCaseForm, loadWcCaseForViewer, wcFormAccess, wcFormSignedDate } from '@/lib/forgeWcForms'
 import { WC_FORM_DEFINITIONS } from '@/lib/forgeWcFormsRules'
@@ -58,9 +59,9 @@ const WcFormPage = async ({ params }: { params: Promise<{ id: string; formId: st
       ? selectAll<any>(
         supabase
           .from('forge_personnel')
-          .select('id, first_name, last_name, email')
+          .select('id, first_name, last_name, email, work_email')
           .eq('organization_id', organizationId)
-          .not('email', 'is', null)
+          .or('email.not.is.null,work_email.not.is.null')
           .neq('employment_status', 'terminated')
           .order('last_name')
           .order('id')
@@ -111,7 +112,7 @@ const WcFormPage = async ({ params }: { params: Promise<{ id: string; formId: st
           signedDate: wcFormSignedDate(form.signed_at),
           voidReason: form.void_reason
         }}
-        staff={(staff || []).map((row: any) => ({ id: row.id, name: `${row.first_name} ${row.last_name}`.trim(), email: row.email }))}
+        staff={(staff || []).map((row: any) => ({ id: row.id, name: `${row.first_name} ${row.last_name}`.trim(), email: personnelSendEmail(row) || '' })).filter(person => person.email)}
         history={(events || []).map((item: any) => ({
           id: String(item.id),
           label: EVENT_LABELS[item.event_type] || item.event_type,

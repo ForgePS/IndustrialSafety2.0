@@ -117,7 +117,8 @@ export const IMPORT_FIELDS: Record<Exclude<ImportType, 'vehicles'>, ImportField[
     f('last_name', 'Last name', 'text', { required: true, max: 100, aliases: ['last', 'lastname', 'surname', 'familyname', 'lname'] }),
     f('suffix', 'Suffix', 'text', { max: 20, aliases: ['namesuffix'], hint: 'Jr, Sr, III.' }),
     f('employee_number', 'Employee number', 'text', { max: 64, aliases: ['employeeid', 'employeeno', 'empno', 'empid', 'badge', 'badgenumber', 'employeenumber', 'payrollid'] }),
-    f('email', 'Email', 'email', { max: 254, aliases: ['emailaddress', 'workemail', 'mail', 'email1', 'primaryemail'] }),
+    f('email', 'Email', 'email', { max: 254, aliases: ['emailaddress', 'mail', 'email1', 'primaryemail', 'personalemail'] }),
+    f('work_email', 'Work email', 'email', { max: 254, aliases: ['workemail', 'companyemail', 'businessemail'], hint: 'The address the company gave them. Reports are sent here first.' }),
     f('phone', 'Phone', 'text', { max: 40, aliases: ['phonenumber', 'mobile', 'cell', 'telephone'] }),
     f('secondary_email', 'Second email', 'email', { max: 254, aliases: ['email2', 'secondaryemail', 'alternateemail', 'otheremail'] }),
     f('work_phone', 'Company phone', 'text', { max: 60, aliases: ['workphone', 'officephone', 'extension', 'ext'], hint: 'A number or an extension.' }),
@@ -770,6 +771,7 @@ export const importMatchKeys = (type: ImportType, row: Record<string, unknown>):
       const emp = employeeNumberKey(row.employee_number == null ? null : String(row.employee_number))
 
       keys.push(emp ? `emp:${emp}` : null, row.email ? `email:${norm(row.email)}` : null)
+      if (row.work_email && norm(row.work_email) !== norm(row.email)) keys.push(`email:${norm(row.work_email)}`)
       break
     }
 

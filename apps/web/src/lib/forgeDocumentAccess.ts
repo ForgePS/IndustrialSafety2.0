@@ -1,5 +1,6 @@
 import { createServiceRoleClient } from '@repo/supabase/server'
 
+import { personnelSendEmail } from '@/lib/forgePersonnelEmail'
 import { getEffectiveTenantAccess } from '@/lib/forgeEffectiveAccess'
 import { selectAllPages, selectInChunks } from '@/lib/forgeInChunks'
 import { getTenantScopeAssignments } from '@/lib/forgeScope'
@@ -251,7 +252,7 @@ export const documentViewers = async (organizationId: string): Promise<AudienceP
     selectInChunks<any>(userIds, chunk =>
       supabase
         .from('forge_personnel')
-        .select('id, auth_user_id, first_name, last_name, preferred_name, email, location_id, department_id')
+        .select('id, auth_user_id, first_name, last_name, preferred_name, email, work_email, location_id, department_id')
         .eq('organization_id', organizationId)
         .is('archived_at', null)
         .in('auth_user_id', chunk)
@@ -285,7 +286,7 @@ export const documentViewers = async (organizationId: string): Promise<AudienceP
         userId,
         personnelId: person?.id ?? null,
         name: personName || profile?.name || profile?.email || 'Unknown user',
-        email: person?.email || profile?.email || null,
+        email: (person && personnelSendEmail(person)) || profile?.email || null,
         locationIds: [
           ...new Set<string>([person?.location_id, ...(locationAccess || []).filter((row: any) => row.user_id === userId).map((row: any) => row.location_id)].filter(Boolean))
         ],

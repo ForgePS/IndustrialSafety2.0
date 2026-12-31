@@ -127,6 +127,7 @@ const PersonnelDetailPage = async ({ params }: { params: Promise<{ id: string }>
     employment_type: record.employment_type || '',
     job_title: record.job_title || '',
     email: record.email || '',
+    work_email: record.work_email || '',
     secondary_email: record.secondary_email || '',
     phone: record.phone || '',
     work_phone: record.work_phone || '',
