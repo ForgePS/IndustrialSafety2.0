@@ -8,7 +8,7 @@ import { toast } from '@repo/ui/utils/toast'
 
 import { saveItem } from '@/app/(back)/supplies/actions'
 import type { InventoryType } from '@/lib/forgeSupplyRules'
-import { INVENTORY_TYPE_LABELS, itemTrackingProblems, trackingFor } from '@/lib/forgeSupplyRules'
+import { INVENTORY_TYPE_LABELS, itemNumbers, itemTrackingProblems, trackingFor } from '@/lib/forgeSupplyRules'
 
 export const field = 'bg-background w-full rounded-md border px-3 py-2 text-sm'
 
@@ -117,6 +117,9 @@ const ItemForm = ({
         event.preventDefault()
         if (!values.name.trim()) return void toast('error', 'Give the item a name.')
         if (problems.length) return void toast('error', problems[0])
+        const numberProblems = itemNumbers(values).problems
+
+        if (numberProblems.length) return void toast('error', numberProblems.join(' '))
         startTransition(async () => {
           const result = await saveItem(itemId || null, values)
 

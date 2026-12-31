@@ -24,6 +24,7 @@ import {
   friendly,
   INVENTORY_TYPES,
   isUuid,
+  itemNumbers,
   normalizeSupplySettings,
   numberText,
   pick,
@@ -144,7 +145,6 @@ const cleanItem = (values: ItemValues) => ({
   serial_tracking: flag(values.serial_tracking),
   assign_to_employee: flag(values.assign_to_employee),
   unit_of_measure: text(values.unit_of_measure, 12) || 'EA',
-  package_quantity: numberText(values.package_quantity),
   sku: text(values.sku, 80),
   barcode: text(values.barcode, 80),
   upc: text(values.upc, 40),
@@ -152,25 +152,20 @@ const cleanItem = (values: ItemValues) => ({
   model: text(values.model, 120),
   ppe_category: text(values.ppe_category, 80),
   standards: text(values.standards, 300),
-  min_quantity: numberText(values.min_quantity),
-  max_quantity: numberText(values.max_quantity),
-  reorder_point: numberText(values.reorder_point),
-  reorder_quantity: numberText(values.reorder_quantity),
-  lead_time_days: numberText(values.lead_time_days),
-  standard_cost: numberText(values.standard_cost),
-  replace_after_days: numberText(values.replace_after_days),
-  inspection_interval_days: numberText(values.inspection_interval_days),
   required_course_ids: Array.isArray(values.required_course_ids) ? values.required_course_ids.filter(isUuid) : [],
   allow_requests: values.allow_requests === undefined ? true : flag(values.allow_requests),
-  max_per_request: numberText(values.max_per_request),
   primary_supply_location_id: uuidOrNull(values.primary_supply_location_id),
-  notes: text(values.notes, 2000)
+  notes: text(values.notes, 2000),
+  ...itemNumbers(values).numbers
 })
 
 export const saveItem = async (itemId: string | null, values: ItemValues): Promise<Result> => {
   const who = await supplySession()
 
   if (!who || !companyWide(who.rights.manage)) return { error: NO_RIGHT }
+  const { problems } = itemNumbers(values)
+
+  if (problems.length) return { error: problems.join(' ') }
   let before: Record<string, unknown> | null = null
 
   if (itemId) {

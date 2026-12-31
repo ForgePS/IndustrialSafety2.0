@@ -191,3 +191,32 @@ test('every vocabulary value has a label', () => {
   ])
     for (const value of values) assert.ok(labels[value], `label for ${value}`)
 })
+
+test('item numbers: each refused field is named, and prices or thousands as people type them are read', () => {
+  const ok = values => {
+    const { numbers, problems } = rules.itemNumbers(values)
+
+    assert.deepEqual(problems, [])
+
+    return numbers
+  }
+
+  assert.equal(ok({ standard_cost: '$12.50' }).standard_cost, '12.5')
+  assert.equal(ok({ standard_cost: '$1,250.00' }).standard_cost, '1250')
+  assert.equal(ok({ max_quantity: '1,000' }).max_quantity, '1000')
+  assert.equal(ok({ min_quantity: ' 0 ', max_quantity: '10' }).min_quantity, '0', 'a minimum of zero is kept')
+  assert.ok(Object.values(ok({})).every(value => value === ''))
+  for (const key of ['package_quantity', 'replace_after_days', 'inspection_interval_days', 'max_per_request'])
+    assert.equal(ok({ [key]: '0' })[key], '', key + ' of zero means not set')
+
+  const problem = values => rules.itemNumbers(values).problems.join(' ')
+
+  assert.match(problem({ package_quantity: '100 ct' }), /Per package: enter a number only, not "100 ct"/)
+  assert.match(problem({ standard_cost: '1,2' }), /Standard cost/)
+  assert.match(problem({ lead_time_days: '7-10' }), /Lead time/)
+  assert.match(problem({ lead_time_days: '2.5' }), /Lead time \(days\) must be a whole number/)
+  assert.match(problem({ reorder_point: '-1' }), /Reorder at can't be below zero/)
+  assert.match(problem({ replace_after_days: '99999999999' }), /too large/)
+  assert.match(problem({ min_quantity: '20', max_quantity: '10' }), /Maximum can't be less than Minimum/)
+  assert.equal(rules.itemNumbers({ lead_time_days: 'x', package_quantity: 'y' }).problems.length, 2)
+})
