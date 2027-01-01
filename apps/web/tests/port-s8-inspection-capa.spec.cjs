@@ -116,6 +116,38 @@ test.afterAll(async () => {
   if (fixture.inspection) await rest(`/rest/v1/forge_inspections?id=eq.${fixture.inspection.id}`, { method: 'DELETE', prefer: 'return=minimal' }).catch(() => {})
 })
 
+test('ordinary finding edits cannot forge terminal status or overwrite a closed finding', async ({ page }) => {
+  await login(page, 'admin@forge2.local')
+  await open(page, '/inspections/' + fixture.inspection.id)
+
+  const guard = findingCard(page, fixture.findings.guard.title)
+  const status = guard.locator('select')
+  // Simulate a tampered browser without calling the privileged close workflow.
+  await status.evaluate(select => select.add(new Option('Closed', 'closed')))
+  await status.selectOption('closed')
+  await guard.getByRole('button', { name: 'Save Corrective Action' }).click()
+  await expect(page.getByText('Invalid finding status. Use the authorized close workflow.')).toBeVisible()
+  const [afterForged] = await rest(`/rest/v1/forge_inspection_findings?id=eq.${fixture.findings.guard.id}&select=status,closed_at`)
+  expect(afterForged.status).toBe('open')
+  expect(afterForged.closed_at).toBeNull()
+
+  // A second actor closes the record after this tab opened it. An ordinary stale save must not reopen it.
+  await status.selectOption('in_progress')
+  try {
+    await rest(`/rest/v1/forge_inspection_findings?id=eq.${fixture.findings.guard.id}`, {
+      method: 'PATCH', body: { status: 'closed', closed_at: new Date().toISOString() }
+    })
+    await guard.getByRole('button', { name: 'Save Corrective Action' }).click()
+    await expect(page.getByText('Closed or canceled findings cannot be edited.')).toBeVisible()
+    const [afterStale] = await rest(`/rest/v1/forge_inspection_findings?id=eq.${fixture.findings.guard.id}&select=status,closed_at`)
+    expect(afterStale.status).toBe('closed')
+    expect(afterStale.closed_at).toBeTruthy()
+  } finally {
+    await rest(`/rest/v1/forge_inspection_findings?id=eq.${fixture.findings.guard.id}`, {
+      method: 'PATCH', body: { status: 'open', closed_at: null }
+    })
+  }
+})
 test('Create CAPA on a finding opens one Corrective Action and links to it', async ({ page }) => {
   await login(page, 'admin@forge2.local')
   await open(page, '/inspections/' + fixture.inspection.id)
