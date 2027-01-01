@@ -16,8 +16,9 @@ node --experimental-strip-types scripts/legacy-migration/migrate-tenant.cjs <com
 |---|---|---|
 | `inventory` | Counts the 1.0 records and writes a draft mapping file to review | No |
 | `plan` | Works out the copy: a report (`.json`) and the exact SQL `apply` would run (`.sql`) | No |
-| `apply --operator <name>` | Runs that SQL in one transaction. If anything fails, nothing is copied and a failed run is recorded | Yes |
-| `verify --operator <name>` | Checks that nothing is left to copy, every copied record still exists in 2.0, and nothing changed in 1.0 since | A run row |
+| `apply --operator <name>` | Runs that SQL in one transaction. If anything fails, nothing is copied and a failed run is recorded. Run again, it adds what is new in 1.0 and [brings 1.0 edits into records copied earlier](#catching-up-changed-records) | Yes |
+| `rehearse --operator <name>` | Runs `apply`'s SQL for real and rolls it back | No |
+| `verify --operator <name>` | Checks that nothing is left to copy or bring up to date, every copied record still exists in 2.0, and nothing else changed in 1.0 since | A run row |
 | `switch --module <m> --operator <name>` | Records that module as moved to 2.0. Only allowed straight after a successful verify | A cutover row |
 
 Connections:
@@ -36,12 +37,62 @@ Output goes to `.legacy-migration/` (git-ignored), or `--out <dir>`, which may b
 2. **Inventory.** `inventory` writes `.legacy-migration/<tenant>-map.json`. It won't overwrite a file that's already there.
 3. **Review the mapping file** (below). Every OSHA division needs a location; `plan` refuses a file with a mistake in it and lists each one.
 4. **Plan.** Read the counts and the notes in the report. Notes say what was changed or left out and why (for example "No severity in 1.0; set to Minor. Review it.").
-5. **Apply.** Running it again later copies only what isn't copied yet, so it can be re-run after fixing 1.0 data or the mapping. The counts list files, photos, certificates and training_people on their own lines: files are switched with `incidents`, photos with `corrective_actions`, `forms` and `sanitation`, certificates and training_people (people 1.0 knows only from training records) with `training`.
+5. **Apply.** Running it again later copies only what isn't copied yet, and brings across what changed in 1.0 since ([Catching up changed records](#catching-up-changed-records)), so it can be re-run after fixing 1.0 data or the mapping. The counts list files, photos, certificates and training_people on their own lines: files are switched with `incidents`, photos with `corrective_actions`, `forms` and `sanitation`, certificates and training_people (people 1.0 knows only from training records) with `training`.
 6. **Spot-check in 2.0.** A few people, incidents, OSHA logs, corrective actions, form submissions, supply rooms and QR codes, side by side with 1.0. Fix anything a note asked you to review.
 7. **Verify.** It must pass before anything is switched.
 8. **Switch** each module (`structure`, `users`, `personnel`, `incidents`, `osha`, `corrective_actions`, `forms`, `supplies`, `training`, `equipment`, `loto`, `scan`, `discipline`, `sanitation`, `printing`, `calendar`, `workers_comp`, `inspections`, `observations`, `jsas`, `fleet`, `dot`, `documents`, `emergency_alerts`, `messaging`, `help_desk`, `tasks`, `forklifts`, `cranes`, `machines`, `hot_work`, `confined_space`, `heights`, `electrical`, `chemicals`, `warehouse`, `manufacturing`, `contractors`, `process_safety`, `environmental`, `emergency_response`), after checking it with the company. Then point the company's users at 2.0 for that module. For `scan`, that means 1.0 sending its sticker links (`/scan/<token>`) to 2.0's `/v2/scan/<token>`: see [Scan](#what-happens-to-the-data).
 
-Between apply and switch, the company should stop entering data in 1.0 for those modules. If they don't, verify reports each record changed in 1.0 after it was copied. For most records it goes by 1.0's last-changed time. For users it compares their access and roles, and for Form 300A the details, because those can change without that time moving. **Records are copied once.** Bring the change across in 2.0 by hand, then run `verify --accept-changed yes`.
+Between apply and switch, the company should stop entering data in 1.0 for those modules. If they don't, verify reports each record changed in 1.0 after it was copied. For most records it goes by 1.0's last-changed time. For users it compares their access and roles, and for Form 300A the details, because those can change without that time moving. Running `apply` again brings the changes across for the records listed in the next section. **Everything else is copied once**: bring such a change across in 2.0 by hand, then run `verify --accept-changed yes`.
+
+### Catching up changed records
+
+A company that keeps working in 1.0 after its copy is caught up by running `plan`, `rehearse`, `apply` and `verify` again right before its switch. `apply` then updates these records as well as adding new ones:
+
+| 1.0 record | What follows 1.0 |
+|---|---|
+| `industrial_personnel` | Every field the copy fills, the restricted details (date of birth, sex, address) and the first two emergency contacts |
+| `industrial_departments` | Name, site, division, contact person and status. 2.0 has no contact email for a department, so a change to only that updates the link's snapshot |
+| `industrial_incidents` | The incident and its people |
+| `industrial_osha_cases` | Open cases. See *Locked records* below |
+| `industrial_training_sources` | The course |
+| `industrial_training_assignment_assignees` | Its status (2.0 keeps the score and date on the completion). A copied completion doesn't complete its assignment in 2.0, so this has to come across |
+| `industrial_training_records` | The completion, where 2.0 allows it. Certificate files are rows of their own (`forge_documents`), which every `apply` adds anyway |
+| `industrial_form_definitions` | The form. Changed fields are published as the next version; earlier submissions keep theirs |
+| `industrial_loto_procedures` | Draft procedures, with their energy sources, steps and photos. See *Locked records* below |
+
+It goes field by field, comparing 1.0 as it was copied (the link's `snapshot`), 1.0 now and 2.0 now:
+
+- **Changed in 1.0, and 2.0 still has what the copy wrote**: the 1.0 value is written.
+- **Changed in 1.0 and in 2.0**: 2.0's value stays, and the record *needs a decision*. Its other changes still come across.
+- **Not changed in 1.0**: never touched, whatever 2.0 has.
+- **The module is switched to 2.0**: never touched. 2.0 is the one in use, and a later verify names the records 1.0 changed.
+
+The link's snapshot and time move on in the same transaction, once nothing on the record waits, so a second run changes nothing. An edit somebody makes in 2.0 while `apply` runs is kept: each update only happens while 2.0 still has the value the plan read.
+
+`plan` and `rehearse` print the counts for each module under *to update* and *to decide*, and for each 1.0 table the names of the changed fields and how many records each is on. No values are printed. `verify` fails while anything is left to update, and while a record needs a decision.
+
+**Settling a decision.** Either make 2.0 say the same as 1.0 in 2.0 itself, or put the record in the mapping file's `catchUp`:
+
+```json
+"catchUp": {
+  "locked": { "osha": "report", "loto": "report" },
+  "records": { "industrial_personnel:<1.0 id>": "2x" }
+}
+```
+
+- **records**: `2x` keeps what 2.0 has, `1x` takes 1.0's.
+- `verify --accept-changed yes` also accepts the records waiting for a decision, as they are, all at once. It doesn't accept changes `apply` would bring across.
+
+**Locked records.** An OSHA case or a LOTO procedure can be a document somebody relies on, so these aren't changed without a say-so:
+
+| | By default | With `catchUp.locked` set to `follow` | Never changed by the copy |
+|---|---|---|---|
+| **OSHA** | An open case follows 1.0. One closed in 2.0, or deleted in 1.0 since, is only reported | Those follow 1.0 too (a deleted one is voided) | A voided case, one on a location and year whose Form 300A is certified in 2.0, one that moved to another log, and a changed injury year |
+| **LOTO** | A draft follows 1.0. One in review, approved or retired is only reported | Those follow 1.0 too, with 1.0's status and approval | One with lockouts in 2.0, one deleted in 1.0 since, and one whose equipment or number changed |
+
+Recommended: read the report first, then set `follow` for the final catch-up of a company that has only worked in 1.0. Until the module is switched, 1.0's approval is the one in force and it covers 1.0's text, so the copy in 2.0 should be that text. `follow` still never overwrites a field that was edited in 2.0. Settle the last column by hand in 2.0, then mark those records `2x`.
+
+**What isn't caught up.** Other tables are still reported by `verify` and brought across by hand. So are a changed due date or title on a training assignment (1.0 keeps them on the assignment, not on the employee's row, which is all `verify` looks at), and a LOTO procedure's history of returned reviews. Fields the copy has no place for in 2.0 (a CPR or first aid certificate id on a person, for example) are only kept in the link's snapshot.
 
 One 1.0 company pairs with one 2.0 company. The database refuses a run that pairs either with a different one.
 
@@ -132,6 +183,7 @@ If PRM never used the form in 1.0, skip steps 2 to 5 and create it in 2.0 from [
   - `location`: copied as a scan-menu QR on the location of its site (the QR's, or its target's), with a note. Its sticker then opens that location's menu: report an issue and history, but not the equipment's own actions.
 - **autoSignatures** (optional): 1.0 form ids whose automatic EHS Director signature (1.0's "auto-apply my signature") is turned on in 2.0 too, for the same director's 2.0 login. 1.0 trusted that setting only when its audit log showed the director turning it on, and the copy can't read 1.0's audit log, so the company confirms each form here. A form that signs automatically in 1.0 and isn't listed gets a note and waits for signatures in 2.0. People's 1.0 saved signatures (PNG or JPEG) are copied to their 2.0 login either way; 2.0 signs with the director's only while they hold forms.sign_director for the whole company.
 - **firebaseFiles** (optional): for a company 1.0 imported from Firebase. Some driver files on 1.0's roster and DQFs are only links to that old Firebase storage, but 1.0's import also put the files in 1.0's document storage, at the same path under `tenants/<1.0 tenant id>/` with the company's Firebase id (`business`) replaced by its 1.0 id. List each stored object here by its key, with the size and type S3 gives (the copy can't look in 1.0's storage itself). A link whose file is listed is recorded where 1.0 stored it; any other is noted. Links on titled safety records and lockouts are read the same way, and a workers' comp file 1.0 recorded no size for needs its size and type here too.
+- **catchUp** (optional): what to do with copied records that changed in 1.0 since and can't simply be updated. See [Catching up changed records](#catching-up-changed-records).
 - **scanForms** (optional): puts a sticker on a form, by 1.0 QR id and 1.0 form id, when what it opens in 1.0 has no place in 2.0 (a document). In 2.0 it opens that form for anyone who enters an employee number. This is the company's decision, because the sticker then does something else than in 1.0.
 
   This is the company's decision. Inactive and lost QRs 2.0 has no place for are only noted, under `wait` and `leave`.
