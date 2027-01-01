@@ -2037,6 +2037,123 @@ const linkOf = (table, sourceId, targetTable = null) =>
 const opens = token =>
   one(`select concat_ws('|', target_type, target_id, access_mode) from forge_qr_codes where legacy_token_hash = ${q(sha256(token))} and status = 'active' and archived_at is null`)
 
+/**
+ * A company still working in 1.0 after its copy: what changed there is brought into the copied records, what was changed
+ * on both sides waits for a decision, a switched module is left alone, and a second run changes nothing.
+ */
+const checkCatchUp = () => {
+  const mapping = () => JSON.parse(fs.readFileSync(path.join(OUT, `${T}-map.json`), 'utf8'))
+  const decide = catchUp => fs.writeFileSync(path.join(OUT, `${T}-map.json`), JSON.stringify({ ...mapping(), catchUp }, null, 2))
+  const counted = (output, module) => output.match(new RegExp(`^${module}\\s+\\d+\\s+\\d+\\s+(\\d+)\\s+\\d+\\s+(\\d+)\\s+(\\d+)$`, 'm')).slice(1).join('/')
+  const later = "now() + interval '30 seconds'"
+  const person = (sourceId, columns) => one(`select concat_ws('|', ${columns}) from forge_personnel where id = ${q(linkOf('industrial_personnel', sourceId))}`)
+  const pat = linkOf('industrial_personnel', P_PAT)
+  const press = linkOf('industrial_loto_procedures', LP_PRESS)
+  const mixer = linkOf('industrial_loto_procedures', LP_MIXER)
+  const incident = linkOf('industrial_incidents', I_APP)
+  const check = linkOf('industrial_form_definitions', F_CHECK)
+  const linkCurrent = (table, sourceId) =>
+    one(`select source_updated_at from forge_legacy_links where organization_id = ${q(ORG)} and source_table = ${q(table)} and source_id = ${q(sourceId)} limit 1`) === source(`select updated_at from ${table} where id = ${q(sourceId)}`)
+  // Everything the catch-up may write, times included, so "a second run changes nothing" means just that.
+  const fingerprint = () =>
+    ['forge_personnel', 'forge_personnel_sensitive', 'forge_personnel_emergency_contacts', 'forge_departments', 'forge_incidents', 'forge_incident_people', 'forge_osha_cases', 'forge_training_courses', 'forge_training_assignments', 'forge_training_completions', 'forge_form_templates', 'forge_form_template_versions', 'forge_loto_procedures', 'forge_loto_energy_sources', 'forge_loto_steps', 'forge_loto_photos', 'forge_legacy_links']
+      .map(table => `${table} ${one(`select count(*) || ' ' || coalesce(md5(string_agg(md5(t::text), '' order by md5(t::text))), '-') from ${table} t where organization_id = ${q(ORG)}`)}`)
+
+  // Training plays a module already switched.
+  assert.match(cli(['verify', '--operator', 'Test Operator']), /Verified/)
+  assert.match(cli(['switch', '--module', 'training', '--operator', 'Test Operator']), /moved to 2\.0/)
+
+  const version = Number(one(`select current_version from forge_form_templates where id = ${q(check)}`))
+
+  source(`
+    update industrial_personnel set company_email = 'sam.work@${DOMAIN}', phone = '555-0150', gender = 'FEMALE', source_payload = coalesce(source_payload, '{}'::jsonb) || '{"cprCertificateId":"CPR-1"}'::jsonb, updated_at = ${later} where id = ${q(P_SAM)};
+    update industrial_personnel set company_email = 'office@${DOMAIN}', site_id = ${q(SITE_MILL)}, updated_at = ${later} where id = ${q(P_CLASH)};
+    update industrial_personnel set company_email = 'office@${DOMAIN}', updated_at = ${later} where id = ${q(P_JO)};
+    update industrial_personnel set phone = '555-0142', street = '12 Oak St', emergency_contact_1_phone = '555-0112', updated_at = ${later} where id = ${q(P_PAT)};
+    update industrial_departments set contact_email = 'packing@${DOMAIN}', updated_at = ${later} where id = ${q(DEPT_PACK)};
+    update industrial_incidents set source_payload = jsonb_set(source_payload, '{description}', '"Reached past the guard, which was open."'), updated_at = ${later} where id = ${q(I_APP)};
+    update industrial_osha_cases set source_payload = jsonb_set(source_payload, '{employeeName}', '"Kim A. Diaz"') || '{"whatHappened":"Slipped on the dock."}'::jsonb, updated_at = ${later} where id = ${q(C_SITE)};
+    update industrial_osha_cases set source_payload = jsonb_set(source_payload, '{daysAway}', '90'), updated_at = ${later} where id = ${q(C_DAYS)};
+    update industrial_training_assignment_assignees set status = 'COMPLETED', best_percent = 95, completed_at = '2025-02-10 15:00+00', updated_at = ${later} where id = ${q(TAA_SAM)};
+    update industrial_training_records set source_payload = jsonb_set(source_payload, '{certificateUploads,0,uploadedAt}', '"2025-03-06"'), updated_at = ${later} where id = ${q(TR_FORK)};
+    update industrial_form_definitions set schema_json = jsonb_set(schema_json, '{fields}', schema_json->'fields' || '[{"id":"remarks","label":"Remarks","type":"text"}]'::jsonb), updated_at = ${later} where id = ${q(F_CHECK)};
+    update industrial_loto_procedures set scope = 'Ram and die area', source_payload = to_jsonb(jsonb_set((source_payload #>> '{}')::jsonb, '{steps,0,energyMagnitude}', '"110 psi"')::text), updated_at = ${later} where id = ${q(LP_PRESS)};
+    update industrial_loto_procedures set scope = 'Paddle changes', updated_at = ${later} where id = ${q(LP_MIXER)};
+  `)
+  // Pat's phone was changed in 2.0 too.
+  target(`update forge_personnel set phone = '555-0777' where id = ${q(pat)};`)
+
+  const before = fingerprint()
+  const plan = cli(['plan'])
+  const rehearsal = cli(['rehearse', '--operator', 'Test Operator'])
+
+  for (const output of [plan, rehearsal]) {
+    assert.equal(counted(output, 'personnel'), '0/4/1')
+    assert.equal(counted(output, 'structure'), '0/1/0')
+    assert.equal(counted(output, 'incidents'), '0/1/0')
+    assert.equal(counted(output, 'osha'), '0/1/1')
+    assert.equal(counted(output, 'forms'), '0/1/0')
+    assert.equal(counted(output, 'loto'), '0/1/1')
+    assert.equal(counted(output, 'training'), '0/0/0', 'a switched module is never updated')
+    assert.match(output, /2 training record\(s\) changed in 1\.0 are left alone: training is switched to 2\.0/)
+    assert.match(output, new RegExp(`- industrial_personnel ${P_PAT}: phone$`, 'm'))
+    assert.doesNotMatch(output, /555-0|sam\.work@|office@|Oak St|Kim A/, 'field names and counts only')
+  }
+  assert.deepEqual(fingerprint(), before, 'plan and rehearse change nothing')
+  assert.match(cli(['verify', '--operator', 'Test Operator'], { fail: true }), /\[personnel\] 4 copied record\(s\) changed in 1\.0 since: apply again/)
+
+  cli(['apply', '--operator', 'Test Operator'])
+  assert.equal(person(P_SAM, "work_email, coalesce(email, '-'), phone"), `sam.work@${DOMAIN}|-|555-0150`, 'a company email is the work email, not the person\'s own')
+  assert.equal(one(`select sex is not null from forge_personnel_sensitive where personnel_id = ${q(linkOf('industrial_personnel', P_SAM))}`), 't')
+  for (const shared of [P_CLASH, P_JO]) assert.equal(person(shared, "coalesce(email, '-'), coalesce(work_email, '-')"), '-|-', 'a shared company address is nobody\'s')
+  assert.equal(person(P_CLASH, `location_id = (select location_id from forge_personnel where id = ${q(pat)})`), 't', 'moved to the other site')
+  assert.equal(person(P_PAT, 'phone'), '555-0777', "2.0's own edit is kept")
+  assert.equal(one(`select address_line1 from forge_personnel_sensitive where personnel_id = ${q(pat)}`), '12 Oak St', 'and the rest of the record is brought up to date')
+  assert.equal(one(`select phone from forge_personnel_emergency_contacts where personnel_id = ${q(pat)} and priority = 1`), '555-0112')
+  assert.equal(linkCurrent('industrial_personnel', P_PAT), false, 'its link waits with the decision')
+  assert.equal(linkCurrent('industrial_personnel', P_SAM), true)
+  assert.equal(linkCurrent('industrial_departments', DEPT_PACK), true, 'nothing 2.0 keeps changed: only the link moves on')
+  assert.equal(one(`select snapshot->>'contact_email' from forge_legacy_links where organization_id = ${q(ORG)} and source_table = 'industrial_departments' and source_id = ${q(DEPT_PACK)}`), `packing@${DOMAIN}`)
+  assert.equal(one(`select description like '%which was open%' from forge_incidents where id = ${q(incident)}`), 't')
+  assert.equal(one(`select employee_name from forge_osha_cases where id = ${q(linkOf('industrial_osha_cases', C_SITE))}`), 'Kim A. Diaz', 'an open case follows 1.0')
+  assert.equal(one(`select days_away from forge_osha_cases where id = ${q(linkOf('industrial_osha_cases', C_DAYS))}`), '180', 'a certified year is never changed')
+  assert.equal(Number(one(`select current_version from forge_form_templates where id = ${q(check)}`)), version + 1)
+  assert.equal(one(`select count(*) from forge_form_template_versions where template_id = ${q(check)} and schema::text like '%remarks%'`), '1', 'a new version; the earlier ones stay as they were')
+  assert.equal(one(`select concat_ws('|', scope_text, status) from forge_loto_procedures where id = ${q(press)}`), 'Ram and die area|draft')
+  assert.equal(one(`select string_agg(coalesce(magnitude, '-'), ',' order by sort_order) from forge_loto_energy_sources where procedure_id = ${q(press)}`), '110 psi,-')
+  assert.equal(one(`select count(*) from forge_loto_steps where procedure_id = ${q(press)}`), '3')
+  assert.equal(one(`select concat_ws('|', coalesce(scope_text, '-'), status) from forge_loto_procedures where id = ${q(mixer)}`), '-|review', 'one in review is only reported')
+  assert.equal(one(`select status from forge_training_assignments where id = ${q(linkOf('industrial_training_assignment_assignees', TAA_SAM))}`), 'assigned', 'training is switched: untouched')
+
+  const applied = fingerprint()
+  const again = cli(['apply', '--operator', 'Test Operator'])
+
+  for (const [module, counts] of [['personnel', '0/0/1'], ['structure', '0/0/0'], ['incidents', '0/0/0'], ['osha', '0/0/1'], ['forms', '0/0/0'], ['loto', '0/0/1']]) assert.equal(counted(again, module), counts, `${module}: nothing left to bring across`)
+  assert.deepEqual(fingerprint(), applied, 'a second run changes nothing')
+
+  const waiting = cli(['verify', '--operator', 'Test Operator'], { fail: true })
+
+  for (const sourceId of [P_PAT, C_DAYS, LP_MIXER]) assert.match(waiting, new RegExp(`${sourceId}[^]*needs a decision|needs a decision[^]*${sourceId}`))
+
+  // Decided: 2.0's phone stays, the certified case stays as it was certified, LOTO follows 1.0. And training, not switched
+  // after all, is caught up.
+  target(`delete from forge_legacy_module_cutover where organization_id = ${q(ORG)} and module = 'training';`)
+  decide({ locked: { loto: 'follow' }, records: { [`industrial_personnel:${P_PAT}`]: '2x', [`industrial_osha_cases:${C_DAYS}`]: '2x' } })
+  assert.equal(counted(cli(['apply', '--operator', 'Test Operator']), 'training'), '0/2/0')
+  assert.equal(person(P_PAT, 'phone'), '555-0777')
+  assert.equal(one(`select days_away from forge_osha_cases where id = ${q(linkOf('industrial_osha_cases', C_DAYS))}`), '180')
+  assert.equal(one(`select concat_ws('|', scope_text, status) from forge_loto_procedures where id = ${q(mixer)}`), 'Paddle changes|review')
+  assert.equal(one(`select status from forge_training_assignments where id = ${q(linkOf('industrial_training_assignment_assignees', TAA_SAM))}`), 'completed', 'its copied completion alone left it assigned')
+  assert.equal(linkCurrent('industrial_training_records', TR_FORK), true)
+  decide(undefined)
+
+  const decided = fingerprint()
+
+  cli(['apply', '--operator', 'Test Operator'])
+  assert.deepEqual(fingerprint(), decided, 'nor does the next one, with the decisions taken out of the mapping file')
+  assert.match(cli(['verify', '--operator', 'Test Operator']), /Verified/)
+}
+
 /** 1.0's DVIR stickers and sanitation labels: a 2.0 QR code each, on the copied record. */
 const checkStickers = report => {
   assert.equal(opens(TOKEN_DVIR), `vehicle|${linkOf('industrial_fleet_vehicles', VEH.TRUCK)}|employee_number`)
@@ -3701,6 +3818,8 @@ const main = () => {
   // A module can't be switched before verify.
   assert.match(cli(['switch', '--module', 'incidents', '--operator', 'Test Operator'], { fail: true }), /must be a successful verify/)
 
+  checkCatchUp()
+
   // verify, then switch
   assert.match(cli(['verify', '--operator', 'Test Operator']), /Verified/)
   assert.match(cli(['switch', '--module', 'incidents', '--operator', 'Test Operator']), /moved to 2\.0/)
@@ -3814,9 +3933,11 @@ const main = () => {
   source(`update qr_links set label = 'Packing floor east' where id = ${q(QR_LOC)}`)
   const changed = cli(['verify', '--operator', 'Test Operator'], { fail: true })
 
-  assert.match(changed, new RegExp(`qr_links ${QR_LOC} changed in 1\\.0`))
-
-  assert.match(changed, /changed in 1\.0 after it was copied/)
+  assert.match(changed, new RegExp(`qr_links ${QR_LOC} changed in 1\\.0 after it was copied`))
+  assert.match(changed, /\[personnel\] 1 copied record\(s\) changed in 1\.0 since: apply again/)
+  assert.match(cli(['verify', '--operator', 'Test Operator', '--accept-changed', 'yes'], { fail: true }), /apply again/, "a change apply can bring across isn't one to accept")
+  assert.match(cli(['apply', '--operator', 'Test Operator']), /Copied/)
+  assert.equal(one(`select phone from forge_personnel where id = ${q(linkOf('industrial_personnel', P_SAM))}`), '555-0199')
   assert.match(cli(['switch', '--module', 'personnel', '--operator', 'Test Operator'], { fail: true }), /must be a successful verify/)
   assert.match(cli(['verify', '--operator', 'Test Operator', '--accept-changed', 'yes']), /Verified/)
 

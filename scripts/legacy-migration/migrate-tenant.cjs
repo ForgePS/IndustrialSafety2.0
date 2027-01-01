@@ -8,10 +8,13 @@
  * Commands
  *   inventory  Count the company's 1.0 records and write a draft mapping file to review (sites, OSHA divisions, roles).
  *   plan       Work out what would be copied, without writing anything: a report and the SQL that apply would run.
- *   apply      Plan, then run the SQL in one transaction. Running it again copies only what isn't copied yet.
+ *   apply      Plan, then run the SQL in one transaction. Running it again copies only what isn't copied yet, and brings
+ *              1.0 edits into the records it copied before (people, departments, incidents, OSHA cases, forms, training
+ *              and LOTO procedures; see "Catching up changed records" in the doc).
  *   rehearse   As apply, but the transaction is rolled back at the end: every statement runs against the real 2.0
  *              database (deferred constraints included) and nothing is kept. Uploads no photos, records no run.
- *   verify     Check that nothing is left to copy, every copied record is still there, and nothing changed in 1.0 since.
+ *   verify     Check that nothing is left to copy or bring up to date, every copied record is still there, and nothing
+ *              else changed in 1.0 since.
  *   switch     Record a module as moved to 2.0 (--module), after a successful verify.
  *
  * Options
@@ -47,6 +50,7 @@ const { openDockerPsql } = require('./dockerPsqlSession.cjs')
 const { LAYOUTS, layoutNamed, toLayout, resolveConnection, describe, pgOptions, runPsql } = require('../aurora/connection.cjs')
 const files = require('../aurora/files.cjs')
 const { openEvidenceStore } = require('./evidence-store.cjs')
+const { openCatchUp, sameValue, checkCatchUp } = require('./catch-up.cjs')
 
 const map = require('./forge1xMap.ts')
 // The same mapping 2.0's own forms import uses (Forms → Import from 1.0), so a form means the same either way.
@@ -881,6 +885,51 @@ const loadScanSource = (db, t) => {
 // Reading 2.0
 // ---------------------------------------------------------------------------
 
+/**
+ * What catching up reads of 2.0, only for the records that changed: see catch-up.cjs. Snapshots and rows are asked for by
+ * id, a batch at a time.
+ */
+const catchUpReader = (db, o) => {
+  const inList = ids => ids.map(id => lit(String(id))).join(', ')
+  const grouped = (rows, key) => {
+    const lists = new Map()
+
+    for (const row of rows) lists.set(String(row[key]), [...(lists.get(String(row[key])) || []), row])
+
+    return lists
+  }
+  const rowsOf = (table, column, ids, order = '') => (ids.length ? db.rows(`select to_jsonb(x) as row from ${table} x where organization_id = ${o} and ${column} in (${inList(ids)})${order}`).map(item => item.row) : [])
+
+  return {
+    switched: db.rows(`select module from forge_legacy_module_cutover where organization_id = ${o}`).map(row => row.module),
+    // 1.0's company addresses when the people were copied: still not anybody's own when 1.0 has since changed most of them.
+    sharedEmails: db
+      .rows(
+        `select lower(btrim(snapshot->>'company_email')) as email from forge_legacy_links where organization_id = ${o} and source_table = 'industrial_personnel' and target_table = 'forge_personnel' and btrim(coalesce(snapshot->>'company_email', '')) <> '' group by 1 having count(distinct source_id) > 1`
+      )
+      .map(row => row.email),
+    /** 1.0 id → the 1.0 row as it was copied. */
+    snapshots: (sourceTable, targetTable, ids) =>
+      new Map(
+        db
+          .rows(`select source_id, snapshot from forge_legacy_links where organization_id = ${o} and source_table = ${lit(sourceTable)} and target_table = ${lit(targetTable)} and source_id in (${inList(ids)})`)
+          .map(row => [String(row.source_id), row.snapshot])
+      ),
+    /** 2.0 rows by id (or another unique column). */
+    rows: (table, ids, column = 'id') => new Map(rowsOf(table, column, ids).map(row => [String(row[column]), row])),
+    /** 2.0 rows as lists, by the record they belong to. */
+    lists: (table, ids, column, order) => grouped(rowsOf(table, column, ids, ` order by ${order}`), column),
+    /** The 1.0 child rows of copied LOTO procedures, as they were copied: [{ procedure_id, source_table, snapshot }]. */
+    lotoChildren: ids =>
+      grouped(
+        db.rows(
+          `select p.procedure_id, l.source_table, l.snapshot from forge_legacy_links l join (select id, procedure_id from forge_loto_energy_sources where organization_id = ${o} and procedure_id in (${inList(ids)}) union all select id, procedure_id from forge_loto_steps where organization_id = ${o} and procedure_id in (${inList(ids)})) p on p.id = l.target_id where l.organization_id = ${o} and l.source_table in ('industrial_loto_energy_sources', 'industrial_loto_isolation_points', 'industrial_loto_steps')`
+        ),
+        'procedure_id'
+      )
+  }
+}
+
 const loadTarget = (db, organizationId) => {
   const o = lit(organizationId)
   const [organization] = db.rows(`select id, name, timezone, status from organizations where id = ${o}`)
@@ -889,6 +938,7 @@ const loadTarget = (db, organizationId) => {
 
   return {
     organization,
+    catchUp: catchUpReader(db, o),
     links: db.rows(`select source_table, source_id, target_table, target_id, source_updated_at, migrated_at from forge_legacy_links where organization_id = ${o}`),
     pairing: db.rows(`select distinct organization_id, source_tenant_id from forge_legacy_migration_runs where organization_id = ${o}`),
     locations: db.rows(`select id, name, code from locations where organization_id = ${o}`),
@@ -899,7 +949,7 @@ const loadTarget = (db, organizationId) => {
     roles: Object.fromEntries(db.rows(`select role_key, id from forge_tenant_roles where organization_id = ${o}`).map(row => [row.role_key, row.id])),
     incidentSequences: Object.fromEntries(db.rows(`select incident_year, next_value from forge_incident_sequences where organization_id = ${o}`).map(row => [row.incident_year, row.next_value])),
     incidentNumbers: db.rows(`select incident_number from forge_incidents where organization_id = ${o}`).map(row => row.incident_number),
-    oshaCopies: db.rows(`select id, recordability, case_outcome, is_privacy_case, days_away, restricted_days from forge_osha_cases where organization_id = ${o}`),
+    oshaCopies: db.rows(`select id, recordability, case_outcome, is_privacy_case, days_away, restricted_days, incident_id, personnel_id, status from forge_osha_cases where organization_id = ${o}`),
     caseNumbers: db.rows(`select location_id, calendar_year, case_number from forge_osha_cases where organization_id = ${o}`),
     caseSequences: db.rows(`select location_id, case_year, next_value from forge_osha_case_sequences where organization_id = ${o}`),
     smsConsents: db.rows(`select personnel_id, action, method, phone, created_at from forge_sms_consents where organization_id = ${o} order by seq`),
@@ -917,7 +967,7 @@ const loadTarget = (db, organizationId) => {
     taskSequence: Number(db.rows(`select next_value from forge_task_sequences where organization_id = ${o}`)[0]?.next_value || 1),
     taskNumbers: db.rows(`select task_number from forge_tasks where organization_id = ${o}`).map(row => row.task_number),
     capaSequence: Number(db.rows(`select next_value from forge_corrective_action_sequences where organization_id = ${o}`)[0]?.next_value || 1),
-    establishmentYears: db.rows(`select location_id, year from forge_osha_establishment_years where organization_id = ${o}`),
+    establishmentYears: db.rows(`select location_id, year, status from forge_osha_establishment_years where organization_id = ${o}`),
     supplyCategories: db.rows(`select id, code from forge_supply_categories where organization_id = ${o} and archived_at is null`),
     supplyRooms: db.rows(`select id, code, location_id from forge_supply_locations where organization_id = ${o} and archived_at is null`),
     supplyItems: db.rows(`select id, item_number from forge_supply_items where organization_id = ${o}`),
@@ -1174,6 +1224,10 @@ const buildPlan = ({ source, target, mapping, runId, operator, today }) => {
     if (typeof targetId === 'string') linked.set(`${sourceTable}|${row.id}|${targetTable}`, targetId)
   }
 
+  // 1.0 edits to records copied before (catch-up.cjs): each section below says what its records mean, then settles them.
+  const catchUp = openCatchUp({ org, links: target.links, reader: target.catchUp, settings: mapping.catchUp, counts, refreshing, sql, problem, lit })
+  const now = raw('now()')
+
   // ---- structure: locations, divisions, departments, positions ----------------------------------------------------
   const locationIds = new Map(target.locations.map(row => [map.nameKey(row.name), row.id]))
   const siteLocation = new Map()
@@ -1380,7 +1434,26 @@ const buildPlan = ({ source, target, mapping, runId, operator, today }) => {
   const numberKeys = new Set(target.numberKeys)
   const supervisorLinks = []
   const names = new Map()
-  const sharedEmails = map.sharedCompanyEmails(source.personnel)
+  const sharedEmails = new Set([...map.sharedCompanyEmails(source.personnel), ...target.catchUp.sharedEmails])
+
+  /** Where a 1.0 person is in 2.0's structure. `misplaced`: 2.0 won't take their position, which is in another department. */
+  const placePerson = person => {
+    const locationId = person.site_id ? siteLocation.get(person.site_id) || null : null
+    let departmentId = person.department_id ? sourceDepartment.get(person.department_id) || null : null
+
+    if (!departmentId && map.cleanName(person.department_name)) {
+      const named = departmentsByName.get(map.nameKey(person.department_name))
+
+      departmentId = departmentIds.get(departmentKey(locationId, person.department_name)) || (named?.size === 1 ? [...named][0] : null)
+    }
+
+    const positionId = person.position_id ? sourcePosition.get(person.position_id) || null : null
+    const ownDepartment = positionId ? positionDepartment.get(positionId) : null
+    const misplaced = Boolean(positionId && departmentId && ownDepartment && ownDepartment !== departmentId)
+
+    return { refs: { locationId, divisionId: divisionOf(person.division_name), departmentId, positionId: misplaced ? null : positionId, authUserId: null, sharedEmails }, misplaced }
+  }
+  const employmentTypeOf = person => (person.employment_type_id ? map.employmentType(typeNames.get(person.employment_type_id)) : null)
 
   for (const person of source.personnel) {
     counts.personnel.source += 1
@@ -1395,32 +1468,12 @@ const buildPlan = ({ source, target, mapping, runId, operator, today }) => {
       continue
     }
 
-    const locationId = person.site_id ? siteLocation.get(person.site_id) || null : null
-    let departmentId = person.department_id ? sourceDepartment.get(person.department_id) || null : null
+    const placed = placePerson(person)
 
-    if (!departmentId && map.cleanName(person.department_name)) {
-      const named = departmentsByName.get(map.nameKey(person.department_name))
-
-      departmentId = departmentIds.get(departmentKey(locationId, person.department_name)) || (named?.size === 1 ? [...named][0] : null)
-    }
-
-    let positionId = person.position_id ? sourcePosition.get(person.position_id) || null : null
-    const ownDepartment = positionId ? positionDepartment.get(positionId) : null
-
-    if (positionId && departmentId && ownDepartment && ownDepartment !== departmentId) {
-      problem('personnel', 'industrial_personnel', person.id, 'Their 1.0 position belongs to a different department than theirs, which 2.0 doesn\'t allow; copied without the position. Set it in 2.0.')
-      positionId = null
-    }
+    if (placed.misplaced) problem('personnel', 'industrial_personnel', person.id, 'Their 1.0 position belongs to a different department than theirs, which 2.0 doesn\'t allow; copied without the position. Set it in 2.0.')
 
     const authUser = UUID.test(map.text(person.user_auth_id)) ? userTarget.get(map.text(person.user_auth_id)) : null
-    const mapped = map.mapPersonnel(person, {
-      locationId,
-      divisionId: divisionOf(person.division_name),
-      departmentId,
-      positionId,
-      authUserId: null,
-      sharedEmails
-    })
+    const mapped = map.mapPersonnel(person, placed.refs)
     const id = crypto.randomUUID()
     const key = map.employeeNumberKey(mapped.personnel.employee_number)
 
@@ -1436,7 +1489,7 @@ const buildPlan = ({ source, target, mapping, runId, operator, today }) => {
         id,
         organization_id: org,
         ...mapped.personnel,
-        employment_type: person.employment_type_id ? map.employmentType(typeNames.get(person.employment_type_id)) : null,
+        employment_type: employmentTypeOf(person),
         auth_user_id: authUser ? raw(authUser) : null,
         created_at: person.created_at
       })
@@ -1461,6 +1514,186 @@ const buildPlan = ({ source, target, mapping, runId, operator, today }) => {
 
   for (const { id, personnelId } of departmentContacts) {
     if (personnelIds.get(personnelId)) sql.push(`update public.forge_departments set contact_personnel_id = ${lit(personnelIds.get(personnelId))} where id = ${lit(id)};`)
+  }
+
+  // ---- people and departments changed in 1.0 since they were copied ---------------------------------------------------
+  /** The 2.0 login a 1.0 user has: its id when they were copied before, else SQL for the one this run makes. */
+  const loginOf = userId => {
+    const sourceId = map.text(userId)
+
+    return existing('users', sourceId, 'auth.users') || (userTarget.has(sourceId) ? raw(userTarget.get(sourceId)) : null)
+  }
+  const supervisorOf = (person, ownId) => {
+    const match = names.get(map.nameKey(person.supervisor_name))
+    const supervisorId = match ? personnelIds.get(match) || null : null
+
+    return supervisorId === ownId ? null : supervisorId
+  }
+
+  /** A person as the copy writes them now, and as it wrote them before 2.0 had work emails and read payload details. */
+  const personVersions = (person, ownId, { noWorkEmail }) => {
+    const refs = placePerson(person).refs
+    const mapped = map.mapPersonnel(person, refs)
+    const inactive = Boolean(mapped.personnel.archived_at) || ['terminated', 'inactive'].includes(mapped.personnel.employment_status)
+    const fields = {
+      ...mapped.personnel,
+      // 2.0 takes the flag off anyone inactive itself (forge_personnel_dot_before).
+      is_dot_driver: mapped.personnel.is_dot_driver && !inactive,
+      employment_type: employmentTypeOf(person),
+      auth_user_id: loginOf(person.user_auth_id),
+      supervisor_personnel_id: map.cleanName(person.supervisor_name) ? supervisorOf(person, ownId) : null
+    }
+    const blank = { date_of_birth: null, sex: null, address_line1: null, city: null, state_region: null, postal_code: null }
+
+    return {
+      now: fields,
+      // The person's own address, else the one 1.0 had as their company email: both in `email`.
+      earlier: { ...fields, email: fields.email || fields.work_email, ...(noWorkEmail ? { work_email: null } : {}) },
+      sensitive: { ...blank, ...mapped.sensitive },
+      sensitiveEarlier: { ...blank, ...map.mapPersonnel({ ...person, source_payload: null }, refs).sensitive },
+      contacts: new Map(mapped.contacts.map(({ priority, ...contact }) => [priority, contact]))
+    }
+  }
+
+  for (const batch of catchUp.batches('personnel', 'industrial_personnel', 'forge_personnel', source.personnel)) {
+    const ids = batch.map(item => item.link.target_id)
+    const people = target.catchUp.rows('public.forge_personnel', ids)
+    const sensitive = target.catchUp.rows('public.forge_personnel_sensitive', ids, 'personnel_id')
+    const contacts = target.catchUp.lists('public.forge_personnel_emergency_contacts', ids, 'personnel_id', 'priority')
+
+    for (const { row, link: made, before: copied } of batch) {
+      const id = made.target_id
+      const current = people.get(id)
+
+      // Gone from 2.0: verify says so.
+      if (!current) continue
+      // An empty work email is what an early copy left, unless somebody has saved this person in 2.0 since.
+      const options = { noWorkEmail: !current.updated_by }
+      const before = personVersions(copied, id, options)
+      const after = personVersions(row, id, options)
+
+      if (map.cleanName(row.supervisor_name) && !after.now.supervisor_personnel_id && map.nameKey(row.supervisor_name) !== map.nameKey(copied.supervisor_name)) {
+        problem('personnel', 'industrial_personnel', row.id, `Supervisor "${map.cleanName(row.supervisor_name)}" isn't exactly one 1.0 employee; 2.0's is left as it is.`)
+        for (const version of [after.now, after.earlier]) version.supervisor_personnel_id = before.now.supervisor_personnel_id
+      }
+
+      const ownKey = current.archived_at ? null : map.employeeNumberKey(current.employee_number)
+      const { brought } = catchUp.settle({
+        module: 'personnel',
+        sourceTable: 'industrial_personnel',
+        row,
+        link: made,
+        before: copied,
+        parts: [
+          {
+            table: 'public.forge_personnel',
+            id,
+            current,
+            variants: [
+              { before: before.now, after: after.now },
+              { before: before.earlier, after: after.earlier }
+            ],
+            groups: [['department_id', 'position_id']],
+            touch: { updated_at: now },
+            check: (final, set) => {
+              const held = []
+              const key = final.archived_at ? null : map.employeeNumberKey(final.employee_number)
+              const ownDepartment = final.position_id ? positionDepartment.get(final.position_id) : null
+
+              if (key && key !== ownKey && ('employee_number' in set || 'archived_at' in set) && numberKeys.has(key)) held.push({ fields: ['employee_number', 'archived_at'], reason: 'that employee number is already used in 2.0' })
+              if (ownDepartment && final.department_id && ownDepartment !== final.department_id) held.push({ fields: ['department_id', 'position_id'], reason: "2.0 doesn't take a position from another department" })
+
+              return held
+            }
+          },
+          {
+            table: 'public.forge_personnel_sensitive',
+            key: 'personnel_id',
+            id,
+            // Nobody's details were written when 1.0 had none.
+            current: sensitive.get(id) || null,
+            variants: [
+              { before: before.sensitive, after: after.sensitive },
+              { before: before.sensitiveEarlier, after: after.sensitiveEarlier }
+            ],
+            touch: { updated_at: now },
+            insert: fields => insert('public.forge_personnel_sensitive', { personnel_id: id, organization_id: org, ...fields }, ' on conflict (personnel_id) do nothing')
+          },
+          ...[1, 2].map(priority => {
+            const held = (contacts.get(id) || []).find(contact => Number(contact.priority) === priority)
+            const wanted = after.contacts.get(priority) || null
+            const where = `personnel_id = ${lit(id)} and priority = ${priority}`
+
+            return {
+              name: `emergency contact ${priority}`,
+              before: before.contacts.get(priority) || null,
+              after: wanted,
+              current: held ? { name: held.name, phone: held.phone, relationship: held.relationship } : null,
+              write: () => [
+                !wanted
+                  ? `delete from public.forge_personnel_emergency_contacts where ${where};`
+                  : held
+                    ? `update public.forge_personnel_emergency_contacts set name = ${lit(wanted.name)}, phone = ${lit(wanted.phone)}, relationship = ${lit(wanted.relationship)}, updated_at = now() where ${where};`
+                    : insert('public.forge_personnel_emergency_contacts', { organization_id: org, personnel_id: id, priority, ...wanted }, ' on conflict (personnel_id, priority) do nothing')
+              ],
+              proof: wanted ? `exists (select 1 from public.forge_personnel_emergency_contacts where ${where} and name = ${lit(wanted.name)})` : null
+            }
+          })
+        ]
+      })
+
+      // The numbers 2.0's active people have once this has run: later sections find people by them.
+      if (brought.includes('employee_number') || brought.includes('archived_at')) {
+        const number = brought.includes('employee_number') ? after.now.employee_number : current.employee_number
+        const archived = brought.includes('archived_at') ? after.now.archived_at : current.archived_at
+        const key = archived ? null : map.employeeNumberKey(number)
+
+        if (ownKey && ownKey !== key) numberKeys.delete(ownKey)
+        if (key) numberKeys.add(key)
+      }
+    }
+  }
+
+  const departmentShared = new Map()
+
+  for (const row of target.links) if (row.target_table === 'forge_departments') departmentShared.set(row.target_id, (departmentShared.get(row.target_id) || 0) + 1)
+  const departmentFields = department => ({
+    location_id: department.site_id ? siteLocation.get(department.site_id) || null : null,
+    division_id: divisionOf(department.division_name),
+    name: map.cleanName(department.name) || 'Department',
+    is_active: map.isActiveStatus(department.status, department.archived_at),
+    contact_personnel_id: department.contact_personnel_id ? personnelIds.get(department.contact_personnel_id) || null : null
+  })
+
+  for (const batch of catchUp.batches('structure', 'industrial_departments', 'forge_departments', source.departments)) {
+    const rows = target.catchUp.rows('public.forge_departments', batch.map(item => item.link.target_id))
+
+    for (const { row, link: made, before: copied } of batch) {
+      const current = rows.get(made.target_id)
+
+      if (!current) continue
+      catchUp.settle({
+        module: 'structure',
+        sourceTable: 'industrial_departments',
+        row,
+        link: made,
+        before: copied,
+        hold: departmentShared.get(made.target_id) > 1 ? { reason: 'another 1.0 department is the same 2.0 department' } : null,
+        parts: [
+          {
+            table: 'public.forge_departments',
+            id: made.target_id,
+            current,
+            variants: [{ before: departmentFields(copied), after: departmentFields(row) }],
+            check: final => {
+              const other = departmentIds.get(departmentKey(final.location_id, final.name))
+
+              return final.is_active && other && other !== made.target_id ? [{ fields: ['location_id', 'name', 'is_active'], reason: '2.0 already has a department with that name there' }] : []
+            }
+          }
+        ]
+      })
+    }
   }
 
   // ---- saved signatures -----------------------------------------------------------------------------------------
@@ -1548,6 +1781,19 @@ const buildPlan = ({ source, target, mapping, runId, operator, today }) => {
   const incidentsWithoutConsents = new Set(target.incidentsWithoutConsents)
   const personnelIdOf = sourceId => (UUID.test(sourceId) ? personnelIds.get(sourceId) || null : null)
 
+  const readAsIncident = row => {
+    const read = map.readIncident(row)
+    const siteId = row.site_id || (UUID.test(read.siteId) ? read.siteId : null)
+
+    return map.mapIncident(row, {
+      timeZone,
+      locationId: siteId ? siteLocation.get(siteId) || null : null,
+      divisionId: divisionOf(read.division),
+      personnelId: UUID.test(read.personnelId) ? personnelIds.get(read.personnelId) || null : null,
+      personnelIdOf
+    })
+  }
+
   for (const row of source.incidents) {
     readIncidents.set(row.id, map.readIncident(row))
     if (row.archived_at) {
@@ -1609,15 +1855,7 @@ const buildPlan = ({ source, target, mapping, runId, operator, today }) => {
       continue
     }
 
-    const read = readIncidents.get(row.id)
-    const siteId = row.site_id || (UUID.test(read.siteId) ? read.siteId : null)
-    const mapped = map.mapIncident(row, {
-      timeZone,
-      locationId: siteId ? siteLocation.get(siteId) || null : null,
-      divisionId: divisionOf(read.division),
-      personnelId: UUID.test(read.personnelId) ? personnelIds.get(read.personnelId) || null : null,
-      personnelIdOf
-    })
+    const mapped = readAsIncident(row)
 
     for (const message of mapped.problems) problem('incidents', 'industrial_incidents', row.id, message)
     pending.push({ row, mapped, id: crypto.randomUUID() })
@@ -1657,6 +1895,55 @@ const buildPlan = ({ source, target, mapping, runId, operator, today }) => {
         `insert into public.forge_incident_sequences (organization_id, incident_year, next_value) values (${lit(org)}, ${Number(year)}, ${Number(value)})` +
           ' on conflict (organization_id, incident_year) do update set next_value = greatest(public.forge_incident_sequences.next_value, excluded.next_value);'
       )
+    }
+  }
+
+  // Incidents changed in 1.0 since they were copied. Their files are copied below, as rows of their own.
+  for (const batch of catchUp.batches('incidents', 'industrial_incidents', 'forge_incidents', source.incidents)) {
+    const ids = batch.map(item => item.link.target_id)
+    const rows = target.catchUp.rows('public.forge_incidents', ids)
+    const people = target.catchUp.lists('public.forge_incident_people', ids, 'incident_id', 'id')
+    const inOrder = list => list.map(person => ({ personnel_id: person.personnel_id || null, role: person.role, notes: person.notes || null })).sort((a, b) => (JSON.stringify(a) < JSON.stringify(b) ? -1 : 1))
+    const peopleOf = mapped => inOrder(mapped.people.map(person => ({ ...person, personnel_id: person.personnelId })))
+
+    for (const { row, link: made, before: copied } of batch) {
+      const id = made.target_id
+      const current = rows.get(id)
+
+      if (!current) continue
+      const [before, after] = [readAsIncident(copied), readAsIncident(row)]
+      const { brought } = catchUp.settle({
+        module: 'incidents',
+        sourceTable: 'industrial_incidents',
+        row,
+        link: made,
+        before: copied,
+        hold: row.archived_at && !copied.archived_at ? { reason: 'it was deleted in 1.0', always: true } : null,
+        parts: [
+          {
+            table: 'public.forge_incidents',
+            id,
+            current,
+            variants: [{ before: before.incident, after: after.incident }],
+            followers: { approved_at: 'status', closed_at: 'status' },
+            touch: { updated_at: now }
+          },
+          {
+            name: 'people',
+            before: peopleOf(before),
+            after: peopleOf(after),
+            current: inOrder(people.get(id) || []),
+            write: () => [
+              `delete from public.forge_incident_people where incident_id = ${lit(id)};`,
+              ...after.people.map(person => insert('public.forge_incident_people', { organization_id: org, incident_id: id, personnel_id: person.personnelId, role: person.role, notes: person.notes }))
+            ]
+          }
+        ]
+      })
+
+      if (brought.includes('location_id')) incidentLocation.set(id, after.incident.location_id || null)
+      // Reopened in 1.0: submitted again, but not a new report either.
+      if (brought.includes('status')) newIncidents.push(id)
     }
   }
 
@@ -2088,11 +2375,87 @@ const buildPlan = ({ source, target, mapping, runId, operator, today }) => {
   /** What a submission needs from its 2.0 form: the form, the version to pin, and the fields to key answers to. */
   const formTargets = new Map()
 
-  for (const row of source.formDefinitions) {
+  const parseForm = row => {
     const payload = map.unwrapPayload(row.source_payload)
-    const parsed = formRules.parseFormCatalog({
+
+    return formRules.parseFormCatalog({
       formTemplates: [{ ...payload, id: row.id, title: map.text(row.title) || payload.title || payload.name, status: row.status, schema_json: row.schema_json, archived_at: row.archived_at }]
     }).templates[0]
+  }
+
+  // Forms changed in 1.0 since they were copied, before the submissions: ones sent on the new form answer its fields.
+  // A published version never changes, so new fields are published as the next version; older submissions keep theirs.
+  const formsCaughtUp = new Map()
+
+  for (const batch of catchUp.batches('forms', 'industrial_form_definitions', 'forge_form_templates', source.formDefinitions)) {
+    const rows = target.catchUp.rows('public.forge_form_templates', batch.map(item => item.link.target_id))
+
+    for (const { row, link: made, before: copied } of batch) {
+      const id = made.target_id
+      const current = rows.get(id)
+
+      if (!current) continue
+      const [before, after] = [parseForm(copied), parseForm(row)]
+      const usable = parsed => Boolean(parsed && parsed.schema.fields.length && !parsed.problems.some(message => /too large/.test(message)))
+      const fieldsOf = (form, parsed) => ({
+        title: parsed.title,
+        description: parsed.description,
+        category: parsed.category,
+        status: parsed.status,
+        schema: parsed.schema,
+        location_id: form.site_id ? siteLocation.get(form.site_id) || null : null,
+        division_id: form.department_id ? departmentDivision.get(form.department_id) || null : null,
+        archived_at: parsed.status === 'archived' ? form.archived_at || form.updated_at || form.created_at : null
+      })
+      const readable = usable(before) && usable(after)
+      // An early copy left out text-block wording (restoreFormWording): that is still what the copy wrote.
+      const withoutWording = readable && Array.isArray(current.schema?.fields) && sameValue(formRules.restoreMissingContentText(current.schema.fields, before.schema.fields).fields, before.schema.fields)
+      const versions = importedVersions.get(id) || []
+      const latest = versions[versions.length - 1]
+      const { brought } = catchUp.settle({
+        module: 'forms',
+        sourceTable: 'industrial_form_definitions',
+        row,
+        link: made,
+        before: copied,
+        hold: readable ? null : { reason: 'its 1.0 form has no fields 2.0 can read, or is too large', always: true },
+        parts: readable
+          ? [
+              {
+                table: 'public.forge_form_templates',
+                id,
+                current,
+                variants: [{ before: fieldsOf(copied, before), after: fieldsOf(row, after) }, ...(withoutWording ? [{ before: { schema: current.schema }, after: { schema: after.schema } }] : [])],
+                followers: { archived_at: 'status' },
+                groups: [['schema', 'status']],
+                touch: { updated_at: now },
+                check: () => (latest && Number(current.current_version) !== Number(latest.version) ? [{ fields: ['schema', 'status'], reason: 'its published versions changed in 2.0' }] : [])
+              }
+            ]
+          : []
+      })
+
+      if (!brought.some(field => ['schema', 'status', 'title'].includes(field))) continue
+      const title = brought.includes('title') ? after.title : current.title
+      const schema = brought.includes('schema') ? after.schema : current.schema
+      const publish = after.publish && (!latest || !sameValue(latest.schema, schema) || latest.title !== title) && !(brought.length === 1 && brought[0] === 'status' && latest)
+
+      if (!publish) continue
+      const versionId = crypto.randomUUID()
+      const next = latest ? Number(latest.version) + 1 : 1
+      const was = Number(current.current_version) || 0
+
+      sql.push(
+        `insert into public.forge_form_template_versions (id, organization_id, template_id, version, title, schema) select ${lit(versionId)}, ${lit(org)}, ${lit(id)}, ${next}, ${lit(title)}, ${lit(schema)} where exists (select 1 from public.forge_form_templates where id = ${lit(id)} and current_version = ${was} and schema = ${lit(schema)});`,
+        `update public.forge_form_templates set current_version = ${next} where id = ${lit(id)} and current_version = ${was} and exists (select 1 from public.forge_form_template_versions where id = ${lit(versionId)});`
+      )
+      problem('forms', 'industrial_form_definitions', row.id, `Form "${title}" changed in 1.0; published as version ${next}.`)
+      formsCaughtUp.set(row.id, { id, versionId, fields: after.schema.fields, idMap: after.idMap, title })
+    }
+  }
+
+  for (const row of source.formDefinitions) {
+    const parsed = parseForm(row)
     const done = formTemplateIds.get(row.id) || importedForm.get(String(row.id)) || (row.source_document_id ? importedForm.get(String(row.source_document_id)) : null)
 
     if (done) {
@@ -2112,7 +2475,8 @@ const buildPlan = ({ source, target, mapping, runId, operator, today }) => {
       // versions never change, so the latest version with its wording put back is published as the next version, the
       // working copy gets it too, and submissions copied from 1.0 onto a version that differs only by that wording
       // move to the new one (1.0 showed them the wording). Each statement only applies while what it read is unchanged.
-      if (parsed) restoreFormWording(row, done, parsed)
+      if (formsCaughtUp.has(row.id)) formTargets.set(row.id, formsCaughtUp.get(row.id))
+      else if (parsed) restoreFormWording(row, done, parsed)
 
       counts.forms.source += 1
       counts.forms.copied += 1
@@ -2535,6 +2899,79 @@ const buildPlan = ({ source, target, mapping, runId, operator, today }) => {
     )
   }
 
+  // Cases changed in 1.0 since they were copied. One on a certified 300A, or on another log, is never changed here: 2.0
+  // wants the summary reopened, or the case voided and entered again. A closed case, and one deleted in 1.0, are only
+  // reported unless the mapping file's catchUp says to follow 1.0.
+  const certifiedYears = new Set(target.establishmentYears.filter(row => row.status === 'certified').map(row => `${row.location_id}|${row.year}`))
+  const readAsCase = row => {
+    const payload = map.unwrapPayload(row.source_payload)
+    const sourceIncident = incidentOf(payload)
+    const linkedIncident = readIncidents.get(sourceIncident)
+    const sourcePersonnel = row.personnel_id || (UUID.test(map.text(payload.personnelId)) ? map.text(payload.personnelId) : null)
+    const mapped = map.mapOshaCase(row, {
+      locationId: null,
+      divisionId: null,
+      personnelId: sourcePersonnel ? personnelIds.get(sourcePersonnel) || null : null,
+      incidentId: sourceIncident ? incidentIds.get(sourceIncident) || null : null,
+      linkedIncident: linkedIncident ? { ...linkedIncident.payload, ...linkedIncident } : null,
+      personnelName: personnelName.get(sourcePersonnel),
+      today
+    })
+    const { location_id: _place, created_at: _created, ...fields } = mapped.oshaCase
+
+    return { fields: { ...fields, division_id: divisionOf(mapped.division) }, location: locationForDivision(mapped.division, row.site_id), injuryDate: fields.injury_date }
+  }
+
+  for (const batch of catchUp.batches('osha', 'industrial_osha_cases', 'forge_osha_cases', source.oshaCases)) {
+    const rows = target.catchUp.rows('public.forge_osha_cases', batch.map(item => item.link.target_id))
+
+    for (const { row, link: made, before: copied } of batch) {
+      const id = made.target_id
+      const current = rows.get(id)
+
+      if (!current) continue
+      const [before, after] = [readAsCase(copied), readAsCase(row)]
+      const hold =
+        current.status === 'voided'
+          ? { reason: 'it is voided in 2.0, which 2.0 never changes' }
+          : certifiedYears.has(`${current.location_id}|${current.calendar_year}`)
+            ? { reason: 'its Form 300A is certified in 2.0' }
+            : before.location !== after.location
+              ? { reason: 'it moved to another log (division or site) in 1.0: void it in 2.0 and enter it on the other', always: true }
+              : null
+
+      catchUp.settle({
+        module: 'osha',
+        sourceTable: 'industrial_osha_cases',
+        row,
+        link: made,
+        before: copied,
+        hold,
+        locked: after.fields.status === 'voided' ? 'it was deleted in 1.0' : current.status === 'closed' ? 'it is closed in 2.0' : null,
+        parts: [
+          {
+            table: 'public.forge_osha_cases',
+            id,
+            current,
+            variants: [{ before: before.fields, after: after.fields }],
+            followers: { closed_at: 'status', voided_at: 'status', void_reason: 'status' },
+            // 2.0 takes a case's class, outcome and days as one answer.
+            groups: [['recordability', 'is_privacy_case', 'case_outcome', 'case_type', 'days_away', 'restricted_days', 'date_of_death']],
+            check: (final, set) => {
+              const held = []
+              const paired = final.incident_id && target.oshaCopies.some(other => other.id !== id && other.status !== 'voided' && other.incident_id === final.incident_id && other.personnel_id === final.personnel_id)
+
+              if (!final.injury_date || final.injury_date > today || String(final.injury_date).slice(0, 4) !== String(current.injury_date).slice(0, 4)) held.push({ fields: ['injury_date'], reason: 'its injury year changed (or is missing), which 2.0 only takes as a new case' })
+              if (paired && ('incident_id' in set || 'personnel_id' in set)) held.push({ fields: ['incident_id', 'personnel_id'], reason: 'another 2.0 case already covers that incident and employee' })
+
+              return held
+            }
+          }
+        ]
+      })
+    }
+  }
+
   // Form 300A details: the division setting, then the older per-site copies.
   const summaries = []
   const byDivision = map.record(source.settings['osha.form300A.divisions']) || {}
@@ -2627,6 +3064,49 @@ const buildPlan = ({ source, target, mapping, runId, operator, today }) => {
     sourceCourse.set(row.id, id)
     link('industrial_training_sources', row, matched ? 'forge_training_courses.merged' : 'forge_training_courses', id)
     counts.training.toCopy += 1
+  }
+
+  // Courses changed in 1.0 since they were copied.
+  for (const targetTable of ['forge_training_courses', 'forge_training_courses.merged']) {
+    for (const batch of catchUp.batches('training', 'industrial_training_sources', targetTable, source.trainingCourses)) {
+      const rows = target.catchUp.rows('public.forge_training_courses', batch.map(item => item.link.target_id))
+      const fieldsOf = course => {
+        const { title, description, is_active } = map.mapTrainingCourse(course)
+
+        return { title, description, is_active }
+      }
+
+      for (const { row, link: made, before: copied } of batch) {
+        const id = made.target_id
+        const current = rows.get(id)
+
+        if (!current) continue
+        const { brought } = catchUp.settle({
+          module: 'training',
+          sourceTable: 'industrial_training_sources',
+          row,
+          link: made,
+          before: copied,
+          hold: targetTable.endsWith('.merged') ? { reason: 'it was matched to a 2.0 course that has its own details' } : null,
+          parts: [
+            {
+              table: 'public.forge_training_courses',
+              id,
+              current,
+              variants: [{ before: fieldsOf(copied), after: fieldsOf(row) }],
+              touch: { updated_at: now },
+              check: final => {
+                const other = courseIds.get(map.nameKey(final.title))
+
+                return other && other !== id ? [{ fields: ['title'], reason: '2.0 already has a course with that title' }] : []
+              }
+            }
+          ]
+        })
+
+        if (brought.includes('title')) courseIds.set(map.nameKey(map.mapTrainingCourse(row).title), id)
+      }
+    }
   }
 
   /** The 2.0 course for a course named in words (and maybe a code): by code, then by name, else a new course. */
@@ -2762,6 +3242,46 @@ const buildPlan = ({ source, target, mapping, runId, operator, today }) => {
     assigneeTarget.set(row.id, id)
     link('industrial_training_assignment_assignees', row, 'forge_training_assignments', id)
     counts.training.toCopy += 1
+  }
+
+  // Assignments changed in 1.0 since they were copied, mostly finished there. 2.0 shows an assignment's own status: the
+  // completion copied for it below doesn't finish it.
+  for (const batch of catchUp.batches('training', 'industrial_training_assignment_assignees', 'forge_training_assignments', source.trainingAssignees)) {
+    const rows = target.catchUp.rows('public.forge_training_assignments', batch.map(item => item.link.target_id))
+    const whose = row => trainee({ personnelId: row.personnel_id, userId: row.user_id, employeeNumber: row.employee_number })?.key || null
+
+    for (const { row, link: made, before: copied } of batch) {
+      const current = rows.get(made.target_id)
+      const assignment = assignments.get(row.assignment_id)
+
+      if (!current || !assignment) continue
+      const fieldsOf = assignee => {
+        const { status, due_date, notes, canceled_at, cancel_reason } = map.mapTrainingAssignment(assignee, assignment, timeZone)
+
+        return { status, due_date, notes, canceled_at, cancel_reason }
+      }
+      const moved = String(copied.assignment_id) !== String(row.assignment_id) || (whose(copied) && whose(copied) !== whose(row))
+
+      catchUp.settle({
+        module: 'training',
+        sourceTable: 'industrial_training_assignment_assignees',
+        row,
+        link: made,
+        before: copied,
+        hold: moved ? { reason: 'it is another person or assignment in 1.0 now', always: true } : null,
+        parts: [
+          {
+            table: 'public.forge_training_assignments',
+            id: made.target_id,
+            current,
+            variants: [{ before: fieldsOf(copied), after: fieldsOf(row) }],
+            followers: { canceled_at: 'status', cancel_reason: 'status' },
+            touch: { updated_at: now },
+            check: final => (current.status === 'canceled' || (current.status === 'completed' && final.status === 'canceled') ? [{ fields: ['status', 'due_date', 'notes'], reason: `2.0 doesn't change a ${current.status} assignment this way` }] : [])
+          }
+        ]
+      })
+    }
   }
 
   // A passed course is in 1.0 twice, as a graded completion and a training record: 2.0 gets one completion, linked to both.
@@ -2920,6 +3440,65 @@ const buildPlan = ({ source, target, mapping, runId, operator, today }) => {
     fillCompletion(kept, { assignment_id: copy.assignmentId })
     link('industrial_training_completions', copy.row, 'forge_training_completions', kept)
     counts.training.toCopy += 1
+  }
+
+  // Training records changed in 1.0 since they were copied. Certificates added there are copied below, as rows of their
+  // own, so a record with nothing else changed only has its snapshot brought up to date.
+  for (const batch of catchUp.batches('training', 'industrial_training_records', 'forge_training_completions', source.trainingRecords)) {
+    const idOf = item => recordCompletion.get(item.row.id) || item.link.target_id
+    const rows = target.catchUp.rows('public.forge_training_completions', batch.map(idOf))
+    const identity = (row, read) => JSON.stringify([map.nameKey(read.courseTitle), map.nameKey(read.courseCode), map.employeeNumberKey(read.employeeNumber)])
+
+    for (const item of batch) {
+      const { row, link: made, before: copied } = item
+      const id = idOf(item)
+      const current = rows.get(id)
+
+      if (!current) continue
+      const [before, after] = [map.readTrainingRecord(copied, timeZone), map.readTrainingRecord(row, timeZone)]
+      const fieldsOf = read => {
+        const { completed_at, expires_at, score, result, instructor, certificate_number, notes, approved_at } = read.completion
+
+        return { completed_at, expires_at, score, result, instructor, certificate_number, notes, approved_at }
+      }
+      const hold =
+        after.archived && !before.archived
+          ? { reason: 'it was deleted in 1.0', always: true }
+          : !after.completion || !before.completion
+            ? { reason: 'it has no completion date in 1.0 now', always: true }
+            : identity(copied, before) !== identity(row, after) || String(copied.personnel_id || row.personnel_id) !== String(row.personnel_id || copied.personnel_id)
+              ? { reason: 'it is for another person or course in 1.0 now', always: true }
+              : current.archived_at
+                ? { reason: 'it is archived in 2.0' }
+                : null
+
+      catchUp.settle({
+        module: 'training',
+        sourceTable: 'industrial_training_records',
+        row,
+        link: made,
+        before: copied,
+        hold,
+        parts:
+          before.completion && after.completion
+            ? [
+                {
+                  table: 'public.forge_training_completions',
+                  id,
+                  current,
+                  variants: [{ before: fieldsOf(before), after: fieldsOf(after) }],
+                  followers: { approved_at: 'completed_at' },
+                  groups: [['completed_at', 'expires_at']],
+                  touch: { updated_at: now },
+                  check: final => [
+                    ...(current.certificate_number && final.certificate_number !== current.certificate_number ? [{ fields: ['certificate_number'], reason: "2.0 doesn't change a certificate number" }] : []),
+                    ...(current.source !== 'manual' ? [{ fields: ['completed_at', 'score'], reason: "2.0 doesn't change a graded quiz's score and date" }] : [])
+                  ]
+                }
+              ]
+            : []
+      })
+    }
   }
 
   // Certificates on every copied training record (copied now or before), at most 10 a record as 2.0 allows.
@@ -4895,6 +5474,170 @@ const buildPlan = ({ source, target, mapping, runId, operator, today }) => {
   const equipmentByName = uniqueBy(row => map.nameKey(map.readEquipment(row).name))
   const madeAssets = new Map(target.links.filter(row => row.source_table === 'loto_equipment').map(row => [row.source_id, row.target_id]))
 
+  const lotoUser = userId => (userId && userTarget.get(userId) ? loginOf(userId) : null)
+  /** A procedure's own fields in 2.0, but for its status, which the copy sets last (photos only go on a draft). */
+  const lotoFields = (row, fields, status, kept) => {
+    const approvedAt = instant(fields.approvedAt)
+
+    return {
+      title: fields.title.slice(0, 500),
+      description: fields.notes,
+      scope_text: fields.scope,
+      revision_number: fields.revisionNumber || 1,
+      effective_date: map.localDate(instant(fields.effectiveAt), timeZone),
+      next_review_date: map.localDate(instant(fields.reviewDue), timeZone),
+      approved_at: status === 'approved' || status === 'retired' ? approvedAt : null,
+      approved_by: status === 'approved' || status === 'retired' ? lotoUser(fields.approvedByUserId) : null,
+      retired_at: status === 'retired' ? (kept ? row.archived_at : null) || row.updated_at || row.created_at : null,
+      retirement_reason: status === 'retired' ? (kept ? 'Deleted (archived) in Forge 1.0. Kept because its QR sticker still opens it.' : `${map.text(row.status) || 'Closed'} in Forge 1.0.`) : null,
+      precautions: fields.precautions.precautions,
+      print_purpose: fields.printPurpose,
+      print_scope: fields.printScope,
+      print_enforcement: fields.printEnforcement,
+      shutdown_sequence: fields.shutdown.sequence,
+      restore_sequence: fields.restore.sequence,
+      restoration_checks: fields.restorationChecks,
+      custom_data: {
+        source_system: 'forge_1x',
+        source_id: String(row.id),
+        forge_1x_revision: fields.revision,
+        forge_1x_status: map.text(row.status) || null,
+        ...(fields.approvedByName ? { forge_1x_approved_by: fields.approvedByName } : {}),
+        ...(fields.equipment.name ? { forge_1x_equipment: fields.equipment.name } : {}),
+        ...(fields.equipment.type ? { forge_1x_equipment_type: fields.equipment.type } : {}),
+        ...(fields.siteName ? { forge_1x_site: fields.siteName } : {}),
+        ...(fields.areaName ? { forge_1x_area: fields.areaName } : {}),
+        ...(fields.departmentName ? { forge_1x_department: fields.departmentName } : {}),
+        ...(fields.divisionName ? { forge_1x_division: fields.divisionName } : {}),
+        ...(fields.tags.length ? { forge_1x_tags: fields.tags } : {}),
+        ...(fields.attachments.length ? { forge_1x_attachments: fields.attachments } : {})
+      }
+    }
+  }
+
+  // Photos: data URLs are stored in 2.0's forge-loto storage, at a path fixed by the 1.0 procedure, the slot and the
+  // photo, so a failed or repeated apply writes the same object again. Links and 1.0 storage keys stay behind.
+  const lotoSlotPhotos = (row, slot, entries) => {
+    const left = new Map()
+    const kept = []
+    const seen = new Set()
+
+    for (const entry of entries) {
+      const kind = map.lotoPhotoKind(entry.url)
+      const decoded = kind === 'data' ? map.decodePhotoDataUrl(entry.url) : null
+      const why =
+        kind === 'link'
+          ? 'links to files outside 1.0'
+          : kind === 'stored'
+            ? "kept in 1.0's file storage (2.0 keeps LOTO photos apart)"
+            : 'error' in decoded
+              ? `not a usable image (${decoded.error})`
+              : !['image/jpeg', 'image/png', 'image/webp'].includes(decoded.contentType)
+                ? `${decoded.contentType}, where 2.0 keeps JPG, PNG and WebP`
+                : kept.length >= 6
+                  ? "past 2.0's 6 photos a slot"
+                  : null
+
+      if (why) {
+        left.set(why, (left.get(why) || 0) + 1)
+        continue
+      }
+
+      const hash = crypto.createHash('sha256').update(decoded.bytes).digest('hex').slice(0, 40)
+
+      if (seen.has(hash)) continue
+      seen.add(hash)
+      const extension = map.photoExtension(decoded.contentType)
+
+      kept.push({ entry, decoded, extension, path: `${org}/legacy-1x/${row.id}/${slot}-${hash}.${extension}` })
+    }
+
+    return { kept, left }
+  }
+  const lotoPointSlot = index => `point-${index + 1}`
+
+  /** Writes a procedure's photos, energy sources and steps, linked to the 1.0 rows they came from. */
+  const writeLotoContent = ({ id, row, fields, content, childRow }) => {
+    const photosLeft = new Map()
+    const addPhotos = (slot, energySourceId, entries) => {
+      const { kept, left } = lotoSlotPhotos(row, slot, entries)
+
+      for (const [why, n] of left) photosLeft.set(why, (photosLeft.get(why) || 0) + n)
+      kept.forEach(({ entry, decoded, extension, path: storagePath }, index) => {
+        uploads.push({ bucket: 'forge-loto', path: storagePath, file: spool(decoded.bytes), contentType: decoded.contentType })
+        sql.push(
+          insert('public.forge_loto_photos', {
+            organization_id: org,
+            procedure_id: id,
+            energy_source_id: energySourceId,
+            storage_path: storagePath,
+            file_name: map.evidenceFileName(entry.fileName || `photo.${extension}`),
+            content_type: decoded.contentType,
+            byte_size: decoded.bytes.length,
+            caption: entry.caption ? entry.caption.slice(0, 500) : null,
+            annotations: entry.annotations,
+            sort_order: (index + 1) * 10,
+            created_at: row.created_at
+          })
+        )
+      })
+    }
+
+    addPhotos('equipment', null, fields.equipmentPhotos)
+
+    const missing = new Map()
+
+    content.points.forEach((point, index) => {
+      const pointId = crypto.randomUUID()
+
+      sql.push(
+        insert('public.forge_loto_energy_sources', {
+          id: pointId,
+          organization_id: org,
+          procedure_id: id,
+          energy_type: point.energy_type,
+          energy_code: point.energy_code,
+          source_name: point.source_name,
+          magnitude: point.magnitude,
+          isolation_location: point.isolation_location,
+          isolation_device: point.isolation_device,
+          lockout_device: point.lockout_device,
+          verification_method: point.verification_method,
+          notes: point.notes,
+          sort_order: (index + 1) * 10,
+          created_at: row.created_at,
+          updated_at: row.updated_at || row.created_at
+        })
+      )
+      for (const what of point.missing) missing.set(what, (missing.get(what) || 0) + 1)
+      for (const [table, sourceId] of point.sourceIds) link(table, withoutPhotos(childRow(table, sourceId)), 'forge_loto_energy_sources', pointId, { untimed: true })
+      addPhotos(lotoPointSlot(index), pointId, point.photos)
+    })
+
+    content.steps.forEach((step, index) => {
+      const stepId = crypto.randomUUID()
+
+      sql.push(
+        insert('public.forge_loto_steps', {
+          id: stepId,
+          organization_id: org,
+          procedure_id: id,
+          step_type: step.step_type,
+          title: step.title,
+          instructions: step.instructions,
+          verification_required: step.verification_required,
+          verification_instructions: step.verification_instructions,
+          sort_order: (index + 1) * 10,
+          created_at: row.created_at,
+          updated_at: row.updated_at || row.created_at
+        })
+      )
+      if (step.sourceId) link('industrial_loto_steps', withoutPhotos(childRow('industrial_loto_steps', step.sourceId)), 'forge_loto_steps', stepId, { untimed: true })
+    })
+
+    return { photosLeft, missing }
+  }
+
   for (const listed of source.lotoProcedures) {
     counts.loto.source += 1
     if (existing('industrial_loto_procedures', listed.id, 'forge_loto_procedures')) {
@@ -5040,8 +5783,6 @@ const buildPlan = ({ source, target, mapping, runId, operator, today }) => {
     const status = state.status
     const id = crypto.randomUUID()
     const content = map.lotoContent(row, children)
-    const approvedAt = instant(fields.approvedAt)
-    const userOf = userId => (userId && userTarget.get(userId) ? raw(userTarget.get(userId)) : null)
 
     sql.push(
       insert('public.forge_loto_procedures', {
@@ -5049,150 +5790,14 @@ const buildPlan = ({ source, target, mapping, runId, operator, today }) => {
         organization_id: org,
         procedure_number: number,
         asset_id: assetId,
-        title: label.slice(0, 500),
-        description: fields.notes,
-        scope_text: fields.scope,
+        ...lotoFields(row, fields, state.status, kept),
         status: 'draft',
-        revision_number: fields.revisionNumber || 1,
-        effective_date: map.localDate(instant(fields.effectiveAt), timeZone),
-        next_review_date: map.localDate(instant(fields.reviewDue), timeZone),
-        approved_at: status === 'approved' || status === 'retired' ? approvedAt : null,
-        approved_by: status === 'approved' || status === 'retired' ? userOf(fields.approvedByUserId) : null,
-        retired_at: status === 'retired' ? (kept ? row.archived_at : null) || row.updated_at || row.created_at : null,
-        retirement_reason: status === 'retired' ? (kept ? 'Deleted (archived) in Forge 1.0. Kept because its QR sticker still opens it.' : `${map.text(row.status) || 'Closed'} in Forge 1.0.`) : null,
-        precautions: fields.precautions.precautions,
-        print_purpose: fields.printPurpose,
-        print_scope: fields.printScope,
-        print_enforcement: fields.printEnforcement,
-        shutdown_sequence: fields.shutdown.sequence,
-        restore_sequence: fields.restore.sequence,
-        restoration_checks: fields.restorationChecks,
-        custom_data: {
-          source_system: 'forge_1x',
-          source_id: String(row.id),
-          forge_1x_revision: fields.revision,
-          forge_1x_status: map.text(row.status) || null,
-          ...(fields.approvedByName ? { forge_1x_approved_by: fields.approvedByName } : {}),
-          ...(fields.equipment.name ? { forge_1x_equipment: fields.equipment.name } : {}),
-          ...(fields.equipment.type ? { forge_1x_equipment_type: fields.equipment.type } : {}),
-          ...(fields.siteName ? { forge_1x_site: fields.siteName } : {}),
-          ...(fields.areaName ? { forge_1x_area: fields.areaName } : {}),
-          ...(fields.departmentName ? { forge_1x_department: fields.departmentName } : {}),
-          ...(fields.divisionName ? { forge_1x_division: fields.divisionName } : {}),
-          ...(fields.tags.length ? { forge_1x_tags: fields.tags } : {}),
-          ...(fields.attachments.length ? { forge_1x_attachments: fields.attachments } : {})
-        },
         created_at: row.created_at,
         updated_at: row.updated_at || row.created_at
       })
     )
 
-    // Photos: data URLs are stored in 2.0's forge-loto storage, at a path fixed by the 1.0 procedure, the slot and the
-    // photo, so a failed or repeated apply writes the same object again. Links and 1.0 storage keys stay behind.
-    const photosLeft = new Map()
-    const addPhotos = (slot, energySourceId, entries) => {
-      const seen = new Set()
-      let order = 0
-
-      for (const entry of entries) {
-        const kind = map.lotoPhotoKind(entry.url)
-        const decoded = kind === 'data' ? map.decodePhotoDataUrl(entry.url) : null
-        const why =
-          kind === 'link'
-            ? 'links to files outside 1.0'
-            : kind === 'stored'
-              ? "kept in 1.0's file storage (2.0 keeps LOTO photos apart)"
-              : 'error' in decoded
-                ? `not a usable image (${decoded.error})`
-                : !['image/jpeg', 'image/png', 'image/webp'].includes(decoded.contentType)
-                  ? `${decoded.contentType}, where 2.0 keeps JPG, PNG and WebP`
-                  : order >= 6
-                    ? "past 2.0's 6 photos a slot"
-                    : null
-
-        if (why) {
-          photosLeft.set(why, (photosLeft.get(why) || 0) + 1)
-          continue
-        }
-
-        const hash = crypto.createHash('sha256').update(decoded.bytes).digest('hex').slice(0, 40)
-
-        if (seen.has(hash)) continue
-        seen.add(hash)
-        order += 1
-        const extension = map.photoExtension(decoded.contentType)
-        const storagePath = `${org}/legacy-1x/${row.id}/${slot}-${hash}.${extension}`
-
-        uploads.push({ bucket: 'forge-loto', path: storagePath, file: spool(decoded.bytes), contentType: decoded.contentType })
-        sql.push(
-          insert('public.forge_loto_photos', {
-            organization_id: org,
-            procedure_id: id,
-            energy_source_id: energySourceId,
-            storage_path: storagePath,
-            file_name: map.evidenceFileName(entry.fileName || `photo.${extension}`),
-            content_type: decoded.contentType,
-            byte_size: decoded.bytes.length,
-            caption: entry.caption ? entry.caption.slice(0, 500) : null,
-            annotations: entry.annotations,
-            sort_order: order * 10,
-            created_at: row.created_at
-          })
-        )
-      }
-    }
-
-    addPhotos('equipment', null, fields.equipmentPhotos)
-
-    const missing = new Map()
-
-    content.points.forEach((point, index) => {
-      const pointId = crypto.randomUUID()
-
-      sql.push(
-        insert('public.forge_loto_energy_sources', {
-          id: pointId,
-          organization_id: org,
-          procedure_id: id,
-          energy_type: point.energy_type,
-          energy_code: point.energy_code,
-          source_name: point.source_name,
-          magnitude: point.magnitude,
-          isolation_location: point.isolation_location,
-          isolation_device: point.isolation_device,
-          lockout_device: point.lockout_device,
-          verification_method: point.verification_method,
-          notes: point.notes,
-          sort_order: (index + 1) * 10,
-          created_at: row.created_at,
-          updated_at: row.updated_at || row.created_at
-        })
-      )
-      for (const what of point.missing) missing.set(what, (missing.get(what) || 0) + 1)
-      for (const [table, sourceId] of point.sourceIds) link(table, withoutPhotos(childRow(table, sourceId)), 'forge_loto_energy_sources', pointId, { untimed: true })
-      addPhotos(`point-${index + 1}`, pointId, point.photos)
-    })
-
-    content.steps.forEach((step, index) => {
-      const stepId = crypto.randomUUID()
-
-      sql.push(
-        insert('public.forge_loto_steps', {
-          id: stepId,
-          organization_id: org,
-          procedure_id: id,
-          step_type: step.step_type,
-          title: step.title,
-          instructions: step.instructions,
-          verification_required: step.verification_required,
-          verification_instructions: step.verification_instructions,
-          sort_order: (index + 1) * 10,
-          created_at: row.created_at,
-          updated_at: row.updated_at || row.created_at
-        })
-      )
-      if (step.sourceId) link('industrial_loto_steps', withoutPhotos(childRow('industrial_loto_steps', step.sourceId)), 'forge_loto_steps', stepId, { untimed: true })
-    })
+    const { photosLeft, missing } = writeLotoContent({ id, row, fields, content, childRow })
 
     if (!content.points.length) note('it has no energy sources in 1.0.')
     for (const [what, n] of missing) note(`${n} of its energy source(s) have no record in 1.0 of ${what}; 2.0 needs one, so they say "Not recorded in Forge 1.0". Fill them in.`)
@@ -5202,7 +5807,7 @@ const buildPlan = ({ source, target, mapping, runId, operator, today }) => {
 
     // Sent back for correction in 1.0: 2.0's history of returns.
     for (const back of fields.returns) {
-      sql.push(insert('public.forge_loto_review_returns', { organization_id: org, procedure_id: id, revision_number: fields.revisionNumber || 1, notes: back.notes, returned_by: userOf(back.userId), returned_at: instant(back.at) || row.updated_at || row.created_at }))
+      sql.push(insert('public.forge_loto_review_returns', { organization_id: org, procedure_id: id, revision_number: fields.revisionNumber || 1, notes: back.notes, returned_by: lotoUser(back.userId), returned_at: instant(back.at) || row.updated_at || row.created_at }))
     }
 
     if (status !== 'draft') sql.push(`update public.forge_loto_procedures set status = ${lit(status)} where id = ${lit(id)};`)
@@ -5211,6 +5816,105 @@ const buildPlan = ({ source, target, mapping, runId, operator, today }) => {
     link('industrial_loto_procedures', withoutPhotos(row), 'forge_loto_procedures', id)
     counts.loto.toCopy += 1
     lotoAdded += 1
+  }
+
+  // Procedures changed in 1.0 since they were copied. People lock out equipment by them, so one that isn't a draft in
+  // 2.0 is only reported, unless the mapping file's catchUp says to follow 1.0: until LOTO is switched, 1.0's approval
+  // is the one in force, and it covers 1.0's text. Rows can be very large: LOTO_BATCH at a time, as above.
+  const POINT = ['energy_type', 'energy_code', 'source_name', 'magnitude', 'isolation_location', 'isolation_device', 'lockout_device', 'verification_method', 'notes']
+  const STEP = ['step_type', 'title', 'instructions', 'verification_required', 'verification_instructions']
+  const pick = (keys, rows) => rows.map(item => Object.fromEntries(keys.map(key => [key, item[key] ?? null])))
+
+  for (const batch of catchUp.batches('loto', LOTO_SOURCE.lotoProcedures, 'forge_loto_procedures', source.lotoProcedures, LOTO_BATCH)) {
+    const ids = batch.map(item => item.link.target_id)
+    const detail = source.lotoDetail(batch.map(item => item.row.id))
+    const rows = target.catchUp.rows('public.forge_loto_procedures', ids)
+    const copiedChildren = target.catchUp.lotoChildren(ids)
+    const [points, steps, photos, lockouts] = [
+      ['public.forge_loto_energy_sources', 'sort_order, created_at, id'],
+      ['public.forge_loto_steps', 'sort_order, created_at, id'],
+      ['public.forge_loto_photos', 'storage_path'],
+      ['public.forge_loto_applications', 'id']
+    ].map(([table, order]) => target.catchUp.lists(table, ids, 'procedure_id', order))
+
+    for (const { row: listedRow, link: made, before: copied } of batch) {
+      const id = made.target_id
+      const current = rows.get(id)
+      const whole = detail.get(listedRow.id)
+
+      if (!current || !whole) continue
+      const row = whole.row
+      const childrenOf = table => (copiedChildren.get(id) || []).filter(item => item.source_table === table).map(item => item.snapshot)
+      const [wasFields, fields] = [map.readLotoProcedure(copied), map.readLotoProcedure(row)]
+      const [wasKept, kept] = [Boolean(copied.archived_at), lotoKept(row)]
+      const statusOf = (item, keptItem) => (keptItem ? 'retired' : map.lotoStatus(item)?.status || 'retired')
+      const wasContent = map.lotoContent(copied, { energySources: childrenOf(LOTO_SOURCE.lotoEnergySources), isolationPoints: childrenOf(LOTO_SOURCE.lotoIsolationPoints), steps: childrenOf(LOTO_SOURCE.lotoSteps) })
+      const content = map.lotoContent(row, whole)
+      const paths = [...lotoSlotPhotos(row, 'equipment', fields.equipmentPhotos).kept, ...content.points.flatMap((point, index) => lotoSlotPhotos(row, lotoPointSlot(index), point.photos).kept)].map(photo => photo.path).sort()
+      const heldPaths = (photos.get(id) || []).map(photo => photo.storage_path).sort()
+      // The snapshot leaves photos out: what the copy put there is under legacy-1x/, and 2.0 marks who edits a procedure.
+      const photosAsCopied = !current.updated_by && heldPaths.every(item => item.startsWith(`${org}/legacy-1x/`))
+      const sameEquipment = JSON.stringify([wasFields.equipment.id, wasFields.equipment.tag, wasFields.equipment.name]) === JSON.stringify([fields.equipment.id, fields.equipment.tag, fields.equipment.name])
+      const hold =
+        row.archived_at && !wasKept
+          ? { reason: 'it was deleted in 1.0', always: true }
+          : !sameEquipment || wasFields.number !== fields.number
+            ? { reason: 'its equipment or number changed in 1.0', always: true }
+            : (lockouts.get(id) || []).length
+              ? { reason: 'it has lockouts in 2.0' }
+              : null
+      const childRow = (table, sourceId) => ({ [LOTO_SOURCE.lotoEnergySources]: whole.energySources, [LOTO_SOURCE.lotoIsolationPoints]: whole.isolationPoints, [LOTO_SOURCE.lotoSteps]: whole.steps })[table].find(item => String(item.id) === String(sourceId))
+      const ofThis = table => `(select id from ${table} where procedure_id = ${lit(id)})`
+      const { brought } = catchUp.settle({
+        module: 'loto',
+        sourceTable: LOTO_SOURCE.lotoProcedures,
+        row,
+        link: made,
+        before: copied,
+        snapshot: withoutPhotos(row),
+        hold,
+        locked: current.status === 'draft' ? null : `it is ${current.status === 'review' ? 'in review' : current.status} in 2.0`,
+        parts: [
+          {
+            name: 'energy sources, steps and photos',
+            before: [pick(POINT, wasContent.points), pick(STEP, wasContent.steps), photosAsCopied ? heldPaths : ['changed in 2.0']],
+            after: [pick(POINT, content.points), pick(STEP, content.steps), paths],
+            current: [pick(POINT, points.get(id) || []), pick(STEP, steps.get(id) || []), heldPaths],
+            // writeLotoContent adds to the plan's SQL itself, so this does too, in order. The first statement stops the
+            // whole run if somebody saved the procedure in 2.0 after it was read.
+            write: () => {
+              sql.push(
+                `select case when p.updated_at is not distinct from ${lit(current.updated_at)}::timestamptz then 1 else ('LOTO procedure changed in 2.0 during this run, run it again: ' || p.id::text)::int end from public.forge_loto_procedures p where p.id = ${lit(id)};`,
+                `update public.forge_loto_procedures set status = 'draft' where id = ${lit(id)};`,
+                `delete from public.forge_legacy_links where organization_id = ${lit(org)} and source_table in ('industrial_loto_energy_sources', 'industrial_loto_isolation_points', 'industrial_loto_steps') and (target_id in ${ofThis('public.forge_loto_energy_sources')} or target_id in ${ofThis('public.forge_loto_steps')});`,
+                ...['photos', 'steps', 'energy_sources'].map(part => `delete from public.forge_loto_${part} where procedure_id = ${lit(id)};`)
+              )
+              const { photosLeft } = writeLotoContent({ id, row, fields, content, childRow })
+
+              if (photosLeft.size) problem('loto', LOTO_SOURCE.lotoProcedures, row.id, `"${fields.title}": photos not copied: ${[...photosLeft].map(([why, n]) => `${n} ${why}`).join('; ')}.`)
+
+              return [`update public.forge_loto_procedures set status = ${lit(current.status)}, updated_at = ${lit(row.updated_at)} where id = ${lit(id)};`]
+            }
+          },
+          {
+            table: 'public.forge_loto_procedures',
+            id,
+            current,
+            variants: [
+              {
+                before: { ...lotoFields(copied, wasFields, statusOf(copied, wasKept), wasKept), status: statusOf(copied, wasKept) },
+                after: { ...lotoFields(row, fields, statusOf(row, kept), kept), status: statusOf(row, kept) }
+              }
+            ],
+            followers: { retired_at: 'status', retirement_reason: 'status' },
+            groups: [['status', 'approved_at', 'approved_by']],
+            touch: { updated_at: row.updated_at }
+          }
+        ]
+      })
+
+      if (brought.includes('status')) lotoStatusOf.set(id, statusOf(row, kept))
+    }
   }
 
   // ---- lockouts (port slice 46), kept to read ------------------------------------------------------------------------
@@ -10394,6 +11098,8 @@ const buildPlan = ({ source, target, mapping, runId, operator, today }) => {
     )
   }
 
+  catchUp.finish()
+
   const header = [
     '-- Forge 1.0 → 2.0 copy, generated by scripts/legacy-migration/migrate-tenant.cjs',
     `-- 1.0 company ${source.tenant.id} (${source.tenant.display_name}) → 2.0 company ${org} (${target.organization.name})`,
@@ -10403,7 +11109,7 @@ const buildPlan = ({ source, target, mapping, runId, operator, today }) => {
 
   const footer = [`update public.forge_legacy_migration_runs set status = 'succeeded', finished_at = now(), counts = ${lit(counts)}, problems = ${lit(problems)} where id = ${lit(runId)};`, 'commit;']
 
-  return { sql: [...header, ...sql, ...footer].join('\n') + '\n', counts, problems, inserts: newLinks.length, refreshing, form300A: new Map(summaries.map(summary => [summary.sourceId, summary.meta])), uploads }
+  return { sql: [...header, ...sql, ...footer].join('\n') + '\n', counts, problems, inserts: newLinks.length, refreshing, undecided: catchUp.undecided, leftInSwitched: catchUp.leftInSwitched, form300A: new Map(summaries.map(summary => [summary.sourceId, summary.meta])), uploads }
 }
 
 // ---------------------------------------------------------------------------
@@ -10586,7 +11292,12 @@ const verify = async ({ source, targetDb, organizationId, plan, acceptChanged, e
   const notes = []
   const o = lit(organizationId)
 
-  for (const [module, count] of Object.entries(plan.counts)) if (count.toCopy) failures.push({ module, message: `${count.toCopy} record(s) still to copy.` })
+  for (const [module, count] of Object.entries(plan.counts)) {
+    if (count.toCopy) failures.push({ module, message: `${count.toCopy} record(s) still to copy.` })
+    if (count.toUpdate) failures.push({ module, message: `${count.toUpdate} copied record(s) changed in 1.0 since: apply again to bring the changes across.` })
+  }
+  // Changed in both, or not to be changed without a decision: accepted, they stay as 2.0 has them.
+  for (const { module, message } of plan.undecided.values()) (acceptChanged ? notes : failures).push({ module, message })
 
   for (const [table, target] of Object.entries(TARGET_TABLES)) {
     const [qualified, key] = Array.isArray(target) ? target : [target, 'id']
@@ -10639,7 +11350,9 @@ const verify = async ({ source, targetDb, organizationId, plan, acceptChanged, e
   const changed = row =>
     (acceptChanged ? notes : failures).push({
       module: moduleOfLink(row.source_table, row.target_table || ''),
-      message: `${row.source_table} ${row.source_id} changed in 1.0 after it was copied. Records are copied once: bring the change across in 2.0 by hand, then verify with --accept-changed.`
+      message: plan.leftInSwitched.has(`${row.source_table}|${row.source_id}`)
+        ? `${row.source_table} ${row.source_id} changed in 1.0 after it was copied, and ${plan.leftInSwitched.get(`${row.source_table}|${row.source_id}`)} is switched to 2.0, so the copy leaves it alone. If 2.0 needs the change, make it there, then verify with --accept-changed.`
+        : `${row.source_table} ${row.source_id} changed in 1.0 after it was copied. This kind of record is copied once: bring the change across in 2.0 by hand, then verify with --accept-changed.`
     })
 
   const links = targetDb.rows(`select source_table, source_id, target_table, source_updated_at from forge_legacy_links where organization_id = ${o} and source_updated_at is not null`)
@@ -10647,7 +11360,7 @@ const verify = async ({ source, targetDb, organizationId, plan, acceptChanged, e
   for (const row of links) {
     const now = current.get(`${row.source_table}|${row.source_id}`)
 
-    // One the next apply brings up to date is already counted as still to copy.
+    // One the next apply brings up to date is already counted (to copy, to update or to decide).
     if (now && Date.parse(now) > Date.parse(row.source_updated_at) && !plan.refreshing.has(`${row.source_table}|${row.source_id}`)) changed(row)
   }
 
@@ -10683,10 +11396,26 @@ const verify = async ({ source, targetDb, organizationId, plan, acceptChanged, e
 // ---------------------------------------------------------------------------
 
 const printCounts = counts => {
-  console.log('module              in 1.0  copied  to copy  not copied')
+  console.log('module              in 1.0  copied  to copy  not copied  to update  to decide')
   for (const [module, count] of Object.entries(counts)) {
-    console.log(`${module.padEnd(18)} ${String(count.source).padStart(7)} ${String(count.copied).padStart(7)} ${String(count.toCopy).padStart(8)} ${String(count.skipped).padStart(11)}`)
+    console.log(
+      `${module.padEnd(18)} ${String(count.source).padStart(7)} ${String(count.copied).padStart(7)} ${String(count.toCopy).padStart(8)} ${String(count.skipped).padStart(11)} ${String(count.toUpdate || 0).padStart(10)} ${String(count.toDecide || 0).padStart(10)}`
+    )
   }
+}
+
+/** Copied records changed in 1.0 since: what apply does with them, by field names and counts only. */
+const printCatchUp = plan => {
+  for (const item of plan.problems.filter(entry => entry.catch_up === 'summary')) console.log(`CHANGED IN 1.0 [${item.module}] ${item.source_table}: ${item.message}`)
+  const open = plan.problems.filter(entry => entry.catch_up === 'decision')
+
+  if (open.length) console.log(`${open.length} changed record(s) need a decision (catchUp in the mapping file):`)
+  for (const item of open.slice(0, 50)) console.log(`- ${item.source_table} ${item.source_id}${item.fields.length ? `: ${item.fields.join(', ')}` : ''}`)
+  if (open.length > 50) console.log(`- and ${open.length - 50} more, in the report`)
+  const left = new Map()
+
+  for (const module of plan.leftInSwitched.values()) left.set(module, (left.get(module) || 0) + 1)
+  for (const [module, n] of left) console.log(`${n} ${module} record(s) changed in 1.0 are left alone: ${module} is switched to 2.0.`)
 }
 
 /** The apply SQL with its commit swapped for a rollback, deferred constraints checked first (they fire at commit). */
@@ -10770,7 +11499,7 @@ const main = async () => {
     siteIds: source.sites.map(row => row.id),
     divisions: oshaDivisions(source),
     roleCodes: [...new Set(source.users.flatMap(user => user.roles))]
-  })
+  }).concat(checkCatchUp(mapping.catchUp))
 
   if (mappingProblems.length) throw new Error(`Fix the mapping file first:\n- ${mappingProblems.join('\n- ')}`)
 
@@ -10785,6 +11514,7 @@ const main = async () => {
   if (command === 'plan' || command === 'apply') await files.write(`${base}.sql`, plan.sql, 'application/sql')
   printCounts(plan.counts)
   console.log(`${plan.problems.length} note(s); report: ${base}.json`)
+  printCatchUp(plan)
   printDecisions(plan.problems, 'plan')
 
   if (command === 'plan') {
