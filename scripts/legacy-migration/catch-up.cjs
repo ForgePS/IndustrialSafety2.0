@@ -165,6 +165,8 @@ const openCatchUp = ({ org, links, reader, settings, counts, refreshing, sql, pr
    * Plans one changed record. `parts` are the 2.0 rows it became:
    *   { table, key, id, current, variants, followers, touch, insert }   fields of a row (current null: `insert` makes it)
    *   { name, before, after, current, write, proof }                    a list kept as one value (people, steps)
+   * A list's `write` changes nothing when 2.0 no longer has what was read, and its `proof` is then false (or it stops
+   * the run), so an edit made in 2.0 while the copy runs is kept.
    * `check(after, set, current)` of a part gives the fields 2.0 wouldn't accept: [{ fields, reason }].
    * `hold`: why none of it may be written (it was deleted in 1.0, it shares its 2.0 record); `always`: even when
    * nothing 2.0 keeps has changed. `locked`: why it is only reported unless the mapping file says otherwise.

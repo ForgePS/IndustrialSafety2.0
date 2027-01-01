@@ -2151,6 +2151,39 @@ const checkCatchUp = () => {
 
   cli(['apply', '--operator', 'Test Operator'])
   assert.deepEqual(fingerprint(), decided, 'nor does the next one, with the decisions taken out of the mapping file')
+
+  // Somebody saves a contact and a person on an incident in 2.0 after the plan read them: theirs is kept, and the links
+  // wait. The plan's SQL is what apply runs.
+  const witnesses = () => one(`select string_agg(coalesce(notes, '-'), ';' order by notes) from forge_incident_people where incident_id = ${q(incident)}`)
+  const contact = () => one(`select phone from forge_personnel_emergency_contacts where personnel_id = ${q(pat)} and priority = 1`)
+  const peopleBefore = witnesses()
+
+  source(`
+    update industrial_personnel set emergency_contact_1_phone = '555-0113', updated_at = now() + interval '40 seconds' where id = ${q(P_PAT)};
+    update industrial_incidents set source_payload = jsonb_set(source_payload, '{witnessNames}', '"Kim Diaz, Lee Park & Robin Vale"'), updated_at = now() + interval '40 seconds' where id = ${q(I_APP)};
+  `)
+  cli(['plan'])
+  const planned = fs.readdirSync(OUT).filter(name => name.includes('-plan-') && name.endsWith('.sql')).map(name => path.join(OUT, name)).sort((a, b) => fs.statSync(b).mtimeMs - fs.statSync(a).mtimeMs)[0]
+  const added = id()
+
+  target(`update forge_personnel_emergency_contacts set phone = '555-0888' where personnel_id = ${q(pat)} and priority = 1;
+    insert into forge_incident_people (id, organization_id, incident_id, role, notes) values (${q(added)}, ${q(ORG)}, ${q(incident)}, 'witness', 'Added in 2.0');`)
+  const edited = witnesses()
+
+  target(fs.readFileSync(planned, 'utf8'))
+  assert.equal(contact(), '555-0888')
+  assert.equal(witnesses(), edited, 'nobody is removed, or listed twice')
+  assert.equal(linkCurrent('industrial_personnel', P_PAT), false)
+  assert.equal(linkCurrent('industrial_incidents', I_APP), false)
+
+  // Without those edits, the next apply brings both across.
+  target(`update forge_personnel_emergency_contacts set phone = '555-0112' where personnel_id = ${q(pat)} and priority = 1; delete from forge_incident_people where id = ${q(added)};`)
+  assert.equal(witnesses(), peopleBefore)
+  cli(['apply', '--operator', 'Test Operator'])
+  assert.equal(contact(), '555-0113')
+  assert.match(witnesses(), /Robin Vale/)
+  assert.doesNotMatch(witnesses(), /Ana Cruz/)
+  assert.equal(linkCurrent('industrial_incidents', I_APP), true)
   assert.match(cli(['verify', '--operator', 'Test Operator']), /Verified/)
 }
 

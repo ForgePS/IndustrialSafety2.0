@@ -1623,6 +1623,9 @@ const buildPlan = ({ source, target, mapping, runId, operator, today }) => {
             const held = (contacts.get(id) || []).find(contact => Number(contact.priority) === priority)
             const wanted = after.contacts.get(priority) || null
             const where = `personnel_id = ${lit(id)} and priority = ${priority}`
+            const same = contact => ['name', 'phone', 'relationship'].map(field => `${field} is not distinct from ${lit(contact[field] ?? null)}`).join(' and ')
+            // Only the contact this plan read: one somebody saved in 2.0 since is kept, and the proof then fails.
+            const asRead = held ? `${where} and id = ${lit(held.id)} and updated_at is not distinct from ${lit(held.updated_at)}::timestamptz and ${same(held)}` : where
 
             return {
               name: `emergency contact ${priority}`,
@@ -1631,12 +1634,12 @@ const buildPlan = ({ source, target, mapping, runId, operator, today }) => {
               current: held ? { name: held.name, phone: held.phone, relationship: held.relationship } : null,
               write: () => [
                 !wanted
-                  ? `delete from public.forge_personnel_emergency_contacts where ${where};`
+                  ? `delete from public.forge_personnel_emergency_contacts where ${asRead};`
                   : held
-                    ? `update public.forge_personnel_emergency_contacts set name = ${lit(wanted.name)}, phone = ${lit(wanted.phone)}, relationship = ${lit(wanted.relationship)}, updated_at = now() where ${where};`
+                    ? `update public.forge_personnel_emergency_contacts set name = ${lit(wanted.name)}, phone = ${lit(wanted.phone)}, relationship = ${lit(wanted.relationship)}, updated_at = now() where ${asRead};`
                     : insert('public.forge_personnel_emergency_contacts', { organization_id: org, personnel_id: id, priority, ...wanted }, ' on conflict (personnel_id, priority) do nothing')
               ],
-              proof: wanted ? `exists (select 1 from public.forge_personnel_emergency_contacts where ${where} and name = ${lit(wanted.name)})` : null
+              proof: `${wanted ? 'exists' : 'not exists'} (select 1 from public.forge_personnel_emergency_contacts where ${where}${wanted ? ` and ${same(wanted)}` : ''})`
             }
           })
         ]
@@ -1912,6 +1915,13 @@ const buildPlan = ({ source, target, mapping, runId, operator, today }) => {
 
       if (!current) continue
       const [before, after] = [readAsIncident(copied), readAsIncident(row)]
+      const held = people.get(id) || []
+      const wanted = after.people.map(person => ({ id: crypto.randomUUID(), personnel_id: person.personnelId || null, role: person.role, notes: person.notes || null }))
+      const ofIncident = `from public.forge_incident_people where incident_id = ${lit(id)}`
+      /** SQL: the incident has just these people. */
+      const justThese = list =>
+        `(select count(*) ${ofIncident}) = ${list.length}` +
+        (list.length ? ` and (select count(*) ${ofIncident} and (${list.map(person => `(id = ${lit(person.id)} and personnel_id is not distinct from ${lit(person.personnel_id || null)} and role = ${lit(person.role)} and notes is not distinct from ${lit(person.notes ?? null)})`).join(' or ')})) = ${list.length}` : '')
       const { brought } = catchUp.settle({
         module: 'incidents',
         sourceTable: 'industrial_incidents',
@@ -1932,11 +1942,20 @@ const buildPlan = ({ source, target, mapping, runId, operator, today }) => {
             name: 'people',
             before: peopleOf(before),
             after: peopleOf(after),
-            current: inOrder(people.get(id) || []),
+            current: inOrder(held),
+            // Only while 2.0 has the people this plan read: a change somebody made there since is kept, and the proof then
+            // fails. The locks keep others out from that check until the run commits (adding a person locks the incident).
             write: () => [
-              `delete from public.forge_incident_people where incident_id = ${lit(id)};`,
-              ...after.people.map(person => insert('public.forge_incident_people', { organization_id: org, incident_id: id, personnel_id: person.personnelId, role: person.role, notes: person.notes }))
-            ]
+              `select 1 from public.forge_incidents where id = ${lit(id)} for update;`,
+              `select 1 ${ofIncident} for update;`,
+              ...(wanted.length
+                ? [
+                    `insert into public.forge_incident_people (id, organization_id, incident_id, personnel_id, role, notes) select v.id::uuid, ${lit(org)}, ${lit(id)}, v.personnel_id::uuid, v.role, v.notes from (values ${wanted.map(person => `(${[person.id, person.personnel_id, person.role, person.notes].map(value => `${lit(value)}::text`).join(', ')})`).join(', ')}) as v(id, personnel_id, role, notes) where ${justThese(held)};`,
+                    ...(held.length ? [`delete ${ofIncident} and id in (${held.map(person => lit(person.id)).join(', ')}) and exists (select 1 ${ofIncident} and id = ${lit(wanted[0].id)});`] : [])
+                  ]
+                : [`delete ${ofIncident} and ${justThese(held)};`])
+            ],
+            proof: justThese(wanted)
           }
         ]
       })
@@ -5884,7 +5903,7 @@ const buildPlan = ({ source, target, mapping, runId, operator, today }) => {
             // whole run if somebody saved the procedure in 2.0 after it was read.
             write: () => {
               sql.push(
-                `select case when p.updated_at is not distinct from ${lit(current.updated_at)}::timestamptz then 1 else ('LOTO procedure changed in 2.0 during this run, run it again: ' || p.id::text)::int end from public.forge_loto_procedures p where p.id = ${lit(id)};`,
+                `select case when p.updated_at is not distinct from ${lit(current.updated_at)}::timestamptz then 1 else ('LOTO procedure changed in 2.0 during this run, run it again: ' || p.id::text)::int end from public.forge_loto_procedures p where p.id = ${lit(id)} for update;`,
                 `update public.forge_loto_procedures set status = 'draft' where id = ${lit(id)};`,
                 `delete from public.forge_legacy_links where organization_id = ${lit(org)} and source_table in ('industrial_loto_energy_sources', 'industrial_loto_isolation_points', 'industrial_loto_steps') and (target_id in ${ofThis('public.forge_loto_energy_sources')} or target_id in ${ofThis('public.forge_loto_steps')});`,
                 ...['photos', 'steps', 'energy_sources'].map(part => `delete from public.forge_loto_${part} where procedure_id = ${lit(id)};`)
