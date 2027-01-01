@@ -8,6 +8,25 @@ const path = require('path')
 
 const rules = require(path.join(__dirname, '../src/lib/forgeInspectionCapaRules.ts'))
 
+test('ordinary finding edits cannot set a terminal status or accept forged runtime values', () => {
+  for (const status of ['open', 'in_progress', 'pending_verification']) {
+    assert.equal(rules.isEditableInspectionFindingStatus(status), true)
+  }
+  for (const status of ['closed', 'canceled', 'verified', 'OPEN', '', null, undefined, 1, {}, ['open']]) {
+    assert.equal(rules.isEditableInspectionFindingStatus(status), false)
+  }
+})
+
+test('finding update action enforces the runtime guard and rejects a concurrently closed finding', () => {
+  const fs = require('node:fs')
+  const actions = fs.readFileSync(path.join(__dirname, '../src/app/(back)/inspections/actions.ts'), 'utf8')
+  const update = actions.slice(actions.indexOf('export const updateInspectionFinding'), actions.indexOf('export const closeInspectionFinding'))
+  assert.match(update, /!isEditableInspectionFindingStatus\(status\)/)
+  assert.match(update, /!isEditableInspectionFindingStatus\(before.status\)/)
+  assert.match(update, /\.eq\('organization_id', organizationId\)/)
+  assert.match(update, /\.eq\('status', before.status\)/)
+})
+
 test('finding severity maps onto the CAPA scale, unknown keys fall back to moderate', () => {
   assert.equal(rules.capaSeverityForFinding('low'), 'low')
   assert.equal(rules.capaSeverityForFinding('moderate'), 'moderate')

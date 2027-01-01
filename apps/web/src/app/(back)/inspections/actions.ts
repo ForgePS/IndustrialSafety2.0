@@ -5,7 +5,7 @@ import { createServiceRoleClient } from '@repo/supabase/server'
 import { getEffectiveForm } from '@/lib/forgeForms'
 import { getEffectiveLookup } from '@/lib/forgeLookups'
 import { createCapaForFinding, createCapasForInspectionFindings } from '@/lib/forgeInspectionCapa'
-import { findingNeedsCapa } from '@/lib/forgeInspectionCapaRules'
+import { findingNeedsCapa, isEditableInspectionFindingStatus } from '@/lib/forgeInspectionCapaRules'
 import { inspectionWithinScope } from '@/lib/forgeInspections'
 import { createRecordLink } from '@/lib/forgeRecordLinks'
 import { createRisk } from '@/lib/forgeRiskRegister'
@@ -572,6 +572,9 @@ export const updateInspectionFinding = async ({
     inspection: before.forge_inspections
   })
   if (!allowed) return { error: 'This finding is outside your edit scope.' }
+  // Server actions receive untrusted runtime values; TypeScript alone cannot enforce the separate close permission.
+  if (!isEditableInspectionFindingStatus(status)) return { error: 'Invalid finding status. Use the authorized close workflow.' }
+  if (!isEditableInspectionFindingStatus(before.status)) return { error: 'Closed or canceled findings cannot be edited.' }
 
   const { data: after, error } = await supabase
     .from('forge_inspection_findings')
@@ -582,11 +585,13 @@ export const updateInspectionFinding = async ({
       updated_by: context.user.id,
       updated_at: new Date().toISOString()
     })
+    .eq('organization_id', organizationId)
     .eq('id', findingId)
+    .eq('status', before.status)
     .select('*')
-    .single()
+    .maybeSingle()
 
-  if (error || !after) return { error: error?.message ?? 'Unable to update finding.' }
+  if (error || !after) return { error: error?.message ?? 'Finding changed during editing. Refresh and try again.' }
 
   await writeAudit({
     supabase,

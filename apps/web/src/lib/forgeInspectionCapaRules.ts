@@ -11,6 +11,10 @@ export const INSPECTION_FINDING_CAPA_SOURCE = 'inspection_finding'
 /** 1.0 gave inspection CAPAs a 90-day close-out window; used when the finding has no due date of its own. */
 export const DEFAULT_FINDING_CAPA_DUE_DAYS = 90
 
+/** The ordinary finding editor can only write these non-terminal statuses. Closure uses its own permission and audit. */
+export const isEditableInspectionFindingStatus = (status: unknown): status is 'open' | 'in_progress' | 'pending_verification' =>
+  status === 'open' || status === 'in_progress' || status === 'pending_verification'
+
 const SEVERITY_ALIASES: Record<string, CapaSeverity> = {
   low: 'low',
   minor: 'low',
