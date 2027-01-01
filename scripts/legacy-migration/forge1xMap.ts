@@ -397,13 +397,20 @@ export const mapPersonnel = (person: Row, refs: PersonnelRefs) => {
     }))
     .filter(contact => contact.name)
 
+  // Where a column is blank 1.0 shows the payload's value (industrial-domain.service.ts preferFilled, with the older
+  // names normalizePersonnelPayload reads).
+  const payload = unwrapPayload(person.source_payload)
+  const detail = (column: string, keys: string[]) => text(person[column]) || firstText(payload, keys) || null
+  const birth = asDate(firstText(payload, ['dateOfBirth', 'date_of_birth', 'dob', 'birthDate']))
+
   const sensitive = {
-    date_of_birth: asDate(person.date_of_birth),
-    sex: sexOf(person.gender),
-    address_line1: text(person.street) || null,
-    city: text(person.city) || null,
-    state_region: text(person.state) || null,
-    postal_code: text(person.zip) || null
+    // 2.0 refuses a birth date before 1900 or in the future; free text in a payload may hold one.
+    date_of_birth: asDate(person.date_of_birth) || (birth && birth >= '1900-01-01' && birth <= new Date().toISOString().slice(0, 10) ? birth : null),
+    sex: sexOf(person.gender) || sexOf(firstText(payload, ['gender', 'sex'])),
+    address_line1: detail('street', ['street', 'address', 'streetAddress']),
+    city: detail('city', ['city']),
+    state_region: detail('state', ['state']),
+    postal_code: detail('zip', ['zip', 'zipCode', 'postalCode'])
   }
 
   return {

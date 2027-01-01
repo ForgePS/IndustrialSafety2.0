@@ -2658,6 +2658,18 @@ test('personnel: the company\'s shared address is nobody\'s email', () => {
   assert.deepEqual(people.map(person => map.mapPersonnel(person, refs).personnel.work_email), [null, null, 'c@mill.test', 'd@mill.test'])
 })
 
+test("personnel: a blank detail is read from 1.0's payload, as 1.0 shows it", () => {
+  const refs = { locationId: null, divisionId: null, departmentId: null, positionId: null, authUserId: null, sharedEmails: new Set() }
+  const sensitive = person => map.mapPersonnel({ display_name: 'A One', ...person }, refs).sensitive
+  const source_payload = { dateOfBirth: '1990-05-06', gender: 'Female', address: '4 Test Rd', city: 'Testville', state: 'AR', zipCode: '72000' }
+  const filled = sensitive({ source_payload })
+
+  assert.deepEqual([filled.date_of_birth, filled.address_line1, filled.city, filled.state_region, filled.postal_code], ['1990-05-06', '4 Test Rd', 'Testville', 'AR', '72000'])
+  assert.equal(filled.sex, sensitive({ gender: 'Female' }).sex)
+  assert.equal(sensitive({ source_payload, street: '5 Column St' }).address_line1, '5 Column St', 'the column wins')
+  assert.equal(sensitive({ source_payload: { dob: '2999-01-01' } })?.date_of_birth ?? null, null, 'no birthday in the future')
+})
+
 // ---- Help Desk tickets (port slice 48) ------------------------------------------------------------------------------
 const TICKET = {
   ticket_number: 'SUP-2026-000123', product_code: 'FORGE_RMS', product_area: 'QR_CODES', request_type: 'HOW_DO_I', subject: 'Scanner stuck', description: 'It never finishes loading.',
