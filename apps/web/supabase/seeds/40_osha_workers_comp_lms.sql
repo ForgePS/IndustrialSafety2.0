@@ -364,7 +364,9 @@ with c(id, person, name, job_title, injury_ago, began, happened, place, descr, r
 ),
 numbered as (
   select c.*, ((now() at time zone 'America/Chicago')::date - injury_ago) as injury_date,
-         row_number() over (partition by extract(year from (now() at time zone 'America/Chicago')::date - injury_ago) order by injury_ago desc) as seq
+         row_number() over (partition by extract(year from (now() at time zone 'America/Chicago')::date - injury_ago) order by injury_ago desc)
+           -- Early in a year some of these fall in last year, whose 001 and 002 are the two earlier cases below.
+           + case when extract(year from (now() at time zone 'America/Chicago')::date - injury_ago) < extract(year from (now() at time zone 'America/Chicago')::date) then 2 else 0 end as seq
   from c
 )
 insert into public.forge_osha_cases (
