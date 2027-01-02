@@ -15,6 +15,7 @@ import RecordAcknowledgementPanel from '@/components/workflow/RecordAcknowledgem
 import RecordCommentsPanel from '@/components/workflow/RecordCommentsPanel'
 import RecordEvidencePanel from '@/components/workflow/RecordEvidencePanel'
 import RecordLinksPanel from '@/components/workflow/RecordLinksPanel'
+import ItemPhotosView from '@/components/inspections/ItemPhotosView'
 import WorkflowApprovalPanel from '@/components/workflow/WorkflowApprovalPanel'
 import WorkflowStatusBadge from '@/components/workflow/WorkflowStatusBadge'
 import WorkflowTimeline from '@/components/workflow/WorkflowTimeline'
@@ -25,6 +26,7 @@ import { ensureCapaWorkflowInstance } from '@/lib/forgeCapaWorkflowSync'
 import { listRecordComments } from '@/lib/forgeComments'
 import { correctiveActionWithinScope, getCorrectiveActionDetail } from '@/lib/forgeCorrectiveActions'
 import { listRecordEvidence } from '@/lib/forgeEvidence'
+import { listActionInspectionPhotos } from '@/lib/forgeInspectionPhotos'
 import { getEffectiveForm } from '@/lib/forgeForms'
 import { getEffectiveLookup } from '@/lib/forgeLookups'
 import { getScopedPersonnel } from '@/lib/forgePersonnel'
@@ -274,7 +276,8 @@ const CorrectiveActionDetailPage = async ({
     evidence,
     sharedActivity,
     approvals,
-    acknowledgements
+    acknowledgements,
+    inspectionPhotos
   ] = await Promise.all([
     getWorkflowHistory({
       organizationId,
@@ -310,7 +313,8 @@ const CorrectiveActionDetailPage = async ({
       organizationId,
       resourceType,
       resourceId: record.id
-    })
+    }),
+    listActionInspectionPhotos(organizationId, record.id)
   ])
 
   const canManageLinks = context.access.effective.some(
@@ -431,6 +435,18 @@ const CorrectiveActionDetailPage = async ({
           </CardContent>
         </Card>
       </div>
+
+      {inspectionPhotos.length ? (
+        <Card>
+          <CardHeader>
+            <CardTitle>Inspection Photos</CardTitle>
+            <CardDescription>Taken for the checklist item this action was opened from.</CardDescription>
+          </CardHeader>
+          <CardContent>
+            <ItemPhotosView actionId={record.id} prompt={record.title} photos={inspectionPhotos} />
+          </CardContent>
+        </Card>
+      ) : null}
 
       {record.verification_result || record.closure_notes ? (
         <Card>

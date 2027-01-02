@@ -5,6 +5,7 @@ import type { EffectivePermission } from '@/lib/forgeEffectiveAccess'
 import type { FieldSession } from '@/lib/forgeField'
 import { FINISHED_INSPECTION_STATUSES, fieldInspectionGroup, OPEN_INSPECTION_STATUSES } from '@/lib/forgeFieldRules'
 import { getFindingCapas } from '@/lib/forgeInspectionCapa'
+import { itemPhotos } from '@/lib/forgeInspectionPhotoRules'
 import { inspectionWithinScope } from '@/lib/forgeInspections'
 
 /**
@@ -18,11 +19,6 @@ const db = () => createServiceRoleClient() as any
 const grantOf = (session: FieldSession, key: string): EffectivePermission | null => session.access.effective.find(item => item.permissionKey === key && item.allowed) || null
 
 const COMPLETED_DAYS = 14
-
-/** Checklist photo descriptions start with this, then the item's id, so the runner can put each photo on its item. */
-export const CHECKLIST_PHOTO_PREFIX = 'Checklist photo'
-export const checklistPhotoDescription = (itemId: string, prompt: string) => `${CHECKLIST_PHOTO_PREFIX} [${itemId}]: ${prompt}`.slice(0, 500)
-export const checklistPhotoItemId = (description: string | null | undefined) => /^Checklist photo \[([0-9a-f-]{36})\]/i.exec(description || '')?.[1] || null
 
 const mayUseInspections = (session: FieldSession) => session.view.moduleRoutes.has('/inspections') && Boolean(grantOf(session, 'inspections.view'))
 
@@ -109,14 +105,13 @@ export const loadFieldInspection = async (session: FieldSession, inspectionId: s
 
   const capas = findings?.length ? await getFindingCapas({ organizationId: session.organizationId, findingIds: findings.map((finding: any) => finding.id) }) : {}
   const open = OPEN_INSPECTION_STATUSES.includes(inspection.status)
+  const uploaders = new Map(evidence.map(row => [row.id, row.uploaded_by]))
 
   return {
     inspection,
     items: (items || []) as any[],
     findings: (findings || []).map((finding: any) => ({ ...finding, action: (capas as Record<string, any>)[finding.id] || null })),
-    photos: evidence
-      .filter(row => row.evidence_type === 'photo')
-      .map(row => ({ id: row.id, itemId: checklistPhotoItemId(row.description), fileName: row.file_name })),
+    photos: itemPhotos([...evidence].reverse(), items || []).map(photo => ({ ...photo, mine: session.view.permissions.has('records.evidence.manage') || uploaders.get(photo.id) === session.userId })),
     signed: evidence.some(row => row.evidence_type === 'signature'),
     canAnswer: open && mayEdit,
     canComplete: open && mayEdit && maySubmit,

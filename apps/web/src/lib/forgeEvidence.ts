@@ -1,4 +1,5 @@
 import { createServiceRoleClient } from '@repo/supabase/server'
+
 import { writeForgeAudit } from './forgeAudit'
 import { writeRecordActivity } from './forgeRecordActivity'
 import {
@@ -29,16 +30,25 @@ export type RecordEvidence = {
   resource_id: string
   file_name: string
   storage_path: string
+
   /** 'forge-1x-documents' for a file kept in 1.0's storage (copied from 1.0); otherwise 2.0's own evidence bucket. */
   storage_bucket: 'forge-evidence' | 'forge-1x-documents'
   content_type: string
   size_bytes: number
   evidence_type: EvidenceType
   description: string | null
-  /** Null only for a file from 1.0 whose uploader has no 2.0 account. */
+
+  /** Null for a file from 1.0 whose uploader has no 2.0 account, and for a photo an employee took on a scanned inspection. */
   uploaded_by: string | null
+
+  /** The employee's name on such a photo. */
+  uploaded_by_name?: string | null
+
+  /** The checklist item an inspection photo was taken for. */
+  inspection_item_id?: string | null
   uploaded_at: string
   archived_at: string | null
+
   /** A permission a person needs besides seeing the record: medical, for workers' comp files copied from 1.0 (port slice 47). */
   view_permission?: string | null
 }
@@ -77,6 +87,7 @@ export const listRecordEvidence = async ({
   resourceId: string
 }) => {
   const auth = await requireForgeResourceView({ resourceType, resourceId })
+
   if (!auth.ok || auth.resource.organizationId !== organizationId) {
     return [] as Omit<RecordEvidence, 'storage_path'>[]
   }
@@ -88,15 +99,17 @@ export const listRecordEvidence = async ({
     organizationId: auth.context.activeOrganization.id,
     userId: auth.context.user.id
   })
+
   if (!evidencePerm.ok) {
     return [] as Omit<RecordEvidence, 'storage_path'>[]
   }
 
   const supabase = createServiceRoleClient() as any
+
   const { data, error } = await supabase
     .from('forge_record_evidence')
     .select(
-      'id, organization_id, resource_type, resource_id, file_name, content_type, size_bytes, evidence_type, description, uploaded_by, uploaded_at, archived_at, view_permission'
+      'id, organization_id, resource_type, resource_id, file_name, content_type, size_bytes, evidence_type, description, uploaded_by, uploaded_at, archived_at, view_permission, inspection_item_id'
     )
     .eq('organization_id', organizationId)
     .eq('resource_type', resourceType)
@@ -121,8 +134,10 @@ export const createEvidenceMetadata = async ({
   contentType,
   sizeBytes,
   uploadedBy,
+  uploadedByName = null,
   evidenceType = 'other',
   description = null,
+  inspectionItemId = null,
   authorizedResource = null,
   id
 }: {
@@ -133,25 +148,37 @@ export const createEvidenceMetadata = async ({
   storagePath: string
   contentType: string
   sizeBytes: number
-  uploadedBy: string
+
+  /** Null only with uploadedByName, for an employee without an account on a scanned inspection. */
+  uploadedBy: string | null
+  uploadedByName?: string | null
   evidenceType?: EvidenceType
   description?: string | null
+
+  /** The checklist item an inspection photo is for, already checked to be on that inspection. */
+  inspectionItemId?: string | null
+
   /** When the caller already authorized via requireForgeResource*, pass the resolved resource. */
   authorizedResource?: ResolvedForgeResource | null
+
   /** The new row's id, when the caller chose one (field slice F7: a photo sent again is not stored twice). */
   id?: string
 }) => {
   if (!isForgeResourceType(resourceType)) return { error: 'Unsupported resource type.' }
+
   if (!ALLOWED_MIME.has(contentType)) {
     return { error: 'File type is not allowed.' }
   }
+
   if (sizeBytes < 1 || sizeBytes > MAX_BYTES) {
     return { error: 'File size must be between 1 byte and 10 MB.' }
   }
 
   let resource = authorizedResource
+
   if (!resource) {
     const auth = await requireForgeResourceManage({ resourceType, resourceId })
+
     if (!auth.ok) return { error: 'Not found.' }
     if (auth.resource.organizationId !== organizationId) return { error: 'Not found.' }
 
@@ -162,17 +189,20 @@ export const createEvidenceMetadata = async ({
       organizationId: auth.context.activeOrganization.id,
       userId: auth.context.user.id
     })
+
     if (!evidencePerm.ok) return { error: 'Not found.' }
 
     resource = auth.resource
   } else {
     if (resource.organizationId !== organizationId) return { error: 'Not found.' }
+
     if (resource.resourceType !== resourceType || resource.resourceId !== resourceId) {
       return { error: 'Not found.' }
     }
   }
 
   const supabase = createServiceRoleClient() as any
+
   const { data, error } = await supabase
     .from('forge_record_evidence')
     .insert({
@@ -186,7 +216,9 @@ export const createEvidenceMetadata = async ({
       size_bytes: sizeBytes,
       evidence_type: evidenceType,
       description,
-      uploaded_by: uploadedBy
+      uploaded_by: uploadedBy,
+      ...(uploadedByName ? { uploaded_by_name: uploadedByName } : {}),
+      ...(inspectionItemId ? { inspection_item_id: inspectionItemId } : {})
     })
     .select('*')
     .single()
@@ -222,6 +254,7 @@ export const createEvidenceMetadata = async ({
 
 export const archiveRecordEvidence = async ({ evidenceId }: { evidenceId: string }) => {
   const context = await getTenantContext()
+
   if (!context.user || !context.activeOrganization) return { error: 'Not found.' }
 
   const organizationId = context.activeOrganization.id
@@ -241,6 +274,7 @@ export const archiveRecordEvidence = async ({ evidenceId }: { evidenceId: string
     resourceType: before.resource_type,
     resourceId: before.resource_id
   })
+
   if (!parentAuth.ok) return { error: 'Not found.' }
 
   const evidencePerm = await requireForgePermissionForResource({
@@ -250,14 +284,24 @@ export const archiveRecordEvidence = async ({ evidenceId }: { evidenceId: string
     organizationId: parentAuth.context.activeOrganization.id,
     userId: parentAuth.context.user.id
   })
+
   if (!evidencePerm.ok || !(await mayOpen(before.view_permission, parentAuth))) return { error: 'Not found.' }
 
-  const now = new Date().toISOString()
+  const archived = await archiveEvidenceRow(before, context.user.id)
+
+  return 'error' in archived ? archived : { ...archived, message: 'Evidence archived.' }
+}
+
+/** Archives one evidence row the caller has already checked the person may remove (null: an employee without an account). */
+export const archiveEvidenceRow = async (before: RecordEvidence, actorUserId: string | null): Promise<{ evidence: RecordEvidence } | { error: string }> => {
+  const { id: evidenceId, organization_id: organizationId } = before
+  const supabase = createServiceRoleClient() as any
+
   const { data, error } = await supabase
     .from('forge_record_evidence')
     .update({
-      archived_at: now,
-      archived_by: context.user.id
+      archived_at: new Date().toISOString(),
+      archived_by: actorUserId
     })
     .eq('id', evidenceId)
     .eq('organization_id', organizationId)
@@ -272,12 +316,12 @@ export const archiveRecordEvidence = async ({ evidenceId }: { evidenceId: string
     resourceId: before.resource_id,
     activityType: 'evidence_archived',
     message: 'Evidence archived: ' + before.file_name,
-    actorUserId: context.user.id,
+    actorUserId,
     metadata: { evidence_id: evidenceId }
   })
 
   await writeForgeAudit({
-    actorUserId: context.user.id,
+    actorUserId,
     organizationId,
     action: 'record_evidence.archived',
     entityType: 'record_evidence',
@@ -286,7 +330,7 @@ export const archiveRecordEvidence = async ({ evidenceId }: { evidenceId: string
     afterValue: data
   })
 
-  return { evidence: data as RecordEvidence, message: 'Evidence archived.' }
+  return { evidence: data as RecordEvidence }
 }
 
 export const getEvidenceDownloadUrl = async ({
@@ -297,6 +341,7 @@ export const getEvidenceDownloadUrl = async ({
   evidenceId: string
 }) => {
   const supabase = createServiceRoleClient() as any
+
   const { data: evidence } = await supabase
     .from('forge_record_evidence')
     .select('*')
@@ -312,6 +357,7 @@ export const getEvidenceDownloadUrl = async ({
     resourceType: evidence.resource_type,
     resourceId: evidence.resource_id
   })
+
   if (!auth.ok || auth.resource.organizationId !== organizationId) {
     return { error: 'Not found.' }
   }
@@ -323,6 +369,7 @@ export const getEvidenceDownloadUrl = async ({
     organizationId: auth.context.activeOrganization.id,
     userId: auth.context.user.id
   })
+
   if (!evidencePerm.ok || !(await mayOpen(evidence.view_permission, auth))) {
     return { error: 'Not found.' }
   }

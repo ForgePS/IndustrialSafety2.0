@@ -39,7 +39,7 @@ export type OfflineInspection = {
   locationName: string | null
   returnReason: string | null
   items: OfflineInspectionItem[]
-  photos: Array<{ id: string; itemId: string | null; fileName: string }>
+  photos: Array<{ id: string; itemId: string | null; fileName: string; mine?: boolean }>
   canUploadPhotos: boolean
   canComplete: boolean
   needsSignature: boolean

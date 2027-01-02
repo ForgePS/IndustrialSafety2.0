@@ -3,6 +3,7 @@ import Link from 'next/link'
 import { notFound } from 'next/navigation'
 
 import FieldActionControls from '@/components/field/FieldActionControls'
+import ItemPhotosView from '@/components/inspections/ItemPhotosView'
 import { fieldPage } from '@/lib/forgeField'
 import { loadFieldAction } from '@/lib/forgeFieldActions'
 import { CAPA_STATUS_LABELS, dueDay } from '@/lib/forgeFieldRules'
@@ -49,6 +50,12 @@ const FieldActionPage = async ({ params }: { params: Promise<{ id: string }> }) 
           <h2 className='text-textSecondary text-xs font-bold uppercase'>What needs fixing</h2>
           <p className='text-textPrimary whitespace-pre-wrap'>{action.description}</p>
         </div>
+        {loaded.inspectionPhotos.length ? (
+          <div>
+            <h2 className='text-textSecondary mb-1 text-xs font-bold uppercase'>Inspection photos</h2>
+            <ItemPhotosView actionId={action.id} prompt={action.title} photos={loaded.inspectionPhotos} />
+          </div>
+        ) : null}
         {action.immediate_containment ? (
           <div>
             <h2 className='text-textSecondary text-xs font-bold uppercase'>Immediate containment</h2>

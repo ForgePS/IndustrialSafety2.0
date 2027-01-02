@@ -4,6 +4,7 @@ import { getUserNames } from '@/lib/forgeLoto'
 import { correctiveActionWithinScope } from '@/lib/forgeCorrectiveActions'
 import type { EffectivePermission } from '@/lib/forgeEffectiveAccess'
 import { listRecordEvidence } from '@/lib/forgeEvidence'
+import { listActionInspectionPhotos } from '@/lib/forgeInspectionPhotos'
 import type { FieldSession } from '@/lib/forgeField'
 import { canCompleteCapa } from '@/lib/forgeFieldRules'
 
@@ -56,7 +57,7 @@ export const loadFieldAction = async (session: FieldSession, actionId: string) =
 
   if (!mayView) return null
 
-  const [{ data: comments }, evidence] = await Promise.all([
+  const [{ data: comments }, evidence, inspectionPhotos] = await Promise.all([
     db()
       .from('forge_corrective_action_comments')
       .select('id, comment, created_by, created_at')
@@ -64,7 +65,8 @@ export const loadFieldAction = async (session: FieldSession, actionId: string) =
       .eq('corrective_action_id', actionId)
       .order('created_at', { ascending: false })
       .limit(30),
-    listRecordEvidence({ organizationId: session.organizationId, resourceType: 'corrective_action', resourceId: actionId })
+    listRecordEvidence({ organizationId: session.organizationId, resourceType: 'corrective_action', resourceId: actionId }),
+    listActionInspectionPhotos(session.organizationId, actionId)
   ])
 
   const names = await getUserNames({ organizationId: session.organizationId, userIds: (comments || []).map((row: any) => row.created_by) })
@@ -74,6 +76,7 @@ export const loadFieldAction = async (session: FieldSession, actionId: string) =
     action,
     comments: (comments || []).map((row: any) => ({ ...row, author: names[row.created_by] || null })),
     photos: evidence.filter(row => row.evidence_type === 'photo').map(row => ({ id: row.id, fileName: row.file_name, uploadedAt: row.uploaded_at })),
+    inspectionPhotos,
     canUploadPhotos: workable && mayEdit && session.view.permissions.has('records.evidence.upload'),
     canComplete: maySubmit && canCompleteCapa(action.status, session.view.permissions) && (Boolean(String(action.action_plan || '').trim()) || mayEdit),
     needsPlan: !String(action.action_plan || '').trim()
