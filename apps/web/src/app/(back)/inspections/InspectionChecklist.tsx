@@ -1,6 +1,7 @@
 'use client'
 
 import { useMemo, useState, useTransition } from 'react'
+
 import { TbAlertTriangle, TbCheck, TbPlus } from 'react-icons/tb'
 import { Badge } from '@repo/ui/components/ui/badge'
 import { Button } from '@repo/ui/components/ui/button'
@@ -9,11 +10,16 @@ import { Input } from '@repo/ui/components/ui/input'
 import { Label } from '@repo/ui/components/ui/label'
 import { Textarea } from '@repo/ui/components/ui/textarea'
 import { toast } from '@repo/ui/utils/toast'
+
+import ItemPhotos, { type ShownPhoto } from '@/components/inspections/ItemPhotos'
+import { removeItemPhoto, sendItemPhoto } from '@/components/inspections/itemPhotoRequests'
+import { answerOffersPhotos, inspectionPhotoPath } from '@/lib/forgeInspectionPhotoRules'
 import { answerNeedsNotes, answerReason, notesForAnswer } from '@/lib/forgeScanInspectionRules'
 import { createInspectionFinding, saveInspectionItem } from './actions'
 
 type Item = {
   id: string
+  item_key: string
   section_key: string
   section_label: string
   prompt: string
@@ -31,20 +37,27 @@ const InspectionChecklist = ({
   inspectionId,
   items,
   editable,
+  photos: savedPhotos,
+  canAddPhotos,
   severityOptions
 }: {
   inspectionId: string
   items: Item[]
   editable: boolean
+  photos: Record<string, ShownPhoto[]>
+  canAddPhotos: boolean
   severityOptions: Array<{ key: string; label: string }>
 }) => {
   const [pending, startTransition] = useTransition()
+
   const [drafts, setDrafts] = useState<Record<string, { response: string; notes: string }>>(
     Object.fromEntries(items.map(item => [
       item.id,
       { response: item.response_value || '', notes: item.notes || '' }
     ]))
   )
+
+  const [photos, setPhotos] = useState(savedPhotos)
   const [findingItemId, setFindingItemId] = useState<string | null>(null)
   const [findingTitle, setFindingTitle] = useState('')
   const [findingDescription, setFindingDescription] = useState('')
@@ -53,11 +66,14 @@ const InspectionChecklist = ({
 
   const sections = useMemo(() => {
     const map = new Map<string, { label: string; items: Item[] }>()
+
     for (const item of items) {
       if (!map.has(item.section_key)) map.set(item.section_key, { label: item.section_label, items: [] })
       map.get(item.section_key)?.items.push(item)
     }
-    return Array.from(map.entries())
+
+    
+return Array.from(map.entries())
   }, [items])
 
   const saveItem = (item: Item) => {
@@ -65,7 +81,8 @@ const InspectionChecklist = ({
 
     if (answerNeedsNotes(item, draft.response) && !answerReason(item, draft.notes)) {
       toast('error', 'Enter the reason before saving a ' + draft.response.toUpperCase() + ' answer.')
-      return
+      
+return
     }
 
     startTransition(async () => {
@@ -78,11 +95,29 @@ const InspectionChecklist = ({
 
       if ('error' in result) {
         toast('error', result.error || 'Unable to save checklist item.')
-        return
+        
+return
       }
 
       toast('success', result.message)
     })
+  }
+
+  const addPhoto = async (item: Item, file: File) => {
+    const saved = await sendItemPhoto('/inspections/photos', { inspectionId, itemId: item.id }, file)
+
+    if ('error' in saved) return saved.error
+    setPhotos(current => ({ ...current, [item.id]: [...(current[item.id] || []), { ...saved, mine: true }] }))
+
+    return null
+  }
+
+  const removePhoto = async (item: Item, id: string) => {
+    const problem = await removeItemPhoto(inspectionPhotoPath(id))
+
+    if (!problem) setPhotos(current => ({ ...current, [item.id]: (current[item.id] || []).filter(photo => photo.id !== id) }))
+
+    return problem
   }
 
   const createFinding = () => {
@@ -100,7 +135,8 @@ const InspectionChecklist = ({
 
       if ('error' in result) {
         toast('error', result.error || 'Unable to create finding.')
-        return
+        
+return
       }
 
       toast('success', result.message)
@@ -182,7 +218,7 @@ const InspectionChecklist = ({
               const responseRequiresFinding = answerNeedsNotes(item, draft.response)
 
               return (
-                <div key={item.id} className='py-5 first:pt-0 last:pb-0'>
+                <div key={item.id} className='py-5 first:pt-0 last:pb-0' data-inspection-item={item.item_key}>
                   <div className='flex flex-wrap items-start justify-between gap-3'>
                     <div className='max-w-3xl'>
                       <div className='flex items-center gap-2'>
@@ -240,6 +276,16 @@ const InspectionChecklist = ({
                         </Button>
                       </div>
                     ) : null}
+                  </div>
+
+                  <div className='mt-3'>
+                    <ItemPhotos
+                      prompt={item.prompt}
+                      photos={photos[item.id] || []}
+                      path={inspectionPhotoPath}
+                      add={canAddPhotos && answerOffersPhotos(item, draft.response) ? file => addPhoto(item, file) : undefined}
+                      remove={canAddPhotos ? id => removePhoto(item, id) : undefined}
+                    />
                   </div>
 
                   {findingItemId === item.id ? (

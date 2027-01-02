@@ -13,6 +13,7 @@ import { listRecordEvidence } from '@/lib/forgeEvidence'
 import { getEffectiveForm } from '@/lib/forgeForms'
 import { getEffectiveLookup } from '@/lib/forgeLookups'
 import { getFindingCapas } from '@/lib/forgeInspectionCapa'
+import { itemPhotos } from '@/lib/forgeInspectionPhotoRules'
 import { getInspectionDetailData, inspectionWithinScope } from '@/lib/forgeInspections'
 import { getScopedPersonnel } from '@/lib/forgePersonnel'
 import { requireTenantPermission } from '@/lib/forgeTenantAuth'
@@ -124,6 +125,15 @@ const InspectionDetailPage = async ({ params }: { params: Promise<{ id: string }
 
   const editable = Boolean(mayEditByScope) && ['draft','in_progress','returned'].includes(inspection.status)
 
+  // Photos taken for a checklist item show on it, and on the finding raised from it (docs/INSPECTION_ITEM_PHOTOS.md).
+  const uploaders = new Map(evidence.map(row => [row.id, row.uploaded_by]))
+  const mayRemoveAny = permissionByKey.has('records.evidence.manage')
+  const photosByItem: Record<string, { id: string; fileName: string; mine: boolean }[]> = {}
+
+  for (const photo of itemPhotos([...evidence].reverse(), detail.items)) {
+    ;(photosByItem[photo.itemId] ??= []).push({ id: photo.id, fileName: photo.fileName, mine: mayRemoveAny || uploaders.get(photo.id) === context.user.id })
+  }
+
   const statusLabels = Object.fromEntries(statusLookup.options.map(option => [option.key, option.label]))
   const resultLabels = Object.fromEntries(resultLookup.options.map(option => [option.key, option.label]))
   const severityLabels = Object.fromEntries(severityLookup.options.map(option => [option.key, option.label]))
@@ -230,6 +240,8 @@ const InspectionDetailPage = async ({ params }: { params: Promise<{ id: string }
         inspectionId={inspection.id}
         items={detail.items}
         editable={editable}
+        photos={photosByItem}
+        canAddPhotos={editable && canUploadEvidence}
         severityOptions={severityLookup.options.map(option => ({ key: option.key, label: option.label }))}
       />
 
@@ -240,6 +252,7 @@ const InspectionDetailPage = async ({ params }: { params: Promise<{ id: string }
         canCreateRisk={canCreateRisk}
         canCreateCapa
         findingCapas={findingCapas}
+        itemPhotos={photosByItem}
         canViewCapas={canViewCapas}
         severityLabels={severityLabels}
         statusLabels={findingStatusLabels}

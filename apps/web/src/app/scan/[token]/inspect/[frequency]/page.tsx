@@ -10,6 +10,7 @@ import { beginScanInspection } from '../actions'
 import ScanInspectionResult from '@/components/scan/ScanInspectionResult'
 import ScanInspectionRunner from '@/components/scan/ScanInspectionRunner'
 import ScanPageShell from '@/components/scan/ScanPageShell'
+import { loadItemPhotos } from '@/lib/forgeInspectionPhotos'
 import { loadScanQr, loadScanTarget, resolveScanViewer } from '@/lib/forgeScanContext'
 import {
   canStartScanInspection,
@@ -126,6 +127,10 @@ const ScanInspectionPage = async ({
     )
   }
 
+  const photos: Record<string, { id: string; fileName: string }[]> = {}
+
+  for (const photo of await loadItemPhotos(qr.organizationId, inspection.id, inspection.items)) (photos[photo.itemId] ??= []).push({ id: photo.id, fileName: photo.fileName })
+
   return shell(
     <ScanInspectionRunner
       token={qr.token}
@@ -149,6 +154,7 @@ const ScanInspectionPage = async ({
           notes: item.notes
         }))
       }}
+      photos={photos}
       outOfServiceOnFailure={qr.config.outOfServiceOnFailedInspection && target.type === 'asset'}
     />
   )

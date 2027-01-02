@@ -18,7 +18,7 @@ Every screen writes through the module's own desktop actions. Permissions, scope
   - **Layout:** one card per question in a scrolling list, grouped by section, with a progress bar. Pass / Fail / N/A and Yes / No / N/A are large buttons; text and number questions are inputs.
   - **Saving:** each answer saves as it is given, through `saveInspectionItem` (`inspections.edit`, within scope).
   - **Findings:** an answer that raises a finding (the checklist's `finding_on`) needs a note, and can be flagged **Critical: stop work until it is fixed**.
-  - **Photos:** attach to the question as photo evidence on the inspection. The description carries the question's id, so the runner shows the count per question. This needs `records.evidence.upload`, through the usual evidence upload.
+  - **Photos:** taken or uploaded on a question, kept against that question, shown as thumbnails and removable until completion. See [Inspection item photos](INSPECTION_ITEM_PHOTOS.md).
   - **Signature:** the inspector signs on the pad. It is stored as signature evidence on the inspection, and is required when the person may upload evidence.
   - **Complete** re-checks every answer on the server, then:
     - raises a finding per such answer with `createInspectionFinding` (critical when flagged, otherwise moderate);

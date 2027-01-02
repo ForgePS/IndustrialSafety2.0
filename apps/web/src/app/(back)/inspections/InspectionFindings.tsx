@@ -10,6 +10,8 @@ import { Input } from '@repo/ui/components/ui/input'
 import { Label } from '@repo/ui/components/ui/label'
 import { Textarea } from '@repo/ui/components/ui/textarea'
 import { toast } from '@repo/ui/utils/toast'
+import ItemPhotos, { type ShownPhoto } from '@/components/inspections/ItemPhotos'
+import { inspectionPhotoPath } from '@/lib/forgeInspectionPhotoRules'
 import { closeInspectionFinding, createCapaFromFinding, createRiskFromFinding, updateInspectionFinding } from './actions'
 
 type FindingCapa = { id: string; action_number: string; status: string; due_at: string | null }
@@ -25,6 +27,7 @@ const CAPA_STATUS_LABELS: Record<string, string> = {
 
 type Finding = {
   id: string
+  inspection_item_id: string | null
   title: string
   description: string | null
   severity: string
@@ -42,6 +45,7 @@ const InspectionFindings = ({
   canCreateCapa = false,
   canViewCapas = true,
   findingCapas = {},
+  itemPhotos = {},
   severityLabels,
   statusLabels
 }: {
@@ -52,6 +56,9 @@ const InspectionFindings = ({
   canCreateCapa?: boolean
   canViewCapas?: boolean
   findingCapas?: Record<string, FindingCapa>
+
+  /** Photos by checklist item, shown on the finding raised from it. */
+  itemPhotos?: Record<string, ShownPhoto[]>
   severityLabels: Record<string, string>
   statusLabels: Record<string, string>
 }) => {
@@ -182,6 +189,12 @@ const InspectionFindings = ({
                   ) : null}
                 </div>
               </div>
+
+              {finding.inspection_item_id && itemPhotos[finding.inspection_item_id]?.length ? (
+                <div className='mt-3' data-testid='finding-photos'>
+                  <ItemPhotos prompt={finding.title} photos={itemPhotos[finding.inspection_item_id]} path={inspectionPhotoPath} />
+                </div>
+              ) : null}
 
               {capa ? (
                 <div className='bg-muted/40 mt-4 flex flex-wrap items-center justify-between gap-3 rounded-lg border p-3' data-testid='finding-capa'>

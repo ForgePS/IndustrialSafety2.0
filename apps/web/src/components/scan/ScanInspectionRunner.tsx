@@ -7,6 +7,9 @@ import { useRouter } from 'next/navigation'
 import { Button } from '@repo/ui/components/ui/button'
 
 import { completeScanInspection, saveScanInspectionAnswer } from '@/app/scan/[token]/inspect/actions'
+import ItemPhotos, { type ShownPhoto } from '@/components/inspections/ItemPhotos'
+import { removeItemPhoto, sendItemPhoto } from '@/components/inspections/itemPhotoRequests'
+import { answerOffersPhotos } from '@/lib/forgeInspectionPhotoRules'
 import type { ScanAnswer } from '@/lib/forgeScanInspectionRules'
 import { SCAN_CHOICE_OPTIONS, answerNeedsNotes, notesForAnswer, validateScanAnswers } from '@/lib/forgeScanInspectionRules'
 
@@ -42,12 +45,14 @@ const ScanInspectionRunner = ({
   frequency,
   resumed,
   inspection,
+  photos: savedPhotos,
   outOfServiceOnFailure
 }: {
   token: string
   frequency: string
   resumed: boolean
   inspection: { id: string; number: string; templateName: string | null; items: RunnerItem[] }
+  photos: Record<string, ShownPhoto[]>
   outOfServiceOnFailure: boolean
 }) => {
   const router = useRouter()
@@ -59,6 +64,7 @@ const ScanInspectionRunner = ({
   const [errors, setErrors] = useState<Record<string, string>>({})
   const [message, setMessage] = useState<string | null>(null)
   const [saving, setSaving] = useState<Record<string, 'saving' | 'saved' | 'error'>>({})
+  const [photos, setPhotos] = useState(savedPhotos)
   const [completing, startCompleting] = useTransition()
 
   const answered = useMemo(() => inspection.items.filter(item => answers[item.id]?.value).length, [answers, inspection.items])
@@ -86,6 +92,25 @@ const ScanInspectionRunner = ({
       return rest
     })
     if (persist) void save(itemId, next)
+  }
+
+  const photoPath = (id?: string) => `/scan/${token}/inspect/photos${id ? `/${id}` : ''}?inspection=${inspection.id}`
+
+  const addPhoto = async (itemId: string, file: File) => {
+    const saved = await sendItemPhoto(photoPath(), { itemId }, file)
+
+    if ('error' in saved) return saved.error
+    setPhotos(current => ({ ...current, [itemId]: [...(current[itemId] || []), saved] }))
+
+    return null
+  }
+
+  const removePhoto = async (itemId: string, id: string) => {
+    const problem = await removeItemPhoto(photoPath(id))
+
+    if (!problem) setPhotos(current => ({ ...current, [itemId]: (current[itemId] || []).filter(photo => photo.id !== id) }))
+
+    return problem
   }
 
   const finish = () => {
@@ -215,6 +240,16 @@ const ScanInspectionRunner = ({
                   />
                 </label>
               ) : null}
+
+              <div className='mt-3'>
+                <ItemPhotos
+                  prompt={item.prompt}
+                  photos={photos[item.id] || []}
+                  path={photoPath}
+                  add={!completing && answerOffersPhotos(item, answer.value) ? file => addPhoto(item.id, file) : undefined}
+                  remove={completing ? undefined : id => removePhoto(item.id, id)}
+                />
+              </div>
 
               {errors[item.id] ? (
                 <p className='mt-2 text-sm font-semibold text-red-700' data-scan-item-error={item.item_key}>

@@ -4,6 +4,7 @@ import { notFound } from 'next/navigation'
 import { TbChevronRight } from 'react-icons/tb'
 
 import FieldInspectionRunner from '@/components/field/FieldInspectionRunner'
+import ItemPhotosView from '@/components/inspections/ItemPhotosView'
 import { fieldPage } from '@/lib/forgeField'
 import { loadFieldInspection } from '@/lib/forgeFieldInspections'
 import { fieldActionPath, OPEN_INSPECTION_STATUSES } from '@/lib/forgeFieldRules'
@@ -119,6 +120,7 @@ const FieldInspectionPage = async ({ params }: { params: Promise<{ id: string }>
                 <li key={item.id} className='px-4 py-3'>
                   <p className='text-textPrimary font-semibold'>{item.prompt}</p>
                   <p className='text-textSecondary text-sm'>{[item.response_value ? String(item.response_value).toUpperCase() : 'Not answered', item.notes].filter(Boolean).join(' · ')}</p>
+                  <ItemPhotosView prompt={item.prompt} photos={loaded.photos.filter(photo => photo.itemId === item.id)} />
                 </li>
               ))}
             </ul>

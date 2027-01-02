@@ -3,14 +3,18 @@
 import { useEffect, useMemo, useRef, useState, useTransition } from 'react'
 
 import { useRouter } from 'next/navigation'
-import { TbCamera, TbCheck, TbCloudUpload } from 'react-icons/tb'
+import { TbCheck, TbCloudUpload } from 'react-icons/tb'
 
 import SignaturePad from '@/components/common/SignaturePad'
 import { useQueue } from '@/components/field/offline/hooks'
+import OfflineFormPhoto from '@/components/field/offline/OfflineFormPhoto'
 import QueuedNotice from '@/components/field/offline/QueuedNotice'
-import { discard, photoItem, reopenCompletion, submitAnswers, submitWork, unsentItems } from '@/lib/fieldOffline/client'
+import ItemPhotos, { type ShownPhoto } from '@/components/inspections/ItemPhotos'
+import { removeItemPhoto } from '@/components/inspections/itemPhotoRequests'
+import { discard, newId, photoItem, reopenCompletion, submitAnswers, submitWork, unsentItems } from '@/lib/fieldOffline/client'
 import { overlayAnswers, scopeKey, type AnswerConflict, type AnswerValue, type QueueItem, type SentAnswer } from '@/lib/fieldOffline/rules'
 import { fieldInspectionPath } from '@/lib/forgeFieldRules'
+import { inspectionPhotoPath, taggedPhotoDescription, taggedPhotoItemId } from '@/lib/forgeInspectionPhotoRules'
 import type { ScanAnswer } from '@/lib/forgeScanInspectionRules'
 import { SCAN_CHOICE_OPTIONS, answerNeedsNotes, notesForAnswer, validateScanAnswers } from '@/lib/forgeScanInspectionRules'
 
@@ -35,14 +39,13 @@ const choiceClass = (selected: boolean, value: string) => {
   return 'border-green-700 bg-green-700 text-white'
 }
 
-const count = (counts: Record<string, number>, id: string | null) => (id ? { ...counts, [id]: (counts[id] || 0) + 1 } : counts)
+type PhotosByItem = Record<string, ShownPhoto[]>
+
+/** With one more photo on its item, unless it is there already. */
+const withPhoto = (all: PhotosByItem, itemId: string | null, photo: ShownPhoto): PhotosByItem =>
+  itemId && !all[itemId]?.some(row => row.id === photo.id) ? { ...all, [itemId]: [...(all[itemId] || []), photo] } : all
 
 const without = <T,>(record: Record<string, T>, key: string) => Object.fromEntries(Object.entries(record).filter(([id]) => id !== key)) as Record<string, T>
-
-/** "Checklist photo [<item id>]: <prompt>", read back by the server (forgeFieldInspections). */
-const photoDescription = (item: RunnerItem) => `Checklist photo [${item.id}]: ${item.prompt}`.slice(0, 500)
-
-const photoItemId = (photo: QueueItem) => /^Checklist photo \[([0-9a-f-]+)\]/.exec(photo.payload?.description || '')?.[1] || null
 
 /**
  * Field slice F3: the inspection runner. One card per question in a scrolling list, grouped by section. Each answer
@@ -69,7 +72,7 @@ const FieldInspectionRunner = ({
   title: string
   inspectionId: string
   items: RunnerItem[]
-  photos: Array<{ id: string; itemId: string | null; fileName: string }>
+  photos: Array<{ id: string; itemId: string | null; fileName: string; mine?: boolean }>
   canUploadPhotos: boolean
   canComplete: boolean
   needsSignature: boolean
@@ -85,15 +88,7 @@ const FieldInspectionRunner = ({
   const [touched, setTouched] = useState<Record<string, boolean>>({})
   const [completionId, setCompletionId] = useState<string | null>(null)
 
-  const [uploads, setUploads] = useState<Record<string, number>>(() => {
-    const counts: Record<string, number> = {}
-
-    for (const photo of photos) if (photo.itemId) counts[photo.itemId] = (counts[photo.itemId] || 0) + 1
-
-    return counts
-  })
-
-  const [uploading, setUploading] = useState<string | null>(null)
+  const [itemPhotos, setItemPhotos] = useState<PhotosByItem>(() => photos.reduce<PhotosByItem>((all, { itemId, ...photo }) => withPhoto(all, itemId, photo), {}))
   const [signature, setSignature] = useState<string | null>(null)
   const [message, setMessage] = useState<string | null>(null)
   const [pending, start] = useTransition()
@@ -127,7 +122,9 @@ const FieldInspectionRunner = ({
 
     base.current = { ...mine }
     setAnswers(current => Object.fromEntries(Object.entries(current).map(([id, answer]) => [id, touchedNow.current.has(id) ? answer : { ...answer, ...mine[id] }])))
-    setUploads(current => queue.filter(item => item.kind === 'photo').reduce((counts, item) => count(counts, photoItemId(item)), current))
+    setItemPhotos(current =>
+      queue.filter(item => item.kind === 'photo').reduce((all, item) => withPhoto(all, taggedPhotoItemId(item.payload?.description), { id: item.id, fileName: item.label, mine: true }), current)
+    )
 
     for (const item of queue) if (item.state === 'rejected') refused(item)
 
@@ -216,21 +213,37 @@ const FieldInspectionRunner = ({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
 
-  const uploadPhoto = async (item: RunnerItem, file: File | undefined) => {
-    if (!file) return
-    setUploading(item.id)
+  const addPhoto = async (item: RunnerItem, file: File) => {
+    const id = newId()
 
     try {
-      const outcome = await submitWork(person, [await photoItem(file, { group, href: about.href, target: 'inspection', targetId: inspectionId, description: photoDescription(item) })])
+      const outcome = await submitWork(person, [await photoItem(file, { id, group, href: about.href, target: 'inspection', targetId: inspectionId, description: taggedPhotoDescription(item.id, item.prompt) })])
 
-      if (outcome.status === 'done' || outcome.status === 'queued') setUploads(current => count(current, item.id))
-      else {
-        if (outcome.status === 'rejected') await discard(scope, row => row.id === outcome.id).catch(() => {})
-        setErrors(current => ({ ...current, [item.id]: outcome.error }))
+      if (outcome.status === 'done' || outcome.status === 'queued') {
+        setItemPhotos(current => withPhoto(current, item.id, { id, fileName: file.name, mine: true }))
+
+        return null
       }
-    } finally {
-      setUploading(null)
+
+      if (outcome.status === 'rejected') await discard(scope, row => row.id === outcome.id).catch(() => {})
+
+      return outcome.error
+    } catch {
+      return 'This photo could not be read. Take it again.'
     }
+  }
+
+  /** One still on the phone is taken out of the queue; one that has been sent is removed on the server. */
+  const removePhoto = async (item: RunnerItem, id: string) => {
+    const waiting = queue?.find(row => row.id === id)
+
+    if (waiting?.state === 'sending') return 'This photo is being sent. Try again in a moment.'
+
+    const problem = waiting ? await discard(scope, row => row.id === id).then(() => null, () => 'Unable to remove the photo. Try again.') : await removeItemPhoto(inspectionPhotoPath(id))
+
+    if (!problem) setItemPhotos(current => ({ ...current, [item.id]: (current[item.id] || []).filter(photo => photo.id !== id) }))
+
+    return problem
   }
 
   const complete = () =>
@@ -422,26 +435,16 @@ const FieldInspectionRunner = ({
                   </label>
                 ) : null}
 
-                <div className='flex items-center justify-between gap-3'>
-                  {canUploadPhotos ? (
-                    <label className='border-divider text-textPrimary inline-flex min-h-11 cursor-pointer items-center gap-2 rounded-lg border px-3 text-sm font-semibold'>
-                      <TbCamera className='text-lg' aria-hidden />
-                      {uploading === item.id ? 'Uploading…' : uploads[item.id] ? `Photos (${uploads[item.id]})` : 'Add photo'}
-                      <input
-                        type='file'
-                        accept='image/*'
-                        capture='environment'
-                        className='sr-only'
-                        disabled={uploading !== null}
-                        onChange={event => {
-                          void uploadPhoto(item, event.target.files?.[0])
-                          event.target.value = ''
-                        }}
-                      />
-                    </label>
-                  ) : (
-                    <span />
-                  )}
+                <ItemPhotos
+                  prompt={item.prompt}
+                  photos={itemPhotos[item.id] || []}
+                  path={id => (queue?.some(row => row.id === id) ? null : inspectionPhotoPath(id))}
+                  show={({ id, alt, className }) => <OfflineFormPhoto id={id} alt={alt} serverPath={inspectionPhotoPath(id)} className={className} />}
+                  add={canUploadPhotos ? file => addPhoto(item, file) : undefined}
+                  remove={canUploadPhotos ? id => removePhoto(item, id) : undefined}
+                />
+
+                <div className='flex items-center justify-end gap-3'>
                   <span className='text-textSecondary flex items-center gap-1 text-xs' aria-live='polite'>
                     {errors[item.id] || conflict ? null : waiting ? (
                       <>

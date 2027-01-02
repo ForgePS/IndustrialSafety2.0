@@ -7,6 +7,8 @@ import type { FieldSession } from '@/lib/forgeField'
 import { withinReportPhotoWindow } from '@/lib/forgeFieldRules'
 import { canEditFormSubmission } from '@/lib/forgeFormSubmissions'
 import { requireForgePermissionForResource, requireForgeResourceManage, resolveForgeResource } from '@/lib/forgeResourceRegistry'
+import { itemPhotoDescription, taggedPhotoItemId } from '@/lib/forgeInspectionPhotoRules'
+import { itemForPhoto } from '@/lib/forgeInspectionPhotos'
 import { ISSUE_PHOTO_MAX, ISSUE_PHOTO_MAX_BYTES, safePhotoName, sniffImageType } from '@/lib/forgeScanIssues'
 import { storage } from '@/lib/platform/storage'
 
@@ -16,7 +18,8 @@ import { storage } from '@/lib/platform/storage'
  * hasn't been sent yet. Images only, checked from the file's first bytes. Who may attach:
  *
  * - **Form:** whoever may fill it: the person's own new submission, or one they can edit.
- * - **Inspection:** the usual evidence rules: edit within scope, and records.evidence.upload.
+ * - **Inspection:** the usual evidence rules: edit within scope, and records.evidence.upload. The description names the
+ *   checklist item (docs/INSPECTION_ITEM_PHOTOS.md).
  * - **Incident or observation:** editors as on the desktop. Most reporters can't edit what they filed (employees have
  *   incidents.create, not incidents.edit), so the person who filed it may also attach for a day afterwards, with
  *   records.evidence.upload.
@@ -158,6 +161,16 @@ export const saveFieldPhoto = async ({
 
   if ('error' in allowed) return { error: allowed.error as string }
 
+  const itemId = target === 'inspection' ? taggedPhotoItemId(description) : null
+  const item = itemId ? await itemForPhoto({ organizationId, inspectionId: targetId, itemId }) : null
+
+  if (item && 'error' in item) {
+    // Not an answer about the photo: the phone keeps it and tries again.
+    if (item.status >= 500) throw new Error(item.error)
+
+    return { error: item.error }
+  }
+
   const storagePath = `${organizationId}/${target}/${targetId}/${randomUUID()}`
   const fileName = (file.name || '').replace(/[^a-zA-Z0-9._ -]/g, '_').slice(0, 200) || `photo.${extension[type] || 'jpg'}`
   const upload = await storage().upload('forge-evidence', storagePath, bytes, type)
@@ -168,7 +181,7 @@ export const saveFieldPhoto = async ({
   const row = { organizationId, resourceType: target, resourceId: targetId, fileName, storagePath, contentType: type, sizeBytes: bytes.byteLength, uploadedBy: userId, evidenceType: 'photo' as const, id }
 
   const error = allowed.resource
-    ? (await createEvidenceMetadata({ ...row, description: description || 'Photo from the Field app', authorizedResource: allowed.resource })).error
+    ? (await createEvidenceMetadata({ ...row, description: item ? itemPhotoDescription(item.prompt) : description || 'Photo from the Field app', inspectionItemId: item?.id, authorizedResource: allowed.resource })).error
     : (
         await db().from('forge_record_evidence').insert({
           id,
