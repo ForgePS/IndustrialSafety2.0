@@ -91,6 +91,47 @@ test('the arrow head starts at the tip', () => {
   assert.ok(head[1][1] !== head[2][1])
 })
 
+test('text labels are kept beside the arrows, tidied, limited and clamped', () => {
+  const stored = [
+    { id: 'a', x1: 0, y1: 0, x2: 1, y2: 1 },
+    { id: 't', text: '  MAIN \n DISCONNECT ', x: 1.4, y: 0.5, size: 'large' },
+    { text: 'Valve 2', x: 0.2, y: 0.3, size: 'huge' },
+    { id: 'blank', text: '   ', x: 0.5, y: 0.5 },
+    { id: 'nowhere', text: 'x', y: 0.5 }
+  ]
+
+  assert.deepEqual(rules.normalizeLotoLabels(stored), [
+    { id: 't', text: 'MAIN DISCONNECT', x: 1, y: 0.5, size: 'large' },
+    { id: 't2', text: 'Valve 2', x: 0.2, y: 0.3, size: 'medium' }
+  ])
+  assert.deepEqual(rules.normalizeLotoArrows(stored).map(arrow => arrow.id), ['a'], 'a label is never an arrow')
+  assert.deepEqual(rules.normalizeLotoAnnotations(stored).map(item => item.id), ['a', 't', 't2'])
+  assert.deepEqual(rules.normalizeLotoAnnotations(rules.normalizeLotoAnnotations(stored)), rules.normalizeLotoAnnotations(stored))
+  assert.equal(rules.normalizeLotoLabels([{ text: 'x'.repeat(99), x: 0, y: 0 }])[0].text.length, rules.LOTO_LABEL_MAX_LENGTH)
+  assert.equal(rules.normalizeLotoLabels(Array.from({ length: 40 }, () => ({ text: 'x', x: 0, y: 0 }))).length, rules.LOTO_MAX_LABELS)
+})
+
+test('label widths follow the font: a W is wider than an E, an accent changes nothing', () => {
+  const width = text => rules.lotoLabelBox({ id: 't', text, x: 0.5, y: 0.5, size: 'medium' }, 1000, 1000).lineWidths[0] / 45
+
+  assert.ok(Math.abs(width('WWWW') - 3.776) < 0.001)
+  assert.ok(Math.abs(width('É1') - width('E1')) < 0.001)
+  assert.ok(Math.abs(width('E1~') - 1.807) < 0.001)
+})
+
+test('a label wraps and stays inside the photo, whatever its length, place or photo shape', () => {
+  for (const [w, h] of [[4000, 3000], [3000, 4000], [200, 2000], [2000, 200]])
+    for (const size of rules.LOTO_LABEL_SIZES)
+      for (const text of ['E1', 'MAIN DISCONNECT PANEL 4 NORTH WALL', 'W'.repeat(60), 'A B '.repeat(15).trim()])
+        for (const [x, y] of [[0, 0], [1, 1], [0.5, 0.5]]) {
+          const box = rules.lotoLabelBox({ id: 't', text, x, y, size }, w, h)
+
+          assert.ok(box.left >= -0.01 && box.top >= -0.01 && box.left + box.width <= w + 0.01 && box.top + box.height <= h + 0.01, `${text} ${size} ${w}x${h}`)
+          assert.equal(box.lines.join(' '), text)
+          assert.ok(Math.max(...box.lineWidths) < box.width, 'the letters fit the box')
+        }
+})
+
 test('lockout blockers follow the database rules', () => {
   const snapshot = { steps: [{ id: 's1' }, { id: 's2' }] }
   const base = { status: 'in_progress', try_start_required: true, procedure_snapshot: snapshot }

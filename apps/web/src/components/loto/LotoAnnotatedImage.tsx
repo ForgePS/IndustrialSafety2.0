@@ -2,11 +2,11 @@
 
 import { useState } from 'react'
 
-import { LOTO_ARROW_COLOR, lotoArrowHead, normalizeLotoArrows, type LotoArrow } from '@/lib/forgeLotoRules'
+import { LOTO_ARROW_COLOR, lotoArrowHead, lotoLabelBox, normalizeLotoArrows, normalizeLotoLabels, type LotoArrow } from '@/lib/forgeLotoRules'
 
 /**
- * A LOTO photo with its arrows drawn on top. The SVG takes the photo's own size once it loads,
- * so arrow heads keep their shape on screen, in print and on the public QR page.
+ * A LOTO photo with its arrows and text labels drawn on top. The SVG takes the photo's own size once it loads,
+ * so arrow heads and letters keep their shape on screen, in print and on the public QR page.
  */
 const LotoAnnotatedImage = ({
   src,
@@ -25,6 +25,7 @@ const LotoAnnotatedImage = ({
 }) => {
   const [size, setSize] = useState<{ w: number; h: number } | null>(null)
   const arrows: LotoArrow[] = normalizeLotoArrows(annotations)
+  const labels = normalizeLotoLabels(annotations)
   const w = size?.w || 1000
   const h = size?.h || 1000
   const aspect = w / h
@@ -34,11 +35,11 @@ const LotoAnnotatedImage = ({
       {/* eslint-disable-next-line @next/next/no-img-element -- signed storage URLs, not static assets */}
       <img
         src={src}
-        alt={alt}
+        alt={labels.length ? `${alt} (marked: ${labels.map(label => label.text).join('; ')})` : alt}
         className={'block max-w-full ' + (imgClassName || '')}
         onLoad={event => setSize({ w: event.currentTarget.naturalWidth || 1000, h: event.currentTarget.naturalHeight || 1000 })}
       />
-      {arrows.length ? (
+      {arrows.length || labels.length ? (
         <svg className='pointer-events-none absolute inset-0 h-full w-full' viewBox={`0 0 ${w} ${h}`} preserveAspectRatio='none' aria-hidden='true'>
           {arrows.map(arrow => {
             const color = arrow.id === selectedId ? '#2563eb' : LOTO_ARROW_COLOR
@@ -51,6 +52,41 @@ const LotoAnnotatedImage = ({
                 <polygon points={head} fill='#ffffff' stroke='#ffffff' strokeWidth={stroke * 1.5} strokeLinejoin='round' />
                 <line x1={arrow.x1 * w} y1={arrow.y1 * h} x2={arrow.x2 * w} y2={arrow.y2 * h} stroke={color} strokeWidth={stroke} strokeLinecap='round' />
                 <polygon points={head} fill={color} />
+              </g>
+            )
+          })}
+          {labels.map(label => {
+            const color = label.id === selectedId ? '#2563eb' : LOTO_ARROW_COLOR
+            const box = lotoLabelBox(label, w, h)
+
+            return (
+              <g key={label.id}>
+                <rect
+                  x={box.left}
+                  y={box.top}
+                  width={box.width}
+                  height={box.height}
+                  rx={box.fontSize * 0.2}
+                  fill='#ffffff'
+                  stroke={color}
+                  strokeWidth={box.fontSize * 0.08}
+                />
+                {box.lines.map((line, index) => (
+                  <text
+                    key={index}
+                    x={box.left + box.width / 2}
+                    y={box.top + box.lineTop + box.fontSize * (index * 1.2 + 0.95)}
+                    textLength={box.lineWidths[index]}
+                    lengthAdjust='spacingAndGlyphs'
+                    fill={color}
+                    fontSize={box.fontSize}
+                    fontWeight={700}
+                    fontFamily='Arial, Helvetica, sans-serif'
+                    textAnchor='middle'
+                  >
+                    {line}
+                  </text>
+                ))}
               </g>
             )
           })}

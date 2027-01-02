@@ -142,7 +142,7 @@ const LotoPhotoSlot = ({
                   />
                   <div className='flex flex-wrap gap-2'>
                     <Button size='sm' variant='outline' disabled={pending || !photo.url} onClick={() => setAnnotating(photo)}>
-                      <TbArrowUpRight />Arrows
+                      <TbArrowUpRight />Arrows & text
                     </Button>
                     <Button
                       size='sm'

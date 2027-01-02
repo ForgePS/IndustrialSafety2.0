@@ -5,11 +5,11 @@ import { createServiceRoleClient } from '@repo/supabase/server'
 
 import { createCorrectiveAction } from '@/app/(back)/corrective-actions/actions'
 import {
-  normalizeLotoArrows,
+  normalizeLotoAnnotations,
   normalizePrecautions,
   normalizeRestorationChecks,
   normalizeSequence,
-  type LotoArrow,
+  type LotoAnnotation,
   type LotoPrecaution,
   type LotoRestorationCheck,
   type LotoSequenceStep
@@ -253,7 +253,7 @@ export const updateLotoPhoto = async ({
   procedureId: string
   photoId: string
   caption?: string
-  annotations?: LotoArrow[]
+  annotations?: LotoAnnotation[]
 }): Promise<Result> => {
   const loaded = await editableProcedure(procedureId)
 
@@ -263,7 +263,7 @@ export const updateLotoPhoto = async ({
   const patch: Record<string, unknown> = {}
 
   if (caption !== undefined) patch.caption = cleanText(caption)
-  if (annotations !== undefined) patch.annotations = normalizeLotoArrows(annotations)
+  if (annotations !== undefined) patch.annotations = normalizeLotoAnnotations(annotations)
 
   const { data, error } = await supabase
     .from('forge_loto_photos')
@@ -289,7 +289,7 @@ export const updateLotoPhoto = async ({
 
   revalidatePath('/loto/' + procedureId)
 
-  return { message: annotations !== undefined ? 'Arrows saved.' : 'Caption saved.' }
+  return { message: annotations !== undefined ? 'Arrows and text saved.' : 'Caption saved.' }
 }
 
 /** Removes the photo from this revision. The file stays so earlier revision snapshots still resolve. */

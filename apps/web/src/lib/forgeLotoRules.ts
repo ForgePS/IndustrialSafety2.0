@@ -285,6 +285,88 @@ export const lotoArrowHead = (arrow: LotoArrow, aspect = 1, size = 0.045) => {
   return [[arrow.x2, arrow.y2], left, right] as Array<[number, number]>
 }
 
+// ---------------------------------------------------------------------------
+// Photo text labels (kept in the same list as the arrows)
+// ---------------------------------------------------------------------------
+
+export const LOTO_LABEL_SIZES = ['small', 'medium', 'large'] as const
+export type LotoLabelSize = (typeof LOTO_LABEL_SIZES)[number]
+
+/** One text label on a photo. x/y is its centre, as fractions of the image (0 to 1). */
+export type LotoLabel = { id: string; text: string; x: number; y: number; size: LotoLabelSize }
+export type LotoAnnotation = LotoArrow | LotoLabel
+
+export const LOTO_MAX_LABELS = 30
+export const LOTO_LABEL_MAX_LENGTH = 60
+
+/** Letter height as a fraction of the photo's longer side, like the arrows' thickness. */
+const LABEL_HEIGHT: Record<LotoLabelSize, number> = { small: 0.03, medium: 0.045, large: 0.07 }
+
+/** Clamps positions into the image, tidies spaces and drops labels with no text. */
+export const normalizeLotoLabels = (input: unknown): LotoLabel[] => {
+  if (!Array.isArray(input)) return []
+
+  const result: LotoLabel[] = []
+
+  for (const [index, item] of input.entries()) {
+    const raw = item as any
+    const text = typeof raw?.text === 'string' ? raw.text.replace(/\s+/g, ' ').trim().slice(0, LOTO_LABEL_MAX_LENGTH).trim() : ''
+    const x = clamp01(raw?.x)
+    const y = clamp01(raw?.y)
+
+    if (!text || x == null || y == null) continue
+
+    const rawId = typeof raw.id === 'string' ? raw.id.slice(0, 40) : ''
+
+    result.push({ id: rawId || 't' + index, text, x, y, size: LOTO_LABEL_SIZES.includes(raw.size) ? raw.size : 'medium' })
+  }
+
+  return result.slice(0, LOTO_MAX_LABELS)
+}
+
+/** Everything drawn on a photo, as it is stored: the arrows, then the labels. */
+export const normalizeLotoAnnotations = (input: unknown): LotoAnnotation[] => [...normalizeLotoArrows(input), ...normalizeLotoLabels(input)]
+
+// Arial Bold's own letter widths for the characters from space to ~, in thousandths of the letter height.
+const ARIAL_BOLD = [
+  278, 333, 474, 556, 556, 889, 722, 238, 333, 333, 389, 584, 278, 333, 278, 278, 556, 556, 556, 556, 556, 556, 556, 556, 556, 556, 333, 333, 584, 584, 584, 611,
+  975, 722, 722, 722, 722, 667, 611, 778, 722, 278, 556, 722, 611, 833, 722, 778, 667, 778, 722, 667, 611, 722, 667, 944, 667, 667, 611, 333, 278, 333, 584, 556,
+  333, 556, 611, 556, 611, 556, 333, 611, 611, 278, 278, 556, 278, 889, 611, 611, 611, 611, 389, 556, 333, 611, 556, 778, 556, 556, 500, 389, 280, 389, 584
+]
+
+/** How wide text is, in letter heights. Accented letters count as their base letter; anything else as a full square. */
+const textWidth = (text: string) =>
+  [...text.normalize('NFC')].reduce((sum, letter) => sum + (ARIAL_BOLD[letter.normalize('NFD').charCodeAt(0) - 32] ?? 1000), 0) / 1000
+
+/** Where a label is drawn on a photo of w by h: its lines and its box, wrapped and kept inside the photo. */
+export const lotoLabelBox = (label: LotoLabel, w: number, h: number) => {
+  const pad = 0.35
+  let fontSize = Math.max(w, h) * LABEL_HEIGHT[label.size]
+  const limit = Math.max(1, (w * 0.7) / fontSize - pad * 2)
+  const lines: string[] = []
+
+  for (const word of label.text.split(' ')) {
+    const joined = lines.length ? lines[lines.length - 1] + ' ' + word : word
+
+    if (lines.length && textWidth(joined) <= limit) lines[lines.length - 1] = joined
+    else lines.push(word)
+  }
+
+  const widest = Math.max(...lines.map(textWidth)) + pad * 2
+  const tall = lines.length * 1.2 + pad
+
+  // A long word, or many lines on a narrow photo: smaller letters rather than text outside the photo.
+  fontSize = Math.min(fontSize, w / widest, h / tall)
+
+  const width = widest * fontSize
+  const height = tall * fontSize
+  const left = Math.min(w - width, Math.max(0, label.x * w - width / 2))
+  const top = Math.min(h - height, Math.max(0, label.y * h - height / 2))
+
+  // lineWidths: the drawing holds each line to its width, so another font on the viewer's device can't spill out.
+  return { lines, lineWidths: lines.map(line => textWidth(line) * fontSize), fontSize, left, top, width, height, lineTop: (pad / 2) * fontSize }
+}
+
 export const LOTO_PHOTO_TYPES = ['image/jpeg', 'image/png', 'image/webp'] as const
 export const LOTO_PHOTO_MAX_BYTES = 10 * 1024 * 1024
 export const LOTO_PHOTOS_PER_SLOT = 6
