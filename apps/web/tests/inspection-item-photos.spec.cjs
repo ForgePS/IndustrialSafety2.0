@@ -36,7 +36,7 @@ const DB_CONTAINER = process.env.SUPABASE_DB_CONTAINER || 'supabase_db_forge-ind
 const ORG = '20000000-0000-4000-8000-000000000100'
 const LOCATION = '20000000-0000-4000-8000-000000000300'
 const ADMIN = '20000000-0000-4000-8000-000000000001'
-const RUN = Date.now().toString().slice(-7)
+const RUN = crypto.randomInt(1e6, 1e7).toString()
 const TAG = `PW-IP ${RUN}`
 const TOKEN = crypto.randomBytes(24).toString('hex')
 const SHOTS = process.env.ITEM_PHOTO_SHOTS
@@ -63,7 +63,7 @@ async function login(page, email) {
   await page.locator('input[name="email"]').fill(email)
   await page.locator('input[name="password"]').fill('ForgeDev2!')
   await page.getByRole('button', { name: /Sign in to Forge Industrial Safety 2\.0/i }).click()
-  await page.waitForURL(url => !url.pathname.startsWith('/auth/login'), { timeout: 240000 })
+  await page.waitForURL(url => !url.pathname.includes('/auth/login'), { timeout: 240000 })
 }
 
 const shot = async (locator, name) => {
