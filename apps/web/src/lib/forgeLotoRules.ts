@@ -285,6 +285,79 @@ export const lotoArrowHead = (arrow: LotoArrow, aspect = 1, size = 0.045) => {
   return [[arrow.x2, arrow.y2], left, right] as Array<[number, number]>
 }
 
+// ---------------------------------------------------------------------------
+// Photo text labels (kept in the same list as the arrows)
+// ---------------------------------------------------------------------------
+
+export const LOTO_LABEL_SIZES = ['small', 'medium', 'large'] as const
+export type LotoLabelSize = (typeof LOTO_LABEL_SIZES)[number]
+
+/** One text label on a photo. x/y is its centre, as fractions of the image (0 to 1). */
+export type LotoLabel = { id: string; text: string; x: number; y: number; size: LotoLabelSize }
+export type LotoAnnotation = LotoArrow | LotoLabel
+
+export const LOTO_MAX_LABELS = 30
+export const LOTO_LABEL_MAX_LENGTH = 60
+
+/** Letter height as a fraction of the photo's longer side, like the arrows' thickness. */
+const LABEL_HEIGHT: Record<LotoLabelSize, number> = { small: 0.03, medium: 0.045, large: 0.07 }
+
+/** Clamps positions into the image, tidies spaces and drops labels with no text. */
+export const normalizeLotoLabels = (input: unknown): LotoLabel[] => {
+  if (!Array.isArray(input)) return []
+
+  const result: LotoLabel[] = []
+
+  for (const [index, item] of input.entries()) {
+    const raw = item as any
+    const text = typeof raw?.text === 'string' ? raw.text.replace(/\s+/g, ' ').trim().slice(0, LOTO_LABEL_MAX_LENGTH).trim() : ''
+    const x = clamp01(raw?.x)
+    const y = clamp01(raw?.y)
+
+    if (!text || x == null || y == null) continue
+
+    const rawId = typeof raw.id === 'string' ? raw.id.slice(0, 40) : ''
+
+    result.push({ id: rawId || 't' + index, text, x, y, size: LOTO_LABEL_SIZES.includes(raw.size) ? raw.size : 'medium' })
+  }
+
+  return result.slice(0, LOTO_MAX_LABELS)
+}
+
+/** Everything drawn on a photo, as it is stored: the arrows, then the labels. */
+export const normalizeLotoAnnotations = (input: unknown): LotoAnnotation[] => [...normalizeLotoArrows(input), ...normalizeLotoLabels(input)]
+
+// Bold sans-serif widths, in letter heights. A little generous, so the text always fits its box.
+const textWidth = (text: string) => [...text].reduce((sum, letter) => sum + (/[A-Z0-9MWmw@%&]/.test(letter) ? 0.76 : letter.charCodeAt(0) > 0x2e7f ? 1.1 : 0.62), 0)
+
+/** Where a label is drawn on a photo of w by h: its lines and its box, wrapped and kept inside the photo. */
+export const lotoLabelBox = (label: LotoLabel, w: number, h: number) => {
+  const pad = 0.35
+  let fontSize = Math.max(w, h) * LABEL_HEIGHT[label.size]
+  const limit = Math.max(1, (w * 0.7) / fontSize - pad * 2)
+  const lines: string[] = []
+
+  for (const word of label.text.split(' ')) {
+    const joined = lines.length ? lines[lines.length - 1] + ' ' + word : word
+
+    if (lines.length && textWidth(joined) <= limit) lines[lines.length - 1] = joined
+    else lines.push(word)
+  }
+
+  const widest = Math.max(...lines.map(textWidth)) + pad * 2
+  const tall = lines.length * 1.2 + pad
+
+  // A long word, or many lines on a narrow photo: smaller letters rather than text outside the photo.
+  fontSize = Math.min(fontSize, w / widest, h / tall)
+
+  const width = widest * fontSize
+  const height = tall * fontSize
+  const left = Math.min(w - width, Math.max(0, label.x * w - width / 2))
+  const top = Math.min(h - height, Math.max(0, label.y * h - height / 2))
+
+  return { lines, fontSize, left, top, width, height, lineTop: (pad / 2) * fontSize }
+}
+
 export const LOTO_PHOTO_TYPES = ['image/jpeg', 'image/png', 'image/webp'] as const
 export const LOTO_PHOTO_MAX_BYTES = 10 * 1024 * 1024
 export const LOTO_PHOTOS_PER_SLOT = 6
