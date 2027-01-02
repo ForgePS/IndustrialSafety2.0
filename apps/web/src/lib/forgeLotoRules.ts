@@ -327,8 +327,16 @@ export const normalizeLotoLabels = (input: unknown): LotoLabel[] => {
 /** Everything drawn on a photo, as it is stored: the arrows, then the labels. */
 export const normalizeLotoAnnotations = (input: unknown): LotoAnnotation[] => [...normalizeLotoArrows(input), ...normalizeLotoLabels(input)]
 
-// Bold sans-serif widths, in letter heights. A little generous, so the text always fits its box.
-const textWidth = (text: string) => [...text].reduce((sum, letter) => sum + (/[A-Z0-9MWmw@%&]/.test(letter) ? 0.76 : letter.charCodeAt(0) > 0x2e7f ? 1.1 : 0.62), 0)
+// Arial Bold's own letter widths for the characters from space to ~, in thousandths of the letter height.
+const ARIAL_BOLD = [
+  278, 333, 474, 556, 556, 889, 722, 238, 333, 333, 389, 584, 278, 333, 278, 278, 556, 556, 556, 556, 556, 556, 556, 556, 556, 556, 333, 333, 584, 584, 584, 611,
+  975, 722, 722, 722, 722, 667, 611, 778, 722, 278, 556, 722, 611, 833, 722, 778, 667, 778, 722, 667, 611, 722, 667, 944, 667, 667, 611, 333, 278, 333, 584, 556,
+  333, 556, 611, 556, 611, 556, 333, 611, 611, 278, 278, 556, 278, 889, 611, 611, 611, 611, 389, 556, 333, 611, 556, 778, 556, 556, 500, 389, 280, 389, 584
+]
+
+/** How wide text is, in letter heights. Accented letters count as their base letter; anything else as a full square. */
+const textWidth = (text: string) =>
+  [...text.normalize('NFC')].reduce((sum, letter) => sum + (ARIAL_BOLD[letter.normalize('NFD').charCodeAt(0) - 32] ?? 1000), 0) / 1000
 
 /** Where a label is drawn on a photo of w by h: its lines and its box, wrapped and kept inside the photo. */
 export const lotoLabelBox = (label: LotoLabel, w: number, h: number) => {
@@ -355,7 +363,8 @@ export const lotoLabelBox = (label: LotoLabel, w: number, h: number) => {
   const left = Math.min(w - width, Math.max(0, label.x * w - width / 2))
   const top = Math.min(h - height, Math.max(0, label.y * h - height / 2))
 
-  return { lines, fontSize, left, top, width, height, lineTop: (pad / 2) * fontSize }
+  // lineWidths: the drawing holds each line to its width, so another font on the viewer's device can't spill out.
+  return { lines, lineWidths: lines.map(line => textWidth(line) * fontSize), fontSize, left, top, width, height, lineTop: (pad / 2) * fontSize }
 }
 
 export const LOTO_PHOTO_TYPES = ['image/jpeg', 'image/png', 'image/webp'] as const

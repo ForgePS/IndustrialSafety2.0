@@ -111,6 +111,14 @@ test('text labels are kept beside the arrows, tidied, limited and clamped', () =
   assert.equal(rules.normalizeLotoLabels(Array.from({ length: 40 }, () => ({ text: 'x', x: 0, y: 0 }))).length, rules.LOTO_MAX_LABELS)
 })
 
+test('label widths follow the font: a W is wider than an E, an accent changes nothing', () => {
+  const width = text => rules.lotoLabelBox({ id: 't', text, x: 0.5, y: 0.5, size: 'medium' }, 1000, 1000).lineWidths[0] / 45
+
+  assert.ok(Math.abs(width('WWWW') - 3.776) < 0.001)
+  assert.ok(Math.abs(width('É1') - width('E1')) < 0.001)
+  assert.ok(Math.abs(width('E1~') - 1.807) < 0.001)
+})
+
 test('a label wraps and stays inside the photo, whatever its length, place or photo shape', () => {
   for (const [w, h] of [[4000, 3000], [3000, 4000], [200, 2000], [2000, 200]])
     for (const size of rules.LOTO_LABEL_SIZES)
@@ -120,6 +128,7 @@ test('a label wraps and stays inside the photo, whatever its length, place or ph
 
           assert.ok(box.left >= -0.01 && box.top >= -0.01 && box.left + box.width <= w + 0.01 && box.top + box.height <= h + 0.01, `${text} ${size} ${w}x${h}`)
           assert.equal(box.lines.join(' '), text)
+          assert.ok(Math.max(...box.lineWidths) < box.width, 'the letters fit the box')
         }
 })
 

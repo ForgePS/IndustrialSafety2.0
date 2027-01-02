@@ -71,13 +71,22 @@ const LotoAnnotatedImage = ({
                   stroke={color}
                   strokeWidth={box.fontSize * 0.08}
                 />
-                <text fill={color} fontSize={box.fontSize} fontWeight={700} fontFamily='Arial, Helvetica, sans-serif' textAnchor='middle'>
-                  {box.lines.map((line, index) => (
-                    <tspan key={index} x={box.left + box.width / 2} y={box.top + box.lineTop + box.fontSize * (index * 1.2 + 0.95)}>
-                      {line}
-                    </tspan>
-                  ))}
-                </text>
+                {box.lines.map((line, index) => (
+                  <text
+                    key={index}
+                    x={box.left + box.width / 2}
+                    y={box.top + box.lineTop + box.fontSize * (index * 1.2 + 0.95)}
+                    textLength={box.lineWidths[index]}
+                    lengthAdjust='spacingAndGlyphs'
+                    fill={color}
+                    fontSize={box.fontSize}
+                    fontWeight={700}
+                    fontFamily='Arial, Helvetica, sans-serif'
+                    textAnchor='middle'
+                  >
+                    {line}
+                  </text>
+                ))}
               </g>
             )
           })}

@@ -6,6 +6,7 @@ import { useRouter } from 'next/navigation'
 import { Button } from '@repo/ui/components/ui/button'
 import { Input } from '@repo/ui/components/ui/input'
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@repo/ui/components/ui/dialog'
+import { cn } from '@repo/ui/lib/utils'
 import { toast } from '@repo/ui/utils/toast'
 import { TbArrowUpRight, TbLetterT } from 'react-icons/tb'
 
@@ -23,11 +24,19 @@ import {
 } from '@/lib/forgeLotoRules'
 import { updateLotoPhoto } from './content-actions'
 
+const inside = (value: number) => Math.min(1, Math.max(0, value))
+
+/** A label as the photo draws it: spaces tidied, and a stand-in until it has text. */
+const asDrawn = (label: LotoLabel): LotoLabel => normalizeLotoLabels([label])[0] || { ...label, text: 'Text' }
+
+const NUDGE: Record<string, [number, number]> = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] }
+
 const count = (amount: number, word: string) => `${amount} ${word}${amount === 1 ? '' : 's'}`
 
 /**
  * Marks up a photo. Arrow: drag to draw one (the tip is where you let go), tap one to select it.
- * Text: tap to place a label and type it, drag a label to move it.
+ * Text: tap to place a label and type it, drag a label to move it. By keyboard: Add label, then the label's own button
+ * selects it and the arrow keys move it.
  */
 const LotoPhotoAnnotator = ({
   open,
@@ -47,7 +56,7 @@ const LotoPhotoAnnotator = ({
   const [tool, setTool] = useState<'arrow' | 'text'>('arrow')
   const [selectedId, setSelectedId] = useState<string | null>(null)
   const [draft, setDraft] = useState<LotoArrow | null>(null)
-  const [moving, setMoving] = useState<{ id: string; dx: number; dy: number } | null>(null)
+  const [moving, setMoving] = useState<{ id: string; x: number; y: number; fromX: number; fromY: number; width: number; height: number } | null>(null)
   const surface = useRef<HTMLDivElement>(null)
   const selectedLabel = labels.find(label => label.id === selectedId) || null
 
@@ -79,6 +88,17 @@ const LotoPhotoAnnotator = ({
     return best?.id || null
   }
 
+  // Where a label is drawn. At an edge that is further in than its stored place.
+  const drawnCentre = (label: LotoLabel) => {
+    const rect = surface.current?.getBoundingClientRect()
+
+    if (!rect?.width || !rect.height) return { x: label.x, y: label.y }
+
+    const box = lotoLabelBox(asDrawn(label), rect.width, rect.height)
+
+    return { x: inside((box.left + box.width / 2) / rect.width), y: inside((box.top + box.height / 2) / rect.height) }
+  }
+
   // The topmost label under the tap.
   const labelAt = (x: number, y: number) => {
     const rect = surface.current?.getBoundingClientRect()
@@ -87,7 +107,7 @@ const LotoPhotoAnnotator = ({
 
     return (
       [...labels].reverse().find(label => {
-        const box = lotoLabelBox({ ...label, text: label.text.trim() || 'Text' }, rect.width, rect.height)
+        const box = lotoLabelBox(asDrawn(label), rect.width, rect.height)
         const px = x * rect.width
         const py = y * rect.height
 
@@ -104,16 +124,7 @@ const LotoPhotoAnnotator = ({
 
   const changeLabel = (patch: Partial<LotoLabel>) => setLabels(current => current.map(label => (label.id === selectedId ? { ...label, ...patch } : label)))
 
-  const pressText = (p: { x: number; y: number }) => {
-    const hit = labelAt(p.x, p.y)
-
-    if (hit) {
-      select(hit.id)
-      setMoving({ id: hit.id, dx: hit.x - p.x, dy: hit.y - p.y })
-
-      return
-    }
-
+  const addLabel = (p: { x: number; y: number }) => {
     // Still no text in the label just placed: move it here instead of adding another.
     if (selectedLabel && !selectedLabel.text.trim()) return void changeLabel(p)
 
@@ -123,6 +134,22 @@ const LotoPhotoAnnotator = ({
 
     setLabels(current => [...current, { id, text: '', ...p, size: selectedLabel?.size || 'medium' }])
     setSelectedId(id)
+  }
+
+  const pressText = (p: { x: number; y: number }, event: React.PointerEvent) => {
+    const hit = labelAt(p.x, p.y)
+
+    if (hit) {
+      select(hit.id)
+
+      const rect = surface.current?.getBoundingClientRect()
+
+      if (rect) setMoving({ id: hit.id, ...drawnCentre(hit), fromX: event.clientX, fromY: event.clientY, width: rect.width, height: rect.height })
+
+      return
+    }
+
+    addLabel(p)
   }
 
   const save = () => {
@@ -141,7 +168,7 @@ const LotoPhotoAnnotator = ({
     })
   }
 
-  const shown = [...arrows, ...(draft ? [draft] : []), ...labels.map(label => (label.text.trim() ? label : { ...label, text: 'Text' }))]
+  const shown = [...arrows, ...(draft ? [draft] : []), ...labels.map(asDrawn)]
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
@@ -156,35 +183,39 @@ const LotoPhotoAnnotator = ({
           <Button size='sm' variant={tool === 'text' ? 'default' : 'outline'} aria-pressed={tool === 'text'} onClick={() => setTool('text')}>
             <TbLetterT />Text
           </Button>
+          {tool === 'text' ? (
+            <Button size='sm' variant='outline' disabled={pending} onClick={() => addLabel({ x: 0.5, y: 0.5 })}>
+              Add label
+            </Button>
+          ) : null}
         </div>
         <p className='text-textSecondary text-sm'>
           {tool === 'arrow'
             ? 'Drag from where the arrow starts to the isolation point. Tap an arrow or a label to select it.'
             : 'Tap the photo where the text goes, then type it below. Drag a label to move it.'}
         </p>
-        {selectedLabel ? (
-          <div className='flex flex-wrap items-center gap-2'>
-            <Input
-              key={selectedLabel.id}
-              autoFocus={!selectedLabel.text}
-              aria-label='Label text'
-              placeholder='Type the text, such as MAIN DISCONNECT'
-              className='min-w-48 flex-1'
-              maxLength={LOTO_LABEL_MAX_LENGTH}
-              value={selectedLabel.text}
-              disabled={pending}
-              onChange={event => changeLabel({ text: event.target.value })}
-              onKeyDown={event => {
-                if (event.key === 'Enter') select(null)
-              }}
-            />
-            {LOTO_LABEL_SIZES.map(size => (
-              <Button key={size} size='sm' className='capitalize' variant={selectedLabel.size === size ? 'default' : 'outline'} aria-pressed={selectedLabel.size === size} disabled={pending} onClick={() => changeLabel({ size })}>
-                {size}
-              </Button>
-            ))}
-          </div>
-        ) : null}
+        {/* Hidden rather than left out when nothing is selected, so the photo never moves under the pointer. */}
+        <div className={cn('flex flex-wrap items-center gap-2', { invisible: !selectedLabel })}>
+          <Input
+            key={selectedLabel?.id || 'none'}
+            autoFocus={selectedLabel?.text === ''}
+            aria-label='Label text'
+            placeholder='Type the text, such as MAIN DISCONNECT'
+            className='min-w-48 flex-1'
+            maxLength={LOTO_LABEL_MAX_LENGTH}
+            value={selectedLabel?.text || ''}
+            disabled={pending || !selectedLabel}
+            onChange={event => changeLabel({ text: event.target.value })}
+            onKeyDown={event => {
+              if (event.key === 'Enter') select(null)
+            }}
+          />
+          {LOTO_LABEL_SIZES.map(size => (
+            <Button key={size} size='sm' className='capitalize' variant={selectedLabel?.size === size ? 'default' : 'outline'} aria-pressed={selectedLabel?.size === size} disabled={pending || !selectedLabel} onClick={() => changeLabel({ size })}>
+              {size}
+            </Button>
+          ))}
+        </div>
         <div
           ref={surface}
           className='relative mx-auto w-fit touch-none select-none'
@@ -196,7 +227,7 @@ const LotoPhotoAnnotator = ({
 
             ;(event.target as HTMLElement).setPointerCapture?.(event.pointerId)
 
-            if (tool === 'text') return pressText(p)
+            if (tool === 'text') return pressText(p, event)
 
             const hit = nearest(p.x, p.y)
 
@@ -217,13 +248,15 @@ const LotoPhotoAnnotator = ({
             setDraft({ id: 'n' + Date.now(), x1: p.x, y1: p.y, x2: p.x, y2: p.y })
           }}
           onPointerMove={event => {
-            const p = point(event)
+            if (moving) {
+              const x = inside(moving.x + (event.clientX - moving.fromX) / moving.width)
+              const y = inside(moving.y + (event.clientY - moving.fromY) / moving.height)
 
-            if (p && moving) {
-              const inside = (value: number) => Math.min(1, Math.max(0, value))
-
-              setLabels(current => current.map(label => (label.id === moving.id ? { ...label, x: inside(p.x + moving.dx), y: inside(p.y + moving.dy) } : label)))
+              // A tap that hardly moves only selects.
+              if (Math.hypot(event.clientX - moving.fromX, event.clientY - moving.fromY) > 2) setLabels(current => current.map(label => (label.id === moving.id ? { ...label, x, y } : label)))
             }
+
+            const p = point(event)
 
             if (p && draft) setDraft({ ...draft, x2: p.x, y2: p.y })
           }}
@@ -244,6 +277,36 @@ const LotoPhotoAnnotator = ({
           }}
         >
           <LotoAnnotatedImage src={photo.url} alt={photo.file_name} annotations={shown} selectedId={selectedId} imgClassName='max-h-[65vh]' />
+        </div>
+        <div className='flex min-h-10 items-center gap-2 overflow-x-auto' role='group' aria-label='Labels on this photo'>
+          {labels.length ? (
+            labels.map(label => (
+              <Button
+                key={label.id}
+                size='sm'
+                className='shrink-0'
+                variant={label.id === selectedId ? 'default' : 'outline'}
+                aria-pressed={label.id === selectedId}
+                title='Arrow keys move it'
+                disabled={pending}
+                onClick={() => select(label.id)}
+                onKeyDown={event => {
+                  const step = NUDGE[event.key]
+
+                  if (!step) return
+                  event.preventDefault()
+                  const from = drawnCentre(label)
+
+                  if (label.id !== selectedId) select(label.id)
+                  setLabels(current => current.map(item => (item.id === label.id ? { ...item, x: inside(from.x + step[0] * 0.02), y: inside(from.y + step[1] * 0.02) } : item)))
+                }}
+              >
+                {asDrawn(label).text}
+              </Button>
+            ))
+          ) : (
+            <span className='text-textSecondary text-sm'>No text labels yet.</span>
+          )}
         </div>
         <div className='flex flex-wrap gap-2'>
           <Button onClick={save} disabled={pending}>{pending ? 'Saving...' : 'Save'}</Button>
